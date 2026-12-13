@@ -37,7 +37,7 @@ zip=build/Shelf.zip
 rm -f "$zip"
 ditto -c -k --keepParent "$app" "$zip"
 if $dry_run; then
-    echo "$zip を作りました（$tag、未公開）。"
+    echo "$zip を作りました（${tag}、未公開）。"
     exit 0
 fi
 
