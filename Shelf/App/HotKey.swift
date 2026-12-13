@@ -15,6 +15,7 @@ struct HotKey: Equatable, Sendable {
 
     /// The combination of a key-down event, or nil when it cannot be a global shortcut. It needs ⌃, ⌥ or ⌘
     /// (function keys may go without), so that typing is never taken over, and a key the menu can show.
+    @MainActor
     init?(event: NSEvent) {
         let hotKey = HotKey(keyCode: event.keyCode, modifiers: event.modifierFlags)
         guard hotKey.keyEquivalent != nil,
@@ -36,6 +37,7 @@ struct HotKey: Equatable, Sendable {
 
     /// The string for `NSMenuItem.keyEquivalent` (shown together with `modifiers`): a special key's character,
     /// or the character of the key on the current ASCII-capable keyboard layout.
+    @MainActor
     var keyEquivalent: String? {
         if let special = Self.specialKeys[Int(keyCode)] {
             return special.equivalent.map { String(Character(UnicodeScalar($0)!)) }
@@ -44,6 +46,7 @@ struct HotKey: Equatable, Sendable {
     }
 
     /// The combination as the menu shows it, such as "⌃⌥⌘N".
+    @MainActor
     var displayName: String {
         var result = ""
         if modifiers.contains(.control) { result += "⌃" }
@@ -90,7 +93,9 @@ struct HotKey: Equatable, Sendable {
     }()
 
     /// The character `keyCode` types without modifiers on the current ASCII-capable layout (so that a Japanese
-    /// input source still gives "n"), or nil when it types none.
+    /// input source still gives "n"), or nil when it types none. Text Input Sources must be queried
+    /// on the main thread because AppKit also queries them when updating menu shortcuts.
+    @MainActor
     private static func character(for keyCode: UInt16) -> String? {
         guard let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
               let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)

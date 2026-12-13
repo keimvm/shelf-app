@@ -15,6 +15,7 @@ struct HotKeyTests {
         #expect(HotKey(keyCode: 0, modifiers: [.shift, .command, .capsLock]).carbonModifiers == UInt32(shiftKey | cmdKey))
     }
 
+    @MainActor
     @Test func eventNeedsControlOptionOrCommand() {
         #expect(HotKey(event: keyDown(kVK_ANSI_N, [.control, .option, .command])) == .shelfDefault)
         #expect(HotKey(event: keyDown(kVK_ANSI_N, [.option])) != nil)
@@ -25,7 +26,10 @@ struct HotKeyTests {
         #expect(HotKey(event: keyDown(kVK_JIS_Kana, [.command])) == nil)
     }
 
-    @Test func menuStrings() {
+    @MainActor
+    @Test func menuStrings() throws {
+        let key = try #require(HotKey.shelfDefault.keyEquivalent)
+        #expect(HotKey.shelfDefault.displayName == "⌃⌥⌘" + key.uppercased())
         #expect(HotKey(keyCode: UInt16(kVK_Space), modifiers: [.option]).keyEquivalent == " ")
         #expect(HotKey(keyCode: UInt16(kVK_F2), modifiers: []).displayName == "F2")
         #expect(HotKey(keyCode: UInt16(kVK_UpArrow), modifiers: [.shift, .control]).displayName == "⌃⇧↑")
