@@ -39,7 +39,7 @@ final class TextCopyTests {
         let count = pasteboard.changeCount
         #expect(controller.toolsHeight == 0)
         #expect(controller.button("本文を確認") == nil)
-        try controller.cell(0).onSelect?(file.id)
+        try controller.cell(0).onSelect?(file.id, false)
         #expect(preview == nil)
         #expect(controller.button("コピー") == nil)
         try controller.press("本文を確認")
@@ -67,7 +67,7 @@ final class TextCopyTests {
     @Test func copyPreservesALeadingByteOrderMark() throws {
         let body = "\u{FEFF}本文\n"
         let file = try add(body)
-        try controller.cell(0).onSelect?(file.id)
+        try controller.cell(0).onSelect?(file.id, false)
         try controller.press("本文を確認")
         #expect(preview?.string == body)
         try controller.press("コピー")
@@ -78,13 +78,13 @@ final class TextCopyTests {
     @Test func changingOrClearingTheSelectionDiscardsThePreview() throws {
         let first = try add("first")
         let second = try add("second")
-        try controller.cell(0).onSelect?(first.id)
+        try controller.cell(0).onSelect?(first.id, false)
         let oldPreview = try #require(controller.button("本文を確認"))
         try controller.press("本文を確認")
         let stale = try #require(controller.button("コピー"))
         let oldCancel = try #require(controller.button("キャンセル"))
         let oldClear = try #require(controller.button("選択解除"))
-        try controller.cell(1).onSelect?(second.id)
+        try controller.cell(1).onSelect?(second.id, false)
         oldPreview.performClick(nil)
         #expect(preview == nil)
         #expect(controller.button("コピー") == nil)
@@ -111,7 +111,7 @@ final class TextCopyTests {
         let url = try files.storage.write(Data("reference".utf8), named: "original.txt").url
         shelf.append([.file(FileReference(url: url))])
         for (index, item) in shelf.items.enumerated() {
-            try controller.cell(index).onSelect?(item.id)
+            try controller.cell(index).onSelect?(item.id, false)
             #expect(controller.button("本文を確認") == nil)
             #expect(controller.button("選択解除") != nil)
         }
@@ -120,14 +120,14 @@ final class TextCopyTests {
     @Test func previewFollowsAvailabilityWithoutLosingTheSelection() throws {
         let file = try add("戻ってきた文章")
         let moved = files.storage.root.appendingPathComponent("moved.txt")
-        try controller.cell(0).onSelect?(file.id)
+        try controller.cell(0).onSelect?(file.id, false)
         #expect(controller.button("本文を確認") != nil)
         try FileManager.default.moveItem(at: file.url, to: moved)
         shelf.refreshFiles()
         #expect(controller.button("本文を確認") == nil)
         #expect(controller.selectedIDs == [file.id])
         try controller.press("選択解除")
-        try controller.cell(0).onSelect?(file.id)
+        try controller.cell(0).onSelect?(file.id, false)
         #expect(controller.button("本文を確認") == nil)
         try FileManager.default.moveItem(at: moved, to: file.url)
         shelf.refreshFiles()
@@ -149,7 +149,7 @@ final class TextCopyTests {
     @Test(arguments: [false, true])
     func replacementAtTheSamePathFailsBeforePreviewOrCopy(afterPreview: Bool) throws {
         let old = try add("first")
-        try controller.cell(0).onSelect?(old.id)
+        try controller.cell(0).onSelect?(old.id, false)
         if afterPreview { try controller.press("本文を確認") }
         try FileManager.default.moveItem(at: old.url, to: files.storage.root.appendingPathComponent("moved.txt"))
         let replacement = try files.storage.write(Data("first".utf8), named: "Note.txt")
@@ -175,7 +175,7 @@ final class TextCopyTests {
     @Test func invalidUTF8AndChangesToTheSameFileRequireANewPreview() throws {
         let file = try files.storage.write(Data([0xFF]), named: "bad.txt")
         shelf.append([.generated(file, .text)])
-        try controller.cell(0).onSelect?(file.id)
+        try controller.cell(0).onSelect?(file.id, false)
         #expect(!controller.view.descendants.contains { ($0 as? NSTextField)?.stringValue == "本文を読み込めません" })
         try controller.press("本文を確認")
         #expect(preview == nil)

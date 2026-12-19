@@ -29,7 +29,7 @@ final class ShelfDragSource: NSObject, NSDraggingSource {
 final class ShelfDragOriginView: NSView {
     /// Called once per press when the mouse has moved far enough to start a drag.
     var onDragOut: ((NSEvent) -> Void)?
-    var onClick: (() -> Void)?
+    var onClick: ((_ command: Bool) -> Void)?
     /// Makes the menu for a secondary click.
     var onMenu: (() -> NSMenu?)?
     /// A control inside that takes its own clicks while it is shown.
@@ -70,7 +70,7 @@ final class ShelfDragOriginView: NSView {
         guard let onClick, let start = pressLocation, !reachedDragThreshold(from: start, to: event),
               visibleRect.contains(convert(event.locationInWindow, from: nil)),
               let superview, hitTest(superview.convert(event.locationInWindow, from: nil)) === self else { return }
-        onClick()
+        onClick(event.modifierFlags.contains(.command))
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

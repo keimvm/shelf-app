@@ -48,7 +48,7 @@ final class FilePromiseTests {
         let cell = try view.cell(0)
         let grid = try #require(cell.view.enclosingScrollView)
         let gridSize = grid.frame.size
-        cell.onSelect?(text.id)
+        cell.onSelect?(text.id, false)
         try view.press("本文を確認")
         #expect(try messages() == ["受信待ち 1件・失敗 1件"])
         #expect(grid.frame.size == gridSize)

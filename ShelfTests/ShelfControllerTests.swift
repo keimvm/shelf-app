@@ -108,7 +108,7 @@ final class ShelfControllerTests {
         let grid = try #require(cell.view.enclosingScrollView)
         let original = grid.frame.size
         #expect(panel.becomesKeyOnlyIfNeeded)
-        cell.onSelect?(item.id)
+        cell.onSelect?(item.id, false)
         view.view.layoutSubtreeIfNeeded()
         #expect(grid.frame.size == original)
         #expect(screen.contains(panel.frame))
@@ -143,10 +143,58 @@ final class ShelfControllerTests {
         #expect(grid.frame.size == original)
     }
 
+    @Test func reorderingAcrossScrollAndRemovalKeepsShelfOrder() throws {
+        let items = try (1...15).map { try putText("文章 \($0)") }
+        let view = try #require(controller.viewController)
+        let grid = try #require(view.view.descendants.compactMap { $0 as? NSCollectionView }.first)
+        view.view.layoutSubtreeIfNeeded()
+        let size = grid.enclosingScrollView?.frame.size
+        func scroll(to index: Int) throws {
+            let frame = try #require(grid.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame)
+            grid.scrollToVisible(frame)
+            view.view.layoutSubtreeIfNeeded()
+        }
+        for index in items.indices {
+            try scroll(to: index)
+            try view.cell(index).onSelect?(items[index].id, true)
+        }
+        view.view.layoutSubtreeIfNeeded()
+        let last = try #require(view.view.descendants.compactMap { $0 as? NSButton }.first { $0.title == "↑" && $0.tag == 14 })
+        let list = try #require(last.enclosingScrollView)
+        let document = try #require(list.documentView)
+        #expect(document.frame.height > list.contentSize.height)
+        #expect(!last.visibleRect.intersects(last.bounds))
+        last.scrollToVisible(last.bounds)
+        #expect(last.visibleRect.intersects(last.bounds))
+        #expect(!last.needsPanelToBecomeKey)
+        #expect(last.acceptsFirstMouse(for: nil))
+        last.performClick(nil)
+        last.performClick(nil)
+        var reordered = items.map(\.id)
+        reordered.swapAt(13, 14)
+        #expect(view.selectedIDs == reordered)
+        #expect(controller.shelf.items == items)
+        #expect(try view.cell(14).selectionNumber == 14)
+        let moved = try #require(view.view.descendants.compactMap { $0 as? NSTextField }.first { $0.stringValue == "14. 文章 15.txt" })
+        #expect(moved.visibleRect.contains(moved.bounds))
+        try scroll(to: 0)
+        #expect(try view.cell(0).selectionNumber == 1)
+        #expect(grid.enclosingScrollView?.frame.size == size)
+        view.onTakeOut?([items[0].id])
+        #expect(view.selectedIDs == Array(reordered.dropFirst()))
+        #expect(try view.cell(0).selectionNumber == 1)
+        view.onRemove?(Array(reordered.dropFirst(2)))
+        #expect(view.selectedIDs == [items[1].id])
+        #expect(view.button("本文を確認") != nil)
+        controller.clear()
+        #expect(view.selectedIDs.isEmpty)
+        #expect(view.toolsHeight == 0)
+    }
+
     @Test func takingOutAnotherItemKeepsSelectionUntilRemovalOrClear() throws {
         let first = try putText("selected")
         let view = try #require(controller.viewController)
-        try view.cell(0).onSelect?(first.id)
+        try view.cell(0).onSelect?(first.id, false)
         try view.press("本文を確認")
         let other = try putText("other")
         let dragAll = try #require(view.view.subviews.compactMap { $0 as? ShelfDragOriginView }.first)
@@ -164,7 +212,7 @@ final class ShelfControllerTests {
         #expect(view.selectedIDs.isEmpty)
         #expect(view.toolsHeight == 0)
         #expect(controller.shelf.items == [next])
-        try view.cell(0).onSelect?(next.id)
+        try view.cell(0).onSelect?(next.id, false)
         controller.clear()
         #expect(view.selectedIDs.isEmpty)
         #expect(view.toolsHeight == 0)

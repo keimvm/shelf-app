@@ -20,14 +20,19 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             case idle, preview(String), failed(String)
         }
 
-        let id: ShelfItem.ID
+        let ids: [ShelfItem.ID]
+        let names: [String]
         let canPreview: Bool
         var body: Body = .idle
 
-        init(_ item: ShelfItem) {
-            id = item.id
-            if case .generated(_, .text) = item {
-                canPreview = item.isAvailable
+        init?(_ ids: [ShelfItem.ID], in shelf: Shelf) {
+            let byID = Dictionary(shelf.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let items = ids.compactMap { byID[$0] }
+            guard let first = items.first else { return nil }
+            self.ids = items.map(\.id)
+            names = items.map(\.name)
+            if items.count == 1, case .generated(_, .text) = first {
+                canPreview = first.isAvailable
                 if !canPreview { body = .failed("本文を読み込めません") }
             } else {
                 canPreview = false
@@ -37,15 +42,20 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     private var selection: Selection? {
         didSet {
-            if oldValue?.id != selection?.id {
+            if oldValue?.ids != selection?.ids {
                 for case let cell as ShelfItemView in collectionView.visibleItems() {
-                    cell.showsSelection = cell.item?.id == selection?.id
+                    showSelection(in: cell)
                 }
             }
             updateTools()
         }
     }
-    var selectedIDs: [ShelfItem.ID] { selection.map { [$0.id] } ?? [] }
+    var selectedIDs: [ShelfItem.ID] { selection?.ids ?? [] }
+
+    private func showSelection(in cell: ShelfItemView) {
+        let index = cell.item.flatMap { selectedIDs.firstIndex(of: $0.id) }
+        cell.selectionNumber = index.map { $0 + 1 }
+    }
 
     private let shelf: Shelf
     private let reader: InboundReader
@@ -58,6 +68,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private let dragAll = ShelfDragOriginView()
     private let dragAllCount = NSTextField(labelWithString: "")
     private let tools = NSStackView()
+    private weak var orderList: SelectionList?
     var toolsHeight: CGFloat { tools.fittingSize.height }
     /// The drag in progress, kept alive until it ends.
     private var dragSource: ShelfDragSource?
@@ -239,8 +250,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     /// Shows the shelf's current items.
     func reload() {
         if let selection {
-            let current = shelf.items.first { $0.id == selection.id }.map(Selection.init)
-            if current?.canPreview != selection.canPreview { self.selection = current }
+            let current = Selection(selection.ids, in: shelf)
+            if current?.ids != selection.ids || current?.canPreview != selection.canPreview || current?.names != selection.names {
+                self.selection = current
+            }
         }
         updateHint()
         let available = shelf.items.filter(\.isAvailable).count
@@ -253,9 +266,24 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         updateHover()
     }
 
-    private func select(_ id: ShelfItem.ID) {
-        guard selection?.id != id, let item = shelf.items.first(where: { $0.id == id }) else { return }
-        selection = Selection(item)
+    private func select(_ id: ShelfItem.ID, command: Bool) {
+        guard shelf.items.contains(where: { $0.id == id }) else { return }
+        var ids = command ? selectedIDs : []
+        if let index = ids.firstIndex(of: id) {
+            ids.remove(at: index)
+        } else {
+            ids.append(id)
+        }
+        if ids != selectedIDs { selection = Selection(ids, in: shelf) }
+    }
+
+    @objc private func moveSelectionUp(_ sender: NSButton) {
+        guard sender.tag > 0, sender.isDescendant(of: tools) else { return }
+        var ids = selectedIDs
+        ids.swapAt(sender.tag, sender.tag - 1)
+        selection = Selection(ids, in: shelf)
+        view.layoutSubtreeIfNeeded()
+        orderList?.reveal(sender.tag - 1)
     }
 
     @objc private func clearSelection(_ sender: NSButton) {
@@ -269,7 +297,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     private func readSelectedText() -> String? {
-        guard let id = selection?.id, case .generated(let file, .text) = shelf.refreshedItem(id: id),
+        guard selection?.canPreview == true, let id = selectedIDs.first,
+              case .generated(let file, .text) = shelf.refreshedItem(id: id),
               file.isAvailable else { return nil }
         guard let text = try? file.readText() else {
             selection?.body = .failed("本文を読み込めません")
@@ -318,6 +347,17 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
 
         let row = NSStackView()
+        if selection.ids.count > 1 {
+            let list = SelectionList(names: selection.names, target: self, action: #selector(moveSelectionUp(_:)))
+            tools.addArrangedSubview(list)
+            list.widthAnchor.constraint(equalTo: tools.widthAnchor, constant: -16).isActive = true
+            orderList = list
+        } else {
+            let hint = NSTextField(labelWithString: "⌘クリックで複数選択")
+            hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            hint.textColor = .secondaryLabelColor
+            tools.addArrangedSubview(hint)
+        }
         switch selection.body {
         case .preview(let text):
             let scroll = NSTextView.scrollableTextView()
@@ -452,8 +492,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let view = collectionView.makeItem(withIdentifier: ShelfItemView.identifier, for: indexPath)
         if let itemView = view as? ShelfItemView {
             itemView.item = shelf.items[indexPath.item]
-            itemView.showsSelection = itemView.item?.id == selection?.id
-            itemView.onSelect = { [weak self] id in self?.select(id) }
+            showSelection(in: itemView)
+            itemView.onSelect = { [weak self] id, command in self?.select(id, command: command) }
             itemView.onDragOut = { [weak self] itemView, event in self?.dragOut(from: itemView, event: event) }
             itemView.onMenu = { [weak self] itemView in self?.menu(for: itemView) }
             itemView.onRemove = { [weak self] itemView in self?.remove(itemView) }
