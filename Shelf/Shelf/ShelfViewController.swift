@@ -229,10 +229,15 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     /// The menu of one item (F14). A missing original cannot be shown in Finder.
     private func menu(for itemView: ShelfItemView) -> NSMenu? {
         guard let index = collectionView.indexPath(for: itemView)?.item, shelf.items.indices.contains(index) else { return nil }
+        shelf.refreshFiles()
         let item = shelf.items[index]
         let menu = NSMenu()
-        let reveal = ActionMenuItem(title: "Finder に表示") {
-            NSWorkspace.shared.activateFileViewerSelecting([item.url])
+        let reveal = ActionMenuItem(title: "Finder に表示") { [shelf] in
+            guard let index = shelf.items.firstIndex(of: item) else { return }
+            shelf.refreshFiles()
+            let current = shelf.items[index]
+            guard current.isAvailable else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([current.url])
         }
         reveal.isEnabled = item.isAvailable
         menu.autoenablesItems = false
