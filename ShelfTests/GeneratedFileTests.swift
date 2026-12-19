@@ -143,6 +143,25 @@ final class GeneratedFileTests {
         }
     }
 
+    @Test func packageLinksNeverGrantOwnershipOfTheirTargets() async throws {
+        let receiver = DeferredPromiseReceiver(names: ["note.rtfd"])
+        controller.reader.receivePromises([receiver]) { [shelf] in shelf.append($0) }
+        let package = try #require(receiver.folder).appendingPathComponent("note.rtfd", isDirectory: true)
+        try manager.createDirectory(at: package, withIntermediateDirectories: false)
+        let original = files.storage.root.appendingPathComponent("original.txt")
+        let link = package.appendingPathComponent("link")
+        let text = package.appendingPathComponent("text")
+        try Data("original".utf8).write(to: original)
+        try manager.createSymbolicLink(at: link, withDestinationURL: original)
+        try Data("owned".utf8).write(to: text)
+        await receiver.deliver(package, to: controller.reader)
+        #expect(shelf.items.filter(\.isAvailable).map(\.url) == [package])
+        controller.clear()
+        #expect(!manager.fileExists(atPath: text.path))
+        #expect(try manager.destinationOfSymbolicLink(atPath: link.path) == original.path)
+        #expect(try String(contentsOf: original, encoding: .utf8) == "original")
+    }
+
     @Test func failedDropPreservesUnrelatedAndReplacedFiles() async throws {
         let receiver = DeferredPromiseReceiver(names: ["partial", "second"])
         controller.reader.receivePromises([receiver]) { [shelf] in shelf.append($0) }

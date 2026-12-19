@@ -81,7 +81,9 @@ final class TemporaryStorage {
         if identity.isDirectory && path.contains("/") {
             let contents = try FileManager.default.contentsOfDirectory(at: file.url, includingPropertiesForKeys: nil)
             for child in contents {
-                try recordTree(GeneratedFile(url: child), path: path + "/" + child.lastPathComponent)
+                let entry = GeneratedFile(url: child)
+                guard entry.identity != nil else { continue }
+                try recordTree(entry, path: path + "/" + child.lastPathComponent)
             }
         }
     }
