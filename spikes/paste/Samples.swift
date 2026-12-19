@@ -26,11 +26,21 @@ func testBoard() -> (Sample, NSPasteboard)? {
     let args = CommandLine.arguments
     guard args.count == 4, args[1] == "exchange", let sample = Sample(rawValue: args[2]),
           let id = UUID(uuidString: args[3]) else { return nil }
+    if sample == .noValue {
+        report("noValue requires a live provider. Use Paste test or the Source window.")
+        exit(2)
+    }
     return (sample, NSPasteboard(name: .init("ShelfPaste." + id.uuidString)))
 }
 
+private final class MissingTextProvider: NSObject, NSPasteboardItemDataProvider {
+    func pasteboard(_ board: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: TypeID) {
+        report("provider requestedString=\(type == .string) supplied=false")
+    }
+}
+
 enum Sample: String, CaseIterable {
-    case text, web, empty, unsupported, mixed, promise, missing, sibling, missingWeb, separate
+    case text, web, empty, unsupported, mixed, promise, missing, sibling, missingWeb, separate, noValue
 
     static let body = "Shelf #9\n<p>検証用</p>"
     static let link = "https://example.invalid/shelf-9"
@@ -51,7 +61,15 @@ enum Sample: String, CaseIterable {
         case .missingWeb: [item([.fileURL: Self.file, .URL: Self.link, .string: "label"])]
         case .separate: Self.text.items + [item([.fileURL: Self.file])]
         case .promise: [item([TypeID(NSFilePromiseReceiver.readableDraggedTypes[0]): "x", .string: Self.body])]
+        case .noValue: [Self.unavailableText()]
         }
+    }
+
+    @MainActor
+    private static func unavailableText() -> NSPasteboardItem {
+        let item = NSPasteboardItem()
+        precondition(item.setDataProvider(MissingTextProvider(), forTypes: [.string]))
+        return item
     }
 }
 

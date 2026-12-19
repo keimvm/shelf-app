@@ -15,11 +15,23 @@
 1. `spikes/paste/build/Source.app/Contents/MacOS/Source` を起動する。**text** を押し、`written=true` を確認する。英字キーを 1 回押し、`keys` が増えることを確認する。
 2. Source を前面に保ったまま、別プロセスで `spikes/paste/build/Paste.app/Contents/MacOS/Paste panel` を起動する。両アプリの `button` 行は主画面左上を原点とするボタン中央の座標を示す。
 3. ペーストせずにパネル上でマウスを動かす。表示から 60 秒以上経ち、ログに `checkpoint` が出るまで待つ。`moves` が正、`attempts=0 queries=0 outside=0` であることを確認する。問い合わせが 1 回でもあれば不合格。移動を検出できなければ再測定する。
-4. **ペースト** を押す。許可表示が出たら、直前の `query`、表示内容、選んだ操作を記録する。結果が出たらほかをクリックせず、英字キーを 1 回押す。Paste の `before-paste`、`result`、0.3 秒後の `after-paste` で `front=dev.keimvm.ShelfPaste.Source` と `key=false` を確認し、Source の `keys` が 1 増えることを確かめる。
+4. Paste の **例文を選択** をオンにして、**ペースト** を押す。許可表示が出たら、直前のログ、表示内容、選んだ操作を記録する。結果が出たらほかをクリックせず、英字キーを 1 回押す。Paste の `before-paste`、`result`、0.3 秒後の `after-paste` で `front=dev.keimvm.ShelfPaste.Source` と `key=false` を確認し、Source の `keys` が 1 増えることを確かめる。
 5. 同じ内容で再試行する。次に Source の **web**、**empty**、**unsupported**、下表の混在試料を順に押す。毎回 `written=true` を確認してから手順 4 を繰り返す。許可、拒否、キャンセルは OS が提示した条件ごとに試す。表示されない選択肢は未確認とする。
-6. Paste の **例文を選択**、**本文をコピー** を順に押す。`copied=true` でも `queries` が増えず、`outside=0` を保つことを確認する。両アプリをそれぞれ **終了** で閉じる。
+6. **本文をコピー** を押す。`copied=true` でも `queries` が増えず、`outside=0` を保つことを確認する。両アプリをそれぞれ **終了** で閉じる。
 
 合格条件は **text** と **web** だけで `accepted` が 1 増えること。試作は [Samples.swift](Samples.swift) の値と照合し、一致しない値を保持しない。`result=none` だけでは拒否と空を区別できない。
+
+## 許可表示と本文の取得失敗を区別する
+
+macOS 15.4 以降では、**ペースト** を押したときだけ、読み取り前後の [accessBehavior](https://developer.apple.com/documentation/appkit/nspasteboard/accessbehavior-swift.enum) を `accessBefore` と `accessAfter` に記録する。0 は既定、1 は確認、2 は常に許可、3 は常に拒否。設定値だけでは今回の操作を許可・拒否したか判定できない。確認画面が出た場合は選択肢ごとに同じ試料をコピーし直し、次の点を調べる。
+
+- 許可した **text** では `result=text` となり、`accepted` が 1 増える。
+- 拒否・キャンセルしたときは `result=none` となり、`accepted` は変わらない。
+- いずれも `selected=true copyEnabled=true` を保ち、次のキーを Source が受け取る。
+
+**本文を取得できない場合の対照試験**では、例文を選択したまま **text**、**noValue**、コピーし直さずに再試行、**web**、**text** の順にペーストする。初期件数が 0 なら `accepted` は順に 1、1、1、2、3 になる。
+
+**noValue** は Source が文字列の型だけを提示し、本文の要求には応じない。Source の `provider requestedString=true supplied=false` と Paste の `paste string=nil` を照合する。OS の拒否・キャンセルの証拠には使えない。提供元のプロセスが必要なため、専用ボードでは `Paste test` で試す。`exchange` は Source が先に終了する。
 
 ## 混在試料の比較
 

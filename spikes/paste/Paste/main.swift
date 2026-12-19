@@ -34,7 +34,8 @@ final class PanelView: NSView {
         let elapsed = ProcessInfo.processInfo.systemUptime - start
         let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "unknown"
         let key = window?.isKeyWindow == true
-        report("t=\(String(format: "%.3f", elapsed)) \(event) front=\(front) key=\(key) \(probe.summary)")
+        report("t=\(String(format: "%.3f", elapsed)) \(event) front=\(front) key=\(key) \(probe.summary) " +
+               "selected=\(probe.selected) copyEnabled=\(copyButton.isEnabled)")
     }
 
     func prepare() {
@@ -82,11 +83,13 @@ final class PanelView: NSView {
 
     @objc func pasteSample() {
         observe("before-paste")
+        if #available(macOS 15.4, *) { report("accessBefore=\(NSPasteboard.general.accessBehavior.rawValue)") }
         let result = switch probe.paste() {
         case .text: "text"
         case .web: "web"
         case nil: "none"
         }
+        if #available(macOS 15.4, *) { report("accessAfter=\(NSPasteboard.general.accessBehavior.rawValue)") }
         status.stringValue = "追加 \(probe.accepted) 件 • 直前の結果 \(result)"
         observe("result=\(result)")
         let attempt = probe.attempts

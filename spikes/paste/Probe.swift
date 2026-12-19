@@ -74,8 +74,12 @@ final class Probe {
                   url.host()?.isEmpty == false else { return nil }
             return .web(string)
         }
-        guard types.contains(.string), let text = query("value", { item.string(forType: .string) }),
-              !text.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("file:")
+        guard types.contains(.string) else { return nil }
+        guard let text = query("value", { item.string(forType: .string) }) else {
+            report("paste string=nil")
+            return nil
+        }
+        guard !text.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("file:")
         else { return nil }
         return .text(text)
     }
