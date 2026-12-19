@@ -2,7 +2,6 @@ import AppKit
 import Testing
 @testable import Shelf
 
-/// The shelf hides once it is emptied, but not while promised files are still arriving (F7).
 @MainActor
 final class FilePromiseTests {
     private let files = TestFiles()
@@ -27,6 +26,86 @@ final class FilePromiseTests {
     private func receive(_ receiver: DeferredPromiseReceiver) {
         let shelf = shelf
         reader.receivePromises([receiver]) { shelf.append($0) }
+    }
+
+    private func dropView() throws -> ShelfDropView {
+        let view = try #require(controller.viewController?.view)
+        view.layoutSubtreeIfNeeded()
+        return try #require(view.subviews.compactMap { $0 as? ShelfDropView }.first)
+    }
+
+    private func messages() throws -> [String] {
+        try dropView().subviews.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }.map(\.stringValue)
+    }
+
+    @Test func failureReplacesTheEmptyHintUntilTheNextSuccessfulDrop() async throws {
+        let drop = try dropView()
+        let grid = try #require(drop.subviews.compactMap { $0 as? NSScrollView }.first)
+        let idleFrame = grid.frame
+        #expect(idleFrame.height == ShelfController.size.height - ShelfViewController.handleHeight)
+        #expect(try messages() == ["ここにドロップ"])
+
+        let failed = DeferredPromiseReceiver(names: ["a.txt", "b.txt"])
+        receive(failed)
+        #expect(try messages() == ["受信待ち 2件"])
+        await failed.deliver(to: reader, error: CocoaError(.fileWriteUnknown))
+        #expect(try messages() == ["受信待ち 1件・失敗 1件"])
+        let status = try #require(drop.subviews.compactMap { $0 as? NSTextField }.first { !$0.isHidden })
+        #expect(drop.bounds.size == ShelfController.size)
+        #expect(status.isAccessibilityElement())
+        #expect(status.accessibilityValue() == "受信待ち 1件・失敗 1件")
+        #expect(status.frame.width >= status.intrinsicContentSize.width)
+        #expect(status.frame.height >= status.intrinsicContentSize.height)
+        #expect(idleFrame.contains(status.frame))
+        #expect(!grid.frame.intersects(status.frame))
+
+        await failed.deliver(to: reader, error: CocoaError(.fileWriteUnknown))
+        #expect(try messages() == ["受信完了・失敗 2件"])
+        #expect(controller.isVisible)
+        #expect(shelf.items.isEmpty)
+
+        let next = DeferredPromiseReceiver(names: ["next.txt"])
+        receive(next)
+        #expect(try messages() == ["受信待ち 1件"])
+        _ = try next.writeNextFile()
+        await next.deliver(to: reader)
+        #expect(try messages().isEmpty)
+        #expect(grid.frame == idleFrame)
+        takeAll()
+        controller.show(near: .zero)
+        #expect(try messages() == ["ここにドロップ"])
+    }
+
+    @Test func overlappingDropsKeepFailuresSeparateFromTheDragCount() async throws {
+        let view = try #require(controller.viewController?.view)
+        let dragAll = try #require(view.subviews.compactMap { $0 as? ShelfDragOriginView }.first)
+        let count = try #require(dragAll.subviews.compactMap { $0 as? NSTextField }.first)
+        shelf.append([.file(FileReference(url: files.storage.root.appendingPathComponent("missing.txt")))])
+        let first = DeferredPromiseReceiver(names: ["a.txt", "b.txt"])
+        let second = DeferredPromiseReceiver(names: ["c.txt"])
+        receive(first)
+        await first.deliver(to: reader, error: CocoaError(.fileWriteUnknown))
+        receive(second)
+        #expect(try messages() == ["受信待ち 2件・失敗 1件"])
+        #expect(dragAll.isHidden)
+
+        _ = try second.writeNextFile()
+        await second.deliver(to: reader)
+        #expect(try messages() == ["受信待ち 1件・失敗 1件"])
+        #expect(!dragAll.isHidden)
+        #expect(count.stringValue == "1")
+        #expect(dragAll.accessibilityLabel() == "すべての項目をドラッグ（1件）")
+        let center = NSPoint(x: dragAll.frame.midX, y: dragAll.frame.midY)
+        #expect(view.hitTest(view.convert(center, to: view.superview)) === dragAll)
+
+        controller.hide()
+        _ = try first.writeNextFile()
+        await first.deliver(to: reader)
+        #expect(!controller.isVisible)
+        controller.show(near: .zero)
+        #expect(try messages() == ["受信完了・失敗 1件"])
+        #expect(count.stringValue == "2")
+        #expect(dragAll.accessibilityLabel() == "すべての項目をドラッグ（2件）")
     }
 
     @Test func lastItemDoesNotHideShelfWhileAFileIsStillArriving() async throws {
@@ -105,7 +184,7 @@ final class FilePromiseTests {
         #expect(!controller.isVisible)
     }
 
-    @Test func deferredHideFinishesWhenEveryPendingFileFails() async {
+    @Test func deferredHideFinishesWhenEveryPendingFileFails() async throws {
         let existing = GeneratedFile(url: files.storage.root.appendingPathComponent("existing.txt"))
         shelf.append([.generated(existing, .text)])
         let receiver = DeferredPromiseReceiver(names: ["first.txt", "second.txt"])
@@ -120,6 +199,16 @@ final class FilePromiseTests {
         #expect(reader.pendingFileCount == 0)
         #expect(shelf.items.isEmpty)
         #expect(!controller.isVisible)
+        controller.show(near: .zero)
+        #expect(try messages() == ["受信完了・失敗 2件"])
+    }
+
+    @Test func unverifiedDeliveryCountsAsAFailure() async throws {
+        let receiver = DeferredPromiseReceiver(names: ["missing.png"])
+        receive(receiver)
+        await receiver.deliver(to: reader)
+        #expect(try messages() == ["受信完了・失敗 1件"])
+        #expect(shelf.items.isEmpty)
     }
 
     @Test(arguments: [["failed.txt"], []])

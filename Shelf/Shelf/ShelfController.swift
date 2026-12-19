@@ -18,7 +18,7 @@ final class ShelfController {
     var onChange: (() -> Void)?
 
     private var panel: ShelfPanel?
-    private var viewController: ShelfViewController?
+    private(set) var viewController: ShelfViewController?
     /// The shelf was emptied while promised files were still arriving; hide it if they leave it empty.
     private var hidesWhenReceivingFinishes = false
 
@@ -30,8 +30,9 @@ final class ShelfController {
             onChange?()
         }
         reader.onPendingFilesChanged = { [weak self] in
-            guard let self, hidesWhenReceivingFinishes else { return }
-            hideIfEmpty()
+            guard let self else { return }
+            if viewController?.isViewLoaded == true { viewController?.updatePromiseStatus() }
+            if hidesWhenReceivingFinishes { hideIfEmpty() }
         }
     }
 

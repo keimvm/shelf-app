@@ -19,6 +19,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private let log = Logger(subsystem: "dev.keimvm.Shelf", category: "shelf")
     private let collectionView = NSCollectionView()
     private let hint = NSTextField(labelWithString: "ここにドロップ")
+    private let promiseStatus = NSTextField(labelWithString: "")
+    private lazy var collapsedStatus = promiseStatus.heightAnchor.constraint(equalToConstant: 0)
     private let dragAll = ShelfDragOriginView()
     private let dragAllCount = NSTextField(labelWithString: "")
     /// The drag in progress, kept alive until it ends.
@@ -78,15 +80,21 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         hint.textColor = .secondaryLabelColor
         hint.alignment = .center
 
+        promiseStatus.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        promiseStatus.textColor = .secondaryLabelColor
+        promiseStatus.alignment = .center
+        promiseStatus.setAccessibilityElement(true)
+        promiseStatus.setAccessibilityLabel("ファイルの受信状況")
+
         let dragAllIcon = NSImageView(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)!)
         dragAllIcon.contentTintColor = .secondaryLabelColor
         dragAllIcon.setAccessibilityElement(false)
         dragAllCount.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
         dragAllCount.textColor = .secondaryLabelColor
+        dragAllCount.setAccessibilityElement(false)
         dragAll.toolTip = "すべての項目をドラッグ"
         dragAll.setAccessibilityElement(true)
         dragAll.setAccessibilityRole(.group)
-        dragAll.setAccessibilityLabel("すべての項目をドラッグ")
         dragAll.onDragOut = { [weak self, dragAll] event in
             guard let self else { return }
             shelf.refreshFiles()
@@ -102,7 +110,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             subview.translatesAutoresizingMaskIntoConstraints = false
             background.addSubview(subview)
         }
-        for subview in [scrollView, hint] {
+        for subview in [promiseStatus, scrollView, hint] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             dropView.addSubview(subview)
         }
@@ -129,7 +137,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             dragAllCount.trailingAnchor.constraint(equalTo: dragAll.trailingAnchor, constant: -4),
             dragAllCount.centerYAnchor.constraint(equalTo: dragAll.centerYAnchor),
 
-            scrollView.topAnchor.constraint(equalTo: dropView.topAnchor, constant: Self.handleHeight),
+            promiseStatus.topAnchor.constraint(equalTo: handle.bottomAnchor),
+            promiseStatus.leadingAnchor.constraint(equalTo: dropView.leadingAnchor, constant: 8),
+            promiseStatus.trailingAnchor.constraint(equalTo: dropView.trailingAnchor, constant: -8),
+
+            scrollView.topAnchor.constraint(equalTo: promiseStatus.bottomAnchor),
             scrollView.bottomAnchor.constraint(equalTo: dropView.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: dropView.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: dropView.trailingAnchor),
@@ -145,6 +157,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         background.addTrackingArea(NSTrackingArea(
             rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
 
+        updatePromiseStatus()
         reload()
     }
 
@@ -161,12 +174,30 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         updateHover()
     }
 
+    func updatePromiseStatus() {
+        let status = reader.promiseStatus
+        promiseStatus.stringValue = switch (status.pending, status.failed) {
+        case (0, 0): ""
+        case (0, let failed): "受信完了・失敗 \(failed)件"
+        case (let pending, 0): "受信待ち \(pending)件"
+        case (let pending, let failed): "受信待ち \(pending)件・失敗 \(failed)件"
+        }
+        promiseStatus.isHidden = promiseStatus.stringValue.isEmpty
+        collapsedStatus.isActive = promiseStatus.isHidden
+        updateHint()
+    }
+
+    private func updateHint() {
+        hint.isHidden = !shelf.items.isEmpty || !promiseStatus.isHidden
+    }
+
     /// Shows the shelf's current items.
     func reload() {
-        hint.isHidden = !shelf.items.isEmpty
+        updateHint()
         let available = shelf.items.filter(\.isAvailable).count
         dragAll.isHidden = available == 0
         dragAllCount.stringValue = "\(available)"
+        dragAll.setAccessibilityLabel("すべての項目をドラッグ（\(available)件）")
         collectionView.reloadData()
         // The pointer may now be over another item, as after clicking a × (the next item takes its place).
         collectionView.layoutSubtreeIfNeeded()

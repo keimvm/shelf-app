@@ -16,10 +16,25 @@ final class InboundReader {
 
     let storage: TemporaryStorage
 
-    /// Includes files whose delivery failed until their callback has been handled on the main actor.
-    private(set) var pendingFileCount = 0 {
+    struct PromiseStatus {
+        private(set) var pending = 0
+        private(set) var failed = 0
+
+        mutating func beginReceiving(_ count: Int) {
+            if pending == 0 { failed = 0 }
+            pending += count
+        }
+
+        mutating func finishFile(failed: Bool) {
+            pending -= 1
+            if failed { self.failed += 1 }
+        }
+    }
+
+    private(set) var promiseStatus = PromiseStatus() {
         didSet { onPendingFilesChanged?() }
     }
+    var pendingFileCount: Int { promiseStatus.pending }
     var onPendingFilesChanged: (() -> Void)?
 
     init(storage: TemporaryStorage) {
@@ -90,6 +105,7 @@ final class InboundReader {
                     return GeneratedFile(url: url)
                 }
                 Task { @MainActor in
+                    let failed: Bool
                     do {
                         let file = try delivery.get()
                         guard file.url.deletingLastPathComponent().resolvingSymlinksInPath().path == folder else {
@@ -97,7 +113,9 @@ final class InboundReader {
                         }
                         try self.storage.record(file)
                         completion([.generated(file, .promise)])
+                        failed = false
                     } catch {
+                        failed = true
                         Self.log.error("Promised file failed: \(error.localizedDescription, privacy: .public)")
                     }
                     reception.remainingFileCount -= 1
@@ -105,14 +123,14 @@ final class InboundReader {
                         self.storage.finishReceiving(in: destination)
                     }
                     // Add a delivered item before allowing the shelf to close.
-                    self.pendingFileCount -= 1
+                    self.promiseStatus.finishFile(failed: failed)
                 }
             }
             // fileNames is populated by receivePromisedFiles; fileTypes can undercount legacy promises.
             // Even a request that fails without a file name reports an error through its callback.
             let fileCount = max(1, receiver.fileNames.count)
             reception.remainingFileCount += fileCount
-            pendingFileCount += fileCount
+            promiseStatus.beginReceiving(fileCount)
         }
         return true
     }
