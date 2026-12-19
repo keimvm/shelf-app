@@ -33,6 +33,7 @@ func runTests() -> Bool {
     test("web-over-label", Sample.web.items, .web(Sample.link), 4)
     test("empty", [], nil, 1)
     test("empty-text", [item([.string: ""])], nil, 4)
+    test("unavailable-text", Sample.noValue.items, nil, 4)
     test("unsupported", Sample.unsupported.items, nil, 3)
     test("file", [item([.fileURL: Sample.file])], nil, 3)
     test("file-with-text", Sample.mixed.items, nil, 3)
