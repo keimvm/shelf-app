@@ -208,8 +208,7 @@ final class MarkdownTests {
     @Test func pendingFailedAndLatePromisesStaySeparateFromTheRequestedItems() async throws {
         let quote = try generated(Data("chosen".utf8))
         let reader = InboundReader(storage: files.storage)
-        let receiver = DeferredPromiseReceiver(names: ["bad.html", "late.html"])
-        reader.receivePromises([receiver]) { [shelf] in shelf.append($0) }
+        let receiver = try reader.receive(["bad.html", "late.html"], into: shelf)
         let preview = shelf.markdown(for: [quote.id])
         #expect(reader.promiseStatus.pending == 2)
         #expect(preview.omissions.isEmpty)

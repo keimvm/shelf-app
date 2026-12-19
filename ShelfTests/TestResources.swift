@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import Testing
 @testable import Shelf
 
 final class TestFiles {
@@ -7,6 +8,12 @@ final class TestFiles {
     static func makeStorage() -> TemporaryStorage {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("ShelfTests-\(UUID().uuidString)", isDirectory: true)
         return TemporaryStorage(root: root)
+    }
+
+    func makeFile(_ name: String, contents: String = "x") throws -> URL {
+        let url = try storage.directory().appendingPathComponent(name)
+        try Data(contents.utf8).write(to: url)
+        return url
     }
 
     deinit {
@@ -24,5 +31,51 @@ final class TestDefaults {
 
     deinit {
         defaults.removePersistentDomain(forName: name)
+    }
+}
+
+@MainActor
+final class TestClipboard: ShelfClipboard {
+    let board = NSPasteboard.withUniqueName()
+    var unavailable = false
+    var reportedTypes: [NSPasteboard.PasteboardType]?
+    private(set) var metadataReads = 0
+
+    isolated deinit {
+        board.releaseGlobally()
+    }
+
+    func dropText(_ text: String, into shelf: Shelf, using reader: InboundReader) throws -> ShelfItem {
+        board.clearContents()
+        try #require(board.setString(text, forType: .string))
+        let count = shelf.items.count
+        let accepted = reader.read(board) { shelf.append($0) }
+        try #require(accepted)
+        try #require(shelf.items.count == count + 1)
+        return try #require(shelf.items.last)
+    }
+
+    var pasteboardItems: [NSPasteboardItem]? {
+        metadataReads += 1
+        return unavailable ? nil : board.pasteboardItems
+    }
+
+    var types: [NSPasteboard.PasteboardType]? {
+        metadataReads += 1
+        return reportedTypes ?? board.types
+    }
+
+    func clearContents() -> Int { board.clearContents() }
+    func setString(_ string: String, forType type: NSPasteboard.PasteboardType) -> Bool {
+        board.setString(string, forType: type)
+    }
+}
+
+extension InboundReader {
+    func receive(_ names: [String], into shelf: Shelf) throws -> DeferredPromiseReceiver {
+        let receiver = DeferredPromiseReceiver(names: names)
+        let accepted = receivePromises([receiver]) { shelf.append($0) }
+        try #require(accepted)
+        return receiver
     }
 }

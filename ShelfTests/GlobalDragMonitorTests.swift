@@ -45,10 +45,12 @@ struct GlobalDragMonitorTests {
         monitor.handle(.up, at: CGPoint(x: x, y: 500), time: time, inThisApp: inThisApp)
     }
 
-    @Test func shakeDuringExternalDragFiresOnce() {
+    @Test func firesOncePerExternalDrag() {
         let (monitor, shakes) = makeMonitor()
         press(monitor)
         #expect(shakes().count == 1)
+        press(monitor)
+        #expect(shakes().count == 2)
     }
 
     @Test func shakeWithoutDragPasteboardChangeIsIgnored() {
@@ -62,13 +64,6 @@ struct GlobalDragMonitorTests {
         let (monitor, shakes) = makeMonitor()
         press(monitor, inThisApp: true)
         #expect(shakes().isEmpty)
-    }
-
-    @Test func eachDragCanFireAgain() {
-        let (monitor, shakes) = makeMonitor()
-        press(monitor)
-        press(monitor)
-        #expect(shakes().count == 2)
     }
 
     @Test func pasteboardChangeBeforeMouseDownDoesNotCount() {

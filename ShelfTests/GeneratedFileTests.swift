@@ -5,7 +5,7 @@ import Testing
 @MainActor
 final class GeneratedFileTests {
     private let files = TestFiles()
-    private let pasteboard = NSPasteboard.withUniqueName()
+    private let clipboard = TestClipboard()
     private let controller: ShelfController
     private let manager = FileManager.default
     private var shelf: Shelf { controller.shelf }
@@ -14,16 +14,8 @@ final class GeneratedFileTests {
         controller = ShelfController(storage: files.storage)
     }
 
-    isolated deinit {
-        pasteboard.releaseGlobally()
-    }
-
     private func put(_ text: String) throws -> URL {
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-        let accepted = controller.reader.read(pasteboard) { [shelf] in shelf.append($0) }
-        try #require(accepted)
-        return try #require(shelf.items.last?.url)
+        try clipboard.dropText(text, into: shelf, using: controller.reader).url
     }
 
     @Test func removingMovedTextKeepsTheNewNote() throws {
@@ -35,12 +27,10 @@ final class GeneratedFileTests {
         #expect(shelf.items.map(\.isAvailable) == [false, true])
 
         let view = ShelfViewController(shelf: shelf, reader: controller.reader)
-        let window = NSWindow(contentViewController: view)
+        let window = view.makeTestWindow()
         defer { window.close() }
-        window.setContentSize(ShelfController.size)
-        view.view.layoutSubtreeIfNeeded()
         view.onRemove = { [controller] in controller.remove($0, keepingFilesFor: 0) }
-        let first = try #require(view.collectionViewInGrid?.item(at: IndexPath(item: 0, section: 0)) as? ShelfItemView)
+        let first = try view.cell(0)
         let menu = try #require(first.onMenu?(first))
         #expect(menu.item(withTitle: "Finder に表示")?.isEnabled == false)
         menu.performActionForItem(at: menu.indexOfItem(withTitle: "シェルフから外す"))
@@ -77,21 +67,22 @@ final class GeneratedFileTests {
     }
 
     @Test func aSymbolicLinkCannotSubstituteForTheGeneratedFile() throws {
-        let old = try put("Note")
+        let file = try files.storage.write(Data("Note".utf8), named: "Note.txt")
+        shelf.append([.generated(file, .text)])
         let moved = files.storage.root.appendingPathComponent("moved.txt")
-        try manager.moveItem(at: old, to: moved)
-        try manager.createSymbolicLink(at: old, withDestinationURL: moved)
+        try manager.moveItem(at: file.url, to: moved)
+        try manager.createSymbolicLink(at: file.url, withDestinationURL: moved)
+        #expect(throws: (any Error).self) { try file.readText() }
         shelf.refreshFiles()
         #expect(shelf.items.map(\.isAvailable) == [false])
         controller.clear()
         files.storage.removeAll()
-        #expect(try manager.destinationOfSymbolicLink(atPath: old.path) == moved.path)
+        #expect(try manager.destinationOfSymbolicLink(atPath: file.url.path) == moved.path)
         #expect(try String(contentsOf: moved, encoding: .utf8) == "Note")
     }
 
     @Test func cleanupPreservesTheDestinationOfAnActiveDrop() async throws {
-        let receiver = DeferredPromiseReceiver(names: ["one.png", "two.png"])
-        controller.reader.receivePromises([receiver]) { [shelf] in shelf.append($0) }
+        let receiver = try controller.reader.receive(["one.png", "two.png"], into: shelf)
         let folder = try #require(receiver.folder)
         let first = try receiver.writeNextFile()
         await receiver.deliver(to: controller.reader)
@@ -107,8 +98,7 @@ final class GeneratedFileTests {
     }
 
     @Test func failureCannotIdentifyAFileByItsAnnouncedName() async throws {
-        let receiver = DeferredPromiseReceiver(names: ["note.txt"])
-        controller.reader.receivePromises([receiver]) { [shelf] in shelf.append($0) }
+        let receiver = try controller.reader.receive(["note.txt"], into: shelf)
         let other = try #require(receiver.folder).appendingPathComponent("note.txt")
         try Data("foreign".utf8).write(to: other)
         await receiver.deliver(to: controller.reader, error: CocoaError(.fileWriteUnknown))
@@ -118,8 +108,7 @@ final class GeneratedFileTests {
 
     @Test(arguments: [false, true])
     func packageCleanupOnlyDeletesTheContentsAsDelivered(replace: Bool) async throws {
-        let receiver = DeferredPromiseReceiver(names: ["note.rtfd"])
-        controller.reader.receivePromises([receiver]) { [shelf] in shelf.append($0) }
+        let receiver = try controller.reader.receive(["note.rtfd"], into: shelf)
         let package = try #require(receiver.folder).appendingPathComponent("note.rtfd", isDirectory: true)
         let nested = package.appendingPathComponent("contents", isDirectory: true)
         try manager.createDirectory(at: nested, withIntermediateDirectories: true)
@@ -144,8 +133,7 @@ final class GeneratedFileTests {
     }
 
     @Test func packageLinksNeverGrantOwnershipOfTheirTargets() async throws {
-        let receiver = DeferredPromiseReceiver(names: ["note.rtfd"])
-        controller.reader.receivePromises([receiver]) { [shelf] in shelf.append($0) }
+        let receiver = try controller.reader.receive(["note.rtfd"], into: shelf)
         let package = try #require(receiver.folder).appendingPathComponent("note.rtfd", isDirectory: true)
         try manager.createDirectory(at: package, withIntermediateDirectories: false)
         let original = files.storage.root.appendingPathComponent("original.txt")
@@ -163,8 +151,7 @@ final class GeneratedFileTests {
     }
 
     @Test func failedDropPreservesUnrelatedAndReplacedFiles() async throws {
-        let receiver = DeferredPromiseReceiver(names: ["partial", "second"])
-        controller.reader.receivePromises([receiver]) { [shelf] in shelf.append($0) }
+        let receiver = try controller.reader.receive(["partial", "second"], into: shelf)
         let partial = try receiver.writeNextFile()
         let folder = partial.deletingLastPathComponent()
         let extra = folder.appendingPathComponent("other")
@@ -200,15 +187,5 @@ final class GeneratedFileTests {
         #expect(try String(contentsOf: copy, encoding: .utf8) == "Note")
         #expect(try String(contentsOf: replaced, encoding: .utf8) == "Note")
         #expect(try String(contentsOf: foreign, encoding: .utf8) == "other")
-    }
-}
-
-private extension ShelfViewController {
-    var collectionViewInGrid: NSCollectionView? {
-        func collection(in view: NSView) -> NSCollectionView? {
-            if let grid = view as? NSCollectionView { return grid }
-            return view.subviews.compactMap(collection(in:)).first
-        }
-        return collection(in: view)
     }
 }

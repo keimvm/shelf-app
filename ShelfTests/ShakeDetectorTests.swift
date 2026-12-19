@@ -16,10 +16,10 @@ struct ShakeDetectorTests {
         amplitude: CGFloat = 80,
         axis: CGVector = CGVector(dx: 1, dy: 0),
         strokeDuration: TimeInterval = 0.08,
-        stepsPerStroke: Int = 8,
-        start: CGPoint = CGPoint(x: 500, y: 500),
         startTime: TimeInterval = 100
     ) -> [Sample] {
+        let stepsPerStroke = 8
+        let start = CGPoint(x: 500, y: 500)
         var samples = [Sample(point: start, time: startTime)]
         var position: CGFloat = 0
         var time = startTime
@@ -46,14 +46,24 @@ struct ShakeDetectorTests {
         #expect(feed(samples, to: &detector).isEmpty)
     }
 
-    @Test(arguments: ShakeSensitivity.allCases)
-    func firesExactlyAtRequiredReversals(sensitivity: ShakeSensitivity) {
-        var tooFew = ShakeDetector(sensitivity: sensitivity)
-        #expect(feed(zigzag(strokes: sensitivity.requiredReversals), to: &tooFew).isEmpty)
-
+    @Test(arguments: [
+        (ShakeSensitivity.standard, 4, 24.0, 0.9),
+        (.high, 3, 24.0, 0.8),
+        (.highest, 3, 20.0, 1.1),
+    ])
+    func shakeThresholds(sensitivity: ShakeSensitivity, reversals: Int, distance: CGFloat, window: TimeInterval) {
+        func samples(length: CGFloat, span: TimeInterval) -> [Sample] {
+            zigzag(strokes: reversals + 1, amplitude: length, strokeDuration: span / Double(reversals - 1))
+        }
+        let justInside = samples(length: distance, span: window - 0.001)
         var enough = ShakeDetector(sensitivity: sensitivity)
-        #expect(feed(zigzag(strokes: sensitivity.requiredReversals + 1), to: &enough).count == 1)
+        #expect(feed(justInside, to: &enough) == [justInside.count - 1])
         #expect(enough.hasFired)
+
+        var short = ShakeDetector(sensitivity: sensitivity)
+        #expect(feed(samples(length: distance - 1, span: window - 0.001), to: &short).isEmpty)
+        var slow = ShakeDetector(sensitivity: sensitivity)
+        #expect(feed(samples(length: distance, span: window + 0.001), to: &slow).isEmpty)
     }
 
     @Test(arguments: [
@@ -82,14 +92,13 @@ struct ShakeDetectorTests {
     @Test func slowShakeOutsideTimeWindowIsIgnored() {
         var detector = ShakeDetector()
         // Each stroke takes longer than the window, so reversals never accumulate.
-        let slow = zigzag(strokes: 10, strokeDuration: ShakeSensitivity.standard.timeWindow * 1.1)
+        let slow = zigzag(strokes: 10, strokeDuration: 1)
         #expect(feed(slow, to: &detector).isEmpty)
     }
 
     @Test func smallJitterIsIgnored() {
         var detector = ShakeDetector()
-        let amplitude = ShakeSensitivity.standard.minimumSegmentLength / 2
-        #expect(feed(zigzag(strokes: 20, amplitude: amplitude), to: &detector).isEmpty)
+        #expect(feed(zigzag(strokes: 20, amplitude: 12), to: &detector).isEmpty)
     }
 
     @Test func swingShorterThanTwoSegmentsStillCounts() {
@@ -121,16 +130,9 @@ struct ShakeDetectorTests {
         #expect(feed(samples, to: &detector).isEmpty)
     }
 
-    @Test func higherSensitivityFiresOnSmallerShake() {
-        let samples = zigzag(strokes: 5, amplitude: 22)
-        var standard = ShakeDetector(sensitivity: .standard)
-        var highest = ShakeDetector(sensitivity: .highest)
-        #expect(feed(samples, to: &standard).isEmpty)
-        #expect(feed(samples, to: &highest).count == 1)
-    }
-
-    @Test func higherSensitivityFiresOnSlowerShake() {
-        let samples = zigzag(strokes: 5, strokeDuration: 0.45)
+    @Test(arguments: [(22.0, 0.08), (80.0, 0.45)])
+    func highestSensitivityAcceptsSmallerOrSlowerShakes(amplitude: CGFloat, strokeDuration: TimeInterval) {
+        let samples = zigzag(strokes: 5, amplitude: amplitude, strokeDuration: strokeDuration)
         var standard = ShakeDetector(sensitivity: .standard)
         var highest = ShakeDetector(sensitivity: .highest)
         #expect(feed(samples, to: &standard).isEmpty)
