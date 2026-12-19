@@ -42,8 +42,8 @@ final class Shelf {
         if items.isEmpty {
             releaseAccess()
         } else {
-            for item in removed where accessedURLs.remove(item.url) != nil {
-                item.url.stopAccessingSecurityScopedResource()
+            for item in removed {
+                accessedURLs.remove(item.url)?.stopAccessingSecurityScopedResource()
             }
         }
         onChange?()

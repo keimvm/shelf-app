@@ -47,10 +47,40 @@ struct FileReferenceTests {
         #expect(refreshed.url.deletingLastPathComponent().lastPathComponent == "moved")
     }
 
+    @Test func followsAnotherMoveWhileStartingAccess() throws {
+        let original = try makeFile("report.txt")
+        let reference = FileReference(url: original)
+        let moved = directory.appendingPathComponent("moved.txt")
+        let final = directory.appendingPathComponent("final.txt")
+        try FileManager.default.moveItem(at: original, to: moved)
+
+        let refreshed = reference.refreshed { _ in
+            do {
+                try FileManager.default.moveItem(at: moved, to: final)
+                try Data("OTHER".utf8).write(to: moved)
+            } catch {
+                Issue.record(error)
+            }
+        }
+
+        #expect(!refreshed.isMissing)
+        #expect(refreshed.url.lastPathComponent == "final.txt")
+        let contents = try String(contentsOf: refreshed.url, encoding: .utf8)
+        #expect(contents == "x")
+    }
+
     @Test func deletedFileIsMissing() throws {
         let original = try makeFile("a.txt")
         let reference = FileReference(url: original)
         try FileManager.default.removeItem(at: original)
+
+        #expect(refresh(reference).isMissing)
+    }
+
+    @Test func fileAbsentAtDropCannotBeReplacedByName() throws {
+        let url = try files.storage.directory().appendingPathComponent("report.txt")
+        let reference = FileReference(url: url)
+        try Data("OTHER".utf8).write(to: url)
 
         #expect(refresh(reference).isMissing)
     }

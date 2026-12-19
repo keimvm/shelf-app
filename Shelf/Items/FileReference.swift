@@ -2,64 +2,53 @@ import Foundation
 
 /// A file put on the shelf, kept by reference only (F8). The original is never written to (N1).
 ///
-/// The security-scoped bookmark is made right when the file arrives, so it can be found again after a
-/// move or rename (F10).
+/// The file reference follows the original. A security-scoped bookmark can grant access after a move (F10).
 struct FileReference: Equatable, Sendable {
     private(set) var url: URL
     private(set) var bookmark: Data?
-    /// The original was deleted or moved to the Trash. It is looked for again on the next refresh.
-    private(set) var isMissing = false
+    private(set) var isMissing: Bool
     /// Swift's URL bridge converts a file reference to a path, losing its ability to follow renames.
     private let fileReferenceURL: NSURL?
 
     init(url: URL) {
         self.url = url
         fileReferenceURL = CFURLCreateFileReferenceURL(nil, url as CFURL, nil)?.takeRetainedValue() as NSURL?
+        isMissing = fileReferenceURL == nil
         bookmark = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
     }
 
     var isAtKnownLocation: Bool {
-        !isMissing && fileReferenceURL?.filePathURL == url && Self.isPresent(url)
-            && FileManager.default.isReadableFile(atPath: url.path)
+        !isMissing && fileReferenceURL?.filePathURL == url && Self.isReadableOutsideTrash(url)
     }
 
-    /// The reference after following a move or rename through the bookmark (F10).
-    ///
-    /// `startAccess` gets each URL resolved from the bookmark before it is used; stopping that access is
-    /// up to the caller.
+    /// The caller stops any access it starts here.
     func refreshed(startAccess: (URL) -> Void) -> FileReference {
         var copy = self
-        guard let bookmark else {
-            copy.isMissing = !Self.isPresent(url)
-            return copy
-        }
+        copy.isMissing = true
+        guard let fileReferenceURL else { return copy }
+
+        // A bookmark can resolve to a different file that took the original's old path.
         var isStale = false
-        guard let resolved = try? URL(
+        if let bookmark, let resolved = try? URL(
             resolvingBookmarkData: bookmark,
             options: [.withSecurityScope, .withoutUI, .withoutMounting],
             relativeTo: nil,
             bookmarkDataIsStale: &isStale
-        ) else {
-            copy.isMissing = true
-            return copy
+        ), resolved == fileReferenceURL.filePathURL {
+            startAccess(resolved)
         }
-        startAccess(resolved)
-        guard Self.isPresent(resolved) else {
-            copy.isMissing = true
-            return copy
-        }
-        copy.url = resolved
+        guard let current = fileReferenceURL.filePathURL else { return copy }
+        copy.url = current
+        guard Self.isReadableOutsideTrash(current) else { return copy }
         copy.isMissing = false
-        if isStale, let fresh = try? resolved.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil) {
+        if isStale, let fresh = try? current.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil) {
             copy.bookmark = fresh
         }
         return copy
     }
 
-    /// Whether a file exists at `url` outside the Trash. A bookmark follows a file into the Trash,
-    /// but for the user it is deleted.
-    static func isPresent(_ url: URL) -> Bool {
-        FileManager.default.fileExists(atPath: url.path)
-            && !url.pathComponents.contains { $0 == ".Trash" || $0 == ".Trashes" }
+    private static func isReadableOutsideTrash(_ url: URL) -> Bool {
+        !url.pathComponents.contains { $0 == ".Trash" || $0 == ".Trashes" }
+            && FileManager.default.isReadableFile(atPath: url.path)
     }
 }

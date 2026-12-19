@@ -60,6 +60,20 @@ final class ShelfViewControllerTests {
         #expect(itemView.hitTest(label) === itemView)
     }
 
+    @Test func finderIsDisabledWhenAnotherFileReplacesTheOriginal() throws {
+        let original = try files.storage.directory().appendingPathComponent("report.txt")
+        try Data("ORIGINAL".utf8).write(to: original)
+        shelf.append([.file(FileReference(url: original))])
+        controller.reload()
+        let view = try itemView(named: "report.txt")
+        try FileManager.default.removeItem(at: original)
+        try Data("OTHER".utf8).write(to: original)
+
+        let menu = try #require(view.onMenu?())
+        let reveal = try #require(menu.item(withTitle: "Finder に表示"))
+        #expect(!reveal.isEnabled)
+    }
+
     @Test func itemMenuEmptiesTheShelf() throws {
         var cleared = false
         controller.onClear = { cleared = true }
