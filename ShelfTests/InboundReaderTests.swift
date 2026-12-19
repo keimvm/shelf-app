@@ -136,8 +136,12 @@ final class InboundReaderTests {
     @Test(arguments: [
         ("a/b:c", "a-b-c"),
         ("   ", "テキスト"),
+        ("\r\n\n週報\u{2028}本文", "週報"),
+        ("\n   \n本文", "テキスト"),
+        ("\r\n\n", "テキスト"),
         (".hidden", "hidden"),
         (String(repeating: "あ", count: 60), String(repeating: "あ", count: 40)),
+        (String(repeating: "👩‍💻", count: 41), String(repeating: "👩‍💻", count: 40)),
     ])
     func fileNameFromText(text: String, expected: String) {
         #expect(InboundReader.fileName(fromText: text) == expected)

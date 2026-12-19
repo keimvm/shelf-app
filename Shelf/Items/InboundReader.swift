@@ -162,8 +162,8 @@ final class InboundReader {
 
     /// A file name from the first non-empty line of `text`, at most 40 characters.
     nonisolated static func fileName(fromText text: String) -> String {
-        let firstLine = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-        return sanitized(String(firstLine.prefix(40))) ?? "テキスト"
+        let firstLine = text.drop(while: \.isNewline).prefix(40).prefix { !$0.isNewline }
+        return sanitized(String(firstLine)) ?? "テキスト"
     }
 
     /// `name` without path separators and surrounding whitespace, or `nil` when nothing is left.

@@ -25,19 +25,27 @@ final class Shelf {
     /// Takes the items at `urls` off the shelf (F6, F14) and returns them.
     @discardableResult
     func remove(_ urls: [URL]) -> [ShelfItem] {
-        let removing = Set(urls.map(\.standardizedFileURL))
+        guard !items.isEmpty, !urls.isEmpty else { return [] }
         var removed: [ShelfItem] = []
-        items.removeAll { item in
-            guard removing.contains(item.url.standardizedFileURL) else { return false }
-            removed.append(item)
-            return true
+        if items.count == urls.count, items.elementsEqual(urls, by: { $0.url == $1 }) {
+            removed = items
+            items.removeAll()
+        } else {
+            let removing = Set(urls.map(\.standardizedFileURL))
+            items.removeAll { item in
+                guard removing.contains(item.url.standardizedFileURL) else { return false }
+                removed.append(item)
+                return true
+            }
         }
         guard !removed.isEmpty else { return [] }
-        for item in removed where accessedURLs.remove(item.url) != nil {
-            item.url.stopAccessingSecurityScopedResource()
+        if items.isEmpty {
+            releaseAccess()
+        } else {
+            for item in removed where accessedURLs.remove(item.url) != nil {
+                item.url.stopAccessingSecurityScopedResource()
+            }
         }
-        // Also lets go of the places files were at before they moved.
-        if items.isEmpty { releaseAccess() }
         onChange?()
         return removed
     }
@@ -45,7 +53,7 @@ final class Shelf {
     /// Follows moved or renamed originals and marks deleted ones missing (F10).
     func refreshFiles() {
         let refreshed = items.map { item -> ShelfItem in
-            guard case .file(let reference) = item else { return item }
+            guard case .file(let reference) = item, !reference.isAtKnownLocation else { return item }
             return .file(reference.refreshed { url in
                 if !accessedURLs.contains(url), url.startAccessingSecurityScopedResource() {
                     accessedURLs.insert(url)

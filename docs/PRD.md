@@ -162,7 +162,7 @@ ShelfDropView ──▶ InboundReader ──▶ Shelf.append(items)
                             ├ ファイル URL ……… FileReference（参照のみ）
                             └ Promise/テキスト/URL ─▶ TemporaryStorage に書き出し
 ショートカット（F12）・メニュー ─▶ ShelfController.toggle
-ShelfItemView / 「すべて」──▶ Shelf.refreshFiles（bookmark を解決）
+ShelfItemView / 「すべて」──▶ Shelf.refreshFiles（原本の場所と利用可否を確認）
                     └▶ ShelfDragSource（.copy）──▶ 他アプリ
                          └ 終了時 ─▶ ShelfController.remove（30 秒後に一時ファイルを削除、空なら隠す）
 × ・項目のメニュー「外す」──▶ ShelfController.remove（すぐ削除、空なら隠す）
@@ -205,7 +205,7 @@ Shelf の変化・表示状態 ──▶ StatusItemController.update（件数）
 - `draggingEntered` は、ソース mask に `.copy` があれば `.copy`、なければ `.generic` を返す（Finder は `.generic` のみを渡すことがある。verification.md K4）。
 - 自アプリ発のドラッグ（`draggingSource` が自分）のドロップは受け付けない（verification.md K3）。
 - File Promise は `receivePromisedFiles(atDestination:)` で一時ディレクトリ内のドロップごとのフォルダへ受け取る（同名ファイルの衝突を避けるため）。受け取りのコールバックはバックグラウンドのキューで呼ばれるので、メインアクターに戻してから項目を追加する。届いたファイルから順にシェルフへ並べる。失敗した部分ファイルは、後続の受信を妨げないよう同じドロップの全件が完了してから削除し、空の受信フォルダも削除する。
-- テキストは `.txt`（1 行目をファイル名にする）、Web URL は `.webloc`（ページ名、なければホスト名をファイル名にする）として一時ディレクトリに作る。名前が重複したら「名前 2」のように番号を付ける。長い名前は拡張子と連番を含めて UTF-8 で 255 バイト以内に収め、文字の途中で切らない。
+- テキストは全文を `.txt` に保存する。ファイル名には先頭の空行を飛ばし、次の行の先頭 40 文字までを使う。Web URL はページ名かホスト名を使って `.webloc` に保存する。名前が重複したら「名前 2」のように番号を付ける。長い名前は拡張子と連番を含めて UTF-8 で 255 バイト以内に収め、文字の途中で切らない。
 - 原本ファイルは正規化した URL で重複を除き、最初に置いた順に並べる。既存の項目と同じドロップ内の項目を照合する。生成ファイルは照合の対象外。
 
 **取り出し（F6）**
@@ -214,11 +214,12 @@ Shelf の変化・表示状態 ──▶ StatusItemController.update（件数）
 - 開始の直前に原本の場所を解決し直し（F10）、取り出せる項目のファイル URL を pasteboard writer にして `beginDraggingSession` を始める。「すべて」は全項目をまとめて送る。「見つかりません」の項目は送らず、それしかなければドラッグを始めない。
 - `sourceOperationMaskFor` は、アプリの外へは `.copy`、アプリ内へは空を返す。Finder への同一ボリュームのドロップでも移動にならないことを確認済み（verification.md U3）。
 - `draggingSession(_:endedAt:operation:)` で操作がなし以外なら、取り出した項目を `ShelfController.remove` で外す。書き出したファイルは 30 秒後に消す（宛先はドロップの後で非同期にコピーすることがあるため。推測）。
+- 取り出しや「シェルフを空にする」で外す URL が、現在の全項目と順序まで一致するときは一括で外す。それ以外は URL を正規化して照合し、該当する項目だけを外す。
 
 **一時保持（F8〜F10）**
-- ファイルは受け取った時点で URL と bookmark を作って保持する。原本の中身もメタデータも変更しない。
-- bookmark は app-scope の security-scoped bookmark とし、利用時に `startAccessingSecurityScopedResource` を呼ぶ。プロセス存続中はドロップで得たアクセス権が続くことを確認済みだが、原本の追従（F10）のため bookmark は作る（verification.md U3）。
-- 原本の追従（F10）：カーソルがシェルフに入ったとき（`NSTrackingArea`、`.activeAlways`）と取り出しの直前に、bookmark を `.withSecurityScope` で解決する。解決した URL には `startAccessingSecurityScopedResource` を呼び、その項目がシェルフにある間アクセスを保つ（項目が外れたら止め、空になったらすべて止める）。stale なら新しい場所で bookmark を作り直す。解決できない、またはパスに `.Trash` / `.Trashes` を含む場合は「見つかりません」とする（bookmark はゴミ箱の中まで追うため）。bookmark は残すので、戻されれば再び見つかる。常時の監視はしない（N4）。
+- ドロップ時に原本の URL と app-scope の security-scoped bookmark を保持する。現在地の確認用に、macOS のファイル参照 URL もメモリ内だけで保持する。原本の中身もメタデータも変更しない。
+- カーソルがシェルフに入ったときと取り出しの直前に、各原本の場所を確認する（F10）。ファイル参照 URL が示すパスが前回と同じで、ゴミ箱の外にあり、引き続き読み取れる場合はドロップ時または前回の解決時に得たアクセス権を使う。常時の監視はしない（N4）。
+- 移動した場合、同じ場所にあると確認できない場合、前回見つからなかった場合は、bookmark を `.withSecurityScope` で解決する。解決した URL に対して `startAccessingSecurityScopedResource` を呼び、項目を外したときに停止する。空になったら移動前の場所を含めてすべて停止する。stale なら新しい場所で bookmark を作り直す。解決できない、またはパスに `.Trash` や `.Trashes` を含む場合は「見つかりません」とし、復元に備えて bookmark を残す。
 - 書き出したファイルの置き場は `FileManager.default.temporaryDirectory/Shelves/`（Promise はその下のドロップごとのフォルダ）。`TemporaryStorage.discard` は、このディレクトリの中だけを削除対象とし、外やディレクトリそのものは消さない（N1）。
 - 同じドロップの受信が続いている間は、先に届いた項目を外したり、シェルフを空にしたりしても、空になった受信フォルダを残す。取り出し後の30秒が過ぎた場合も、削除時点の受信状況で判断する。ドロップごとに全件の受信が完了し、フォルダが空になった時点でそのフォルダを消す。
 
