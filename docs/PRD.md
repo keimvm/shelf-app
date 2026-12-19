@@ -130,6 +130,7 @@ Shelf/
   Items/
     ShelfItem.swift              .file(FileReference) / .generated(GeneratedFile, kind)
     Shelf.swift                  シェルフの項目モデル
+    Markdown.swift               指定した順で組み立てた本文と、含められなかった項目の理由
     InboundReader.swift          ドロップの NSPasteboard から ShelfItem を作る（F5）
     FileReference.swift          URL + bookmark、解決（F8, F10）
     TemporaryStorage.swift       一時ディレクトリ、書き出したファイルの削除（F8, F9, N1）
@@ -150,6 +151,7 @@ ShelfTests/
   GeneratedFileTests.swift       同じパスの再利用、遅延削除、清掃時の管理外ファイルの保護（F9）
   ShelfTests.swift
   FileReferenceTests.swift       移動・リネーム・削除・ゴミ箱
+  MarkdownTests.swift            資料の順序、読み取りの制限、欠落、選択の変更
 ```
 
 ### 7.3 処理の流れ
@@ -226,6 +228,14 @@ Shelf の変化・表示状態 ──▶ StatusItemController.update（件数）
 - `ShelfViewController` が選んだ項目の ID と確認中の本文を保持する。別の項目を選ぶか選択を解除したら、前の本文を破棄する。パネルは `becomesKeyOnlyIfNeeded` を有効にし、下部の操作欄の分だけ画面内で広げて一覧と受信状況を保つ。
 - 「本文を確認」は、Shelf が文章から作った利用可能な `.text` に限る。Finder から置いたテキストファイル、File Promise、Web URL の内容はこの操作で読まない。
 - 確認時とコピー時にファイルを開き、作成時の情報と開いたファイルの実体を照合する。リンク先、同じ名前の別ファイル、不正な UTF-8 は受け付けない。コピー時に本文の UTF-8 バイト列が変わっていたら、再確認を求める。一般クリップボードの内容は読まない。
+
+**Markdown の組み立て（#15、検証用パネルから実行）**
+
+- `Shelf.markdown(for:)` は実行時に指定された項目 ID の順で、確認用の本文を返す。棚に置いた順や受信完了順には並べ直さない。製品画面で複数選択してコピーする操作は #16 で扱う。
+- ドロップした文章を引用、Web URL から作った `.webloc` の HTTP・HTTPS の URL を出典、参照で受け取った `.html`・`.htm` の通常ファイルをファイル名付きのコードとして区別する。原本の現在地と開いたファイルの同一性を確かめる。選択外の本文、リンク先、フォルダの中身は読まない。
+- 文章と HTML は UTF-8 に限る。改行とバッククォートを保ち、本文中で連続するバッククォートより長い区切りで囲む。末尾に改行があれば、閉じる区切りの前に空行を足さない。
+- 読み取りは 1 件 1 MiB、合計 4 MiB まで。`.webloc` のファイル全体や、読み取った後で不正と判明したデータも計上する。上限を超える項目は丸ごと除外し、残りの範囲で次の項目を処理する。この上限は単一の文章をコピーする操作には適用しない。
+- 読めなかった項目は ID と理由を本文とは別に返す。受信待ち・失敗の件数は棚全体の状態として扱う。`matchesSelection` は選択順と棚に残っている ID を照合する。同じ ID の本文の変更を確認するには再生成が必要。生成だけではクリップボードに書き込まず、結果ファイルも作らない。
 
 **一時保持（F8〜F10）**
 - ドロップ時に原本の URL と app-scope の security-scoped bookmark を保持する。現在地の確認用に、macOS のファイル参照 URL もメモリ内だけで保持する。原本の中身もメタデータも変更しない。
