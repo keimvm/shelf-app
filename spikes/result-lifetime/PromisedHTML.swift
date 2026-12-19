@@ -10,11 +10,15 @@ final class PromisedHTML: NSObject, NSFilePromiseProviderDelegate {
     init(number: Int, mode: PanelMode = .promise) {
         self.number = number
         self.mode = mode
+        self.data = Self.pageData(number)
+    }
+
+    static func pageData(_ number: Int) -> Data {
         var data = page(number)
         data.append(contentsOf: "\r\n<!-- 棚 🗂️\r\n".utf8)
         data.append(Data(repeating: 0x78, count: 1_000_000))
         data.append(contentsOf: " -->\r\n".utf8)
-        self.data = data
+        return data
     }
 
     func provider(id: UUID) -> NSFilePromiseProvider {

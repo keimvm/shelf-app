@@ -3,7 +3,8 @@ import CryptoKit
 import UniformTypeIdentifiers
 
 enum PanelMode: String {
-    case drag, promise, delayed, early
+    case drag, promise, delayed, early, product
+    case productDelayed = "product-delayed"
 }
 
 @MainActor
@@ -11,6 +12,7 @@ final class Panel: NSObject, NSApplicationDelegate {
     private enum Delivery {
         case file(Output)
         case promise(PromisedHTML)
+        case product(HTMLResult)
     }
 
     private let window = ShelfPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 104))
@@ -23,6 +25,7 @@ final class Panel: NSObject, NSApplicationDelegate {
     // Safari may ask for the bytes after a successful drag has ended.
     private var pending = Set<UUID>()
     private var quitTimer: Timer?
+    private let termination = ResultTermination()
     private var drag: ShelfDragSource?
     private let start = ContinuousClock.now
 
@@ -31,6 +34,11 @@ final class Panel: NSObject, NSApplicationDelegate {
         switch mode {
         case .drag: make = { .file(try Output(in: results, number: $0)) }
         case .promise, .delayed, .early: make = { .promise(PromisedHTML(number: $0, mode: mode)) }
+        case .product, .productDelayed:
+            make = {
+                let bytes = PromisedHTML.pageData($0)
+                return .product(HTMLResult(text: String(decoding: bytes, as: UTF8.self)))
+            }
         }
         output = try make(generation)
         super.init()
@@ -73,6 +81,9 @@ final class Panel: NSObject, NSApplicationDelegate {
         case .promise(let html):
             bytes = html.data
             location = "promise#\(generation)"
+        case .product(let html):
+            bytes = html.data
+            location = "product#\(generation)"
         }
         let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
         record("created=\(location) bytes=\(bytes.count) sha256=\(hash)")
@@ -92,12 +103,13 @@ final class Panel: NSObject, NSApplicationDelegate {
         do {
             let item: NSDraggingItem
             let ids: [ShelfItem.ID]
-            let id: UUID
+            let end: (NSDragOperation) -> Void
             let token: String
             let location: String
             switch output {
             case .file(let result):
-                id = try result.begin()
+                let id = try result.begin()
+                end = { _ in }
                 token = id.uuidString
                 let file = result.file
                 item = NSDraggingItem(pasteboardWriter: file.url as NSURL)
@@ -105,20 +117,42 @@ final class Panel: NSObject, NSApplicationDelegate {
                 ids = [file.id]
                 location = " file=\(file.url.path)"
             case .promise(let html):
-                id = UUID()
+                let id = UUID()
                 pending.insert(id)
+                end = { [weak self] operation in
+                    if operation.isEmpty { self?.finished(id) }
+                }
                 item = NSDraggingItem(pasteboardWriter: html.provider(id: id))
                 item.setDraggingFrame(origin.bounds, contents: NSWorkspace.shared.icon(for: .html))
                 ids = []
                 token = "promise#\(html.number)"
                 location = ""
+            case .product(let html):
+                let offer = termination.transfers.offer(html)
+                if mode == .productDelayed {
+                    guard let queue = offer.provider.delegate?.operationQueue?(for: offer.provider) else {
+                        offer.end([])
+                        throw Failure("missing write queue")
+                    }
+                    queue.addBarrierBlock { Thread.sleep(forTimeInterval: 20) }
+                }
+                end = offer.end
+                item = NSDraggingItem(pasteboardWriter: offer.provider)
+                item.setDraggingFrame(origin.bounds, contents: NSWorkspace.shared.icon(for: .html))
+                ids = []
+                token = "product#\(generation)"
+                location = ""
             }
             let source = ShelfDragSource(itemIDs: ids) { [weak self] _, operation in
                 self?.drag = nil
-                if operation.isEmpty { self?.finished(id) }
+                end(operation)
                 self?.record("end=\(token) operation=\(operation.rawValue)\(location)")
                 if self?.mode == .early, operation == .copy {
                     self?.record("terminate on drag end")
+                    NSApp.terminate(nil)
+                }
+                if self?.mode == .productDelayed, operation == .copy {
+                    self?.convert()
                     NSApp.terminate(nil)
                 }
             }
@@ -136,6 +170,10 @@ final class Panel: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if case .product = output {
+            record("quit requested \(termination.transfers.counts)")
+            return termination.requestQuit()
+        }
         guard !pending.isEmpty else { return .terminateNow }
         record("waiting for writes")
         let timer = Timer(timeInterval: 10, target: self, selector: #selector(cancelQuit), userInfo: nil, repeats: false)
@@ -152,6 +190,7 @@ final class Panel: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if case .product = output { record("transfers \(termination.transfers.counts)") }
         if case .file(let result) = output { result.retire() }
         record("quit")
     }

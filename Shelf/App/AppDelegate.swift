@@ -4,6 +4,7 @@ import os
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let storage = TemporaryStorage()
+    private let resultTermination = ResultTermination()
     private var statusItemController: StatusItemController?
     /// The unit tests run inside this app. The app then leaves the user's shortcut and the
     /// files of a Shelf running at the same time (same container) alone.
@@ -33,6 +34,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         shelf.onChange = { [weak statusItemController] in statusItemController?.update() }
         self.statusItemController = statusItemController
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if isHostingTests { return .terminateNow }
+        return resultTermination.requestQuit()
     }
 
     func applicationWillTerminate(_ notification: Notification) {

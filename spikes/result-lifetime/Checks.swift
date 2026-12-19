@@ -106,6 +106,11 @@ struct Checks {
                 AcceptOnly.run()
                 return
             }
+            if args[1] == "receive" {
+                try fm.createDirectory(at: work, withIntermediateDirectories: false)
+                AcceptOnly.run(destination: work)
+                return
+            }
             if let mode = PanelMode(rawValue: args[1]) {
                 try runPanel(mode, results: work.appendingPathComponent("Results"))
                 return
