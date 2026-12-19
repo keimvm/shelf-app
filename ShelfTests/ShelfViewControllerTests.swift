@@ -42,6 +42,14 @@ final class ShelfViewControllerTests {
                                                clickCount: 1, pressure: 1))
     }
 
+    @Test func itemIconsLeaveFileDropsToTheShelf() throws {
+        let icon = try #require(try controller.cell(0).imageView)
+        let dropView = try #require(controller.view.descendants.compactMap { $0 as? ShelfDropView }.first)
+        #expect(icon.isDescendant(of: dropView))
+        #expect(dropView.registeredDraggedTypes.contains(.fileURL))
+        #expect(icon.registeredDraggedTypes.isEmpty)
+    }
+
     @Test func onlyReleasingInsideTheSameItemBelowTheDragThresholdSelectsIt() throws {
         let origin = try itemView(named: "first.txt")
         origin.mouseUp(with: try event(.leftMouseUp, in: origin))
