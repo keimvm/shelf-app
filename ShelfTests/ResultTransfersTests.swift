@@ -40,7 +40,7 @@ final class ResultTransfersTests {
 
     @Test func clearingTheShelfAndRestartingCannotReclaimTheRecipientsCopy() throws {
         let source = TestFiles()
-        let shelf = ShelfController(storage: source.storage)
+        let shelf = ShelfController(storage: source.storage, transfers: transfers)
         let text = "一行目\r\n二行目\n"
         let input = try source.storage.write(Data(text.utf8), named: "source.txt")
         shelf.shelf.append([.generated(input, .text)])
@@ -54,7 +54,14 @@ final class ResultTransfersTests {
         #expect(shelf.shelf.items.map(\.id) == [input.id])
         #expect(try manager.contentsOfDirectory(atPath: source.storage.root.path) == ["source.txt"])
 
-        shelf.clear()
+        let active = transfers.offer(html)
+        active.end(.copy)
+        let concurrent = try files.storage.makeFolder().appendingPathComponent("index.html")
+        try active.provider.write(to: concurrent) { [transfers] in
+            shelf.clear()
+            #expect(transfers.counts == (waiting: 1, writing: 1))
+        }
+        #expect(transfers.counts == (waiting: 1, writing: 0))
         #expect(!manager.fileExists(atPath: input.url.path))
         let next = try files.storage.makeFolder().appendingPathComponent("index.html")
         try delayed.provider.write(to: next)
@@ -62,6 +69,7 @@ final class ResultTransfersTests {
         TemporaryStorage(root: source.storage.root).removeAll()
         #expect(!manager.fileExists(atPath: source.storage.root.path))
         #expect(try Data(contentsOf: copy) == Data(text.utf8))
+        #expect(try Data(contentsOf: concurrent) == Data(text.utf8))
         #expect(try Data(contentsOf: next) == Data(text.utf8))
     }
 
