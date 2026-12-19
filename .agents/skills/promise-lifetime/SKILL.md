@@ -12,17 +12,17 @@ description: Shelf の File Promise で2件を受信するとき、片方の後�
 リポジトリのルートで次を実行する。
 
 ```sh
-.agents/skills/promise-lifetime/scripts/check.sh
+scripts/test.sh promises
 ```
 
-macOS と Xcode が必要。確認環境は macOS 27.3、Xcode 27.3（27C47）、Apple Swift 6.4.4、Swift 6 モード。製品の Swift ソースと [検証コード](scripts/PromiseLifetime.swift) を一緒にコンパイルし、各操作列を独立した一時ディレクトリで実行する。アプリの起動や実データは不要。
+macOS と Xcode が必要。確認環境は macOS 27.3、Xcode 27.3（27C47）、Apple Swift 6.4.4、Swift 6 モード。[check.sh](scripts/check.sh) が製品の Swift ソース、[模擬受信オブジェクト](../../../ShelfTests/DeferredPromiseReceiver.swift)、[検証コード](scripts/PromiseLifetime.swift) を一緒にコンパイルする。入力が同じなら `build/promise-lifetime/` の実行ファイルを再利用する。毎回、各操作列を独立した一時ディレクトリで実行する。アプリの起動や実データは不要。
 
 ## 検証の範囲
 
 - 空のシェルフに A・B の2件を一度にドロップする。受信オブジェクトが1個で2件を扱う場合と、2個で1件ずつ扱う場合を調べる。
 - 各ファイルは「書き込み→成功」「書き込み→失敗」「書き込まず失敗」のいずれか。両方の結果が確定するまで、これらの全順序を列挙する。成功した項目があれば、個別に外す・空にする操作も選べる。操作なしを含め各74通り、計148通り。
 - 書き込みの前後、メインアクターでの通知処理の前後、同期的な削除の前後に操作を挟める。各操作後に受信待ちの保存先がディレクトリとして存在することと、保護対象のファイルの内容を確認する。失敗通知の URL は未規定なので受信フォルダを渡す。
-- 提供元は `ShelfTests/FilePromiseTests.swift` と同様に制御する。実アプリ間のドラッグ、OS の通知順の保証、操作途中の並行 I/O、複数ドロップ、同名ファイル、3件以上、取り出し後の30秒タイマー、終了時の掃除は範囲外。
+- 提供元は `ShelfTests/FilePromiseTests.swift` と共通の `DeferredPromiseReceiver` で制御する。実アプリ間のドラッグ、OS の通知順の保証、操作途中の並行 I/O、複数ドロップ、同名ファイル、3件以上、取り出し後の30秒タイマー、終了時の掃除は範囲外。
 
 ## 結果の読み方
 

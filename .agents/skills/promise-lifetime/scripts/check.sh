@@ -2,9 +2,28 @@
 set -eu
 cd "$(dirname "$0")/../../../.."
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/shelf-promises.XXXXXXXX")
+scripts=.agents/skills/promise-lifetime/scripts
+cache=build/promise-lifetime
+mkdir -p "$cache"
+work=$(mktemp -d "$cache/run.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
-xcrun swiftc -swift-version 6 -parse-as-library \
-    Shelf/Items/*.swift Shelf/Shelf/*.swift \
-    .agents/skills/promise-lifetime/scripts/PromiseLifetime.swift -o "$work/check"
-"$work/check" "$work"
+set -- Shelf/Items/*.swift Shelf/Shelf/*.swift ShelfTests/DeferredPromiseReceiver.swift "$scripts/PromiseLifetime.swift"
+
+inputs() {
+    uname -m
+    compiler=$(xcrun -f swiftc)
+    stat -Lf '%N %i %m %z' "$compiler"
+    xcrun --show-sdk-build-version
+    shasum -a 256 "$scripts/check.sh" "$@"
+}
+
+inputs "$@" > "$work/inputs"
+key=$(shasum -a 256 "$work/inputs")
+check="$cache/check-${key%% *}"
+if [ ! -x "$check" ]; then
+    xcrun swiftc -swift-version 6 -parse-as-library -whole-module-optimization "$@" -o "$work/check"
+    inputs "$@" > "$work/compiled"
+    cmp "$work/inputs" "$work/compiled"
+    mv "$work/check" "$check"
+fi
+"$check" "$work"

@@ -10,11 +10,12 @@ struct GlobalDragMonitorTests {
     }
 
     private let pasteboard = FakeDragPasteboard()
-    private let preferences = Preferences(defaults: UserDefaults(suiteName: "ShelfTests.\(UUID().uuidString)")!)
 
-    private func makeMonitor() -> (GlobalDragMonitor, shakes: () -> [CGPoint]) {
+    private func makeMonitor(
+        sensitivity: @escaping () -> ShakeSensitivity = { .standard }
+    ) -> (GlobalDragMonitor, shakes: () -> [CGPoint]) {
         let pasteboard = pasteboard
-        let monitor = GlobalDragMonitor(preferences: preferences, dragChangeCount: { pasteboard.changeCount })
+        let monitor = GlobalDragMonitor(sensitivity: sensitivity, dragChangeCount: { pasteboard.changeCount })
         var shakes: [CGPoint] = []
         monitor.onShake = { shakes.append($0) }
         return (monitor, { shakes })
@@ -25,8 +26,7 @@ struct GlobalDragMonitorTests {
     private func press(
         _ monitor: GlobalDragMonitor,
         inThisApp: Bool = false,
-        changePasteboardAfter: Int? = 2,
-        release: Bool = true
+        changePasteboardAfter: Int? = 2
     ) {
         monitor.handle(.down, at: CGPoint(x: 500, y: 500), time: 0, inThisApp: inThisApp)
         var x: CGFloat = 500
@@ -42,9 +42,7 @@ struct GlobalDragMonitorTests {
                 monitor.handle(.dragged, at: CGPoint(x: x, y: 500), time: time, inThisApp: inThisApp)
             }
         }
-        if release {
-            monitor.handle(.up, at: CGPoint(x: x, y: 500), time: time, inThisApp: inThisApp)
-        }
+        monitor.handle(.up, at: CGPoint(x: x, y: 500), time: time, inThisApp: inThisApp)
     }
 
     @Test func shakeDuringExternalDragFiresOnce() {
@@ -89,9 +87,11 @@ struct GlobalDragMonitorTests {
 
     @Test func sensitivityIsReadAtMouseDown() {
         // Three short reversals fire at the highest sensitivity but not at the standard one.
-        preferences.shakeSensitivity = .highest
-        let (monitor, shakes) = makeMonitor()
+        var sensitivity = ShakeSensitivity.standard
+        let (monitor, shakes) = makeMonitor { sensitivity }
+        sensitivity = .highest
         monitor.handle(.down, at: CGPoint(x: 500, y: 500), time: 0, inThisApp: false)
+        sensitivity = .standard
         pasteboard.changeCount += 1
         let xs: [CGFloat] = [520, 540, 560, 540, 520, 500, 520, 540, 520]
         for (i, x) in xs.enumerated() {

@@ -22,58 +22,18 @@ private func schedules(after steps: [Step] = []) -> [[Step]] {
     return next.flatMap { schedules(after: steps + [$0]) }
 }
 
-// Like FilePromiseTests, hold the provider callback until its turn in the schedule.
-private final class Receiver: NSFilePromiseReceiver {
-    private let promised: [String]
-    private(set) var folder: URL?
-    private var callback: ((URL, (any Error)?) -> Void)?
-
-    init(_ promised: [String]) {
-        self.promised = promised
-        super.init()
-    }
-
-    required init?(pasteboardPropertyList propertyList: Any, ofType type: NSPasteboard.PasteboardType) {
-        return nil
-    }
-
-    override var fileNames: [String] { folder == nil ? [] : promised }
-
-    override func receivePromisedFiles(
-        atDestination destinationDir: URL, options: [AnyHashable: Any] = [:],
-        operationQueue: OperationQueue, reader: @escaping (URL, (any Error)?) -> Void
-    ) {
-        folder = destinationDir
-        callback = reader
-    }
-
-    @MainActor
-    func finish(_ url: URL, success: Bool, reader: InboundReader) async {
-        await withCheckedContinuation { done in
-            let previous = reader.onPendingFilesChanged
-            reader.onPendingFilesChanged = {
-                reader.onPendingFilesChanged = previous
-                previous?()
-                done.resume()
-            }
-            // On error the API leaves the URL unspecified.
-            callback!(success ? url : folder!, success ? nil : CocoaError(.fileWriteUnknown))
-        }
-    }
-}
-
 @main @MainActor
 private struct PromiseLifetime {
     static func check(_ steps: [Step], layout: [[String]], root: URL) async throws -> String? {
         let controller = ShelfController(storage: TemporaryStorage(root: root))
         let reader = controller.reader
-        let receivers = layout.map(Receiver.init)
+        let receivers = layout.map(DeferredPromiseReceiver.init)
         guard reader.receivePromises(receivers, completion: { [shelf = controller.shelf] in shelf.append($0) }),
               receivers.allSatisfy({ $0.folder != nil }), reader.pendingFileCount == names.count else {
             throw CheckError.registration
         }
 
-        func receiver(_ name: String) -> Receiver { receivers.first { $0.fileNames.contains(name) }! }
+        func receiver(_ name: String) -> DeferredPromiseReceiver { receivers.first { $0.fileNames.contains(name) }! }
         func file(_ name: String) -> URL { receiver(name).folder!.appendingPathComponent(name) }
 
         var pending = Set(names)
@@ -86,7 +46,7 @@ private struct PromiseLifetime {
                 protected.insert(name)
             case .success(let name), .failure(let name):
                 let success = step == .success(name)
-                await receiver(name).finish(file(name), success: success, reader: reader)
+                await receiver(name).deliver(file(name), to: reader, error: success ? nil : CocoaError(.fileWriteUnknown))
                 pending.remove(name)
                 if !success { protected.remove(name) }
             case .remove(let name):

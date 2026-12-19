@@ -3,11 +3,7 @@ import os
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let preferences = Preferences()
     private let storage = TemporaryStorage()
-    private lazy var shelf = ShelfController(storage: storage)
-    private lazy var dragMonitor = GlobalDragMonitor(preferences: preferences)
-    private let shelfHotKey = GlobalHotKey()
     private var statusItemController: StatusItemController?
     /// The unit tests run inside this app. The app then leaves the user's shortcut and the
     /// files of a Shelf running at the same time (same container) alone.
@@ -20,15 +16,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Files left by a previous run that did not quit normally (F9).
         storage.removeAll()
 
-        shelfHotKey.onPress = { [shelf] in shelf.toggle(near: NSEvent.mouseLocation) }
+        let preferences = Preferences()
+        let shelf = ShelfController(storage: storage)
+        let shelfHotKey = GlobalHotKey()
+        shelfHotKey.onPress = { shelf.toggle(near: NSEvent.mouseLocation) }
         shelfHotKey.register(preferences.shelfHotKey)
 
-        dragMonitor.onShake = { [shelf] point in shelf.show(near: point) }
-        dragMonitor.isOverShelf = { [shelf] point in shelf.contains(point) }
+        let dragMonitor = GlobalDragMonitor(sensitivity: { preferences.shakeSensitivity })
+        dragMonitor.onShake = { point in shelf.show(near: point) }
+        dragMonitor.isOverShelf = { point in shelf.contains(point) }
         if preferences.isShakeEnabled { dragMonitor.start() }
 
         let statusItemController = StatusItemController(preferences: preferences, shelfHotKey: shelfHotKey, shelf: shelf)
-        statusItemController.onShakeChanged = { [dragMonitor] enabled in
+        statusItemController.onShakeChanged = { enabled in
             enabled ? dragMonitor.start() : dragMonitor.stop()
         }
         shelf.onChange = { [weak statusItemController] in statusItemController?.update() }

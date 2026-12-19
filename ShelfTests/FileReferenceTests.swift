@@ -2,19 +2,12 @@ import Foundation
 import Testing
 @testable import Shelf
 
-final class FileReferenceTests {
-    private let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ShelfTests-\(UUID().uuidString)", isDirectory: true)
-
-    init() throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    }
-
-    deinit {
-        try? FileManager.default.removeItem(at: directory)
-    }
+struct FileReferenceTests {
+    private let files = TestFiles()
+    private var directory: URL { files.storage.root }
 
     private func makeFile(_ name: String) throws -> URL {
-        let url = directory.appendingPathComponent(name)
+        let url = try files.storage.directory().appendingPathComponent(name)
         try Data("x".utf8).write(to: url)
         return url
     }

@@ -12,26 +12,29 @@ final class Shelf {
 
     /// Adds items in order. A file that is already on the shelf is not added twice.
     func append(_ newItems: [ShelfItem]) {
-        var added = false
+        let previousCount = items.count
+        let checkDuplicates = previousCount + newItems.count > 1
+        lazy var originals = Set(items.compactMap(\.standardizedOriginalURL))
         for item in newItems {
-            if case .file(let reference) = item, items.contains(where: { $0.isFile(at: reference.url) }) {
-                continue
-            }
+            if checkDuplicates, let url = item.standardizedOriginalURL, !originals.insert(url).inserted { continue }
             items.append(item)
-            added = true
         }
-        if added { onChange?() }
+        if items.count != previousCount { onChange?() }
     }
 
     /// Takes the items at `urls` off the shelf (F6, F14) and returns them.
     @discardableResult
     func remove(_ urls: [URL]) -> [ShelfItem] {
         let removing = Set(urls.map(\.standardizedFileURL))
-        let removed = items.filter { removing.contains($0.url.standardizedFileURL) }
+        var removed: [ShelfItem] = []
+        items.removeAll { item in
+            guard removing.contains(item.url.standardizedFileURL) else { return false }
+            removed.append(item)
+            return true
+        }
         guard !removed.isEmpty else { return [] }
-        items.removeAll { removing.contains($0.url.standardizedFileURL) }
-        for url in removed.map(\.url) where accessedURLs.remove(url) != nil {
-            url.stopAccessingSecurityScopedResource()
+        for item in removed where accessedURLs.remove(item.url) != nil {
+            item.url.stopAccessingSecurityScopedResource()
         }
         // Also lets go of the places files were at before they moved.
         if items.isEmpty { releaseAccess() }
@@ -62,8 +65,8 @@ final class Shelf {
 }
 
 private extension ShelfItem {
-    func isFile(at url: URL) -> Bool {
-        guard case .file(let reference) = self else { return false }
-        return reference.url.standardizedFileURL == url.standardizedFileURL
+    var standardizedOriginalURL: URL? {
+        guard case .file(let reference) = self else { return nil }
+        return reference.url.standardizedFileURL
     }
 }

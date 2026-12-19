@@ -135,6 +135,8 @@ Shelf/
     Info.plist                   LSUIElement = YES
     Shelf.entitlements
 ShelfTests/
+  TestResources.swift           テストごとの一時領域と設定
+  DeferredPromiseReceiver.swift  単体テストと受信順の全数検証で使う模擬受信オブジェクト
   ShakeDetectorTests.swift
   HotKeyTests.swift              修飾キーの変換、記録できる組み合わせ、設定の保持と引き継ぎ
   GlobalDragMonitorTests.swift   NSEvent を使わず座標・時刻・変更回数を与えて検証
@@ -204,7 +206,7 @@ Shelf の変化・表示状態 ──▶ StatusItemController.update（件数）
 - 自アプリ発のドラッグ（`draggingSource` が自分）のドロップは受け付けない（verification.md K3）。
 - File Promise は `receivePromisedFiles(atDestination:)` で一時ディレクトリ内のドロップごとのフォルダへ受け取る（同名ファイルの衝突を避けるため）。受け取りのコールバックはバックグラウンドのキューで呼ばれるので、メインアクターに戻してから項目を追加する。届いたファイルから順にシェルフへ並べる。失敗した部分ファイルは、後続の受信を妨げないよう同じドロップの全件が完了してから削除し、空の受信フォルダも削除する。
 - テキストは `.txt`（1 行目をファイル名にする）、Web URL は `.webloc`（ページ名、なければホスト名をファイル名にする）として一時ディレクトリに作る。名前が重複したら「名前 2」のように番号を付ける。長い名前は拡張子と連番を含めて UTF-8 で 255 バイト以内に収め、文字の途中で切らない。
-- 既にシェルフにあるファイルを再度置いても、項目は増やさない。
+- 原本ファイルは正規化した URL で重複を除き、最初に置いた順に並べる。既存の項目と同じドロップ内の項目を照合する。生成ファイルは照合の対象外。
 
 **取り出し（F6）**
 - 取り出しを始めるのは各項目のビューと、ハンドルバー右端の「すべて」（取り出せる項目数を表示）。どちらも `acceptsFirstMouse(for:)` で `true` を返す（他アプリが前面のときも 1 回目のクリックでドラッグできるように。verification.md K2）。アイコンや名前のクリックもこのビューで受ける。
@@ -235,6 +237,7 @@ Shelf の変化・表示状態 ──▶ StatusItemController.update（件数）
 
 **テストの隔離（N8）**
 - 単体テストはアプリをホストにして動く。環境変数 `XCTestConfigurationFilePath` があるとき、`AppDelegate` は何も組み立てず、終了時の掃除もしない。
+- テストごとに一時領域、設定の保存先、ペーストボードを分ける。ドラッグ検知には感度の取得処理を渡し、マウスを押した時点の値を使う。
 
 ### 7.5 ビルドと配布
 
