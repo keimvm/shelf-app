@@ -136,20 +136,86 @@ final class ShelfViewControllerTests {
         #expect(clipboard.metadataReads == 5)
     }
 
+    private func paste(_ value: String, as type: NSPasteboard.PasteboardType) throws {
+        clipboard.board.clearContents()
+        try #require(clipboard.board.setString(value, forType: type))
+        try controller.press("ペースト")
+    }
+
+    private var htmlResult: ShelfDragOriginView? {
+        controller.view.descendants.compactMap { $0 as? ShelfDragOriginView }.first {
+            $0.accessibilityLabel() == "index.html をドラッグしてコピー"
+        }
+    }
+
+    @Test func pastedHTMLCanBeDeliveredTwice() throws {
+        startEmpty()
+        try pasteAndDeliverHTML(keeping: [])
+    }
+
+    @Test func pastingAnAnswerKeepsTheMarkdownOrderUntilTheAnswerIsSelected() throws {
+        startEmpty()
+        window.setContentSize(CGSize(width: ShelfController.size.width, height: 500))
+        let originals = TestFiles()
+        let page = try originals.storage.write(Data("<p>原本</p>\n".utf8), named: "Page.html")
+        try paste("引用文", as: .string)
+        shelf.append([.file(FileReference(url: page.url))])
+        try paste("https://example.org/shelf", as: .URL)
+        try #require(shelf.items.count == 3)
+        let indices = [0, 2, 1]
+        let order = indices.map { shelf.items[$0].id }
+        for (position, index) in indices.enumerated() {
+            try controller.cell(index).onSelect?(order[position], position > 0)
+        }
+        try controller.press("Markdown にまとめる")
+        try controller.press("コピー")
+        let expected = "引用\n\n```text\n引用文\n```\n\n出典：<https://example.org/shelf>\n\nファイル名：` Page.html `\n\n```html\n<p>原本</p>\n```"
+        #expect(clipboard.board.data(forType: .string) == Data(expected.utf8))
+        #expect(controller.selectedIDs == order)
+
+        try pasteAndDeliverHTML(keeping: order)
+        #expect(try Data(contentsOf: page.url) == Data("<p>原本</p>\n".utf8))
+    }
+
+    private func pasteAndDeliverHTML(keeping order: [ShelfItem.ID]) throws {
+        let sources = shelf.items
+        let answer = "<h1>回答 ☕️</h1>\r\n"
+        try paste(answer, as: .string)
+        try #require(shelf.items.count == sources.count + 1)
+        #expect(controller.selectedIDs == order)
+        let reply = try #require(shelf.items.last)
+        try controller.cell(sources.count).onSelect?(reply.id, false)
+        #expect(controller.selectedIDs == [reply.id])
+        try controller.press("HTML ファイルにする")
+        let result = try #require(htmlResult)
+        let recipients = TestFiles()
+        for _ in 0..<2 {
+            var provider: NSFilePromiseProvider?
+            controller.startDragging = { _, items, _, source in
+                #expect(items.count == 1)
+                provider = items.first?.item as? NSFilePromiseProvider
+                source.end(.copy)
+            }
+            result.mouseDown(with: try event(.leftMouseDown, in: result))
+            result.mouseDragged(with: try event(.leftMouseDragged, in: result, x: 24))
+            let destination = try recipients.storage.makeFolder().appendingPathComponent("index.html")
+            try #require(provider).write(to: destination)
+            #expect(try Data(contentsOf: destination) == Data(answer.utf8))
+            #expect(shelf.items == sources + [reply])
+            #expect(controller.selectedIDs == [reply.id])
+            #expect(result.isDescendant(of: controller.view))
+        }
+    }
+
     @Test func pasteLeavesTheHTMLResultReadyToDrag() throws {
         startEmpty()
         window.setContentSize(CGSize(width: ShelfController.size.width, height: 400))
-        clipboard.board.setString("<h1>Original</h1>", forType: .string)
-        try controller.press("ペースト")
+        try paste("<h1>Original</h1>", as: .string)
         let original = try #require(shelf.items.first)
         try controller.cell(0).onSelect?(original.id, false)
         try controller.press("HTML ファイルにする")
-        let html = try #require(controller.view.descendants.compactMap { $0 as? ShelfDragOriginView }.first {
-            $0.accessibilityLabel() == "index.html をドラッグしてコピー"
-        })
-        clipboard.board.clearContents()
-        clipboard.board.setString("second", forType: .string)
-        try controller.press("ペースト")
+        let html = try #require(htmlResult)
+        try paste("second", as: .string)
         #expect(shelf.items.count == 2)
         #expect(controller.selectedIDs == [original.id])
         #expect(html.isDescendant(of: controller.view))
