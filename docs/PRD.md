@@ -140,7 +140,7 @@ ShelfTests/
   GlobalDragMonitorTests.swift   NSEvent を使わず座標・時刻・変更回数を与えて検証
   ShelfControllerTests.swift     配置（画面内に収める）、表示・非表示・移動、外す・空にする、一時ファイル
   ShelfViewControllerTests.swift × とメニューから外す・空にする、× の当たり判定
-  FilePromiseTests.swift         受信待ちがある間は隠さない（F7）
+  FilePromiseTests.swift         受信待ちの表示とドロップごとの受信フォルダの保護・掃除（F5, F7, F9, F14）
   InboundReaderTests.swift       一意名の NSPasteboard を使う
   TemporaryStorageTests.swift    一時ディレクトリの外は消さない（N1）
   ShelfTests.swift
@@ -217,7 +217,8 @@ Shelf の変化・表示状態 ──▶ StatusItemController.update（件数）
 - ファイルは受け取った時点で URL と bookmark を作って保持する。原本の中身もメタデータも変更しない。
 - bookmark は app-scope の security-scoped bookmark とし、利用時に `startAccessingSecurityScopedResource` を呼ぶ。プロセス存続中はドロップで得たアクセス権が続くことを確認済みだが、原本の追従（F10）のため bookmark は作る（verification.md U3）。
 - 原本の追従（F10）：カーソルがシェルフに入ったとき（`NSTrackingArea`、`.activeAlways`）と取り出しの直前に、bookmark を `.withSecurityScope` で解決する。解決した URL には `startAccessingSecurityScopedResource` を呼び、その項目がシェルフにある間アクセスを保つ（項目が外れたら止め、空になったらすべて止める）。stale なら新しい場所で bookmark を作り直す。解決できない、またはパスに `.Trash` / `.Trashes` を含む場合は「見つかりません」とする（bookmark はゴミ箱の中まで追うため）。bookmark は残すので、戻されれば再び見つかる。常時の監視はしない（N4）。
-- 書き出したファイルの置き場は `FileManager.default.temporaryDirectory/Shelves/`（Promise はその下のドロップごとのフォルダ）。`TemporaryStorage.discard` は、渡された URL がこのディレクトリの中にあるときだけ削除し、Promise のフォルダは最後のファイルと一緒に消す。ディレクトリの外や、ディレクトリそのものは消さない（N1）。
+- 書き出したファイルの置き場は `FileManager.default.temporaryDirectory/Shelves/`（Promise はその下のドロップごとのフォルダ）。`TemporaryStorage.discard` は、このディレクトリの中だけを削除対象とし、外やディレクトリそのものは消さない（N1）。
+- 同じドロップの受信が続いている間は、先に届いた項目を外したり、シェルフを空にしたりしても、空になった受信フォルダを残す。取り出し後の30秒が過ぎた場合も、削除時点の受信状況で判断する。ドロップごとに全件の受信が完了し、フォルダが空になった時点でそのフォルダを消す。
 
 **表示のショートカット（F12）**
 - 登録は Carbon の `RegisterEventHotKey`。公開 API で、Sandbox 下でも Accessibility の権限なしで使える（N3）。`NSEvent.addGlobalMonitorForEvents` でのキー監視は権限が要るので使わない。

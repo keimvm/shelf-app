@@ -108,28 +108,56 @@ final class FilePromiseTests {
         #expect(!controller.isVisible)
     }
 
-    @Test func waitsForEveryFileAcrossOverlappingDrops() async {
+    @Test func waitsForEveryFileAcrossOverlappingDrops() async throws {
         let first = DeferredPromiseReceiver(names: ["first.txt", "second.txt"])
         let second = DeferredPromiseReceiver(names: ["third.txt"])
         receive(first)
         receive(second)
         #expect(reader.pendingFileCount == 3)
 
+        let firstFile = try first.writeNextFile()
+        let firstFolder = firstFile.deletingLastPathComponent()
         await deliver(first)
         takeAll()
+        #expect(!FileManager.default.fileExists(atPath: firstFile.path))
+        #expect(FileManager.default.fileExists(atPath: firstFolder.path))
         #expect(reader.pendingFileCount == 2)
         #expect(controller.isVisible)
 
+        let otherFile = try second.writeNextFile()
         await deliver(second)
         takeAll()
+        #expect(!FileManager.default.fileExists(atPath: otherFile.deletingLastPathComponent().path))
         #expect(reader.pendingFileCount == 1)
         #expect(controller.isVisible)
 
+        let lastFile = try first.writeNextFile()
         await deliver(first)
         #expect(reader.pendingFileCount == 0)
         #expect(shelf.items.map(\.name) == ["second.txt"])
+        #expect(FileManager.default.fileExists(atPath: lastFile.path))
         #expect(controller.isVisible)
         takeAll()
+        #expect(!FileManager.default.fileExists(atPath: firstFolder.path))
+        #expect(!controller.isVisible)
+    }
+
+    @Test func clearingDuringDeliveryKeepsTheFolderUntilTheLastFailure() async throws {
+        let first = DeferredPromiseReceiver(names: ["first.txt"])
+        let second = DeferredPromiseReceiver(names: ["second.txt"])
+        let shelf = shelf
+        reader.receivePromises([first, second]) { shelf.append($0) }
+        let file = try first.writeNextFile()
+        let folder = file.deletingLastPathComponent()
+        await deliver(first)
+
+        controller.clear()
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(FileManager.default.fileExists(atPath: folder.path))
+        #expect(controller.isVisible)
+
+        await deliver(second, error: CocoaError(.userCancelled))
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
         #expect(!controller.isVisible)
     }
 

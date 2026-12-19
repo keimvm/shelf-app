@@ -14,7 +14,9 @@ final class InboundReader {
     static let readableTypes: [NSPasteboard.PasteboardType] =
         [.fileURL, .URL, .string] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
 
-    let storage: TemporaryStorage
+    private let storage: TemporaryStorage
+    /// A drop's folder can be empty between deliveries, even after a successful delivery.
+    private var receivingFolders: Set<String> = []
 
     /// Includes files whose delivery failed until their callback has been handled on the main actor.
     private(set) var pendingFileCount = 0 {
@@ -24,6 +26,13 @@ final class InboundReader {
 
     init(storage: TemporaryStorage) {
         self.storage = storage
+    }
+
+    /// Check at deletion time, since a drag out can delay cleanup until after the drop finishes.
+    func discardGeneratedFile(_ url: URL) {
+        let keepFolder = !receivingFolders.isEmpty
+            && receivingFolders.contains(url.deletingLastPathComponent().resolvingSymlinksInPath().path)
+        storage.discard(url, keepingFolder: keepFolder)
     }
 
     private static let promiseQueue: OperationQueue = {
@@ -83,6 +92,8 @@ final class InboundReader {
             var receivedURLs: [URL] = []
         }
         let reception = Reception()
+        let folder = destination.resolvingSymlinksInPath().path
+        receivingFolders.insert(folder)
         for receiver in receivers {
             receiver.receivePromisedFiles(atDestination: destination, options: [:], operationQueue: Self.promiseQueue) { @Sendable url, error in
                 // Runs on `promiseQueue`, not the main actor.
@@ -97,8 +108,7 @@ final class InboundReader {
                     }
                     reception.remainingFileCount -= 1
                     if reception.remainingFileCount == 0 {
-                        // Keep the shared folder until every delivery finishes: deleting it after an
-                        // early failure would prevent later files in this drop from being written.
+                        self.receivingFolders.remove(folder)
                         if reception.hasFailures {
                             let receivedPaths = reception.receivedURLs.map { $0.standardizedFileURL.pathComponents }
                             let contents = (try? FileManager.default.contentsOfDirectory(at: destination, includingPropertiesForKeys: nil)) ?? []

@@ -17,14 +17,12 @@ final class ShelfController {
     /// Called after the items change or the shelf is shown or hidden.
     var onChange: (() -> Void)?
 
-    private let storage: TemporaryStorage
     private var panel: ShelfPanel?
     private var viewController: ShelfViewController?
     /// The shelf was emptied while promised files were still arriving; hide it if they leave it empty.
     private var hidesWhenReceivingFinishes = false
 
     init(storage: TemporaryStorage) {
-        self.storage = storage
         reader = InboundReader(storage: storage)
         shelf.onChange = { [weak self] in
             guard let self else { return }
@@ -71,11 +69,11 @@ final class ShelfController {
         }
         if !generated.isEmpty {
             if delay > 0 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [storage] in
-                    generated.forEach(storage.discard)
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [reader] in
+                    generated.forEach(reader.discardGeneratedFile)
                 }
             } else {
-                generated.forEach(storage.discard)
+                generated.forEach(reader.discardGeneratedFile)
             }
         }
         hideIfEmpty()

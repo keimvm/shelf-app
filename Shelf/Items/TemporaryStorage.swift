@@ -25,13 +25,14 @@ struct TemporaryStorage: Sendable {
         return url
     }
 
-    /// Deletes a file the app wrote, and the folder from `makeFolder()` it is in once that is empty.
+    /// Deletes a file the app wrote. Keeps an empty drop folder if more files are still arriving.
     /// Does nothing for a URL outside the directory.
-    func discard(_ url: URL) {
+    func discard(_ url: URL, keepingFolder: Bool = false) {
         let base = root.resolvingSymlinksInPath().pathComponents
         let path = url.resolvingSymlinksInPath().pathComponents
         guard path.count > base.count, Array(path.prefix(base.count)) == base else { return }
         try? FileManager.default.removeItem(at: url)
+        guard !keepingFolder else { return }
         let folder = url.deletingLastPathComponent()
         if path.count == base.count + 2, (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.isEmpty == true {
             try? FileManager.default.removeItem(at: folder)
