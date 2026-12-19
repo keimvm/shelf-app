@@ -18,7 +18,7 @@ final class ShelfController {
     var onChange: (() -> Void)?
 
     private var panel: ShelfPanel?
-    private var viewController: ShelfViewController?
+    private(set) var viewController: ShelfViewController?
     /// The shelf was emptied while promised files were still arriving; hide it if they leave it empty.
     private var hidesWhenReceivingFinishes = false
 
@@ -30,8 +30,9 @@ final class ShelfController {
             onChange?()
         }
         reader.onPendingFilesChanged = { [weak self] in
-            guard let self, hidesWhenReceivingFinishes else { return }
-            hideIfEmpty()
+            guard let self else { return }
+            if viewController?.isViewLoaded == true { viewController?.updatePromiseStatus() }
+            if hidesWhenReceivingFinishes { hideIfEmpty() }
         }
     }
 
@@ -61,19 +62,17 @@ final class ShelfController {
         isVisible ? hide() : show(near: point)
     }
 
-    /// Takes the items at `urls` off the shelf and hides it once it is empty (F7). Their generated files
-    /// are deleted after `delay` seconds (F9).
-    func remove(_ urls: [URL], keepingFilesFor delay: TimeInterval) {
-        let generated = shelf.remove(urls).compactMap { item -> URL? in
-            if case .generated(let url, _) = item { url } else { nil }
+    func remove(_ ids: [ShelfItem.ID], keepingFilesFor delay: TimeInterval) {
+        let generated = shelf.remove(ids).compactMap { item -> GeneratedFile? in
+            if case .generated(let file, _) = item { file } else { nil }
         }
         if !generated.isEmpty {
             if delay > 0 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [reader] in
-                    generated.forEach(reader.discardGeneratedFile)
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [storage = reader.storage] in
+                    generated.forEach(storage.discard)
                 }
             } else {
-                generated.forEach(reader.discardGeneratedFile)
+                generated.forEach(reader.storage.discard)
             }
         }
         hideIfEmpty()
@@ -81,7 +80,7 @@ final class ShelfController {
 
     /// Removes every item and hides the shelf.
     func clear() {
-        remove(shelf.items.map(\.url), keepingFilesFor: 0)
+        remove(shelf.items.map(\.id), keepingFilesFor: 0)
     }
 
     /// Whether `point` (global, bottom-left origin) is over the shelf. Used to keep shakes over it from
@@ -105,8 +104,8 @@ final class ShelfController {
         let panel = ShelfPanel(contentRect: CGRect(origin: .zero, size: Self.size))
         let controller = ShelfViewController(shelf: shelf, reader: reader)
         controller.onHide = { [weak self] in self?.hide() }
-        controller.onTakeOut = { [weak self] urls in self?.remove(urls, keepingFilesFor: Self.temporaryFilesGrace) }
-        controller.onRemove = { [weak self] urls in self?.remove(urls, keepingFilesFor: 0) }
+        controller.onTakeOut = { [weak self] ids in self?.remove(ids, keepingFilesFor: Self.temporaryFilesGrace) }
+        controller.onRemove = { [weak self] ids in self?.remove(ids, keepingFilesFor: 0) }
         controller.onClear = { [weak self] in self?.clear() }
         panel.contentViewController = controller
         self.panel = panel

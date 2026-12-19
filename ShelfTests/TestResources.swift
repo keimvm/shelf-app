@@ -10,7 +10,7 @@ final class TestFiles {
     }
 
     deinit {
-        storage.removeAll()
+        try? FileManager.default.removeItem(at: storage.root)
     }
 }
 

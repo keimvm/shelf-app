@@ -69,8 +69,11 @@ final class InboundReaderTests {
 
         let (accepted, items) = read()
         #expect(accepted)
-        let url = try #require(items.first?.url)
-        #expect(items.first == .generated(url, .webURL))
+        guard case .generated(let file, .webURL) = items.first else {
+            Issue.record("expected a generated web link")
+            return
+        }
+        let url = file.url
         #expect(url.lastPathComponent == "Example- Page.webloc")
         let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: String]
         #expect(plist == ["URL": "https://example.com/page"])
@@ -113,8 +116,11 @@ final class InboundReaderTests {
 
         let (accepted, items) = read()
         #expect(accepted)
-        let url = try #require(items.first?.url)
-        #expect(items.first == .generated(url, .text))
+        guard case .generated(let file, .text) = items.first else {
+            Issue.record("expected generated text")
+            return
+        }
+        let url = file.url
         #expect(url.lastPathComponent == "Meeting notes.txt")
         #expect(try String(contentsOf: url, encoding: .utf8) == "\n  Meeting notes  \nsecond line")
     }

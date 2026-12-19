@@ -9,10 +9,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     /// Called when the hide button is clicked.
     var onHide: (() -> Void)?
-    /// Called with the URLs a destination took in a drag out (F6).
-    var onTakeOut: (([URL]) -> Void)?
-    /// Called with the URLs the user took off with the × or a menu (F14).
-    var onRemove: (([URL]) -> Void)?
+    var onTakeOut: (([ShelfItem.ID]) -> Void)?
+    var onRemove: (([ShelfItem.ID]) -> Void)?
     /// Called when the user empties the shelf through a menu (F14).
     var onClear: (() -> Void)?
 
@@ -21,6 +19,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private let log = Logger(subsystem: "dev.keimvm.Shelf", category: "shelf")
     private let collectionView = NSCollectionView()
     private let hint = NSTextField(labelWithString: "ここにドロップ")
+    private let promiseStatus = NSTextField(labelWithString: "")
+    private lazy var collapsedStatus = promiseStatus.heightAnchor.constraint(equalToConstant: 0)
     private let dragAll = ShelfDragOriginView()
     private let dragAllCount = NSTextField(labelWithString: "")
     /// The drag in progress, kept alive until it ends.
@@ -80,15 +80,21 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         hint.textColor = .secondaryLabelColor
         hint.alignment = .center
 
+        promiseStatus.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        promiseStatus.textColor = .secondaryLabelColor
+        promiseStatus.alignment = .center
+        promiseStatus.setAccessibilityElement(true)
+        promiseStatus.setAccessibilityLabel("ファイルの受信状況")
+
         let dragAllIcon = NSImageView(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)!)
         dragAllIcon.contentTintColor = .secondaryLabelColor
         dragAllIcon.setAccessibilityElement(false)
         dragAllCount.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
         dragAllCount.textColor = .secondaryLabelColor
+        dragAllCount.setAccessibilityElement(false)
         dragAll.toolTip = "すべての項目をドラッグ"
         dragAll.setAccessibilityElement(true)
         dragAll.setAccessibilityRole(.group)
-        dragAll.setAccessibilityLabel("すべての項目をドラッグ")
         dragAll.onDragOut = { [weak self, dragAll] event in
             guard let self else { return }
             shelf.refreshFiles()
@@ -104,7 +110,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             subview.translatesAutoresizingMaskIntoConstraints = false
             background.addSubview(subview)
         }
-        for subview in [scrollView, hint] {
+        for subview in [promiseStatus, scrollView, hint] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             dropView.addSubview(subview)
         }
@@ -131,7 +137,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             dragAllCount.trailingAnchor.constraint(equalTo: dragAll.trailingAnchor, constant: -4),
             dragAllCount.centerYAnchor.constraint(equalTo: dragAll.centerYAnchor),
 
-            scrollView.topAnchor.constraint(equalTo: dropView.topAnchor, constant: Self.handleHeight),
+            promiseStatus.topAnchor.constraint(equalTo: handle.bottomAnchor),
+            promiseStatus.leadingAnchor.constraint(equalTo: dropView.leadingAnchor, constant: 8),
+            promiseStatus.trailingAnchor.constraint(equalTo: dropView.trailingAnchor, constant: -8),
+
+            scrollView.topAnchor.constraint(equalTo: promiseStatus.bottomAnchor),
             scrollView.bottomAnchor.constraint(equalTo: dropView.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: dropView.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: dropView.trailingAnchor),
@@ -147,6 +157,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         background.addTrackingArea(NSTrackingArea(
             rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
 
+        updatePromiseStatus()
         reload()
     }
 
@@ -163,12 +174,30 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         updateHover()
     }
 
+    func updatePromiseStatus() {
+        let status = reader.promiseStatus
+        promiseStatus.stringValue = switch (status.pending, status.failed) {
+        case (0, 0): ""
+        case (0, let failed): "受信完了・失敗 \(failed)件"
+        case (let pending, 0): "受信待ち \(pending)件"
+        case (let pending, let failed): "受信待ち \(pending)件・失敗 \(failed)件"
+        }
+        promiseStatus.isHidden = promiseStatus.stringValue.isEmpty
+        collapsedStatus.isActive = promiseStatus.isHidden
+        updateHint()
+    }
+
+    private func updateHint() {
+        hint.isHidden = !shelf.items.isEmpty || !promiseStatus.isHidden
+    }
+
     /// Shows the shelf's current items.
     func reload() {
-        hint.isHidden = !shelf.items.isEmpty
+        updateHint()
         let available = shelf.items.filter(\.isAvailable).count
         dragAll.isHidden = available == 0
         dragAllCount.stringValue = "\(available)"
+        dragAll.setAccessibilityLabel("すべての項目をドラッグ（\(available)件）")
         collectionView.reloadData()
         // The pointer may now be over another item, as after clicking a × (the next item takes its place).
         collectionView.layoutSubtreeIfNeeded()
@@ -186,11 +215,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     private func dragOut(from itemView: ShelfItemView, event: NSEvent) {
-        guard let index = collectionView.indexPath(for: itemView)?.item, let imageView = itemView.imageView else { return }
+        guard let id = itemView.item?.id, let imageView = itemView.imageView else { return }
         let frame = imageView.convert(imageView.bounds, to: view)
-        // Refreshing keeps the order, so the index still points at the same item.
-        shelf.refreshFiles()
-        beginDragOut([shelf.items[index]], from: frame, event: event)
+        guard let item = shelf.refreshedItem(id: id) else { return }
+        beginDragOut([item], from: frame, event: event)
     }
 
     /// Starts dragging the available `items` out, `.copy` only (F6). Missing originals stay (F10).
@@ -204,7 +232,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             draggingItem.setDraggingFrame(frame.offsetBy(dx: offset, dy: -offset), contents: NSWorkspace.shared.icon(forFile: item.url.path))
             return draggingItem
         }
-        let source = ShelfDragSource(urls: available.map(\.url)) { [weak self] source, operation in
+        let source = ShelfDragSource(itemIDs: available.map(\.id)) { [weak self] source, operation in
             self?.dragOutEnded(source, operation: operation)
         }
         dragSource = source
@@ -217,32 +245,27 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         dragSource = nil
         log.info("Drag out ended with operation \(operation.rawValue)")
         guard !operation.isEmpty else { return }
-        onTakeOut?(source.urls)
+        onTakeOut?(source.itemIDs)
     }
 
     /// Takes the item of `itemView` off (F14).
     private func remove(_ itemView: ShelfItemView) {
-        guard let index = collectionView.indexPath(for: itemView)?.item, shelf.items.indices.contains(index) else { return }
-        onRemove?([shelf.items[index].url])
+        guard let id = itemView.item?.id else { return }
+        onRemove?([id])
     }
 
     /// The menu of one item (F14). A missing original cannot be shown in Finder.
     private func menu(for itemView: ShelfItemView) -> NSMenu? {
-        guard let index = collectionView.indexPath(for: itemView)?.item, shelf.items.indices.contains(index) else { return nil }
-        shelf.refreshFiles()
-        let item = shelf.items[index]
+        guard let id = itemView.item?.id, let item = shelf.refreshedItem(id: id) else { return nil }
         let menu = NSMenu()
         let reveal = ActionMenuItem(title: "Finder に表示") { [shelf] in
-            guard let index = shelf.items.firstIndex(of: item) else { return }
-            shelf.refreshFiles()
-            let current = shelf.items[index]
-            guard current.isAvailable else { return }
+            guard let current = shelf.refreshedItem(id: id), current.isAvailable else { return }
             NSWorkspace.shared.activateFileViewerSelecting([current.url])
         }
         reveal.isEnabled = item.isAvailable
         menu.autoenablesItems = false
         menu.addItem(reveal)
-        menu.addItem(ActionMenuItem(title: "シェルフから外す") { [weak self] in self?.onRemove?([item.url]) })
+        menu.addItem(ActionMenuItem(title: "シェルフから外す") { [weak self] in self?.onRemove?([id]) })
         menu.addItem(.separator())
         menu.addItem(makeClearItem())
         return menu

@@ -5,7 +5,7 @@ description: Shelf の File Promise で2件を受信するとき、片方の後�
 
 # File Promise の受信先を守る
 
-受信待ちの間は保存先を残し、書き込まれたファイルは失敗通知を受けるかユーザーが外すまで保持する。先に届いた項目の後始末でこの条件を破ると、次のファイルを保存できなくなったり、届いたファイルを失ったりする。[PRD](../../../docs/PRD.md) の F5・F7・F9・F14 と §7.4 を参照。
+受信待ちの間は保存先を残し、受信したファイルはユーザーが外すまで保持する。受信に失敗した場合も、書き手を確認できないファイルは残す。先に届いた項目の後始末でこの条件を破ると、次のファイルを保存できなくなったり、届いたファイルを失ったりする。[PRD](../../../docs/PRD.md) の F5・F7・F9・F14 と §7.4 を参照。
 
 ## 実行
 
@@ -34,13 +34,13 @@ macOS と Xcode が必要。確認環境は macOS 27.3、Xcode 27.3（27C47）�
 
 ## 変更に追従する
 
-同期コミットは `ea065ce9d8d69f54d8e660a951482b8efb592d7b`。この時点からの差分と作業中の変更を、次の対応関係で確認する。
+同期コミットは `3ad6e67c32838b428fc6d8d6b00a43a749b08e0e`。この時点からの差分と作業中の変更を、次の対応関係で確認する。
 
 | 操作 | 対応する実装 |
 |---|---|
-| 受信開始・書き込み先・結果通知 | `Shelf/Items/InboundReader.swift` の `receivePromises`、`pendingFileCount`、`receivingFolders`、`Shelf/Items/TemporaryStorage.swift` の `makeFolder` |
-| 一覧への追加・削除 | `Shelf/Items/Shelf.swift` の `append`・`remove`、`Shelf/Items/ShelfItem.swift` の `generated`・`url` |
-| 個別に外す・空にする・空フォルダの掃除 | `Shelf/Shelf/ShelfController.swift` の `remove(_:keepingFilesFor:)`・`clear`、`InboundReader.discardGeneratedFile`、`TemporaryStorage.discard(_:keepingFolder:)` |
+| 受信開始・書き込み先・結果通知 | `Shelf/Items/InboundReader.swift` の `receivePromises`、`pendingFileCount`、`Shelf/Items/TemporaryStorage.swift` の `makeFolder`・`receivingFolders`・`finishReceiving` |
+| 一覧への追加・削除 | `Shelf/Items/Shelf.swift` の `append`・`remove`、`Shelf/Items/ShelfItem.swift` の `generated`・`id`・`url` |
+| 個別に外す・空にする・空フォルダの掃除 | `Shelf/Shelf/ShelfController.swift` の `remove(_:keepingFilesFor:)`・`clear`、`TemporaryStorage.discard`・`discardEmptyFolder` |
 | 操作が可能かの照合 | `Shelf/Shelf/ShelfViewController.swift` の `loadView`・`remove`・`menu`、`ShelfController.makePanel` のコールバック配線。画面操作自体は実行しない |
 
 通知や削除のタイミング、操作の可否が変わったら列挙と観測点を更新する。仕様の意図的な変更には根拠を残す。実行可能な反例は製品の問題として報告し、許可なく製品を直したり検証を緩めたりしない。
@@ -48,6 +48,6 @@ macOS と Xcode が必要。確認環境は macOS 27.3、Xcode 27.3（27C47）�
 検出力は一時コピーの `receivePromises` に次の変更を1つずつ入れて確認する。
 
 - `reception.remainingFileCount == 0` を `>= 0` に変える。A の失敗通知だけで B の保存先が消える手順が加わる。
-- `!receivedPaths.contains` の否定を外す。A の失敗後、成功した B のファイルが消える手順が加わる。
+- 失敗処理で受信先の `A` を削除する。A の書き込み後に失敗したときや、B の失敗時に A が消える手順を検出する。
 
 コピーを捨てて元の結果に戻ることを確認する。対象コミットの実装と検証の対応を確認し、再実行してから同期コミットを進める。追従が滞った場合は `/maintain-formal-verification-skill` を使う。

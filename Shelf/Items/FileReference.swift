@@ -4,6 +4,7 @@ import Foundation
 ///
 /// The file reference follows the original. A security-scoped bookmark can grant access after a move (F10).
 struct FileReference: Equatable, Sendable {
+    let id = UUID()
     private(set) var url: URL
     private(set) var bookmark: Data?
     private(set) var isMissing: Bool

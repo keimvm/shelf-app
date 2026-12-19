@@ -9,8 +9,8 @@ final class ShelfViewControllerTests {
     private let shelf = Shelf()
     private let controller: ShelfViewController
     private let window: NSWindow
-    private let first = URL(fileURLWithPath: "/nonexistent/first.txt")
-    private let second = URL(fileURLWithPath: "/nonexistent/second.txt")
+    private let first = GeneratedFile(url: URL(fileURLWithPath: "/nonexistent/first.txt"))
+    private let second = GeneratedFile(url: URL(fileURLWithPath: "/nonexistent/second.txt"))
 
     init() {
         shelf.append([.generated(first, .text), .generated(second, .text)])
@@ -40,10 +40,10 @@ final class ShelfViewControllerTests {
     }
 
     @Test func removeButtonTakesOnlyItsItemOff() throws {
-        var removed: [URL] = []
+        var removed: [ShelfItem.ID] = []
         controller.onRemove = { removed = $0 }
         try removeButton(in: itemView(named: "second.txt")).performClick(nil)
-        #expect(removed == [second])
+        #expect(removed == [second.id])
     }
 
     @Test func removeButtonGetsClicksOnlyWhileShown() throws {
@@ -74,6 +74,34 @@ final class ShelfViewControllerTests {
         #expect(!reveal.isEnabled)
     }
 
+    @Test func oldMenuLeavesANewItemAtTheSamePathOnTheShelf() throws {
+        shelf.remove([first.id, second.id])
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let reader = InboundReader(storage: files.storage)
+        func putNote(_ body: String) throws -> ShelfItem {
+            pasteboard.clearContents()
+            pasteboard.setString("Note\n\(body)", forType: .string)
+            let accepted = reader.read(pasteboard) { [shelf] in shelf.append($0) }
+            #expect(accepted)
+            controller.reload()
+            return try #require(shelf.items.last)
+        }
+
+        controller.onRemove = { [shelf] in shelf.remove($0) }
+        let old = try putNote("first")
+        let menu = try #require(try itemView(named: "Note.txt").onMenu?())
+        let remove = try #require(menu.item(withTitle: "シェルフから外す"))
+        try FileManager.default.moveItem(at: old.url, to: files.storage.root.appendingPathComponent("moved.txt"))
+        let new = try putNote("second")
+        #expect(old.url == new.url)
+
+        menu.performActionForItem(at: menu.index(of: remove))
+        #expect(shelf.items == [new])
+        menu.performActionForItem(at: menu.index(of: remove))
+        #expect(shelf.items == [new])
+    }
+
     @Test func itemMenuEmptiesTheShelf() throws {
         var cleared = false
         controller.onClear = { cleared = true }
@@ -96,7 +124,7 @@ final class ShelfViewControllerTests {
         menu.performActionForItem(at: 0)
         #expect(cleared)
 
-        shelf.remove([first, second])
+        shelf.remove([first.id, second.id])
         menu.delegate?.menuNeedsUpdate?(menu)
         #expect(!menu.items[0].isEnabled)
     }

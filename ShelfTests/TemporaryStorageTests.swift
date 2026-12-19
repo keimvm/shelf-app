@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import Shelf
 
+@MainActor
 struct TemporaryStorageTests {
     private let files = TestFiles()
     private var storage: TemporaryStorage { files.storage }
@@ -10,9 +11,11 @@ struct TemporaryStorageTests {
         FileManager.default.fileExists(atPath: url.path)
     }
 
-    private func write(_ url: URL) throws -> URL {
+    private func write(_ url: URL) throws -> GeneratedFile {
         try Data("x".utf8).write(to: url)
-        return url
+        let file = GeneratedFile(url: url)
+        try storage.record(file)
+        return file
     }
 
     @Test func foldersAreMadeInsideTheDirectory() throws {
@@ -29,8 +32,8 @@ struct TemporaryStorageTests {
         let kept = try write(directory.appendingPathComponent("b.txt"))
 
         storage.discard(discarded)
-        #expect(!exists(discarded))
-        #expect(exists(kept))
+        #expect(!exists(discarded.url))
+        #expect(exists(kept.url))
         #expect(exists(directory))
     }
 
@@ -48,21 +51,29 @@ struct TemporaryStorageTests {
 
     @Test func discardNeverTouchesFilesOutsideTheDirectory() throws {
         let other = TestFiles.makeStorage()
-        defer { other.removeAll() }
+        defer { try? FileManager.default.removeItem(at: other.root) }
         let outside = try other.directory()
-        let original = try write(outside.appendingPathComponent("original.txt"))
+        let original = try other.write(Data("original".utf8), named: "original.txt")
         let sneaky = storage.root.appendingPathComponent("../\(outside.lastPathComponent)/original.txt")
 
         storage.discard(original)
-        storage.discard(sneaky)
-        storage.discard(storage.root)
-        #expect(exists(original))
+        storage.discard(GeneratedFile(url: sneaky))
+        storage.discard(GeneratedFile(url: storage.root))
+        #expect(exists(original.url))
     }
 
     @Test func removeAllDeletesLeftovers() throws {
         _ = try write(try storage.makeFolder().appendingPathComponent("a.txt"))
         storage.removeAll()
         #expect(!exists(storage.root))
+    }
+
+    @Test func cleanupPreservesAnUnmarkedDirectory() throws {
+        try FileManager.default.createDirectory(at: storage.root, withIntermediateDirectories: false)
+        let file = try storage.write(Data("note".utf8), named: "Note.txt")
+        storage.removeAll()
+        #expect(!exists(file.url))
+        #expect(exists(storage.root))
     }
 
     @Test func uniqueURLNumbersTakenNames() throws {

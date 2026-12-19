@@ -14,25 +14,31 @@ final class InboundReader {
     static let readableTypes: [NSPasteboard.PasteboardType] =
         [.fileURL, .URL, .string] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
 
-    private let storage: TemporaryStorage
-    /// A drop's folder can be empty between deliveries, even after a successful delivery.
-    private var receivingFolders: Set<String> = []
+    let storage: TemporaryStorage
 
-    /// Includes files whose delivery failed until their callback has been handled on the main actor.
-    private(set) var pendingFileCount = 0 {
+    struct PromiseStatus {
+        private(set) var pending = 0
+        private(set) var failed = 0
+
+        mutating func beginReceiving(_ count: Int) {
+            if pending == 0 { failed = 0 }
+            pending += count
+        }
+
+        mutating func finishFile(failed: Bool) {
+            pending -= 1
+            if failed { self.failed += 1 }
+        }
+    }
+
+    private(set) var promiseStatus = PromiseStatus() {
         didSet { onPendingFilesChanged?() }
     }
+    var pendingFileCount: Int { promiseStatus.pending }
     var onPendingFilesChanged: (() -> Void)?
 
     init(storage: TemporaryStorage) {
         self.storage = storage
-    }
-
-    /// Check at deletion time, since a drag out can delay cleanup until after the drop finishes.
-    func discardGeneratedFile(_ url: URL) {
-        let keepFolder = !receivingFolders.isEmpty
-            && receivingFolders.contains(url.deletingLastPathComponent().resolvingSymlinksInPath().path)
-        storage.discard(url, keepingFolder: keepFolder)
     }
 
     private static let promiseQueue: OperationQueue = {
@@ -80,7 +86,7 @@ final class InboundReader {
         // A fresh folder per drop, so promised files with the same name do not collide.
         let destination: URL
         do {
-            destination = try storage.makeFolder()
+            destination = try storage.makeFolder(receiving: true)
         } catch {
             Self.log.error("Could not create promise folder: \(error.localizedDescription, privacy: .public)")
             return false
@@ -88,59 +94,51 @@ final class InboundReader {
 
         @MainActor final class Reception {
             var remainingFileCount = 0
-            var hasFailures = false
-            var receivedURLs: [URL] = []
         }
         let reception = Reception()
         let folder = destination.resolvingSymlinksInPath().path
-        receivingFolders.insert(folder)
         for receiver in receivers {
             receiver.receivePromisedFiles(atDestination: destination, options: [:], operationQueue: Self.promiseQueue) { @Sendable url, error in
-                // Runs on `promiseQueue`, not the main actor.
+                // AppKit provides no usable file URL when a promise fails.
+                let delivery = Result {
+                    if let error { throw error }
+                    return GeneratedFile(url: url)
+                }
                 Task { @MainActor in
-                    if let error {
+                    let failed: Bool
+                    do {
+                        let file = try delivery.get()
+                        guard file.url.deletingLastPathComponent().resolvingSymlinksInPath().path == folder else {
+                            throw CocoaError(.fileReadNoPermission)
+                        }
+                        try self.storage.record(file)
+                        completion([.generated(file, .promise)])
+                        failed = false
+                    } catch {
+                        failed = true
                         Self.log.error("Promised file failed: \(error.localizedDescription, privacy: .public)")
-                        // The API says to ignore the callback URL when delivery fails.
-                        reception.hasFailures = true
-                    } else {
-                        reception.receivedURLs.append(url)
-                        completion([.generated(url, .promise)])
                     }
                     reception.remainingFileCount -= 1
                     if reception.remainingFileCount == 0 {
-                        self.receivingFolders.remove(folder)
-                        if reception.hasFailures {
-                            let receivedPaths = reception.receivedURLs.map { $0.standardizedFileURL.pathComponents }
-                            let contents = (try? FileManager.default.contentsOfDirectory(at: destination, includingPropertiesForKeys: nil)) ?? []
-                            for file in contents {
-                                let path = file.standardizedFileURL.pathComponents
-                                if !receivedPaths.contains(where: { $0.starts(with: path) }) {
-                                    self.storage.discard(file)
-                                }
-                            }
-                        }
-                        if (try? FileManager.default.contentsOfDirectory(atPath: destination.path))?.isEmpty == true {
-                            self.storage.discard(destination)
-                        }
+                        self.storage.finishReceiving(in: destination)
                     }
                     // Add a delivered item before allowing the shelf to close.
-                    self.pendingFileCount -= 1
+                    self.promiseStatus.finishFile(failed: failed)
                 }
             }
             // fileNames is populated by receivePromisedFiles; fileTypes can undercount legacy promises.
             // Even a request that fails without a file name reports an error through its callback.
             let fileCount = max(1, receiver.fileNames.count)
             reception.remainingFileCount += fileCount
-            pendingFileCount += fileCount
+            promiseStatus.beginReceiving(fileCount)
         }
         return true
     }
 
     private func writeText(_ text: String) -> ShelfItem? {
         do {
-            let url = TemporaryStorage.uniqueURL(for: "\(Self.fileName(fromText: text)).txt", in: try storage.directory())
-            try Data(text.utf8).write(to: url, options: .atomic)
-            return .generated(url, .text)
+            let file = try storage.write(Data(text.utf8), named: "\(Self.fileName(fromText: text)).txt")
+            return .generated(file, .text)
         } catch {
             Self.log.error("Could not write text: \(error.localizedDescription, privacy: .public)")
             return nil
@@ -150,10 +148,8 @@ final class InboundReader {
     private func writeWebloc(_ webURL: URL, name: String?) -> ShelfItem? {
         let title = Self.sanitized(name ?? "") ?? Self.sanitized(webURL.host() ?? "") ?? "リンク"
         do {
-            let url = TemporaryStorage.uniqueURL(for: "\(title).webloc", in: try storage.directory())
             let data = try PropertyListSerialization.data(fromPropertyList: ["URL": webURL.absoluteString], format: .xml, options: 0)
-            try data.write(to: url, options: .atomic)
-            return .generated(url, .webURL)
+            return .generated(try storage.write(data, named: "\(title).webloc"), .webURL)
         } catch {
             Self.log.error("Could not write webloc: \(error.localizedDescription, privacy: .public)")
             return nil
