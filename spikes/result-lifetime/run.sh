@@ -17,8 +17,9 @@ codesign --verify "$app"
 echo "$bin"
 case "${1:-test}" in
     build) ;;
-    drag) exec "$bin" drag ;;
+    drag|promise|delayed|early|accept-only) exec "$bin" "$1" ;;
     test)
+        "$bin" destinations
         "$bin" current
         "$bin" compare
         run=$(uuidgen)
@@ -27,5 +28,5 @@ case "${1:-test}" in
         if [ "$status" != 86 ]; then echo "unexpected exit $status" >&2; exit 1; fi
         "$bin" recover "$run"
         ;;
-    *) echo "usage: $0 [test|build|drag]" >&2; exit 2 ;;
+    *) echo "usage: $0 [test|build|drag|promise|delayed|early|accept-only]" >&2; exit 2 ;;
 esac
