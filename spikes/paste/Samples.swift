@@ -1,0 +1,62 @@
+import AppKit
+
+func report(_ message: String) {
+    FileHandle.standardOutput.write(Data((message + "\n").utf8))
+}
+
+@MainActor
+func reportButtons(in window: NSWindow) {
+    guard let top = NSScreen.screens.first?.frame.maxY else { return }
+    for case let button as NSButton in window.contentView!.subviews {
+        let rect = window.convertToScreen(button.convert(button.bounds, to: nil))
+        report("button=\(button.title) x=\(Int(rect.midX)) y=\(Int(top - rect.midY))")
+    }
+}
+
+typealias TypeID = NSPasteboard.PasteboardType
+
+@MainActor
+func testBoard() -> (Sample, NSPasteboard)? {
+    let args = CommandLine.arguments
+    guard args.count == 4, args[1] == "exchange", let sample = Sample(rawValue: args[2]),
+          let id = UUID(uuidString: args[3]) else { return nil }
+    return (sample, NSPasteboard(name: .init("ShelfPaste." + id.uuidString)))
+}
+
+enum Sample: String, CaseIterable {
+    case text, web, empty, unsupported, mixed, promise, missing
+
+    static let body = "Shelf #9\n<p>検証用</p>"
+    static let link = "https://example.invalid/shelf-9"
+    static let file = "file:///shelf-9-does-not-exist"
+
+    @MainActor
+    var items: [NSPasteboardItem] {
+        switch self {
+        case .text: [item([.string: Self.body])]
+        case .web: [item([.URL: Self.link, .string: "label"])]
+        case .empty: []
+        case .unsupported: [item([TypeID("dev.keimvm.unsupported"): "x"])]
+        case .mixed:
+            [item([.fileURL: Bundle.main.url(forResource: "sample", withExtension: "txt")!.absoluteString,
+                   .string: Self.body])]
+        case .missing: [item([.fileURL: Self.file, .string: Self.body])]
+        case .promise: [item([TypeID(NSFilePromiseReceiver.readableDraggedTypes[0]): "x", .string: Self.body])]
+        }
+    }
+}
+
+@MainActor
+func item(_ values: [TypeID: String]) -> NSPasteboardItem {
+    let item = NSPasteboardItem()
+    for (type, value) in values {
+        precondition(item.setString(value, forType: type))
+    }
+    return item
+}
+
+@MainActor
+func write(_ items: [NSPasteboardItem], to board: NSPasteboard) -> Bool {
+    board.prepareForNewContents(with: .currentHostOnly)
+    return items.isEmpty || board.writeObjects(items)
+}

@@ -1,0 +1,38 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+
+build() {
+    name="$1"
+    shift
+    app="build/$name.app"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+    printf 'Shelf sample\n' > "$app/Contents/Resources/sample.txt"
+    cat > "$app/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key><string>$name</string>
+    <key>CFBundleIdentifier</key><string>dev.keimvm.ShelfPaste.$name</string>
+    <key>CFBundleName</key><string>$name</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSUIElement</key><true/>
+</dict>
+</plist>
+EOF
+    swiftc -swift-version 6 -target "$(uname -m)-apple-macosx14.0" -O -whole-module-optimization \
+        Samples.swift "$name/main.swift" "$@" -o "$app/Contents/MacOS/$name"
+    codesign --force --sign - --entitlements ../../Shelf/Resources/Shelf.entitlements "$app"
+    codesign --verify --strict "$app"
+}
+
+build Paste ../../Shelf/Shelf/ShelfPanel.swift Probe.swift Tests.swift
+build Source
+build/Paste.app/Contents/MacOS/Paste test
+for sample in text web empty unsupported mixed promise missing; do
+    id=$(uuidgen)
+    build/Source.app/Contents/MacOS/Source exchange "$sample" "$id"
+    build/Paste.app/Contents/MacOS/Paste exchange "$sample" "$id"
+done
