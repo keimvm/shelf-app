@@ -4,28 +4,35 @@ import Foundation
 ///
 /// The file reference follows the original. A security-scoped bookmark can grant access after a move (F10).
 struct FileReference: Equatable, Sendable {
+    enum Availability: Sendable {
+        case available, missing, unreadable
+    }
+
     let id = UUID()
+    let identity: FileIdentity?
     private(set) var url: URL
     private(set) var bookmark: Data?
-    private(set) var isMissing: Bool
+    private(set) var availability: Availability
+    var isMissing: Bool { availability != .available }
     /// Swift's URL bridge converts a file reference to a path, losing its ability to follow renames.
     private let fileReferenceURL: NSURL?
 
     init(url: URL) {
         self.url = url
+        identity = FileIdentity(url)
         fileReferenceURL = CFURLCreateFileReferenceURL(nil, url as CFURL, nil)?.takeRetainedValue() as NSURL?
-        isMissing = fileReferenceURL == nil
+        availability = fileReferenceURL == nil ? .missing : .available
         bookmark = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
     }
 
     var isAtKnownLocation: Bool {
-        !isMissing && fileReferenceURL?.filePathURL == url && Self.isReadableOutsideTrash(url)
+        !isMissing && fileReferenceURL?.filePathURL == url && Self.availability(at: url) == .available
     }
 
     /// The caller stops any access it starts here.
     func refreshed(startAccess: (URL) -> Void) -> FileReference {
         var copy = self
-        copy.isMissing = true
+        copy.availability = .missing
         guard let fileReferenceURL else { return copy }
 
         // A bookmark can resolve to a different file that took the original's old path.
@@ -40,16 +47,16 @@ struct FileReference: Equatable, Sendable {
         }
         guard let current = fileReferenceURL.filePathURL else { return copy }
         copy.url = current
-        guard Self.isReadableOutsideTrash(current) else { return copy }
-        copy.isMissing = false
+        copy.availability = Self.availability(at: current)
+        guard !copy.isMissing else { return copy }
         if isStale, let fresh = try? current.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil) {
             copy.bookmark = fresh
         }
         return copy
     }
 
-    private static func isReadableOutsideTrash(_ url: URL) -> Bool {
-        !url.pathComponents.contains { $0 == ".Trash" || $0 == ".Trashes" }
-            && FileManager.default.isReadableFile(atPath: url.path)
+    private static func availability(at url: URL) -> Availability {
+        if url.pathComponents.contains(where: { $0 == ".Trash" || $0 == ".Trashes" }) { return .missing }
+        return FileManager.default.isReadableFile(atPath: url.path) ? .available : .unreadable
     }
 }

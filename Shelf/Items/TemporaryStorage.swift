@@ -17,22 +17,35 @@ struct FileIdentity: Equatable, Sendable {
         let birth = info.st_birthtimespec
         attribute = "dev.keimvm.Shelf.\(info.st_dev).\(info.st_ino).\(birth.tv_sec).\(birth.tv_nsec)"
     }
-}
 
-extension GeneratedFile {
-    func readText() throws -> String {
-        guard let identity, !identity.isDirectory else { throw CocoaError(.fileReadNoSuchFile) }
+    func withVerifiedFile<T>(at url: URL, read: (FileHandle, Int) throws -> T) throws -> T {
+        guard !isDirectory else { throw CocoaError(.fileReadNoSuchFile) }
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         var info = stat()
-        guard fstat(fd, &info) == 0, FileIdentity(info) == identity else { throw CocoaError(.fileReadNoSuchFile) }
-        guard let data = try handle.readToEnd() else { throw CocoaError(.fileReadCorruptFile) }
-        // Preserve a leading U+FEFF and reject any byte sequence that needed repair.
-        let text = String(decoding: data, as: UTF8.self)
-        guard text.utf8.elementsEqual(data) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
-        guard FileIdentity(url) == identity else { throw CocoaError(.fileReadNoSuchFile) }
-        return text
+        guard fstat(fd, &info) == 0, FileIdentity(info) == self else { throw CocoaError(.fileReadNoSuchFile) }
+        let result = try read(handle, Int(info.st_size))
+        guard FileIdentity(url) == self else { throw CocoaError(.fileReadNoSuchFile) }
+        return result
+    }
+}
+
+extension Data {
+    var strictUTF8: String? {
+        let text = String(decoding: self, as: UTF8.self)
+        return text.utf8.elementsEqual(self) ? text : nil
+    }
+}
+
+extension GeneratedFile {
+    func readText() throws -> String {
+        guard let identity else { throw CocoaError(.fileReadNoSuchFile) }
+        return try identity.withVerifiedFile(at: url) { handle, _ in
+            guard let data = try handle.readToEnd() else { throw CocoaError(.fileReadCorruptFile) }
+            guard let text = data.strictUTF8 else { throw CocoaError(.fileReadInapplicableStringEncoding) }
+            return text
+        }
     }
 }
 
