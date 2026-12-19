@@ -9,30 +9,21 @@ final class InboundReaderTests {
         var items: [ShelfItem] = []
     }
 
-    private let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ShelfTests-\(UUID().uuidString)", isDirectory: true)
-    // A uniquely named pasteboard, so tests never touch the user's clipboard or drag pasteboard.
-    private let pasteboardName = NSPasteboard.Name("dev.keimvm.ShelfTests.\(UUID().uuidString)")
-    private let pasteboard: NSPasteboard
+    private let files = TestFiles()
+    private let pasteboard = NSPasteboard.withUniqueName()
 
-    init() throws {
-        pasteboard = NSPasteboard(name: pasteboardName)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        pasteboard.clearContents()
-    }
-
-    deinit {
-        NSPasteboard(name: pasteboardName).releaseGlobally()
-        try? FileManager.default.removeItem(at: directory)
+    isolated deinit {
+        pasteboard.releaseGlobally()
     }
 
     private func read() -> (accepted: Bool, items: [ShelfItem]) {
         let received = Received()
-        let accepted = InboundReader(storage: TemporaryStorage(root: directory)).read(pasteboard) { received.items += $0 }
+        let accepted = InboundReader(storage: files.storage).read(pasteboard) { received.items += $0 }
         return (accepted, received.items)
     }
 
     private func makeFile(_ name: String, contents: String = "x") throws -> URL {
-        let url = directory.appendingPathComponent("originals", isDirectory: true).appendingPathComponent(name)
+        let url = files.storage.root.appendingPathComponent("originals", isDirectory: true).appendingPathComponent(name)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(contents.utf8).write(to: url)
         return url
@@ -54,7 +45,7 @@ final class InboundReaderTests {
             #expect(reference.bookmark != nil)
         }
         // Nothing is generated for files.
-        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["originals"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: files.storage.root.path) == ["originals"])
     }
 
     @Test func fileURLsWinOverText() throws {
@@ -145,8 +136,12 @@ final class InboundReaderTests {
     @Test(arguments: [
         ("a/b:c", "a-b-c"),
         ("   ", "テキスト"),
+        ("\r\n\n週報\u{2028}本文", "週報"),
+        ("\n   \n本文", "テキスト"),
+        ("\r\n\n", "テキスト"),
         (".hidden", "hidden"),
         (String(repeating: "あ", count: 60), String(repeating: "あ", count: 40)),
+        (String(repeating: "👩‍💻", count: 41), String(repeating: "👩‍💻", count: 40)),
     ])
     func fileNameFromText(text: String, expected: String) {
         #expect(InboundReader.fileName(fromText: text) == expected)

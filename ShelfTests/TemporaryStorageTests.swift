@@ -3,9 +3,8 @@ import Testing
 @testable import Shelf
 
 struct TemporaryStorageTests {
-    private let storage = TemporaryStorage(
-        root: FileManager.default.temporaryDirectory.appendingPathComponent("ShelfTests-\(UUID().uuidString)", isDirectory: true)
-    )
+    private let files = TestFiles()
+    private var storage: TemporaryStorage { files.storage }
 
     private func exists(_ url: URL) -> Bool {
         FileManager.default.fileExists(atPath: url.path)
@@ -17,7 +16,6 @@ struct TemporaryStorageTests {
     }
 
     @Test func foldersAreMadeInsideTheDirectory() throws {
-        defer { storage.removeAll() }
         let a = try storage.makeFolder()
         let b = try storage.makeFolder()
         #expect(a != b)
@@ -26,7 +24,6 @@ struct TemporaryStorageTests {
     }
 
     @Test func discardDeletesOnlyThatFile() throws {
-        defer { storage.removeAll() }
         let directory = try storage.directory()
         let discarded = try write(directory.appendingPathComponent("a.txt"))
         let kept = try write(directory.appendingPathComponent("b.txt"))
@@ -38,7 +35,6 @@ struct TemporaryStorageTests {
     }
 
     @Test func discardRemovesAFolderWithItsLastFile() throws {
-        defer { storage.removeAll() }
         let folder = try storage.makeFolder()
         let first = try write(folder.appendingPathComponent("first.png"))
         let second = try write(folder.appendingPathComponent("second.png"))
@@ -51,9 +47,9 @@ struct TemporaryStorageTests {
     }
 
     @Test func discardNeverTouchesFilesOutsideTheDirectory() throws {
-        let outside = FileManager.default.temporaryDirectory.appendingPathComponent("ShelfTests-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: outside) }
+        let other = TestFiles.makeStorage()
+        defer { other.removeAll() }
+        let outside = try other.directory()
         let original = try write(outside.appendingPathComponent("original.txt"))
         let sneaky = storage.root.appendingPathComponent("../\(outside.lastPathComponent)/original.txt")
 
@@ -70,7 +66,6 @@ struct TemporaryStorageTests {
     }
 
     @Test func uniqueURLNumbersTakenNames() throws {
-        defer { storage.removeAll() }
         let directory = try storage.directory()
         let first = TemporaryStorage.uniqueURL(for: "note.txt", in: directory)
         #expect(first.lastPathComponent == "note.txt")
@@ -82,14 +77,12 @@ struct TemporaryStorageTests {
     }
 
     @Test func uniqueURLWithoutExtension() throws {
-        defer { storage.removeAll() }
         let directory = try storage.directory()
         try Data().write(to: directory.appendingPathComponent("README"))
         #expect(TemporaryStorage.uniqueURL(for: "README", in: directory).lastPathComponent == "README 2")
     }
 
     @Test func longNameStaysWritableWhenNumberGainsADigit() throws {
-        defer { storage.removeAll() }
         let directory = try storage.directory()
         let name = String(repeating: "a", count: 300) + ".webloc"
         var urls: Set<URL> = []
@@ -103,7 +96,6 @@ struct TemporaryStorageTests {
     }
 
     @Test func oversizedSingleCharacterStillGetsAWritableName() throws {
-        defer { storage.removeAll() }
         let directory = try storage.directory()
         let name = "a" + String(repeating: "\u{301}", count: 300) + ".webloc"
         let url = TemporaryStorage.uniqueURL(for: name, in: directory)

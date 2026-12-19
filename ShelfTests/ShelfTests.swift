@@ -21,6 +21,24 @@ struct ShelfModelTests {
         #expect(shelf.items.map(\.name) == ["one", "two"])
     }
 
+    @Test func batchKeepsFirstOccurrenceOfEachOriginalAndAllGeneratedItems() {
+        let shelf = Shelf()
+        let text = ShelfItem.generated(URL(fileURLWithPath: "/tmp/one"), .text)
+        let first = file("/tmp/one")
+        let second = file("/tmp/two")
+        var changes = 0
+        shelf.onChange = { changes += 1 }
+
+        shelf.append([text, first, second, file("/tmp/./one"), text, second])
+        #expect(shelf.items == [text, first, second, text])
+        #expect(changes == 1)
+
+        #expect(shelf.remove([first.url]) == [text, first, text])
+        shelf.append([first, second])
+        #expect(shelf.items == [second, first])
+        #expect(changes == 3)
+    }
+
     @Test func onChangeOnlyWhenSomethingWasAdded() {
         let shelf = Shelf()
         var changes = 0
@@ -45,10 +63,30 @@ struct ShelfModelTests {
         #expect(changes == 1)
     }
 
+    @Test func removingAStaleListKeepsNewItemsUntilCleared() {
+        let shelf = Shelf()
+        let first = file("/tmp/one")
+        let text = ShelfItem.generated(URL(fileURLWithPath: "/tmp/note.txt"), .text)
+        let last = file("/tmp/two")
+        shelf.append([first, text, last])
+        var changes = 0
+        shelf.onChange = { changes += 1 }
+
+        let stale = [first.url, first.url, URL(fileURLWithPath: "/tmp/old")]
+        #expect(shelf.remove(stale) == [first])
+        #expect(shelf.items == [text, last])
+        #expect(changes == 1)
+
+        #expect(shelf.remove([text.url, last.url]) == [text, last])
+        #expect(shelf.items.isEmpty)
+        #expect(shelf.remove([]).isEmpty)
+        #expect(changes == 2)
+    }
+
     @Test func refreshMarksDeletedFilesMissing() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ShelfTests-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = TestFiles.makeStorage()
+        defer { storage.removeAll() }
+        let directory = try storage.directory()
         let kept = directory.appendingPathComponent("kept.txt")
         let deleted = directory.appendingPathComponent("deleted.txt")
         try Data("x".utf8).write(to: kept)
@@ -66,5 +104,38 @@ struct ShelfModelTests {
         shelf.refreshFiles()
         #expect(shelf.items.map(\.isAvailable) == [true, false, true])
         #expect(changes == 1)
+    }
+
+    @Test func refreshFollowsRenameAndRestorationFromTrash() throws {
+        let storage = TestFiles.makeStorage()
+        defer { storage.removeAll() }
+        let directory = try storage.directory()
+        let original = directory.appendingPathComponent("file.txt")
+        let renamed = directory.appendingPathComponent("File.txt")
+        let trash = directory.appendingPathComponent(".Trash", isDirectory: true)
+        let trashed = trash.appendingPathComponent("File.txt")
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        try Data("original".utf8).write(to: original)
+
+        let shelf = Shelf()
+        defer { shelf.releaseAccess() }
+        shelf.append([.file(FileReference(url: original))])
+        var changes = 0
+        shelf.onChange = { changes += 1 }
+
+        try FileManager.default.moveItem(at: original, to: renamed)
+        shelf.refreshFiles()
+        #expect(shelf.items.map(\.name) == ["File.txt"])
+        #expect(shelf.items.map(\.isAvailable) == [true])
+
+        try FileManager.default.moveItem(at: renamed, to: trashed)
+        shelf.refreshFiles()
+        #expect(shelf.items.map(\.isAvailable) == [false])
+
+        try FileManager.default.moveItem(at: trashed, to: renamed)
+        shelf.refreshFiles()
+        #expect(shelf.items.map(\.isAvailable) == [true])
+        shelf.refreshFiles()
+        #expect(changes == 3)
     }
 }

@@ -25,15 +25,15 @@ final class GlobalDragMonitor {
         var isExternalDrag = false
     }
 
-    private let preferences: Preferences
+    private let sensitivity: () -> ShakeSensitivity
     private let dragChangeCount: () -> Int
     private let log = Logger(subsystem: "dev.keimvm.Shelf", category: "drag")
     private var monitors: [Any] = []
     private var press: Press?
     private var detector = ShakeDetector()
 
-    init(preferences: Preferences, dragChangeCount: (() -> Int)? = nil) {
-        self.preferences = preferences
+    init(sensitivity: @escaping () -> ShakeSensitivity, dragChangeCount: (() -> Int)? = nil) {
+        self.sensitivity = sensitivity
         if let dragChangeCount {
             self.dragChangeCount = dragChangeCount
         } else {
@@ -102,7 +102,7 @@ final class GlobalDragMonitor {
             beganInThisApp: inThisApp
         )
         detector.reset()
-        detector.sensitivity = preferences.shakeSensitivity
+        detector.sensitivity = sensitivity()
     }
 
     private func drag(to point: CGPoint, time: TimeInterval) {

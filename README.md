@@ -87,11 +87,18 @@ Release ビルドの出力先は `build/DerivedData.noindex/Build/Products/Relea
 
 ### テスト
 
+変更した箇所を絞って確認できます。引数を省くと、Xcode の全テストに続いて File Promise の受信と削除を148通りの操作順で検証します。
+
 ```sh
-xcodebuild test -project Shelf.xcodeproj -scheme Shelf -derivedDataPath build/DerivedData.noindex
+scripts/test.sh
+scripts/test.sh ShelfModelTests
+scripts/test.sh 'ShelfModelTests/appendKeepsOrder()'
+scripts/test.sh promises
 ```
 
-テスト中はショートカットの登録や一時ファイルの掃除を行いません。
+`promises` は[受信と削除の検証](.agents/skills/promise-lifetime/SKILL.md)だけを実行します。初回と入力の変更時に検証プログラムをビルドし、毎回新しい一時領域で検証します。
+
+Xcode のテストが失敗した場合や指定したテストが見つからない場合は、出力された `.xcresult` を Xcode で開いてください。テスト中の Shelf はショートカットの登録や利用中の一時ファイルの掃除を行いません。
 
 通常の Debug 実行ではインストール版と同じ Bundle ID を使うため、同時に起動しないでください。テスト用のアプリが LaunchServices に登録された場合は次のコマンドで登録を外せます。
 

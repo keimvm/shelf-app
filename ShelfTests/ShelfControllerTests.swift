@@ -40,24 +40,21 @@ struct ShelfPlacementTests {
 
 @MainActor
 final class ShelfControllerTests {
-    private let storage = TemporaryStorage(
-        root: FileManager.default.temporaryDirectory.appendingPathComponent("ShelfTests-\(UUID().uuidString)", isDirectory: true)
-    )
+    private let files = TestFiles()
     private let controller: ShelfController
-    private let pasteboardName = NSPasteboard.Name("dev.keimvm.ShelfTests.\(UUID().uuidString)")
+    private let pasteboard = NSPasteboard.withUniqueName()
     /// A point on the main screen, away from its edges.
     private let point: CGPoint
 
     init() {
-        controller = ShelfController(storage: storage)
+        controller = ShelfController(storage: files.storage)
         let frame = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         point = CGPoint(x: frame.midX, y: frame.midY)
     }
 
     isolated deinit {
         controller.hide()
-        NSPasteboard(name: pasteboardName).releaseGlobally()
-        storage.removeAll()
+        pasteboard.releaseGlobally()
     }
 
     /// A point just inside the shelf shown beside `cursor`, which has room on its right.
@@ -67,7 +64,6 @@ final class ShelfControllerTests {
 
     /// Shows the shelf and puts `text` on it as a drop would, and returns the generated file.
     private func putText(_ text: String) throws -> URL {
-        let pasteboard = NSPasteboard(name: pasteboardName)
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
         controller.show(near: point)
@@ -125,7 +121,7 @@ final class ShelfControllerTests {
     }
 
     @Test func clearRemovesEverythingButTheOriginals() throws {
-        let original = try storage.makeFolder().appendingPathComponent("original.txt")
+        let original = try files.storage.makeFolder().appendingPathComponent("original.txt")
         try Data("x".utf8).write(to: original)
         let generated = try putText("note")
         controller.shelf.append([.file(FileReference(url: original))])

@@ -9,10 +9,18 @@ struct FileReference: Equatable, Sendable {
     private(set) var bookmark: Data?
     /// The original was deleted or moved to the Trash. It is looked for again on the next refresh.
     private(set) var isMissing = false
+    /// Swift's URL bridge converts a file reference to a path, losing its ability to follow renames.
+    private let fileReferenceURL: NSURL?
 
     init(url: URL) {
         self.url = url
+        fileReferenceURL = CFURLCreateFileReferenceURL(nil, url as CFURL, nil)?.takeRetainedValue() as NSURL?
         bookmark = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+    }
+
+    var isAtKnownLocation: Bool {
+        !isMissing && fileReferenceURL?.filePathURL == url && Self.isPresent(url)
+            && FileManager.default.isReadableFile(atPath: url.path)
     }
 
     /// The reference after following a move or rename through the bookmark (F10).

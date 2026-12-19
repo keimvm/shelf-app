@@ -5,9 +5,7 @@ import Testing
 /// The × of each item and the menus that take items off or empty the shelf (F14).
 @MainActor
 final class ShelfViewControllerTests {
-    private let storage = TemporaryStorage(
-        root: FileManager.default.temporaryDirectory.appendingPathComponent("ShelfTests-\(UUID().uuidString)", isDirectory: true)
-    )
+    private let files = TestFiles()
     private let shelf = Shelf()
     private let controller: ShelfViewController
     private let window: NSWindow
@@ -16,7 +14,7 @@ final class ShelfViewControllerTests {
 
     init() {
         shelf.append([.generated(first, .text), .generated(second, .text)])
-        controller = ShelfViewController(shelf: shelf, reader: InboundReader(storage: storage))
+        controller = ShelfViewController(shelf: shelf, reader: InboundReader(storage: files.storage))
         window = NSWindow(contentViewController: controller)
         window.setContentSize(ShelfController.size)
         controller.view.layoutSubtreeIfNeeded()
@@ -24,7 +22,6 @@ final class ShelfViewControllerTests {
 
     isolated deinit {
         window.close()
-        storage.removeAll()
     }
 
     /// The view of the item named `name`.

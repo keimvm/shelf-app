@@ -4,6 +4,8 @@ import Testing
 @testable import Shelf
 
 struct HotKeyTests {
+    private let settings = TestDefaults()
+
     private func keyDown(_ keyCode: Int, _ modifiers: NSEvent.ModifierFlags) -> NSEvent {
         NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
@@ -36,25 +38,28 @@ struct HotKeyTests {
     }
 
     @Test func preferencesKeepDefaultChangeAndNone() {
-        let defaults = UserDefaults(suiteName: "HotKeyTests-\(UUID().uuidString)")!
+        let defaults = settings.defaults
         #expect(Preferences(defaults: defaults).shelfHotKey == .shelfDefault)
+        #expect(Preferences(defaults: defaults).shakeSensitivity == .standard)
 
         let changed = HotKey(keyCode: UInt16(kVK_ANSI_S), modifiers: [.option, .shift])
         Preferences(defaults: defaults).shelfHotKey = changed
+        Preferences(defaults: defaults).shakeSensitivity = .highest
         #expect(Preferences(defaults: defaults).shelfHotKey == changed)
+        #expect(Preferences(defaults: defaults).shakeSensitivity == .highest)
 
         Preferences(defaults: defaults).shelfHotKey = nil
         #expect(Preferences(defaults: defaults).shelfHotKey == nil)
     }
 
     @Test func shortcutChosenInVersion01CarriesOver() {
-        let defaults = UserDefaults(suiteName: "HotKeyTests-\(UUID().uuidString)")!
+        let defaults = settings.defaults
         defaults.set(["keyCode": kVK_F6, "modifiers": 0], forKey: "newShelfHotKey")
         #expect(Preferences(defaults: defaults).shelfHotKey == HotKey(keyCode: UInt16(kVK_F6), modifiers: []))
     }
 
     @Test func retiredSettingsAreRemoved() {
-        let defaults = UserDefaults(suiteName: "HotKeyTests-\(UUID().uuidString)")!
+        let defaults = settings.defaults
         defaults.set(true, forKey: "placesFinderSelection")
         _ = Preferences(defaults: defaults)
         #expect(defaults.object(forKey: "placesFinderSelection") == nil)
