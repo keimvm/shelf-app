@@ -50,6 +50,8 @@ final class ShelfItemView: NSCollectionViewItem {
 
     override func loadView() {
         let icon = NSImageView()
+        // NSImageView's default registration intercepts Finder drops meant for ShelfDropView.
+        icon.unregisterDraggedTypes()
         icon.imageScaling = .scaleProportionallyUpOrDown
 
         let label = NSTextField(labelWithString: "")
