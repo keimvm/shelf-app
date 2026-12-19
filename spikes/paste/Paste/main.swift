@@ -8,6 +8,7 @@ if let (sample, board) = testBoard() {
     case .text: result == .text(Sample.body) && probe.queries == 4
     case .web: result == .web(Sample.link) && probe.queries == 4
     case .empty: result == nil && probe.queries == 1
+    case .separate: result == nil && probe.queries == 4
     default: result == nil && probe.queries == 3
     }
     report("\(ok ? "PASS" : "FAIL") exchange \(sample.rawValue) \(probe.summary)")

@@ -37,7 +37,7 @@ func runTests() -> Bool {
     test("file", [item([.fileURL: Sample.file])], nil, 3)
     test("file-with-text", Sample.mixed.items, nil, 3)
     test("missing-file-with-text", Sample.missing.items, nil, 3)
-    test("separate-items", Sample.text.items + [item([.fileURL: Sample.file])], nil, 1)
+    test("separate-items", Sample.separate.items, nil, 4)
     test("file-as-url", [item([.URL: Sample.file, .string: Sample.body])], nil, 4)
     test("non-web", [item([.URL: "mailto:test@example.invalid", .string: Sample.body])], nil, 4)
     test("missing-host", [item([.URL: "https:///bad", .string: Sample.body])], nil, 4)
