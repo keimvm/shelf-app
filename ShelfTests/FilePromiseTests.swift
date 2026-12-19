@@ -38,6 +38,34 @@ final class FilePromiseTests {
         try dropView().subviews.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }.map(\.stringValue)
     }
 
+    @Test func aLateFileKeepsTheSelectionPreviewAndStatusVisible() async throws {
+        let text = try files.storage.write(Data("text".utf8), named: "Note.txt")
+        shelf.append([.generated(text, .text)])
+        let receiver = DeferredPromiseReceiver(names: ["bad.txt", "late.txt"])
+        receive(receiver)
+        await receiver.deliver(to: reader, error: CocoaError(.fileWriteUnknown))
+        let view = try #require(controller.viewController)
+        let cell = try view.cell(0)
+        let grid = try #require(cell.view.enclosingScrollView)
+        let gridSize = grid.frame.size
+        cell.onSelect?(text.id)
+        try view.press("本文を確認")
+        #expect(try messages() == ["受信待ち 1件・失敗 1件"])
+        #expect(grid.frame.size == gridSize)
+        let status = try #require(try dropView().subviews.compactMap { $0 as? NSTextField }.first { !$0.isHidden })
+        #expect(!status.frame.intersects(grid.frame))
+        #expect(status.frame.height >= status.intrinsicContentSize.height)
+        _ = try receiver.writeNextFile()
+        await receiver.deliver(to: reader)
+        #expect(try messages() == ["受信完了・失敗 1件"])
+        #expect(shelf.items.count == 2)
+        #expect(view.selectedIDs == [text.id])
+        #expect(try view.cell(0).showsSelection)
+        #expect(try !view.cell(1).showsSelection)
+        #expect(view.button("コピー") != nil)
+        #expect(grid.frame.size == gridSize)
+    }
+
     @Test func failureReplacesTheEmptyHintUntilTheNextSuccessfulDrop() async throws {
         let drop = try dropView()
         let grid = try #require(drop.subviews.compactMap { $0 as? NSScrollView }.first)

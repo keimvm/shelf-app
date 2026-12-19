@@ -97,6 +97,80 @@ final class ShelfControllerTests {
         #expect(controller.shelf.items.map(\.name) == ["keep me.txt"])
     }
 
+    @Test func previewKeepsTheGridAndControlsOnScreenAcrossHideAndShow() throws {
+        let item = try putText("first\nsecond")
+        let view = try #require(controller.viewController)
+        let panel = try #require(view.view.window as? ShelfPanel)
+        let screen = try #require(panel.screen?.visibleFrame)
+        let bottom = CGPoint(x: screen.midX, y: screen.minY)
+        controller.show(near: bottom)
+        let cell = try view.cell(0)
+        let grid = try #require(cell.view.enclosingScrollView)
+        let original = grid.frame.size
+        #expect(panel.becomesKeyOnlyIfNeeded)
+        cell.onSelect?(item.id)
+        view.view.layoutSubtreeIfNeeded()
+        #expect(grid.frame.size == original)
+        #expect(screen.contains(panel.frame))
+        let selectedSize = panel.frame.size
+        #expect(selectedSize.height > ShelfController.size.height)
+
+        try view.press("本文を確認")
+        let previewSize = panel.frame.size
+        #expect(previewSize.height > selectedSize.height)
+        #expect(screen.contains(panel.frame))
+        #expect(grid.frame.size == original)
+        #expect(!panel.isKeyWindow)
+        let body = try #require(view.view.descendants.compactMap { $0 as? NSTextView }.first)
+        #expect(!body.needsPanelToBecomeKey)
+        #expect(body.registeredDraggedTypes.isEmpty)
+        for title in ["キャンセル", "コピー", "選択解除"] {
+            let button = try #require(view.button(title))
+            let frame = button.convert(button.bounds, to: view.view)
+            #expect(view.view.bounds.contains(frame))
+            #expect(button.acceptsFirstMouse(for: nil))
+            #expect(!button.needsPanelToBecomeKey)
+        }
+        controller.hide()
+        controller.show(near: CGPoint(x: screen.minX, y: screen.maxY))
+        #expect(panel.frame.size == previewSize)
+        #expect(screen.contains(panel.frame))
+        #expect(view.selectedIDs == [item.id])
+        try view.press("キャンセル")
+        #expect(panel.frame.size == selectedSize)
+        try view.press("選択解除")
+        #expect(panel.frame.size == ShelfController.size)
+        #expect(grid.frame.size == original)
+    }
+
+    @Test func takingOutAnotherItemKeepsSelectionUntilRemovalOrClear() throws {
+        let first = try putText("selected")
+        let view = try #require(controller.viewController)
+        try view.cell(0).onSelect?(first.id)
+        try view.press("本文を確認")
+        let other = try putText("other")
+        let dragAll = try #require(view.view.subviews.compactMap { $0 as? ShelfDragOriginView }.first)
+        #expect(dragAll.accessibilityLabel() == "すべての項目をドラッグ（2件）")
+        view.onTakeOut?([other.id])
+        #expect(controller.shelf.items == [first])
+        #expect(view.selectedIDs == [first.id])
+        #expect(view.button("コピー") != nil)
+        #expect(dragAll.accessibilityLabel() == "すべての項目をドラッグ（1件）")
+        let next = try putText("next")
+        let selected = try view.cell(0)
+        selected.isHovered = true
+        let remove = try #require(selected.view.subviews.compactMap { $0 as? NSButton }.first)
+        remove.performClick(nil)
+        #expect(view.selectedIDs.isEmpty)
+        #expect(view.toolsHeight == 0)
+        #expect(controller.shelf.items == [next])
+        try view.cell(0).onSelect?(next.id)
+        controller.clear()
+        #expect(view.selectedIDs.isEmpty)
+        #expect(view.toolsHeight == 0)
+        #expect(!controller.isVisible)
+    }
+
     @Test func takingOutTheLastItemHidesTheShelf() throws {
         let item = try putText("hello")
         controller.remove([item.id], keepingFilesFor: 0)

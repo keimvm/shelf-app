@@ -29,12 +29,17 @@ final class ShelfDragSource: NSObject, NSDraggingSource {
 final class ShelfDragOriginView: NSView {
     /// Called once per press when the mouse has moved far enough to start a drag.
     var onDragOut: ((NSEvent) -> Void)?
+    var onClick: (() -> Void)?
     /// Makes the menu for a secondary click.
     var onMenu: (() -> NSMenu?)?
     /// A control inside that takes its own clicks while it is shown.
     var passThroughView: NSView?
 
     private var pressLocation: NSPoint?
+
+    func cancelPress() {
+        pressLocation = nil
+    }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard frame.contains(point) else { return nil }
@@ -50,19 +55,26 @@ final class ShelfDragOriginView: NSView {
         pressLocation = event.locationInWindow
     }
 
+    private func reachedDragThreshold(from start: NSPoint, to event: NSEvent) -> Bool {
+        hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) >= 3
+    }
+
     override func mouseDragged(with event: NSEvent) {
-        guard let start = pressLocation else { return }
-        let distance = hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y)
-        guard distance >= 3 else { return }
-        pressLocation = nil
+        guard let start = pressLocation, reachedDragThreshold(from: start, to: event) else { return }
+        cancelPress()
         onDragOut?(event)
     }
 
     override func mouseUp(with event: NSEvent) {
-        pressLocation = nil
+        defer { cancelPress() }
+        guard let onClick, let start = pressLocation, !reachedDragThreshold(from: start, to: event),
+              visibleRect.contains(convert(event.locationInWindow, from: nil)),
+              let superview, hitTest(superview.convert(event.locationInWindow, from: nil)) === self else { return }
+        onClick()
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        onMenu?() ?? super.menu(for: event)
+        cancelPress()
+        return onMenu?() ?? super.menu(for: event)
     }
 }
