@@ -34,6 +34,11 @@
 
 Source の `source sample` 行の `fileType` は書き込み前の試料に `.fileURL` があるかを示す。書き込み直後の `source readback` 行と、ペースト時の `paste` 行を比較する。`items` は項目数、`board` はボード全体、`item` は先頭から順に各項目の `.fileURL` の有無を示す。本文と URL の値は記録しない。
 
-**separate** では両方の行で `board=true item=false,true items=2` になるかを確認する。Paste は比較のため、複数項目でも各項目とボードの型を問い合わせる。2 項目なら一覧を含めて計 4 回で、値は読まない。
+**separate** では、専用ボードの両方の行に `board=true item=false,true items=2` と出る。Paste は一覧、各項目の型、ボードの型を計 4 回問い合わせ、値を読まずに拒否する。
 
-macOS 27.3 の一般クリップボードでは、以前の検証で **missing** を文章として追加した。混在試料で `accepted` が増えたら、項目数や型の違いと `result` を記録する。専用ボードの結果だけでは一般クリップボードでの混在の除外は確認できない。
+一般クリップボードで同じ **separate** を試し、次のように 2 件が 1 件に減って `result=text` になれば、誤受信を再現できた。混在試料で `accepted` が増えたら不合格とする。[macOS 27.3 での結果](../../docs/verification.md#135-コピー元と受信側で見えるファイル-url-の違い9)にはほかの試料との違いも記録した。
+
+```text
+source readback fileType board=true item=false,true items=2
+paste fileType board=false item=false items=1 string=true
+```
