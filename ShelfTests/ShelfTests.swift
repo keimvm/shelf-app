@@ -106,7 +106,31 @@ struct ShelfModelTests {
         #expect(changes == 1)
     }
 
-    @Test func refreshFollowsRenameAndRestorationFromTrash() throws {
+    @Test(arguments: [false, true])
+    func refreshFollowsOriginalWhenRenamed(reuseOldPath: Bool) throws {
+        let storage = TestFiles.makeStorage()
+        defer { storage.removeAll() }
+        let directory = try storage.directory()
+        let original = directory.appendingPathComponent("report.txt")
+        let moved = directory.appendingPathComponent("moved.txt")
+        try Data("ORIGINAL".utf8).write(to: original)
+        let shelf = Shelf()
+        defer { shelf.releaseAccess() }
+        shelf.append([.file(FileReference(url: original))])
+
+        try FileManager.default.moveItem(at: original, to: moved)
+        if reuseOldPath { try Data("OTHER".utf8).write(to: original) }
+        shelf.refreshFiles()
+
+        let item = try #require(shelf.items.first)
+        #expect(item.isAvailable)
+        let contents = try String(contentsOf: item.url, encoding: .utf8)
+        #expect(contents == "ORIGINAL")
+        #expect(item.name == "moved.txt")
+    }
+
+    @Test(arguments: [false, true])
+    func refreshFollowsRenameAndRestorationFromTrash(reuseOldPath: Bool) throws {
         let storage = TestFiles.makeStorage()
         defer { storage.removeAll() }
         let directory = try storage.directory()
@@ -129,12 +153,15 @@ struct ShelfModelTests {
         #expect(shelf.items.map(\.isAvailable) == [true])
 
         try FileManager.default.moveItem(at: renamed, to: trashed)
+        if reuseOldPath { try Data("other".utf8).write(to: renamed) }
         shelf.refreshFiles()
         #expect(shelf.items.map(\.isAvailable) == [false])
 
+        if reuseOldPath { try FileManager.default.removeItem(at: renamed) }
         try FileManager.default.moveItem(at: trashed, to: renamed)
         shelf.refreshFiles()
         #expect(shelf.items.map(\.isAvailable) == [true])
+        #expect(try String(contentsOf: shelf.items[0].url, encoding: .utf8) == "original")
         shelf.refreshFiles()
         #expect(changes == 3)
     }

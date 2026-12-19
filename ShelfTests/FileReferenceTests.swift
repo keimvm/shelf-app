@@ -55,6 +55,14 @@ struct FileReferenceTests {
         #expect(refresh(reference).isMissing)
     }
 
+    @Test func fileAbsentAtDropCannotBeReplacedByName() throws {
+        let url = try files.storage.directory().appendingPathComponent("report.txt")
+        let reference = FileReference(url: url)
+        try Data("OTHER".utf8).write(to: url)
+
+        #expect(refresh(reference).isMissing)
+    }
+
     @Test func fileInTrashIsMissing() throws {
         let original = try makeFile("a.txt")
         let reference = FileReference(url: original)
