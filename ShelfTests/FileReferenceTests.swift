@@ -64,6 +64,7 @@ struct FileReferenceTests {
         }
 
         #expect(!refreshed.isMissing)
+        #expect(refreshed.url.lastPathComponent == "final.txt")
         let contents = try String(contentsOf: refreshed.url, encoding: .utf8)
         #expect(contents == "x")
     }

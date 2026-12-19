@@ -165,4 +165,33 @@ struct ShelfModelTests {
         shelf.refreshFiles()
         #expect(changes == 3)
     }
+
+    @Test func takingOutAnotherItemAtTheOldPathKeepsTheTrashedOriginal() throws {
+        let storage = TestFiles.makeStorage()
+        defer { storage.removeAll() }
+        let directory = try storage.directory()
+        let original = directory.appendingPathComponent("report.txt")
+        let other = directory.appendingPathComponent("other.txt")
+        let trash = directory.appendingPathComponent(".Trash", isDirectory: true)
+        let trashed = trash.appendingPathComponent("report.txt")
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        try Data("ORIGINAL".utf8).write(to: original)
+        try Data("OTHER".utf8).write(to: other)
+        let shelf = Shelf()
+        defer { shelf.releaseAccess() }
+        shelf.append([.file(FileReference(url: original)), .file(FileReference(url: other))])
+
+        try FileManager.default.moveItem(at: original, to: trashed)
+        try FileManager.default.moveItem(at: other, to: original)
+        shelf.refreshFiles()
+        #expect(shelf.items.map(\.isAvailable) == [false, true])
+        shelf.remove(shelf.items.filter(\.isAvailable).map(\.url))
+        #expect(shelf.items.map(\.isAvailable) == [false])
+
+        try FileManager.default.moveItem(at: trashed, to: other)
+        shelf.refreshFiles()
+        let restored = try #require(shelf.items.first)
+        #expect(restored.isAvailable)
+        #expect(try String(contentsOf: restored.url, encoding: .utf8) == "ORIGINAL")
+    }
 }
