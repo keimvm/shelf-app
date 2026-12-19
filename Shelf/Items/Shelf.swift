@@ -8,9 +8,8 @@ final class Shelf {
     var onChange: (() -> Void)?
 
     /// Security-scoped URLs resolved from bookmarks whose access is held while their item is on the shelf.
-    private var accessedURLs: Set<URL> = []
+    private var accessedURLs: [ShelfItem.ID: URL] = [:]
 
-    /// Adds items in order. A file that is already on the shelf is not added twice.
     func append(_ newItems: [ShelfItem]) {
         let previousCount = items.count
         let checkDuplicates = previousCount + newItems.count > 1
@@ -19,21 +18,27 @@ final class Shelf {
             if checkDuplicates, let url = item.standardizedOriginalURL, !originals.insert(url).inserted { continue }
             items.append(item)
         }
-        if items.count != previousCount { onChange?() }
+        guard items.count != previousCount else { return }
+        if previousCount > 0 {
+            let addedURLs = Set(items[previousCount...].map(\.url))
+            for index in 0..<previousCount where addedURLs.contains(items[index].url) {
+                items[index] = refreshed(items[index])
+            }
+        }
+        onChange?()
     }
 
-    /// Takes the items at `urls` off the shelf (F6, F14) and returns them.
     @discardableResult
-    func remove(_ urls: [URL]) -> [ShelfItem] {
-        guard !items.isEmpty, !urls.isEmpty else { return [] }
+    func remove(_ ids: [ShelfItem.ID]) -> [ShelfItem] {
+        guard !items.isEmpty, !ids.isEmpty else { return [] }
         var removed: [ShelfItem] = []
-        if items.count == urls.count, items.elementsEqual(urls, by: { $0.url == $1 }) {
+        if items.count == ids.count, items.elementsEqual(ids, by: { $0.id == $1 }) {
             removed = items
             items.removeAll()
         } else {
-            let removing = Set(urls.map(\.standardizedFileURL))
+            let removing = Set(ids)
             items.removeAll { item in
-                guard removing.contains(item.url.standardizedFileURL) else { return false }
+                guard removing.contains(item.id) else { return false }
                 removed.append(item)
                 return true
             }
@@ -43,31 +48,44 @@ final class Shelf {
             releaseAccess()
         } else {
             for item in removed {
-                accessedURLs.remove(item.url)?.stopAccessingSecurityScopedResource()
+                accessedURLs.removeValue(forKey: item.id)?.stopAccessingSecurityScopedResource()
             }
         }
         onChange?()
         return removed
     }
 
+    func refreshedItem(id: ShelfItem.ID) -> ShelfItem? {
+        refreshFiles()
+        return items.first { $0.id == id }
+    }
+
     /// Follows moved or renamed originals and marks deleted ones missing (F10).
     func refreshFiles() {
-        let refreshed = items.map { item -> ShelfItem in
-            guard case .file(let reference) = item, !reference.isAtKnownLocation else { return item }
-            return .file(reference.refreshed { url in
-                if !accessedURLs.contains(url), url.startAccessingSecurityScopedResource() {
-                    accessedURLs.insert(url)
-                }
-            })
-        }
+        let refreshed = items.map(refreshed(_:))
         guard refreshed != items else { return }
         items = refreshed
         onChange?()
     }
 
+    private func refreshed(_ item: ShelfItem) -> ShelfItem {
+        switch item {
+        case .generated(var file, let kind):
+            file.refresh()
+            return .generated(file, kind)
+        case .file(let reference):
+            guard !reference.isAtKnownLocation else { return item }
+            return .file(reference.refreshed { url in
+                if accessedURLs[reference.id] != url, url.startAccessingSecurityScopedResource() {
+                    accessedURLs.updateValue(url, forKey: reference.id)?.stopAccessingSecurityScopedResource()
+                }
+            })
+        }
+    }
+
     /// Gives up all security-scoped access taken by `refreshFiles()`.
     func releaseAccess() {
-        accessedURLs.forEach { $0.stopAccessingSecurityScopedResource() }
+        accessedURLs.values.forEach { $0.stopAccessingSecurityScopedResource() }
         accessedURLs.removeAll()
     }
 }

@@ -32,7 +32,6 @@ final class GeneratedFileTests {
         try manager.moveItem(at: old, to: moved)
         let new = try put("Note\nsecond")
         try #require(old == new)
-        shelf.refreshFiles()
         #expect(shelf.items.map(\.isAvailable) == [false, true])
 
         let view = ShelfViewController(shelf: shelf, reader: controller.reader)
@@ -57,6 +56,112 @@ final class GeneratedFileTests {
         try Data("unrelated".utf8).write(to: url)
         controller.clear()
         #expect(try String(contentsOf: url, encoding: .utf8) == "unrelated")
+    }
+
+    @Test func delayedCleanupLeavesANewFileAtTheOldPath() async throws {
+        let old = try put("Note\nfirst")
+        let control = try put("Control")
+        controller.remove(shelf.items.map(\.id), keepingFilesFor: 0.02)
+        #expect(manager.fileExists(atPath: control.path))
+        try manager.moveItem(at: old, to: files.storage.root.appendingPathComponent("moved.txt"))
+        let new = try put("Note\nsecond")
+        try #require(old == new)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while manager.fileExists(atPath: control.path), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!manager.fileExists(atPath: control.path))
+        #expect(try String(contentsOf: new, encoding: .utf8) == "Note\nsecond")
+        controller.clear()
+        #expect(!manager.fileExists(atPath: new.path))
+    }
+
+    @Test func aSymbolicLinkCannotSubstituteForTheGeneratedFile() throws {
+        let old = try put("Note")
+        let moved = files.storage.root.appendingPathComponent("moved.txt")
+        try manager.moveItem(at: old, to: moved)
+        try manager.createSymbolicLink(at: old, withDestinationURL: moved)
+        shelf.refreshFiles()
+        #expect(shelf.items.map(\.isAvailable) == [false])
+        controller.clear()
+        files.storage.removeAll()
+        #expect(try manager.destinationOfSymbolicLink(atPath: old.path) == moved.path)
+        #expect(try String(contentsOf: moved, encoding: .utf8) == "Note")
+    }
+
+    @Test func cleanupPreservesTheDestinationOfAnActiveDrop() async throws {
+        let receiver = DeferredPromiseReceiver(names: ["one.png", "two.png"])
+        controller.reader.receivePromises([receiver]) { [shelf] in shelf.append($0) }
+        let folder = try #require(receiver.folder)
+        let first = try receiver.writeNextFile()
+        await receiver.deliver(to: controller.reader)
+        files.storage.removeAll()
+        #expect(!manager.fileExists(atPath: first.path))
+        try #require(manager.fileExists(atPath: folder.path))
+        let file = try receiver.writeNextFile()
+        await receiver.deliver(to: controller.reader)
+        shelf.refreshFiles()
+        #expect(shelf.items.filter(\.isAvailable).map(\.url) == [file])
+        TemporaryStorage(root: files.storage.root).removeAll()
+        #expect(!manager.fileExists(atPath: folder.path))
+    }
+
+    @Test func failureCannotIdentifyAFileByItsAnnouncedName() async throws {
+        let receiver = DeferredPromiseReceiver(names: ["note.txt"])
+        controller.reader.receivePromises([receiver]) { [shelf] in shelf.append($0) }
+        let other = try #require(receiver.folder).appendingPathComponent("note.txt")
+        try Data("foreign".utf8).write(to: other)
+        await receiver.deliver(to: controller.reader, error: CocoaError(.fileWriteUnknown))
+        files.storage.removeAll()
+        #expect(try String(contentsOf: other, encoding: .utf8) == "foreign")
+    }
+
+    @Test(arguments: [false, true])
+    func packageCleanupOnlyDeletesTheContentsAsDelivered(replace: Bool) async throws {
+        let receiver = DeferredPromiseReceiver(names: ["note.rtfd"])
+        controller.reader.receivePromises([receiver]) { [shelf] in shelf.append($0) }
+        let package = try #require(receiver.folder).appendingPathComponent("note.rtfd", isDirectory: true)
+        let nested = package.appendingPathComponent("contents", isDirectory: true)
+        try manager.createDirectory(at: nested, withIntermediateDirectories: true)
+        let text = nested.appendingPathComponent("note.txt")
+        let picture = package.appendingPathComponent("picture.jpg")
+        try Data("text".utf8).write(to: text)
+        try Data("picture".utf8).write(to: picture)
+        await receiver.deliver(package, to: controller.reader)
+        try #require(shelf.items.first?.isAvailable == true)
+        if replace {
+            try manager.removeItem(at: text)
+            try Data("other".utf8).write(to: text)
+        }
+        controller.clear()
+        #expect(!manager.fileExists(atPath: picture.path))
+        if replace {
+            files.storage.removeAll()
+            #expect(try String(contentsOf: text, encoding: .utf8) == "other")
+        } else {
+            #expect(!manager.fileExists(atPath: package.path))
+        }
+    }
+
+    @Test func failedDropPreservesUnrelatedAndReplacedFiles() async throws {
+        let receiver = DeferredPromiseReceiver(names: ["partial", "second"])
+        controller.reader.receivePromises([receiver]) { [shelf] in shelf.append($0) }
+        let partial = try receiver.writeNextFile()
+        let folder = partial.deletingLastPathComponent()
+        let extra = folder.appendingPathComponent("other")
+        try Data("outside".utf8).write(to: extra)
+        await receiver.deliver(to: controller.reader, error: CocoaError(.fileWriteUnknown))
+        try manager.removeItem(at: partial)
+        try Data("new".utf8).write(to: partial)
+        let original = files.storage.root.appendingPathComponent("original")
+        try Data("unrelated".utf8).write(to: original)
+        let moved = folder.appendingPathComponent("second")
+        try manager.moveItem(at: original, to: moved)
+        await receiver.deliver(to: controller.reader, error: CocoaError(.fileWriteUnknown))
+        files.storage.removeAll()
+        #expect(try String(contentsOf: extra, encoding: .utf8) == "outside")
+        #expect(try String(contentsOf: partial, encoding: .utf8) == "new")
+        #expect(try String(contentsOf: moved, encoding: .utf8) == "unrelated")
     }
 
     @Test func freshStorageOnlyCleansUpIdentifiedFiles() throws {

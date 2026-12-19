@@ -3,13 +3,12 @@ import AppKit
 /// Source of one drag out of a shelf (F6). Only `.copy` is offered, so no destination can move an
 /// original (N1, verification.md U3). Drops inside this app are not offered at all.
 final class ShelfDragSource: NSObject, NSDraggingSource {
-    /// The URLs being dragged.
-    let urls: [URL]
+    let itemIDs: [ShelfItem.ID]
     /// Called when the session ends with the operation the destination performed (empty if none).
     private let onEnd: (ShelfDragSource, NSDragOperation) -> Void
 
-    init(urls: [URL], onEnd: @escaping (ShelfDragSource, NSDragOperation) -> Void) {
-        self.urls = urls
+    init(itemIDs: [ShelfItem.ID], onEnd: @escaping (ShelfDragSource, NSDragOperation) -> Void) {
+        self.itemIDs = itemIDs
         self.onEnd = onEnd
     }
 

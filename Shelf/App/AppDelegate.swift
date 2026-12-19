@@ -36,7 +36,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        // Nothing generated outlives the app (F9, N5).
         if !isHostingTests { storage.removeAll() }
     }
 }

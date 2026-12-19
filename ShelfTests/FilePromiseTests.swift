@@ -21,7 +21,7 @@ final class FilePromiseTests {
     }
 
     private func takeAll() {
-        controller.remove(shelf.items.map(\.url), keepingFilesFor: 0)
+        controller.remove(shelf.items.map(\.id), keepingFilesFor: 0)
     }
 
     private func receive(_ receiver: DeferredPromiseReceiver) {
@@ -29,8 +29,9 @@ final class FilePromiseTests {
         reader.receivePromises([receiver]) { shelf.append($0) }
     }
 
-    @Test func lastItemDoesNotHideShelfWhileAFileIsStillArriving() async {
-        shelf.append([.generated(files.storage.root.appendingPathComponent("existing.txt"), .text)])
+    @Test func lastItemDoesNotHideShelfWhileAFileIsStillArriving() async throws {
+        let existing = GeneratedFile(url: files.storage.root.appendingPathComponent("existing.txt"))
+        shelf.append([.generated(existing, .text)])
         let receiver = DeferredPromiseReceiver(names: ["promised.txt"])
 
         let shelf = shelf
@@ -41,6 +42,7 @@ final class FilePromiseTests {
         #expect(shelf.items.isEmpty)
         #expect(controller.isVisible)
 
+        _ = try receiver.writeNextFile()
         await receiver.deliver(to: reader)
         #expect(reader.pendingFileCount == 0)
         #expect(shelf.items.map(\.name) == ["promised.txt"])
@@ -104,7 +106,8 @@ final class FilePromiseTests {
     }
 
     @Test func deferredHideFinishesWhenEveryPendingFileFails() async {
-        shelf.append([.generated(files.storage.root.appendingPathComponent("existing.txt"), .text)])
+        let existing = GeneratedFile(url: files.storage.root.appendingPathComponent("existing.txt"))
+        shelf.append([.generated(existing, .text)])
         let receiver = DeferredPromiseReceiver(names: ["first.txt", "second.txt"])
         receive(receiver)
         takeAll()
@@ -131,7 +134,7 @@ final class FilePromiseTests {
         #expect((try? FileManager.default.contentsOfDirectory(atPath: files.storage.root.path)) == [])
     }
 
-    @Test func failedReceptionDeletesItsPartialFileAndFolder() async throws {
+    @Test func failedReceptionCannotEstablishOwnershipOfAPartialFile() async throws {
         let receiver = DeferredPromiseReceiver(names: ["partial.txt"])
         receive(receiver)
         let partial = try receiver.writeNextFile()
@@ -140,8 +143,9 @@ final class FilePromiseTests {
 
         #expect(reader.pendingFileCount == 0)
         #expect(shelf.items.isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: partial.path))
-        #expect(!FileManager.default.fileExists(atPath: partial.deletingLastPathComponent().path))
+        files.storage.removeAll()
+        #expect(try String(contentsOf: partial, encoding: .utf8) == "promised contents")
+        #expect(FileManager.default.fileExists(atPath: partial.deletingLastPathComponent().path))
     }
 
     @Test(arguments: [0, 1])
@@ -164,8 +168,9 @@ final class FilePromiseTests {
         #expect(reader.pendingFileCount == 0)
         #expect(shelf.items.map(\.url) == [kept])
         #expect(FileManager.default.fileExists(atPath: kept.path))
-        #expect(!FileManager.default.fileExists(atPath: files[failedIndex].path))
+        #expect(FileManager.default.fileExists(atPath: files[failedIndex].path))
         takeAll()
-        #expect(!FileManager.default.fileExists(atPath: kept.deletingLastPathComponent().path))
+        #expect(!FileManager.default.fileExists(atPath: kept.path))
+        #expect(try String(contentsOf: files[failedIndex], encoding: .utf8) == "promised contents")
     }
 }

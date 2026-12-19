@@ -9,10 +9,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     /// Called when the hide button is clicked.
     var onHide: (() -> Void)?
-    /// Called with the URLs a destination took in a drag out (F6).
-    var onTakeOut: (([URL]) -> Void)?
-    /// Called with the URLs the user took off with the × or a menu (F14).
-    var onRemove: (([URL]) -> Void)?
+    var onTakeOut: (([ShelfItem.ID]) -> Void)?
+    var onRemove: (([ShelfItem.ID]) -> Void)?
     /// Called when the user empties the shelf through a menu (F14).
     var onClear: (() -> Void)?
 
@@ -186,11 +184,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     private func dragOut(from itemView: ShelfItemView, event: NSEvent) {
-        guard let index = collectionView.indexPath(for: itemView)?.item, let imageView = itemView.imageView else { return }
+        guard let id = itemView.item?.id, let imageView = itemView.imageView else { return }
         let frame = imageView.convert(imageView.bounds, to: view)
-        // Refreshing keeps the order, so the index still points at the same item.
-        shelf.refreshFiles()
-        beginDragOut([shelf.items[index]], from: frame, event: event)
+        guard let item = shelf.refreshedItem(id: id) else { return }
+        beginDragOut([item], from: frame, event: event)
     }
 
     /// Starts dragging the available `items` out, `.copy` only (F6). Missing originals stay (F10).
@@ -204,7 +201,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             draggingItem.setDraggingFrame(frame.offsetBy(dx: offset, dy: -offset), contents: NSWorkspace.shared.icon(forFile: item.url.path))
             return draggingItem
         }
-        let source = ShelfDragSource(urls: available.map(\.url)) { [weak self] source, operation in
+        let source = ShelfDragSource(itemIDs: available.map(\.id)) { [weak self] source, operation in
             self?.dragOutEnded(source, operation: operation)
         }
         dragSource = source
@@ -217,32 +214,27 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         dragSource = nil
         log.info("Drag out ended with operation \(operation.rawValue)")
         guard !operation.isEmpty else { return }
-        onTakeOut?(source.urls)
+        onTakeOut?(source.itemIDs)
     }
 
     /// Takes the item of `itemView` off (F14).
     private func remove(_ itemView: ShelfItemView) {
-        guard let index = collectionView.indexPath(for: itemView)?.item, shelf.items.indices.contains(index) else { return }
-        onRemove?([shelf.items[index].url])
+        guard let id = itemView.item?.id else { return }
+        onRemove?([id])
     }
 
     /// The menu of one item (F14). A missing original cannot be shown in Finder.
     private func menu(for itemView: ShelfItemView) -> NSMenu? {
-        guard let index = collectionView.indexPath(for: itemView)?.item, shelf.items.indices.contains(index) else { return nil }
-        shelf.refreshFiles()
-        let item = shelf.items[index]
+        guard let id = itemView.item?.id, let item = shelf.refreshedItem(id: id) else { return nil }
         let menu = NSMenu()
         let reveal = ActionMenuItem(title: "Finder に表示") { [shelf] in
-            guard let index = shelf.items.firstIndex(of: item) else { return }
-            shelf.refreshFiles()
-            let current = shelf.items[index]
-            guard current.isAvailable else { return }
+            guard let current = shelf.refreshedItem(id: id), current.isAvailable else { return }
             NSWorkspace.shared.activateFileViewerSelecting([current.url])
         }
         reveal.isEnabled = item.isAvailable
         menu.autoenablesItems = false
         menu.addItem(reveal)
-        menu.addItem(ActionMenuItem(title: "シェルフから外す") { [weak self] in self?.onRemove?([item.url]) })
+        menu.addItem(ActionMenuItem(title: "シェルフから外す") { [weak self] in self?.onRemove?([id]) })
         menu.addItem(.separator())
         menu.addItem(makeClearItem())
         return menu

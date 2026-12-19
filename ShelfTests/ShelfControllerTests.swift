@@ -62,14 +62,13 @@ final class ShelfControllerTests {
         CGPoint(x: cursor.x + ShelfController.gap + 1, y: cursor.y)
     }
 
-    /// Shows the shelf and puts `text` on it as a drop would, and returns the generated file.
-    private func putText(_ text: String) throws -> URL {
+    private func putText(_ text: String) throws -> ShelfItem {
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
         controller.show(near: point)
         let accepted = controller.reader.read(pasteboard) { [controller] items in controller.shelf.append(items) }
         #expect(accepted)
-        return try #require(controller.shelf.items.last?.url)
+        return try #require(controller.shelf.items.last)
     }
 
     @Test func toggleShowsAndHides() {
@@ -99,24 +98,36 @@ final class ShelfControllerTests {
     }
 
     @Test func takingOutTheLastItemHidesTheShelf() throws {
-        let url = try putText("hello")
-        controller.remove([url], keepingFilesFor: 0)
+        let item = try putText("hello")
+        controller.remove([item.id], keepingFilesFor: 0)
         #expect(controller.shelf.items.isEmpty)
         #expect(!controller.isVisible)
     }
 
     @Test func takenOutFileOutlivesItsItemForAWhile() throws {
-        let url = try putText("hello")
-        controller.remove([url], keepingFilesFor: ShelfController.temporaryFilesGrace)
-        #expect(FileManager.default.fileExists(atPath: url.path))
+        let item = try putText("hello")
+        controller.remove([item.id], keepingFilesFor: ShelfController.temporaryFilesGrace)
+        #expect(FileManager.default.fileExists(atPath: item.url.path))
     }
 
     @Test func removedFileIsDeletedRightAway() throws {
         let removed = try putText("first")
         let kept = try putText("second")
-        controller.remove([removed], keepingFilesFor: 0)
-        #expect(!FileManager.default.fileExists(atPath: removed.path))
-        #expect(FileManager.default.fileExists(atPath: kept.path))
+        controller.remove([removed.id], keepingFilesFor: 0)
+        #expect(!FileManager.default.fileExists(atPath: removed.url.path))
+        #expect(FileManager.default.fileExists(atPath: kept.url.path))
+        #expect(controller.isVisible)
+    }
+
+    @Test func staleRemovalDoesNotDiscardAReplacement() throws {
+        let old = try putText("Note\nfirst")
+        controller.remove([old.id], keepingFilesFor: 0)
+        let new = try putText("Note\nsecond")
+        #expect(new.url == old.url)
+
+        controller.remove([old.id], keepingFilesFor: 0)
+        #expect(controller.shelf.items == [new])
+        #expect(try String(contentsOf: new.url, encoding: .utf8) == "Note\nsecond")
         #expect(controller.isVisible)
     }
 
@@ -129,7 +140,7 @@ final class ShelfControllerTests {
         controller.clear()
         #expect(controller.shelf.items.isEmpty)
         #expect(!controller.isVisible)
-        #expect(!FileManager.default.fileExists(atPath: generated.path))
+        #expect(!FileManager.default.fileExists(atPath: generated.url.path))
         #expect(FileManager.default.fileExists(atPath: original.path))
     }
 

@@ -37,9 +37,10 @@ private struct PromiseLifetime {
         func file(_ name: String) -> URL { receiver(name).folder!.appendingPathComponent(name) }
 
         var pending = Set(names)
-        // A write stays protected until its failure or the user's explicit removal.
+        var delivered = Set<String>()
         var protected = Set<String>()
         for (index, step) in steps.enumerated() {
+            let trace = steps[...index].map { String(describing: $0) }.joined(separator: " → ")
             switch step {
             case .write(let name):
                 try Data(name.utf8).write(to: file(name))
@@ -48,19 +49,24 @@ private struct PromiseLifetime {
                 let success = step == .success(name)
                 await receiver(name).deliver(file(name), to: reader, error: success ? nil : CocoaError(.fileWriteUnknown))
                 pending.remove(name)
-                if !success { protected.remove(name) }
+                if success { delivered.insert(name) }
             case .remove(let name):
-                controller.remove([file(name)], keepingFilesFor: 0)
+                let url = file(name)
+                guard let item = controller.shelf.items.first(where: { $0.url == url }) else {
+                    throw CheckError.unexpectedState(trace)
+                }
+                controller.remove([item.id], keepingFilesFor: 0)
+                delivered.remove(name)
                 protected.remove(name)
             case .clear:
                 controller.clear()
-                protected.formIntersection(pending)
+                protected.subtract(delivered)
+                delivered.removeAll()
             }
 
-            let trace = steps[...index].map { String(describing: $0) }.joined(separator: " → ")
             // A missed callback or missing shelf item would invalidate later user actions.
             guard reader.pendingFileCount == pending.count,
-                  Set(controller.shelf.items.map(\.url)) == Set(protected.subtracting(pending).map(file)) else {
+                  Set(controller.shelf.items.map(\.url)) == Set(delivered.map(file)) else {
                 throw CheckError.unexpectedState(trace)
             }
             for name in names {

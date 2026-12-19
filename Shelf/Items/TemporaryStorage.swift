@@ -1,46 +1,157 @@
 import Foundation
 
-/// The files the app writes for the shelf: text, web links, and promised files (F8, F9, N5).
-///
-/// Everything lives under `<container tmp>/Shelves/`. A file is deleted when its item leaves the shelf,
-/// and anything left over is deleted when the app quits and when it launches. Nothing outside that
-/// directory is ever deleted (N1).
-struct TemporaryStorage: Sendable {
-    let root: URL
+struct FileIdentity: Equatable, Sendable {
+    let isDirectory: Bool
+    fileprivate let attribute: String
 
-    init(root: URL = FileManager.default.temporaryDirectory.appendingPathComponent("Shelves", isDirectory: true)) {
+    init?(_ url: URL) {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return nil }
+        self.init(info)
+    }
+
+    fileprivate init?(_ info: stat) {
+        let type = info.st_mode & S_IFMT
+        guard type == S_IFREG || type == S_IFDIR else { return nil }
+        isDirectory = type == S_IFDIR
+        let birth = info.st_birthtimespec
+        attribute = "dev.keimvm.Shelf.\(info.st_dev).\(info.st_ino).\(birth.tv_sec).\(birth.tv_nsec)"
+    }
+}
+
+@MainActor
+final class TemporaryStorage {
+    nonisolated let root: URL
+    private var receivingFolders: Set<String> = []
+
+    nonisolated init(root: URL = FileManager.default.temporaryDirectory.appendingPathComponent("Shelves", isDirectory: true)) {
         self.root = root
     }
 
-    /// The directory, created if needed.
-    func directory() throws -> URL {
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    nonisolated func directory() throws -> URL {
+        if let identity = FileIdentity(root) {
+            guard identity.isDirectory else { throw CocoaError(.fileWriteNoPermission) }
+        } else {
+            try FileManager.default.createDirectory(at: root.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            guard let identity = FileIdentity(root) else { throw CocoaError(.fileWriteUnknown) }
+            try mark(identity, path: ".")
+        }
         return root
     }
 
-    /// A new folder in the directory, so that files delivered with the same name do not collide.
-    func makeFolder() throws -> URL {
-        let url = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    func makeFolder(receiving: Bool = false) throws -> URL {
+        let url = try directory().appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        try record(GeneratedFile(url: url))
+        if receiving { receivingFolders.insert(url.lastPathComponent) }
         return url
     }
 
-    /// Deletes a file the app wrote. Keeps an empty drop folder if more files are still arriving.
-    /// Does nothing for a URL outside the directory.
-    func discard(_ url: URL, keepingFolder: Bool = false) {
-        let base = root.resolvingSymlinksInPath().pathComponents
-        let path = url.resolvingSymlinksInPath().pathComponents
-        guard path.count > base.count, Array(path.prefix(base.count)) == base else { return }
-        try? FileManager.default.removeItem(at: url)
-        guard !keepingFolder else { return }
-        let folder = url.deletingLastPathComponent()
-        if path.count == base.count + 2, (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.isEmpty == true {
-            try? FileManager.default.removeItem(at: folder)
+    func write(_ data: Data, named name: String) throws -> GeneratedFile {
+        let url = Self.uniqueURL(for: name, in: try directory())
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(fd, &info) == 0, let identity = FileIdentity(info) else { throw CocoaError(.fileWriteUnknown) }
+        let file = GeneratedFile(url: url, identity: identity)
+        try record(file)
+        do {
+            try handle.write(contentsOf: data)
+            try handle.close()
+            return file
+        } catch {
+            discard(file)
+            throw error
         }
     }
 
+    // Keep ownership on the directory so copying a file never copies its cleanup record.
+    func record(_ file: GeneratedFile) throws {
+        guard let path = managedPath(file.url) else { throw CocoaError(.fileWriteNoPermission) }
+        try recordTree(file, path: path)
+    }
+
+    private func recordTree(_ file: GeneratedFile, path: String) throws {
+        guard let identity = file.identity, FileIdentity(file.url) == identity else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        try mark(identity, path: path)
+        if identity.isDirectory && path.contains("/") {
+            let contents = try FileManager.default.contentsOfDirectory(at: file.url, includingPropertiesForKeys: nil)
+            for child in contents {
+                try recordTree(GeneratedFile(url: child), path: path + "/" + child.lastPathComponent)
+            }
+        }
+    }
+
+    private func managedPath(_ url: URL) -> String? {
+        guard let base = FileIdentity(root), base.isDirectory else { return nil }
+        let folder = url.deletingLastPathComponent()
+        guard let identity = FileIdentity(folder), identity.isDirectory else { return nil }
+        if identity == base { return url.lastPathComponent }
+        guard FileIdentity(folder.deletingLastPathComponent()) == base,
+              matches(identity, path: folder.lastPathComponent) else { return nil }
+        return folder.lastPathComponent + "/" + url.lastPathComponent
+    }
+
+    private nonisolated func mark(_ identity: FileIdentity, path: String) throws {
+        guard setxattr(root.path, identity.attribute, path, path.utf8.count, 0, XATTR_NOFOLLOW) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    private func matches(_ identity: FileIdentity, path: String) -> Bool {
+        var buffer = [UInt8](repeating: 0, count: Int(PATH_MAX))
+        let count = getxattr(root.path, identity.attribute, &buffer, buffer.count, 0, XATTR_NOFOLLOW)
+        return count > 0 && String(decoding: buffer.prefix(count), as: UTF8.self) == path
+    }
+
+    func discard(_ file: GeneratedFile) {
+        guard let path = managedPath(file.url) else { return }
+        discardTree(file, path: path)
+        if path.contains("/") { discardEmptyFolder(file.url.deletingLastPathComponent()) }
+    }
+
+    private func discardTree(_ file: GeneratedFile, path: String) {
+        guard let identity = file.identity, matches(identity, path: path) else { return }
+        if identity.isDirectory, FileIdentity(file.url) == identity,
+           let contents = try? FileManager.default.contentsOfDirectory(at: file.url, includingPropertiesForKeys: nil) {
+            for child in contents {
+                discardTree(GeneratedFile(url: child), path: path + "/" + child.lastPathComponent)
+            }
+        }
+        removeEntry(file.url, identity: identity, path: path)
+    }
+
+    private func removeEntry(_ url: URL, identity: FileIdentity, path: String) {
+        guard !receivingFolders.contains(path) else { return }
+        if FileIdentity(url) == identity {
+            let result = identity.isDirectory ? rmdir(url.path) : unlink(url.path)
+            guard result == 0 else { return }
+        }
+        removexattr(root.path, identity.attribute, XATTR_NOFOLLOW)
+    }
+
+    func finishReceiving(in folder: URL) {
+        receivingFolders.remove(folder.lastPathComponent)
+        discardEmptyFolder(folder)
+    }
+
+    private func discardEmptyFolder(_ folder: URL) {
+        guard let identity = FileIdentity(folder), identity.isDirectory,
+              let path = managedPath(folder), matches(identity, path: path) else { return }
+        removeEntry(folder, identity: identity, path: path)
+    }
+
     func removeAll() {
-        try? FileManager.default.removeItem(at: root)
+        guard let base = FileIdentity(root), base.isDirectory,
+              let contents = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return }
+        for url in contents {
+            discardTree(GeneratedFile(url: url), path: url.lastPathComponent)
+        }
+        if matches(base, path: "."), FileIdentity(root) == base { rmdir(root.path) }
     }
 
     /// A URL for `name` in `directory` that does not exist yet: "name.ext", "name 2.ext", …
@@ -61,7 +172,8 @@ struct TemporaryStorage: Sendable {
             }
             let stem = shortened.isEmpty ? "ファイル" : String(shortened)
             let candidate = directory.appendingPathComponent(stem + suffix)
-            if !FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+            var info = stat()
+            if lstat(candidate.path, &info) != 0 { return candidate }
             number += 1
         }
     }
