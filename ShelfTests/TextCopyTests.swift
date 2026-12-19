@@ -113,8 +113,28 @@ final class TextCopyTests {
         for (index, item) in shelf.items.enumerated() {
             try controller.cell(index).onSelect?(item.id, false)
             #expect(controller.button("本文を確認") == nil)
+            #expect(controller.button("HTML ファイルにする") == nil)
             #expect(controller.button("選択解除") != nil)
         }
+    }
+
+    @Test func htmlDisappearsWhenTheTextBecomesUnavailable() throws {
+        let file = try add("page")
+        try select([0])
+        let make = try #require(controller.button("HTML ファイルにする"))
+        try controller.press("HTML ファイルにする")
+        #expect(labels.contains("index.html"))
+        let moved = files.storage.root.appendingPathComponent("moved.txt")
+        try FileManager.default.moveItem(at: file.url, to: moved)
+        shelf.refreshFiles()
+        #expect(!labels.contains("index.html"))
+        #expect(controller.button("HTML ファイルにする") == nil)
+        #expect(controller.selectedIDs == [file.id])
+        try FileManager.default.moveItem(at: moved, to: file.url)
+        shelf.refreshFiles()
+        make.performClick(nil)
+        #expect(!labels.contains("index.html"))
+        #expect(controller.button("HTML ファイルにする") != nil)
     }
 
     @Test func previewFollowsAvailabilityWithoutLosingTheSelection() throws {
@@ -146,20 +166,21 @@ final class TextCopyTests {
         #expect(controller.selectedIDs == [file.id])
     }
 
-    @Test(arguments: [false, true])
-    func replacementAtTheSamePathFailsBeforePreviewOrCopy(afterPreview: Bool) throws {
+    @Test(arguments: ["本文を確認", "コピー", "HTML ファイルにする"])
+    func replacementAtTheSamePathFailsBeforeReadingText(action: String) throws {
         let old = try add("first")
         try controller.cell(0).onSelect?(old.id, false)
-        if afterPreview { try controller.press("本文を確認") }
+        if action == "コピー" { try controller.press("本文を確認") }
         try FileManager.default.moveItem(at: old.url, to: files.storage.root.appendingPathComponent("moved.txt"))
         let replacement = try files.storage.write(Data("first".utf8), named: "Note.txt")
         try #require(replacement.url == old.url)
         #expect(throws: (any Error).self) { try old.readText() }
-        try controller.press(afterPreview ? "コピー" : "本文を確認")
+        try controller.press(action)
         #expect(controller.selectedIDs == [old.id])
         #expect(shelf.items.map(\.isAvailable) == [false])
         #expect(controller.view.descendants.contains { ($0 as? NSTextField)?.stringValue == "本文を読み込めません" })
         #expect(preview == nil)
+        #expect(!labels.contains("index.html"))
         #expect(controller.button("コピー") == nil)
         #expect(pasteboard.string(forType: .string) == "keep")
     }
@@ -220,6 +241,7 @@ extension TextCopyTests {
         try select([1, 2, 0])
         #expect(preview == nil)
         #expect(controller.button("本文を確認") == nil)
+        #expect(controller.button("HTML ファイルにする") == nil)
         try controller.press("Markdown にまとめる")
         let stale = try #require(controller.button("コピー"))
         let up = try #require(controller.view.descendants.compactMap { $0 as? NSButton }.first { $0.title == "↑" && $0.tag == 1 })

@@ -3,21 +3,27 @@ import AppKit
 /// Source of one drag out of a shelf (F6). Only `.copy` is offered, so no destination can move an
 /// original (N1, verification.md U3). Drops inside this app are not offered at all.
 final class ShelfDragSource: NSObject, NSDraggingSource {
-    let itemIDs: [ShelfItem.ID]
     /// Called when the session ends with the operation the destination performed (empty if none).
     private let onEnd: (ShelfDragSource, NSDragOperation) -> Void
 
-    init(itemIDs: [ShelfItem.ID], onEnd: @escaping (ShelfDragSource, NSDragOperation) -> Void) {
-        self.itemIDs = itemIDs
+    init(onEnd: @escaping (ShelfDragSource, NSDragOperation) -> Void) {
         self.onEnd = onEnd
     }
 
-    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+    func operationMask(for context: NSDraggingContext) -> NSDragOperation {
         context == .outsideApplication ? .copy : []
     }
 
-    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+    func end(_ operation: NSDragOperation) {
         onEnd(self, operation)
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        operationMask(for: context)
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        end(operation)
     }
 }
 

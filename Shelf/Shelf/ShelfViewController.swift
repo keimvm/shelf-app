@@ -1,5 +1,6 @@
 import AppKit
 import os
+import UniformTypeIdentifiers
 
 /// Content of the shelf panel: a handle bar with a hide button and a drag-all control above the item
 /// grid. The whole panel accepts drops (F5); items are dragged out one at a time or all at once (F6).
@@ -14,11 +15,14 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     /// Called when the user empties the shelf through a menu (F14).
     var onClear: (() -> Void)?
     var onToolsHeightChange: (() -> Void)?
+    var startDragging: (NSView, [NSDraggingItem], NSEvent, ShelfDragSource) -> Void = { view, items, event, source in
+        view.beginDraggingSession(with: items, event: event, source: source)
+    }
 
     private struct Selection {
         enum Action { case text, markdown }
         enum Body {
-            case idle, text(String), markdown(MarkdownPreview), failed(String)
+            case idle, text(String), html(HTMLResult), markdown(MarkdownPreview), failed(String)
         }
 
         let ids: [ShelfItem.ID]
@@ -62,6 +66,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     private let shelf: Shelf
     private let reader: InboundReader
+    private let transfers: ResultTransfers
     private let copyPasteboard: NSPasteboard?
     private let log = Logger(subsystem: "dev.keimvm.Shelf", category: "shelf")
     private let collectionView = NSCollectionView()
@@ -76,9 +81,12 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     /// The drag in progress, kept alive until it ends.
     private var dragSource: ShelfDragSource?
 
-    init(shelf: Shelf, reader: InboundReader, copyPasteboard: NSPasteboard? = nil) {
+    init(
+        shelf: Shelf, reader: InboundReader, transfers: ResultTransfers = ResultTransfers(), copyPasteboard: NSPasteboard? = nil
+    ) {
         self.shelf = shelf
         self.reader = reader
+        self.transfers = transfers
         self.copyPasteboard = copyPasteboard
         super.init(nibName: nil, bundle: nil)
     }
@@ -320,6 +328,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         selection?.body = .text(text)
     }
 
+    @objc private func makeHTML(_ sender: NSButton) {
+        guard sender.isDescendant(of: tools), let text = readSelectedText(sender) else { return }
+        selection?.body = .html(HTMLResult(text: text))
+    }
+
     @objc private func previewMarkdown(_ sender: NSButton) {
         guard sender.isDescendant(of: tools) else { return }
         let preview = shelf.markdown(for: selectedIDs)
@@ -346,7 +359,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                 return
             }
             text = preview.body
-        case .idle, .failed:
+        case .idle, .failed, .html:
             return
         }
         let pasteboard = copyPasteboard ?? .general
@@ -398,6 +411,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             addPreview(text)
             row.addArrangedSubview(button("キャンセル", #selector(cancelPreview(_:))))
             row.addArrangedSubview(button("コピー", #selector(copyPreview(_:))))
+        case .html(let html):
+            tools.addArrangedSubview(htmlDragOrigin(for: html))
+            row.addArrangedSubview(button("戻る", #selector(cancelPreview(_:))))
         case .markdown(let preview):
             let omitted = preview.omissions.count
             let included = count - omitted
@@ -415,13 +431,18 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                 tools.addArrangedSubview(label(message, color: .systemRed))
             }
             if count == 1 {
-                tools.addArrangedSubview(label("⌘クリックで複数選択", color: .secondaryLabelColor))
                 row.addArrangedSubview(label("1件選択"))
+                let hintRow = selection.action == .text ? row : tools
+                hintRow.addArrangedSubview(label("⌘クリックで複数選択", color: .secondaryLabelColor))
             } else {
                 addOrderList("\(count)件選択")
             }
             switch selection.action {
-            case .text: row.addArrangedSubview(button("本文を確認", #selector(previewText(_:))))
+            case .text:
+                tools.addArrangedSubview(NSStackView(views: [
+                    button("本文を確認", #selector(previewText(_:))),
+                    button("HTML ファイルにする", #selector(makeHTML(_:))),
+                ]))
             case .markdown: row.addArrangedSubview(button("Markdown にまとめる", #selector(previewMarkdown(_:))))
             case nil:
                 if count > 1 {
@@ -431,6 +452,46 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
         row.addArrangedSubview(button("選択解除", #selector(clearSelection(_:))))
         tools.addArrangedSubview(row)
+    }
+
+    private func htmlDragOrigin(for html: HTMLResult) -> ShelfDragOriginView {
+        let origin = ShelfDragOriginView()
+        let image = NSWorkspace.shared.icon(for: .html)
+        let icon = NSImageView(image: image)
+        icon.unregisterDraggedTypes()
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        let name = NSTextField(labelWithString: html.name)
+        name.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+        let hint = NSTextField(labelWithString: "ドラッグしてコピー")
+        hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        hint.textColor = .secondaryLabelColor
+        let labels = NSStackView(views: [name, hint])
+        labels.orientation = .vertical
+        labels.alignment = .leading
+        labels.spacing = 2
+        let content = NSStackView(views: [icon, labels])
+        content.translatesAutoresizingMaskIntoConstraints = false
+        origin.addSubview(content)
+        NSLayoutConstraint.activate([
+            icon.widthAnchor.constraint(equalToConstant: 40),
+            icon.heightAnchor.constraint(equalToConstant: 40),
+            content.leadingAnchor.constraint(equalTo: origin.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: origin.trailingAnchor),
+            content.topAnchor.constraint(equalTo: origin.topAnchor),
+            content.bottomAnchor.constraint(equalTo: origin.bottomAnchor),
+        ])
+        origin.setAccessibilityElement(true)
+        origin.setAccessibilityRole(.group)
+        origin.setAccessibilityLabel("\(html.name) をドラッグしてコピー")
+        origin.onDragOut = { [weak self, weak origin] event in
+            guard let self, let origin, origin.isDescendant(of: tools) else { return }
+            let offer = transfers.offer(html)
+            let item = NSDraggingItem(pasteboardWriter: offer.provider)
+            let point = view.convert(event.locationInWindow, from: nil)
+            item.setDraggingFrame(Self.iconFrame(centeredAt: point), contents: image)
+            beginDrag([item], event: event, onEnd: offer.end)
+        }
+        return origin
     }
 
     private func addPreview(_ text: String) {
@@ -475,20 +536,21 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             draggingItem.setDraggingFrame(frame.offsetBy(dx: offset, dy: -offset), contents: NSWorkspace.shared.icon(forFile: item.url.path))
             return draggingItem
         }
-        let source = ShelfDragSource(itemIDs: available.map(\.id)) { [weak self] source, operation in
-            self?.dragOutEnded(source, operation: operation)
+        let ids = available.map(\.id)
+        beginDrag(draggingItems, event: event) { [weak self] operation in
+            if !operation.isEmpty { self?.onTakeOut?(ids) }
         }
-        dragSource = source
-        view.beginDraggingSession(with: draggingItems, event: event, source: source)
         log.info("Drag out began with \(available.count) item(s): \(available.map(\.kindDescription).joined(separator: ","), privacy: .public)")
     }
 
-    /// Takes the dragged items off the shelf when the destination accepted them (F6, F7).
-    private func dragOutEnded(_ source: ShelfDragSource, operation: NSDragOperation) {
-        dragSource = nil
-        log.info("Drag out ended with operation \(operation.rawValue)")
-        guard !operation.isEmpty else { return }
-        onTakeOut?(source.itemIDs)
+    private func beginDrag(_ items: [NSDraggingItem], event: NSEvent, onEnd: @escaping (NSDragOperation) -> Void) {
+        let source = ShelfDragSource { [weak self] source, operation in
+            if self?.dragSource === source { self?.dragSource = nil }
+            self?.log.info("Drag out ended with operation \(operation.rawValue)")
+            onEnd(operation)
+        }
+        dragSource = source
+        startDragging(view, items, event, source)
     }
 
     /// Takes the item of `itemView` off (F14).
