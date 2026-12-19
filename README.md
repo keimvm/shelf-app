@@ -109,14 +109,20 @@ Release ビルドの出力先は `build/DerivedData.noindex/Build/Products/Relea
 
 ### テスト
 
-変更した箇所を絞って確認できます。引数を省くと、Xcode の全テストに続いて File Promise の受信と削除を148通りの操作順で検証します。
+引数を省くと、Xcode の全テストと File Promise の受信・削除の検証（148 通り）を並行して実行します。変更した箇所だけを確認するには、スイート名やテスト名を空白で区切って指定します。
 
 ```sh
 scripts/test.sh
 scripts/test.sh ShelfModelTests
 scripts/test.sh 'ShelfModelTests/appendKeepsOrder()'
+scripts/test.sh ShelfViewControllerTests ResultTransfersTests
+scripts/test.sh --repeat 5 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemoved()'
 scripts/test.sh promises
 ```
+
+複数の名前を指定しても、`xcodebuild` の実行は 1 回です。指定した名前が 1 つでも見つからない場合は失敗します。
+
+`--repeat 5` は同じプロセスで各テストを 5 回繰り返します。合計には引数の組み合わせごとの実行も含みます。起動直後の挙動を毎回確認するときは、コマンドを分けて実行してください。
 
 `promises` は[受信と削除の検証](.agents/skills/promise-lifetime/SKILL.md)だけを実行します。初回と入力の変更時に検証プログラムをビルドし、毎回新しい一時領域で検証します。
 
