@@ -116,20 +116,7 @@ private extension ShelfItem {
         struct Location: Decodable { let URL: String }
 
         guard let link = try? PropertyListDecoder().decode(Location.self, from: data).URL,
-              let parts = URLComponents(string: link, encodingInvalidCharacters: false),
-              let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let host = parts.host, !host.isEmpty else { return nil }
-        if parts.rangeOfPort != nil {
-            guard let port = parts.port, UInt16(exactly: port) != nil else { return nil }
-        }
-        if host.hasPrefix("["), host.hasSuffix("]") {
-            var address = in6_addr()
-            guard inet_pton(AF_INET6, String(host.dropFirst().dropLast()), &address) == 1 else { return nil }
-        } else {
-            // A percent escape can hide a separator or control character inside the host.
-            let invalid = CharacterSet(charactersIn: "%#/:<>?@[\\]^|").union(.controlCharacters).union(.whitespacesAndNewlines)
-            guard host.rangeOfCharacter(from: invalid) == nil else { return nil }
-        }
+              Self.webURL(link) != nil else { return nil }
         return link
     }
 
