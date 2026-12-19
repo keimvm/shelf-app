@@ -102,6 +102,14 @@ struct Checks {
                   fm.temporaryDirectory.pathComponents.contains(id) else { throw Failure("unexpected sandbox") }
             let work = fm.temporaryDirectory.appendingPathComponent(run.uuidString, isDirectory: true)
             log("\(args[1]) \(work.path)")
+            if args[1] == "accept-only" {
+                AcceptOnly.run()
+                return
+            }
+            if let mode = PanelMode(rawValue: args[1]) {
+                try runPanel(mode, results: work.appendingPathComponent("Results"))
+                return
+            }
             if args[1] != "recover" {
                 try fm.createDirectory(at: work, withIntermediateDirectories: false)
             }
@@ -110,9 +118,7 @@ struct Checks {
             case "compare": try await compare(work)
             case "interrupt": try interrupt(work)
             case "recover": try recover(work)
-            case "drag":
-                try runPanel(work.appendingPathComponent("Results"))
-                return
+            case "destinations": try checkDestinations(work)
             default: throw Failure("unknown command")
             }
             try fm.removeItem(at: work)

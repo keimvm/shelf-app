@@ -1,16 +1,54 @@
-# 結果ファイルの再利用と清掃（#10）
+# 結果ファイルの再利用と清掃（#10・#13・#14）
 
-同じ `index.html` を繰り返し渡してから、受信側が遅れて開く場合を調べる。ビルドごとに別の Bundle ID と専用コンテナを使う。製品アプリは起動しない。
+送信元の URL を渡す方法と、受け取り先にだけ `index.html` を作る File Promise を比べる。ビルドごとに別の Bundle ID と専用コンテナを使う。製品アプリは起動しない。
+
+## File Promise で渡す
+
+1. リポジトリのルートで `spikes/result-lifetime/run.sh promise` を実行する。パネルには検証用の HTML が 1 件ある。`created` 行に生成番号、バイト数、SHA-256 が出る。
+2. **index.html** を Safari の検証用タブの本文へドラッグする。ページの番号と `Loaded` 時刻を控える。
+3. パネルから同じ結果を Finder の空の検証フォルダにドラッグする。繰り返すときは毎回別の空フォルダを使う。Finder に渡したコピーは試作の終了後も残る。
+4. **再変換**を押す。最初のドロップから 30 秒以上経ってから Safari で再読み込みする。**終了**を押し、もう一度再読み込みする。ページの番号は 1 のままで、時刻だけが更新されるかを見る。
+5. Finder の各コピーを `shasum -a 256` で確認し、最初の `created` と比べる。送信元ではログの先頭に示した検証用パスにファイルがないことを確認する。
+
+`end` はドラッグの終了、`request` は書き込み要求、`wrote` は作成したファイルの全バイトが元のデータと一致したことを示す。`operation=1` だけで受け渡しの成功を判断しない。
+
+### ドラッグ終了直後に終了する
+
+`spikes/result-lifetime/run.sh early` を実行し、Safari に 1 回ドラッグする。試作はドラッグがコピーで終わった時点で終了を要求し、受け取り先への書き込みを 4 秒遅らせる。`waiting for writes` の後に `wrote #1`、`quit` の順で出るか確認する。試作の終了後、Safari でページ 1 を再読み込みする。
+
+### 書き込み中に再変換して終了する
+
+`spikes/result-lifetime/run.sh delayed` でパネルを開き、Safari または Finder に 1 回ドラッグする。試作は書き込み要求を受けると再変換と終了を要求し、書き込みを 6 秒遅らせる。次の順序を確認する。
+
+```text
+request #1
+created=promise#2
+waiting for writes
+wrote #1
+quit
+```
+
+終了後に Safari でページ 1 を再読み込みするか、Finder のコピーをページ 1 の SHA-256 と照合する。
+
+### 書き込みを依頼しない受け取り先を試す
+
+1. ターミナルを 2 つ開く。片方で `spikes/result-lifetime/run.sh accept-only` を、もう片方で `spikes/result-lifetime/run.sh early` を実行する。
+2. **index.html** を「ここにドロップ」と書かれたパネルへドラッグする。受信側には `accepted without requesting a file` が出る。
+3. 送信側で `operation=1` の後に `request` と `wrote` がなく、10 秒後に `INCONCLUSIVE quit cancelled pending=1` が出ることを確認する。**再変換**を押し、番号が 2 になることを確認する。
+4. この試験は未完了のまま残るため、両方のターミナルで Control-C を押して試作を停止する。
+
+[Safari・Finder での結果と保留条件](../../docs/verification.md#145-受け取り先にだけ-html-を作る13142026-12-20)も参照。
 
 ## 自動検証
 
 検証記録の基準コミット `6490eb0` を含むリポジトリのルートで `spikes/result-lifetime/run.sh` を実行する。スクリプトは当時の製品コード、受信テスト用のコードと Entitlements を `build/` 内に展開する。実際に 32 秒待つ試験が 2 回ある。
 
+- `PASS destinations` は File Promise 用の書き込み処理を直接呼び、別フォルダの 10 件が元の内容と一致した印。既存ファイルとシンボリックリンクは上書きできないことも調べる。アプリ間の受け渡しは上の手順で確認する。
 - `PASS current` は現行の 30 秒後の削除を再現した印。削除後も開いていたハンドルからは読めるが、同じ URL は開き直せない。
 - `PASS compare` は保持案ごとの件数、バイト列、清掃対象が予想と一致した印。利用終了の通知は試験用の受信側だけが送る。
 - `PASS recover` は異常終了を模した終了コード 86 の後、別プロセスが未提供の 1 件だけを回収した印。測定後はこの試験で作った一時フォルダを削除する。
 
-## 画面で試す
+## 送信元の URL を渡す
 
 `spikes/result-lifetime/run.sh drag` でパネルを表示し、[検証記録 §14.4](../../docs/verification.md#144-ドラッグで再検証する手順) に沿って Safari での再読み込みと Finder へのコピーを確認する。
 

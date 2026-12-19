@@ -1,20 +1,38 @@
 import AppKit
 import CryptoKit
+import UniformTypeIdentifiers
+
+enum PanelMode: String {
+    case drag, promise, delayed, early
+}
 
 @MainActor
 final class Panel: NSObject, NSApplicationDelegate {
+    private enum Delivery {
+        case file(Output)
+        case promise(PromisedHTML)
+    }
+
     private let window = ShelfPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 104))
     private let origin = ShelfDragOriginView(frame: NSRect(x: 12, y: 48, width: 276, height: 44))
     private let label = NSTextField(labelWithString: "")
-    private let results: URL
-    private var output: Output
+    private let mode: PanelMode
+    private let make: (Int) throws -> Delivery
+    private var output: Delivery
     private var generation = 1
+    // Safari may ask for the bytes after a successful drag has ended.
+    private var pending = Set<UUID>()
+    private var quitTimer: Timer?
     private var drag: ShelfDragSource?
     private let start = ContinuousClock.now
 
-    init(results: URL) throws {
-        self.results = results
-        output = try Output(in: results, number: generation)
+    init(mode: PanelMode, results: URL) throws {
+        self.mode = mode
+        switch mode {
+        case .drag: make = { .file(try Output(in: results, number: $0)) }
+        case .promise, .delayed, .early: make = { .promise(PromisedHTML(number: $0, mode: mode)) }
+        }
+        output = try make(generation)
         super.init()
     }
 
@@ -46,15 +64,24 @@ final class Panel: NSObject, NSApplicationDelegate {
 
     private func showFile() {
         label.stringValue = "index.html  #\(generation)  をドラッグ"
-        let bytes = page(generation)
+        let bytes: Data
+        let location: String
+        switch output {
+        case .file(let result):
+            bytes = page(generation)
+            location = result.file.url.path
+        case .promise(let html):
+            bytes = html.data
+            location = "promise#\(generation)"
+        }
         let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-        record("created=\(output.file.url.path) bytes=\(bytes.count) sha256=\(hash)")
+        record("created=\(location) bytes=\(bytes.count) sha256=\(hash)")
     }
 
-    @objc private func convert() {
+    @objc func convert() {
         do {
-            let next = try Output(in: results, number: generation + 1)
-            output.retire()
+            let next = try make(generation + 1)
+            if case .file(let result) = output { result.retire() }
             output = next
             generation += 1
             showFile()
@@ -63,30 +90,77 @@ final class Panel: NSObject, NSApplicationDelegate {
 
     private func begin(_ event: NSEvent) {
         do {
-            let token = try output.begin()
-            let file = output.file
-            let item = NSDraggingItem(pasteboardWriter: file.url as NSURL)
-            item.setDraggingFrame(origin.bounds, contents: NSWorkspace.shared.icon(forFile: file.url.path))
-            let source = ShelfDragSource(itemIDs: [file.id]) { [weak self] _, operation in
+            let item: NSDraggingItem
+            let ids: [ShelfItem.ID]
+            let id: UUID
+            let token: String
+            let location: String
+            switch output {
+            case .file(let result):
+                id = try result.begin()
+                token = id.uuidString
+                let file = result.file
+                item = NSDraggingItem(pasteboardWriter: file.url as NSURL)
+                item.setDraggingFrame(origin.bounds, contents: NSWorkspace.shared.icon(forFile: file.url.path))
+                ids = [file.id]
+                location = " file=\(file.url.path)"
+            case .promise(let html):
+                id = UUID()
+                pending.insert(id)
+                item = NSDraggingItem(pasteboardWriter: html.provider(id: id))
+                item.setDraggingFrame(origin.bounds, contents: NSWorkspace.shared.icon(for: .html))
+                ids = []
+                token = "promise#\(html.number)"
+                location = ""
+            }
+            let source = ShelfDragSource(itemIDs: ids) { [weak self] _, operation in
                 self?.drag = nil
-                self?.record("end=\(token) operation=\(operation.rawValue) file=\(file.url.path)")
+                if operation.isEmpty { self?.finished(id) }
+                self?.record("end=\(token) operation=\(operation.rawValue)\(location)")
+                if self?.mode == .early, operation == .copy {
+                    self?.record("terminate on drag end")
+                    NSApp.terminate(nil)
+                }
             }
             drag = source
-            record("begin=\(token) file=\(file.url.path)")
+            record("begin=\(token)\(location)")
             origin.beginDraggingSession(with: [item], event: event, source: source)
         } catch { record("failed: \(error)") }
     }
 
+    func finished(_ id: UUID) {
+        guard pending.remove(id) != nil, pending.isEmpty, let quitTimer else { return }
+        quitTimer.invalidate()
+        self.quitTimer = nil
+        NSApp.reply(toApplicationShouldTerminate: true)
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !pending.isEmpty else { return .terminateNow }
+        record("waiting for writes")
+        let timer = Timer(timeInterval: 10, target: self, selector: #selector(cancelQuit), userInfo: nil, repeats: false)
+        quitTimer = timer
+        RunLoop.main.add(timer, forMode: .modalPanel)
+        return .terminateLater
+    }
+
+    // A receiver can accept a copy without ever asking us to write.
+    @objc private func cancelQuit() {
+        quitTimer = nil
+        record("INCONCLUSIVE quit cancelled pending=\(pending.count)")
+        NSApp.reply(toApplicationShouldTerminate: false)
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
-        output.retire()
+        if case .file(let result) = output { result.retire() }
         record("quit")
     }
 }
 
 @MainActor
-func runPanel(_ results: URL) throws {
+func runPanel(_ mode: PanelMode, results: URL) throws {
     let app = NSApplication.shared
-    let panel = try Panel(results: results)
+    let panel = try Panel(mode: mode, results: results)
     app.delegate = panel
     withExtendedLifetime(panel) { app.run() }
 }
