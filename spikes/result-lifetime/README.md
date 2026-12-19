@@ -2,6 +2,26 @@
 
 送信元の URL を渡す方法と、受け取り先にだけ `index.html` を作る File Promise を比べる。ビルドごとに別の Bundle ID と専用コンテナを使う。製品アプリは起動しない。
 
+## 製品の転送処理と終了確認を試す（#13）
+
+`product` と `product-delayed` は製品の `ResultTransfers` と `ResultTermination` を使う。ドラッグを始めるパネルは検証用。以降の `promise`、`early`、`delayed` は比較用に残した以前の試作。
+
+### 再変換後に最初のファイルを受け取る
+
+1. リポジトリのルートで `spikes/result-lifetime/run.sh receive` を実行する。
+2. 別のターミナルで `spikes/result-lifetime/run.sh product-delayed` を実行する。
+3. **index.html** を左上の「ファイルを受信」へドラッグする。送信側は書き込みキューを 20 秒間止め、ドロップ直後にページ 2 を生成して終了を要求する。
+4. **待つ**を押す。転送が終わって送信側が終了したら、受信側の `received` 行にあるファイルを `shasum -a 256` で調べる。送信側の `created=product#1` と一致し、`product#2` とは異なることを確認する。
+5. 受信側を Control-C で停止する。受け取ったファイルはログに示した検証用フォルダに残る。
+
+### 要求が来ないときに終了する
+
+1. `spikes/result-lifetime/run.sh accept-only` と `spikes/result-lifetime/run.sh product` を別々のターミナルで実行する。
+2. **index.html** を「書き込み要求なし」へドラッグする。送信側で**終了**を押し、未開始が 1 件のまま**終了をやめる**を押す。
+3. 再び**終了**を押し、**待つ**を選ぶ。**未開始分を取り消して終了**を押すと、送信側は未開始・書き込み中とも 0 件で終了する。受信側を Control-C で停止する。
+
+`product` から Finder へ繰り返し渡すときは、毎回別の空フォルダを使う。各コピーの SHA-256 を `created=product#1` と照合する。
+
 ## File Promise で渡す
 
 1. リポジトリのルートで `spikes/result-lifetime/run.sh promise` を実行する。パネルには検証用の HTML が 1 件ある。`created` 行に生成番号、バイト数、SHA-256 が出る。
