@@ -14,5 +14,7 @@ Shelf は、ドラッグしたファイルを一時的に置ける macOS のメ�
 ## 検証
 
 - 全件の検証には `scripts/test.sh` を使う。[File Promise の受信と削除](.agents/skills/promise-lifetime/SKILL.md)だけを検証する場合は `scripts/test.sh promises` を使う。
+- 見た目やボタンの動作は、まず Computer Use で確認する。繰り返しや異常系は Swift テストで検証し、アプリ間の実ドラッグやフォーカスの再現が必要なときは XCUITest を使う。
+- ファイル転送の成否は保存先の内容を直接照合して判定する。[HTML を Finder に渡す検証](spikes/result-lifetime/README.md#finder-に渡す)では、1 つのウインドウに保存先のフォルダを並べて使う。
 - 設計が macOS の挙動に依存するときは、[検証記録](docs/verification.md)を確認する。根拠が足りなければ [spikes/](spikes/) の検証用コードで確かめ、事実・推測・未確認を分けて記録する。
 - 通常の Debug 版とインストール版は同じコンテナを使う。起動時に一時ファイルを削除するため、同時に起動しない。
