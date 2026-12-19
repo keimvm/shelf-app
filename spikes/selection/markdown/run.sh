@@ -1,7 +1,9 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-src=../../../Shelf
+here=$PWD
+root=$(cd ../../.. && pwd)
+src="$root/Shelf"
 mkdir -p build
 work=$(mktemp -d build/run.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
@@ -22,9 +24,12 @@ sed -i '' -e 's/\.read(upToCount:/\.tracedRead(upToCount:/g' \
     -e 's/\.readToEnd()/\.tracedReadToEnd()/g' "$work"/Items/*.swift
 grep -qF '.tracedRead(upToCount:' "$work"/Items/*.swift
 grep -qF '.tracedReadToEnd()' "$work"/Items/*.swift
-xcrun swiftc -swift-version 6 -parse-as-library -target "$(uname -m)-apple-macos14.0" \
-    -O -whole-module-optimization "$work"/Items/*.swift "$src"/Shelf/*.swift Panel.swift \
-    -o "$app/Contents/MacOS/Markdown"
+(
+    cd "$work"
+    "$root/scripts/build-check.sh" "$here/$app/Contents/MacOS/Markdown" "$here/run.sh" \
+        -O -target "$(uname -m)-apple-macos14.0" -- \
+        Items/*.swift "$src"/Shelf/*.swift "$here/Panel.swift"
+)
 codesign --force --sign - --entitlements "$src/Resources/Shelf.entitlements" "$app"
 codesign --verify --strict "$app"
 token=$(uuidgen)

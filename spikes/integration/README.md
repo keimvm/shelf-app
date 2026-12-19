@@ -41,8 +41,7 @@ cmp A.txt A/index.html && cmp B.txt B/index.html && shasum -a 256 -c originals.s
 アプリ間の操作を省いて検証する場合は、リポジトリのルートで次を実行します。
 
 ```sh
-scripts/test.sh ShelfViewControllerTests
-scripts/test.sh ResultTransfersTests
+scripts/test.sh ShelfViewControllerTests ResultTransfersTests
 ```
 
 [検証結果と未確認の範囲](../../docs/verification.md#21-資料のコピーから-html-の再利用まで172026-12-20)
