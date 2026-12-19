@@ -9,21 +9,6 @@ final class ResultTransfersTests {
     private let transfers = ResultTransfers()
     private let manager = FileManager.default
 
-    private func write(
-        _ provider: NSFilePromiseProvider, to url: URL, duringCompletion: @escaping @MainActor () -> Void = {}
-    ) throws {
-        let delegate = try #require(provider.delegate)
-        var replies: [Error?] = []
-        delegate.filePromiseProvider(provider, writePromiseTo: url) { error in
-            MainActor.assumeIsolated {
-                replies.append(error)
-                duringCompletion()
-            }
-        }
-        try #require(replies.count == 1)
-        if let error = replies[0] { throw error }
-    }
-
     @Test func tenCopiesUseTheSameBytesWithoutOfferingASenderFile() throws {
         let text = "<p>棚 🗂️</p>\r\n" + String(repeating: "x", count: 1_000_000) + "\n"
         let html = HTMLResult(text: text)
@@ -43,7 +28,7 @@ final class ResultTransfersTests {
             #expect(try manager.contentsOfDirectory(atPath: folder.path).isEmpty)
 
             let url = folder.appendingPathComponent("index.html")
-            try write(provider, to: url)
+            try provider.write(to: url)
             offer.end(.copy)
             copies.append(url)
             #expect(transfers.counts == (waiting: 0, writing: 0))
@@ -65,14 +50,14 @@ final class ResultTransfersTests {
         first.end(.copy)
         delayed.end(.copy)
         let copy = try files.storage.makeFolder().appendingPathComponent("index.html")
-        try write(first.provider, to: copy)
+        try first.provider.write(to: copy)
         #expect(shelf.shelf.items.map(\.id) == [input.id])
         #expect(try manager.contentsOfDirectory(atPath: source.storage.root.path) == ["source.txt"])
 
         shelf.clear()
         #expect(!manager.fileExists(atPath: input.url.path))
         let next = try files.storage.makeFolder().appendingPathComponent("index.html")
-        try write(delayed.provider, to: next)
+        try delayed.provider.write(to: next)
         source.storage.removeAll()
         TemporaryStorage(root: source.storage.root).removeAll()
         #expect(!manager.fileExists(atPath: source.storage.root.path))
@@ -92,10 +77,10 @@ final class ResultTransfersTests {
         let next = transfers.offer(html)
         let first = try files.storage.makeFolder().appendingPathComponent("index.html")
         let second = try files.storage.makeFolder().appendingPathComponent("index.html")
-        try write(next.provider, to: second)
+        try next.provider.write(to: second)
         next.end(.copy)
         #expect(transfers.counts == (waiting: 1, writing: 0))
-        try write(provider, to: first)
+        try provider.write(to: first)
         #expect(transfers.counts == (waiting: 0, writing: 0))
         #expect(try Data(contentsOf: first) == Data("first".utf8))
         #expect(try Data(contentsOf: second) == Data("second".utf8))
@@ -110,7 +95,7 @@ final class ResultTransfersTests {
         #expect(notified)
 
         let url = try files.storage.directory().appendingPathComponent("index.html")
-        try write(offer.provider, to: url) {
+        try offer.provider.write(to: url) {
             RunLoop.main.run(mode: .modalPanel, before: Date())
             notified = false
         }
@@ -127,10 +112,10 @@ final class ResultTransfersTests {
         cancelled.end([])
         accepted.end(.copy)
         #expect(transfers.counts == (waiting: 1, writing: 0))
-        #expect(throws: CocoaError(.userCancelled)) { try write(cancelled.provider, to: url) }
+        #expect(throws: CocoaError(.userCancelled)) { try cancelled.provider.write(to: url) }
         transfers.cancelWaiting()
         #expect(transfers.counts == (waiting: 0, writing: 0))
-        #expect(throws: CocoaError(.userCancelled)) { try write(accepted.provider, to: url) }
+        #expect(throws: CocoaError(.userCancelled)) { try accepted.provider.write(to: url) }
         #expect(!manager.fileExists(atPath: url.path))
     }
 
@@ -140,16 +125,16 @@ final class ResultTransfersTests {
         let folder = try files.storage.directory()
         let original = folder.appendingPathComponent("index.html")
         let duplicate = folder.appendingPathComponent("other.html")
-        try write(active.provider, to: original) { [self] in
+        try active.provider.write(to: original) { [self] in
             #expect(transfers.counts == (waiting: 1, writing: 1))
             active.end([])
             transfers.cancelWaiting()
-            #expect(throws: CocoaError(.userCancelled)) { try write(active.provider, to: duplicate) }
+            #expect(throws: CocoaError(.userCancelled)) { try active.provider.write(to: duplicate) }
             #expect(transfers.counts == (waiting: 0, writing: 1))
         }
         #expect(transfers.counts == (waiting: 0, writing: 0))
-        #expect(throws: CocoaError(.userCancelled)) { try write(active.provider, to: duplicate) }
-        #expect(throws: CocoaError(.userCancelled)) { try write(waiting.provider, to: duplicate) }
+        #expect(throws: CocoaError(.userCancelled)) { try active.provider.write(to: duplicate) }
+        #expect(throws: CocoaError(.userCancelled)) { try waiting.provider.write(to: duplicate) }
         #expect(!manager.fileExists(atPath: duplicate.path))
         #expect(try Data(contentsOf: original) == Data("first".utf8))
     }
@@ -162,10 +147,26 @@ final class ResultTransfersTests {
         try manager.createSymbolicLink(at: link, withDestinationURL: original)
         for url in [original, link] {
             let offer = transfers.offer(HTMLResult(text: "new"))
-            #expect(throws: POSIXError(.EEXIST)) { try write(offer.provider, to: url) }
+            #expect(throws: POSIXError(.EEXIST)) { try offer.provider.write(to: url) }
             #expect(transfers.counts == (waiting: 0, writing: 0))
         }
         #expect(try manager.destinationOfSymbolicLink(atPath: link.path) == original.path)
         #expect(try Data(contentsOf: original) == Data("original".utf8))
+    }
+}
+
+@MainActor
+extension NSFilePromiseProvider {
+    func write(to url: URL, duringCompletion: @escaping @MainActor () -> Void = {}) throws {
+        let delegate = try #require(self.delegate)
+        var replies: [Error?] = []
+        delegate.filePromiseProvider(self, writePromiseTo: url) { error in
+            MainActor.assumeIsolated {
+                replies.append(error)
+                duringCompletion()
+            }
+        }
+        try #require(replies.count == 1)
+        if let error = replies[0] { throw error }
     }
 }

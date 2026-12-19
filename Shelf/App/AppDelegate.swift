@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         storage.removeAll()
 
         let preferences = Preferences()
-        let shelf = ShelfController(storage: storage)
+        let shelf = ShelfController(storage: storage, transfers: resultTermination.transfers)
         let shelfHotKey = GlobalHotKey()
         shelfHotKey.onPress = { shelf.toggle(near: NSEvent.mouseLocation) }
         shelfHotKey.register(preferences.shelfHotKey)

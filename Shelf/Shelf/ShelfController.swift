@@ -14,6 +14,7 @@ final class ShelfController {
 
     let shelf = Shelf()
     let reader: InboundReader
+    private let transfers: ResultTransfers
     /// Called after the items change or the shelf is shown or hidden.
     var onChange: (() -> Void)?
 
@@ -22,8 +23,9 @@ final class ShelfController {
     /// The shelf was emptied while promised files were still arriving; hide it if they leave it empty.
     private var hidesWhenReceivingFinishes = false
 
-    init(storage: TemporaryStorage) {
+    init(storage: TemporaryStorage, transfers: ResultTransfers = ResultTransfers()) {
         reader = InboundReader(storage: storage)
+        self.transfers = transfers
         shelf.onChange = { [weak self] in
             guard let self else { return }
             if viewController?.isViewLoaded == true { viewController?.reload() }
@@ -106,7 +108,7 @@ final class ShelfController {
 
     private func makePanel() -> ShelfPanel {
         let panel = ShelfPanel(contentRect: CGRect(origin: .zero, size: Self.size))
-        let controller = ShelfViewController(shelf: shelf, reader: reader)
+        let controller = ShelfViewController(shelf: shelf, reader: reader, transfers: transfers)
         controller.onHide = { [weak self] in self?.hide() }
         controller.onTakeOut = { [weak self] ids in self?.remove(ids, keepingFilesFor: Self.temporaryFilesGrace) }
         controller.onRemove = { [weak self] ids in self?.remove(ids, keepingFilesFor: 0) }
