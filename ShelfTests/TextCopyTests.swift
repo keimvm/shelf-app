@@ -12,7 +12,7 @@ final class TextCopyTests {
 
     init() {
         pasteboard.setString("keep", forType: .string)
-        controller = ShelfViewController(shelf: shelf, reader: InboundReader(storage: files.storage), copyPasteboard: pasteboard)
+        controller = ShelfViewController(shelf: shelf, reader: InboundReader(storage: files.storage), clipboard: pasteboard)
         window = NSWindow(contentViewController: controller)
         window.setContentSize(CGSize(width: ShelfController.size.width, height: 400))
         shelf.onChange = { [weak controller] in controller?.reload() }

@@ -1,18 +1,33 @@
 import AppKit
 import os
 
-/// Turns the pasteboard of a drop into shelf items (F5, F8).
-///
-/// One kind is taken at a time, in this order: file URLs, file promises, web URLs, text. Files are
-/// kept by reference; the other kinds become files in `storage` (promised files as delivered, text as
-/// `.txt`, web URLs as `.webloc`).
+@MainActor
+protocol ShelfClipboard {
+    var pasteboardItems: [NSPasteboardItem]? { get }
+    var types: [NSPasteboard.PasteboardType]? { get }
+    @discardableResult func clearContents() -> Int
+    func setString(_ string: String, forType type: NSPasteboard.PasteboardType) -> Bool
+}
+
+extension NSPasteboard: ShelfClipboard {}
+
 @MainActor
 final class InboundReader {
     static let urlNameType = NSPasteboard.PasteboardType("public.url-name")
 
+    private static let promiseTypes = NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+
     /// Types a drop target should register for.
-    static let readableTypes: [NSPasteboard.PasteboardType] =
-        [.fileURL, .URL, .string] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+    static let readableTypes: [NSPasteboard.PasteboardType] = [.fileURL, .URL, .string] + promiseTypes
+
+    private static let fileTypes = Set(promiseTypes).union([
+        .fileURL, .init(kPasteboardTypeFileURLPromise as String), .init(kPasteboardTypeFilePromiseContent as String),
+        .init("NSFilenamesPboardType"), .init("Apple files promise pasteboard type"), .init("NSPromiseContentsPboardType"),
+    ])
+
+    enum PasteError: Error {
+        case empty, unsupported, unavailable, saveFailed
+    }
 
     let storage: TemporaryStorage
 
@@ -47,6 +62,33 @@ final class InboundReader {
         return queue
     }()
     nonisolated private static let log = Logger(subsystem: "dev.keimvm.Shelf", category: "inbound")
+
+    func readPaste(_ pasteboard: any ShelfClipboard) -> Result<ShelfItem, PasteError> {
+        guard let items = pasteboard.pasteboardItems else { return .failure(.unavailable) }
+        guard let item = items.first else { return .failure(.empty) }
+        guard items.count == 1 else { return .failure(.unsupported) }
+        guard let boardTypes = pasteboard.types else { return .failure(.unavailable) }
+        // AppKit can expose legacy file types only on the board. Check both before requesting a value.
+        let types = Set(item.types)
+        guard Self.fileTypes.isDisjoint(with: boardTypes),
+              types.isSubset(of: [.string, .URL, Self.urlNameType]) else { return .failure(.unsupported) }
+
+        let saved: ShelfItem?
+        if types.contains(.URL) {
+            guard let value = item.string(forType: .URL) else { return .failure(.unavailable) }
+            guard let url = ShelfItem.webURL(value) else { return .failure(.unsupported) }
+            saved = writeWebloc(url, name: nil)
+        } else {
+            guard types.contains(.string) else { return .failure(.unsupported) }
+            guard let text = item.string(forType: .string) else { return .failure(.unavailable) }
+            guard !text.isEmpty else { return .failure(.empty) }
+            let prefix = text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(5)
+            guard prefix.lowercased() != "file:" else { return .failure(.unsupported) }
+            saved = writeText(text)
+        }
+        guard let saved else { return .failure(.saveFailed) }
+        return .success(saved)
+    }
 
     /// Reads `pasteboard` and reports the items through `completion` on the main actor.
     /// Call this while handling the drop: promises are requested before returning. Files,

@@ -2,9 +2,6 @@ import AppKit
 import os
 import UniformTypeIdentifiers
 
-/// Content of the shelf panel: a handle bar with a hide button and a drag-all control above the item
-/// grid. The whole panel accepts drops (F5); items are dragged out one at a time or all at once (F6).
-/// Each item has a × and a menu to take it off, and the menus can empty the shelf (F14).
 final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     static let handleHeight: CGFloat = 28
 
@@ -49,6 +46,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     private var selection: Selection? {
         didSet {
+            showPasteError(nil)
             if oldValue?.ids != selection?.ids {
                 for case let cell as ShelfItemView in collectionView.visibleItems() {
                     showSelection(in: cell)
@@ -67,12 +65,15 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private let shelf: Shelf
     private let reader: InboundReader
     private let transfers: ResultTransfers
-    private let copyPasteboard: NSPasteboard?
+    private let suppliedClipboard: (any ShelfClipboard)?
+    private var clipboard: any ShelfClipboard { suppliedClipboard ?? NSPasteboard.general }
     private let log = Logger(subsystem: "dev.keimvm.Shelf", category: "shelf")
     private let collectionView = NSCollectionView()
     private let hint = NSTextField(labelWithString: "ここにドロップ")
     private let promiseStatus = NSTextField(labelWithString: "")
     private lazy var collapsedStatus = promiseStatus.heightAnchor.constraint(equalToConstant: 0)
+    private let pasteStatus = NSTextField(labelWithString: "")
+    private lazy var collapsedPasteStatus = pasteStatus.heightAnchor.constraint(equalToConstant: 0)
     private let dragAll = ShelfDragOriginView()
     private let dragAllCount = NSTextField(labelWithString: "")
     private let tools = NSStackView()
@@ -82,12 +83,13 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private var dragSource: ShelfDragSource?
 
     init(
-        shelf: Shelf, reader: InboundReader, transfers: ResultTransfers = ResultTransfers(), copyPasteboard: NSPasteboard? = nil
+        shelf: Shelf, reader: InboundReader, transfers: ResultTransfers = ResultTransfers(),
+        clipboard: (any ShelfClipboard)? = nil
     ) {
         self.shelf = shelf
         self.reader = reader
         self.transfers = transfers
-        self.copyPasteboard = copyPasteboard
+        suppliedClipboard = clipboard
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -140,6 +142,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         hideButton.contentTintColor = .secondaryLabelColor
         hideButton.toolTip = "隠す（項目は残ります）"
 
+        let pasteButton = FirstMouseButton(title: "ペースト", target: self, action: #selector(pasteItem(_:)))
+        pasteButton.controlSize = .small
+        pasteButton.toolTip = "文章か Web リンクを1件追加"
+
         hint.textColor = .secondaryLabelColor
         hint.alignment = .center
 
@@ -148,6 +154,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         promiseStatus.alignment = .center
         promiseStatus.setAccessibilityElement(true)
         promiseStatus.setAccessibilityLabel("ファイルの受信状況")
+
+        pasteStatus.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
+        pasteStatus.alignment = .center
+        pasteStatus.setAccessibilityElement(true)
+        pasteStatus.setAccessibilityLabel("ペーストの結果")
 
         let dragAllIcon = NSImageView(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)!)
         dragAllIcon.contentTintColor = .secondaryLabelColor
@@ -169,11 +180,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             dragAll.addSubview(subview)
         }
 
-        for subview in [dropView, handle, hideButton, dragAll] {
+        for subview in [dropView, handle, hideButton, pasteButton, dragAll] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             background.addSubview(subview)
         }
-        for subview in [promiseStatus, scrollView, hint, tools] {
+        for subview in [promiseStatus, pasteStatus, scrollView, hint, tools] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             dropView.addSubview(subview)
         }
@@ -191,6 +202,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             hideButton.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 8),
             hideButton.centerYAnchor.constraint(equalTo: handle.centerYAnchor),
 
+            pasteButton.leadingAnchor.constraint(equalTo: hideButton.trailingAnchor, constant: 6),
+            pasteButton.centerYAnchor.constraint(equalTo: handle.centerYAnchor),
+
             dragAll.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -6),
             dragAll.topAnchor.constraint(equalTo: handle.topAnchor, constant: 4),
             dragAll.bottomAnchor.constraint(equalTo: handle.bottomAnchor, constant: -4),
@@ -204,7 +218,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             promiseStatus.leadingAnchor.constraint(equalTo: dropView.leadingAnchor, constant: 8),
             promiseStatus.trailingAnchor.constraint(equalTo: dropView.trailingAnchor, constant: -8),
 
-            scrollView.topAnchor.constraint(equalTo: promiseStatus.bottomAnchor),
+            pasteStatus.topAnchor.constraint(equalTo: promiseStatus.bottomAnchor),
+            pasteStatus.leadingAnchor.constraint(equalTo: promiseStatus.leadingAnchor),
+            pasteStatus.trailingAnchor.constraint(equalTo: promiseStatus.trailingAnchor),
+
+            scrollView.topAnchor.constraint(equalTo: pasteStatus.bottomAnchor),
             scrollView.bottomAnchor.constraint(equalTo: tools.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: dropView.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: dropView.trailingAnchor),
@@ -241,6 +259,31 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         updateHover()
     }
 
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        showPasteError(nil)
+    }
+
+    @objc private func pasteItem(_ sender: NSButton) {
+        switch reader.readPaste(clipboard) {
+        case .success(let item): shelf.append([item])
+        case .failure(let error): showPasteError(error)
+        }
+    }
+
+    private func showPasteError(_ error: InboundReader.PasteError?) {
+        pasteStatus.stringValue = switch error {
+        case .empty: "ペーストする内容がありません"
+        case .unsupported: "文章か Web リンクを1件コピーしてください"
+        case .unavailable: "クリップボードを読み取れませんでした"
+        case .saveFailed: "ペーストした内容を保存できませんでした"
+        case nil: ""
+        }
+        pasteStatus.isHidden = error == nil
+        collapsedPasteStatus.isActive = pasteStatus.isHidden
+        updateHint()
+    }
+
     func updatePromiseStatus() {
         let status = reader.promiseStatus
         promiseStatus.stringValue = switch (status.pending, status.failed) {
@@ -255,7 +298,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     private func updateHint() {
-        hint.isHidden = !shelf.items.isEmpty || !promiseStatus.isHidden
+        hint.isHidden = !shelf.items.isEmpty || !promiseStatus.isHidden || !pasteStatus.isHidden
     }
 
     /// Shows the shelf's current items.
@@ -271,7 +314,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                 self.selection = current
             }
         }
-        updateHint()
+        showPasteError(nil)
         let available = shelf.items.filter(\.isAvailable).count
         dragAll.isHidden = available == 0
         dragAllCount.stringValue = "\(available)"
@@ -362,7 +405,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         case .idle, .failed, .html:
             return
         }
-        let pasteboard = copyPasteboard ?? .general
+        let pasteboard = clipboard
         pasteboard.clearContents()
         guard pasteboard.setString(text, forType: .string) else {
             selection?.body = .failed("コピーできませんでした")
