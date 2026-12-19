@@ -6,6 +6,20 @@
 
 `product` と `product-delayed` は製品の `ResultTransfers` と `ResultTermination` を使う。ドラッグを始めるパネルは検証用。以降の `promise`、`early`、`delayed` は比較用に残した以前の試作。
 
+### Finder に渡す
+
+転送処理だけを変更したときは `scripts/test.sh ResultTransfersTests` で同じ HTML の 10 回の書き込みや、取り消し・失敗時の挙動を確認できる。Finder との受け渡しも確かめるときは、リポジトリのルートで次を実行する。
+
+```sh
+spikes/result-lifetime/run.sh finder
+```
+
+1. Finder に開いた一覧で、パネルの **index.html** を **Drop-1** フォルダの名前にドロップする。フォルダは開かない。
+2. パネルの **終了** を押す。送信側が終了すると、スクリプトがコピーの受け付け件数と未完了の転送がないことを確認し、保存済みの各ファイルの SHA-256 を最初の生成結果と照合する。`PASS Finder 1 件` が成功の印。
+3. 検証用の Finder タブを閉じる。コピーと `sender.log` は今回の `build/run.XXXXXXXX/` に残る。
+
+連続した実ドラッグを検証する場合は `spikes/result-lifetime/run.sh finder 10` を使う。同じ一覧の **Drop-1** から **Drop-10** に 1 回ずつ渡し、最後に一度だけ終了する。再変換した場合や 1 件でも内容が異なる場合は失敗する。
+
 ### 再変換後に最初のファイルを受け取る
 
 1. リポジトリのルートで `spikes/result-lifetime/run.sh receive` を実行する。
@@ -19,8 +33,6 @@
 1. `spikes/result-lifetime/run.sh accept-only` と `spikes/result-lifetime/run.sh product` を別々のターミナルで実行する。
 2. **index.html** を「書き込み要求なし」へドラッグする。送信側で**終了**を押し、未開始が 1 件のまま**終了をやめる**を押す。
 3. 再び**終了**を押し、**待つ**を選ぶ。**未開始分を取り消して終了**を押すと、送信側は未開始・書き込み中とも 0 件で終了する。受信側を Control-C で停止する。
-
-`product` から Finder へ繰り返し渡すときは、毎回別の空フォルダを使う。各コピーの SHA-256 を `created=product#1` と照合する。
 
 ## File Promise で渡す
 
