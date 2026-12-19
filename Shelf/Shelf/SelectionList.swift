@@ -8,7 +8,7 @@ final class SelectionList: NSScrollView {
 
     private let rows = Rows()
 
-    init(names: [String], target: AnyObject, action: Selector) {
+    init(names: [String], preview: MarkdownPreview?, target: AnyObject, action: Selector) {
         super.init(frame: .zero)
         drawsBackground = false
         hasVerticalScroller = true
@@ -18,7 +18,8 @@ final class SelectionList: NSScrollView {
         rows.translatesAutoresizingMaskIntoConstraints = false
         documentView = rows
         for (index, name) in names.enumerated() {
-            let label = NSTextField(labelWithString: "\(index + 1). \(name)")
+            let line = name.components(separatedBy: .newlines).joined(separator: " ")
+            let label = NSTextField(labelWithString: "\(index + 1). \(line)")
             label.lineBreakMode = .byTruncatingMiddle
             label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
             label.toolTip = name
@@ -31,7 +32,14 @@ final class SelectionList: NSScrollView {
             up.isEnabled = index > 0
             up.toolTip = "ひとつ上に移動"
             up.setAccessibilityLabel("\(name) をひとつ上に移動")
-            let row = NSStackView(views: [label, up])
+            let row = NSStackView(views: [label])
+            if case .failure(let reason) = preview?.entries[index].result {
+                let omission = NSTextField(labelWithString: "除外・\(reason.message)")
+                omission.font = label.font
+                omission.textColor = .systemRed
+                row.addArrangedSubview(omission)
+            }
+            row.addArrangedSubview(up)
             row.distribution = .fill
             row.edgeInsets = NSEdgeInsets(top: 0, left: 2, bottom: 0, right: 4)
             rows.addArrangedSubview(row)
@@ -51,5 +59,19 @@ final class SelectionList: NSScrollView {
 
     func reveal(_ index: Int) {
         rows.scrollToVisible(rows.arrangedSubviews[index].frame)
+    }
+}
+
+private extension MarkdownPreview.Reason {
+    var message: String {
+        switch self {
+        case .removed: "棚から削除済み"
+        case .missing: "見つかりません"
+        case .unsupported: "対象外の種類"
+        case .tooLarge: "サイズ上限超過"
+        case .invalidText: "不正なテキスト"
+        case .invalidLink: "不正なURL"
+        case .unreadable: "読み取り失敗"
+        }
     }
 }

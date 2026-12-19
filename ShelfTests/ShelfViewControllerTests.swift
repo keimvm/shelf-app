@@ -74,6 +74,7 @@ final class ShelfViewControllerTests {
     }
 
     @Test func commandClickTogglesInClickOrderAndPlainClickReplacesIt() throws {
+        window.setContentSize(CGSize(width: ShelfController.size.width, height: 400))
         func click(_ index: Int, _ flags: NSEvent.ModifierFlags = []) throws {
             let origin = try controller.cell(index).view
             origin.mouseDown(with: try event(.leftMouseDown, in: origin, flags: flags))

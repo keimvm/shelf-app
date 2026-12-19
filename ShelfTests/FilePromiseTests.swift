@@ -66,6 +66,61 @@ final class FilePromiseTests {
         #expect(grid.frame.size == gridSize)
     }
 
+    @Test func markdownAndItsOmissionsStayOnScreenAcrossLateDeliveriesAndHiding() async throws {
+        let text = try files.storage.write(Data("chosen".utf8), named: "Note.txt")
+        shelf.append([.generated(text, .text)])
+        for index in 1...5 {
+            let name = String(repeating: "長い名前", count: 8) + "\(index).txt"
+            shelf.append([.generated(try files.storage.write(Data([0xff]), named: name), .text)])
+        }
+        let ids = shelf.items.map(\.id)
+        let receiver = DeferredPromiseReceiver(names: ["failed.html", "late.html"])
+        receive(receiver)
+        let view = try #require(controller.viewController)
+        let panel = try #require(view.view.window)
+        let screen = try #require(panel.screen?.visibleFrame)
+        controller.show(near: CGPoint(x: screen.midX, y: screen.minY))
+        let grid = try #require(try view.cell(0).view.enclosingScrollView)
+        let size = grid.frame.size
+        for (index, id) in ids.enumerated() { try view.cell(index).onSelect?(id, true) }
+        try view.press("Markdown にまとめる")
+        let copy = try #require(view.button("1件のみコピー"))
+        let textView = try #require(view.view.descendants.compactMap { $0 as? NSTextView }.first)
+        #expect(!textView.needsPanelToBecomeKey)
+        #expect(textView.registeredDraggedTypes.isEmpty)
+        #expect(!panel.isKeyWindow)
+        #expect(screen.contains(panel.frame))
+        #expect(grid.frame.size == size)
+        for title in ["キャンセル", "1件のみコピー", "選択解除"] {
+            let button = try #require(view.button(title))
+            #expect(view.view.bounds.contains(button.convert(button.bounds, to: view.view)))
+            #expect(button.frame.width >= button.intrinsicContentSize.width)
+            #expect(!button.needsPanelToBecomeKey)
+        }
+        let omissions = view.view.descendants.compactMap { $0 as? NSTextField }.filter { $0.stringValue == "除外・不正なテキスト" }
+        let last = try #require(omissions.last)
+        #expect(omissions.count == 5)
+        #expect(!last.visibleRect.intersects(last.bounds))
+        last.scrollToVisible(last.bounds)
+        #expect(last.visibleRect.contains(last.bounds))
+        #expect(last.frame.width >= last.intrinsicContentSize.width)
+        await receiver.deliver(to: reader, error: CocoaError(.fileWriteUnknown))
+        #expect(try messages() == ["受信待ち 1件・失敗 1件"])
+        controller.hide()
+        _ = try receiver.writeNextFile()
+        await receiver.deliver(to: reader)
+        controller.show(near: CGPoint(x: screen.minX, y: screen.maxY))
+        #expect(try messages() == ["受信完了・失敗 1件"])
+        #expect(view.selectedIDs == ids)
+        #expect(view.button("1件のみコピー") === copy)
+        #expect(last.visibleRect.contains(last.bounds))
+        #expect(grid.frame.size == size)
+        #expect(screen.contains(panel.frame))
+        let dragAll = try #require(view.view.subviews.compactMap { $0 as? ShelfDragOriginView }.first)
+        #expect(dragAll.accessibilityLabel() == "すべての項目をドラッグ（7件）")
+        #expect(textView.string.contains("chosen"))
+    }
+
     @Test func failureReplacesTheEmptyHintUntilTheNextSuccessfulDrop() async throws {
         let drop = try dropView()
         let grid = try #require(drop.subviews.compactMap { $0 as? NSScrollView }.first)

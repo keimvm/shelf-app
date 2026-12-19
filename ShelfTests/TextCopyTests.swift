@@ -195,3 +195,184 @@ final class TextCopyTests {
         #expect(pasteboard.string(forType: .string)?.utf8.elementsEqual(changed.utf8) == true)
     }
 }
+
+extension TextCopyTests {
+    private var labels: [String] {
+        controller.view.descendants.compactMap { ($0 as? NSTextField)?.stringValue }
+    }
+
+    private func select(_ indices: [Int]) throws {
+        for index in indices {
+            try controller.cell(index).onSelect?(shelf.items[index].id, true)
+        }
+        controller.view.layoutSubtreeIfNeeded()
+    }
+
+    @Test func markdownFollowsTheCorrectedOrderAndCopiesExactlyThePreview() throws {
+        let html = try files.storage.write(Data("<p>例</p>".utf8), named: "Report.HTM")
+        let plist = try PropertyListSerialization.data(fromPropertyList: ["URL": "https://example.org/"], format: .xml, options: 0)
+        let link = try files.storage.write(plist, named: "Source.webloc")
+        shelf.append([.file(FileReference(url: html.url)), .generated(link, .webURL)])
+        let quote = String(repeating: "引用した文章\r\n", count: 30)
+        let note = try add(quote)
+        let before = shelf.items
+        let count = pasteboard.changeCount
+        try select([1, 2, 0])
+        #expect(preview == nil)
+        #expect(controller.button("本文を確認") == nil)
+        try controller.press("Markdown にまとめる")
+        let stale = try #require(controller.button("コピー"))
+        let up = try #require(controller.view.descendants.compactMap { $0 as? NSButton }.first { $0.title == "↑" && $0.tag == 1 })
+        up.performClick(nil)
+        #expect(preview == nil)
+        let order = [note.id, link.id, before[0].id]
+        #expect(controller.selectedIDs == order)
+        #expect(labels.contains("1. Note.txt"))
+        #expect(labels.contains("2. Source.webloc"))
+        #expect(labels.contains("3. Report.HTM"))
+        try controller.press("Markdown にまとめる")
+        let expected = "引用\n\n```text\n\(quote)```\n\n出典：<https://example.org/>\n\nファイル名：` Report.HTM `\n\n```html\n<p>例</p>\n```"
+        let text = try #require(preview)
+        #expect(text.string.utf8.elementsEqual(expected.utf8))
+        #expect(!text.isEditable && !text.isSelectable)
+        #expect(text.frame.height > (text.enclosingScrollView?.contentSize.height ?? .infinity))
+        #expect(labels.contains("3件選択・3件コピー可"))
+        stale.performClick(nil)
+        try controller.press("キャンセル")
+        #expect(preview == nil)
+        #expect(controller.selectedIDs == order)
+        #expect(pasteboard.changeCount == count)
+        try controller.press("Markdown にまとめる")
+        try controller.press("コピー")
+        #expect(pasteboard.data(forType: .string) == Data(expected.utf8))
+        #expect(preview == nil)
+        #expect(controller.selectedIDs == order)
+        #expect(shelf.items == before)
+        #expect(try Data(contentsOf: html.url) == Data("<p>例</p>".utf8))
+    }
+
+    @Test func partialCopyListsEveryOmissionAndRequiresItsOwnConfirmation() throws {
+        let other = try files.storage.write(Data("secret".utf8), named: "other.txt")
+        let promise = try files.storage.write(Data("promised".utf8), named: "promised.html")
+        let badLink = try files.storage.write(Data(), named: "bad.webloc")
+        shelf.append([.file(FileReference(url: other.url)), .generated(promise, .promise), .generated(badLink, .webURL)])
+        try select([0, 1])
+        #expect(controller.button("Markdown にまとめる") == nil)
+        #expect(labels.contains { $0.contains("対象は") })
+        try select([2])
+        try controller.press("Markdown にまとめる")
+        #expect(labels.contains("3件選択・0件コピー可・3件除外"))
+        #expect(labels.contains("除外・不正なURL"))
+        #expect(preview == nil)
+        #expect(controller.button("コピー") == nil)
+        #expect(controller.button("0件のみコピー") == nil)
+        try controller.press("キャンセル")
+        let good = try add("OK")
+        try select([3])
+        let order = controller.selectedIDs
+        #expect(order.last == good.id)
+        try controller.press("Markdown にまとめる")
+        #expect(labels.contains("4件選択・1件コピー可・3件除外"))
+        #expect(labels.filter { $0 == "除外・対象外の種類" }.count == 2)
+        #expect(labels.contains("1. other.txt"))
+        #expect(labels.contains("2. promised.html"))
+        #expect(labels.contains("3. bad.webloc"))
+        let expected = "引用\n\n```text\nOK\n```"
+        #expect(preview?.string == expected)
+        #expect(controller.button("コピー") == nil)
+        #expect(pasteboard.string(forType: .string) == "keep")
+        try controller.press("1件のみコピー")
+        #expect(pasteboard.string(forType: .string) == expected)
+        #expect(controller.selectedIDs == order)
+        #expect(shelf.items.map(\.id) == order)
+    }
+
+    @Test func changedMarkdownBytesOrOmissionReasonRequireAnotherPreview() throws {
+        let first = try add("é")
+        let bad = try files.storage.write(Data([0xFF]), named: "bad.txt")
+        shelf.append([.generated(bad, .text)])
+        let count = pasteboard.changeCount
+        try select([0, 1])
+        #expect(!labels.contains("除外・不正なテキスト"))
+        try controller.press("Markdown にまとめる")
+        #expect(labels.contains("除外・不正なテキスト"))
+        try Data("e\u{301}".utf8).write(to: first.url)
+        try controller.press("1件のみコピー")
+        #expect(preview == nil)
+        #expect(labels.contains { $0.contains("再度確認") })
+        try controller.press("Markdown にまとめる")
+        try FileManager.default.removeItem(at: bad.url)
+        try controller.press("1件のみコピー")
+        #expect(preview == nil)
+        #expect(labels.contains { $0.contains("再度確認") })
+        #expect(pasteboard.changeCount == count)
+        try controller.press("Markdown にまとめる")
+        #expect(labels.contains("除外・見つかりません"))
+        try controller.press("1件のみコピー")
+        #expect(pasteboard.data(forType: .string) == Data("引用\n\n```text\ne\u{301}\n```".utf8))
+    }
+
+    @Test func staleMarkdownActionsCannotChangeAnotherSelection() throws {
+        let first = try add("first")
+        let second = try add("second")
+        let third = try add("third")
+        try select([0, 1])
+        let oldButton = try #require(controller.button("Markdown にまとめる"))
+        try controller.press("Markdown にまとめる")
+        let oldCopy = try #require(controller.button("コピー"))
+        try select([2])
+        oldButton.performClick(nil)
+        #expect(preview == nil)
+        try controller.press("Markdown にまとめる")
+        shelf.remove([second.id])
+        #expect(controller.selectedIDs == [first.id, third.id])
+        #expect(preview == nil)
+        try controller.press("Markdown にまとめる")
+        oldCopy.performClick(nil)
+        #expect(pasteboard.string(forType: .string) == "keep")
+        #expect(preview?.string.contains("third") == true)
+        try select([1])
+        #expect(controller.selectedIDs == [first.id])
+        #expect(preview == nil)
+        #expect(controller.button("本文を確認") != nil)
+    }
+
+    @Test func markdownUsesTheLatestHTMLNameAndRechecksItOnCopy() throws {
+        let note = try add("note")
+        let original = try files.storage.write(Data("HTML".utf8), named: "page.html")
+        let reference = FileReference(url: original.url)
+        defer { shelf.releaseAccess() }
+        shelf.append([.file(reference)])
+        try select([0, 1])
+        let renamed = files.storage.root.appendingPathComponent("updated.html")
+        try FileManager.default.moveItem(at: original.url, to: renamed)
+        try controller.press("Markdown にまとめる")
+        #expect(preview?.string.contains("updated.html") == true)
+        #expect(labels.contains("2. updated.html"))
+        try FileManager.default.moveItem(at: renamed, to: original.url)
+        try controller.press("コピー")
+        #expect(preview == nil)
+        #expect(labels.contains { $0.contains("再度確認") })
+        #expect(controller.selectedIDs == [note.id, reference.id])
+        #expect(pasteboard.string(forType: .string) == "keep")
+    }
+
+    @Test func selectionChangesDuringCopyRefreshCannotWriteTheOldResult() throws {
+        let first = try add("first")
+        _ = try add("second")
+        let other = try add("unselected")
+        try select([0, 1])
+        try controller.press("Markdown にまとめる")
+        let cell = try controller.cell(0)
+        shelf.onChange = { [controller] in
+            controller.reload()
+            cell.onSelect?(first.id, false)
+        }
+        defer { shelf.onChange = nil }
+        try FileManager.default.removeItem(at: other.url)
+        try controller.press("コピー")
+        #expect(controller.selectedIDs == [first.id])
+        #expect(controller.button("本文を確認") != nil)
+        #expect(pasteboard.string(forType: .string) == "keep")
+    }
+}
