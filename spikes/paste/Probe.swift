@@ -51,13 +51,21 @@ final class Probe {
     }
 
     func read() -> Input? {
-        guard let items = query("items", { board().pasteboardItems }), items.count == 1 else { return nil }
-        let item = items[0]
-        let types = Set(query("types") { item.types })
+        guard let items = query("items", { board().pasteboardItems }) else {
+            report("paste items=nil")
+            return nil
+        }
+        guard !items.isEmpty else {
+            report("paste items=0")
+            return nil
+        }
+        let itemTypes = items.map { item in query("types") { item.types } }
         let boardTypes = query("boardTypes") { board().types }
-        let file = boardTypes?.contains(.fileURL) == true
-        report("fileType board=\(file) item=\(types.contains(.fileURL)) string=\(types.contains(.string))")
-        guard boardTypes != nil, !file else { return nil }
+        let summary = fileTypeSummary(board: boardTypes, items: itemTypes)
+        report("paste \(summary) string=\(itemTypes.contains { $0.contains(.string) })")
+        guard items.count == 1, let boardTypes, !boardTypes.contains(.fileURL) else { return nil }
+        let item = items[0]
+        let types = Set(itemTypes[0])
         guard types.isSubset(of: [.string, .URL, TypeID("public.url-name")]) else { return nil }
         if types.contains(.URL) {
             guard let string = query("value", { item.string(forType: .URL) }),

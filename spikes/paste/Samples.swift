@@ -15,6 +15,12 @@ func reportButtons(in window: NSWindow) {
 
 typealias TypeID = NSPasteboard.PasteboardType
 
+func fileTypeSummary(board: [TypeID]?, items: [[TypeID]]) -> String {
+    let file = board.map { String($0.contains(.fileURL)) } ?? "nil"
+    let flags = items.map { String($0.contains(.fileURL)) }.joined(separator: ",")
+    return "fileType board=\(file) item=\(items.isEmpty ? "none" : flags) items=\(items.count)"
+}
+
 @MainActor
 func testBoard() -> (Sample, NSPasteboard)? {
     let args = CommandLine.arguments
@@ -24,11 +30,13 @@ func testBoard() -> (Sample, NSPasteboard)? {
 }
 
 enum Sample: String, CaseIterable {
-    case text, web, empty, unsupported, mixed, promise, missing
+    case text, web, empty, unsupported, mixed, promise, missing, sibling, missingWeb, separate
 
     static let body = "Shelf #9\n<p>検証用</p>"
     static let link = "https://example.invalid/shelf-9"
     static let file = "file:///shelf-9-does-not-exist"
+    private static let bundled = Bundle.main.url(forResource: "sample", withExtension: "txt")!
+    private static let absent = bundled.deletingLastPathComponent().appending(component: "missing.txt")
 
     @MainActor
     var items: [NSPasteboardItem] {
@@ -37,10 +45,11 @@ enum Sample: String, CaseIterable {
         case .web: [item([.URL: Self.link, .string: "label"])]
         case .empty: []
         case .unsupported: [item([TypeID("dev.keimvm.unsupported"): "x"])]
-        case .mixed:
-            [item([.fileURL: Bundle.main.url(forResource: "sample", withExtension: "txt")!.absoluteString,
-                   .string: Self.body])]
+        case .mixed: [item([.fileURL: Self.bundled.absoluteString, .string: Self.body])]
         case .missing: [item([.fileURL: Self.file, .string: Self.body])]
+        case .sibling: [item([.fileURL: Self.absent.absoluteString, .string: Self.body])]
+        case .missingWeb: [item([.fileURL: Self.file, .URL: Self.link, .string: "label"])]
+        case .separate: Self.text.items + [item([.fileURL: Self.file])]
         case .promise: [item([TypeID(NSFilePromiseReceiver.readableDraggedTypes[0]): "x", .string: Self.body])]
         }
     }

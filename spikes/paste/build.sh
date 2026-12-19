@@ -31,7 +31,7 @@ EOF
 build Paste ../../Shelf/Shelf/ShelfPanel.swift Probe.swift Tests.swift
 build Source
 build/Paste.app/Contents/MacOS/Paste test
-for sample in text web empty unsupported mixed promise missing; do
+for sample in text web empty unsupported mixed promise missing sibling missingWeb separate; do
     id=$(uuidgen)
     build/Source.app/Contents/MacOS/Source exchange "$sample" "$id"
     build/Paste.app/Contents/MacOS/Paste exchange "$sample" "$id"

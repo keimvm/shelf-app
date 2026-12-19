@@ -6,7 +6,7 @@
 
 リポジトリのルートで `spikes/paste/build.sh` を実行する。両アプリのビルドと署名を確認し、同一プロセスの `Paste test` と、別プロセスの Source と Paste による `exchange` を実行する。どちらも専用ボードを使い、ウインドウは表示しない。
 
-`failures=0`、`sandbox=true`、`PASS no-outside-reads` と 7 種類の `PASS exchange` を確認する。`outside-control=1` は計測器の確認用に、空の専用ボードをペースト操作の外から 1 回読んだ結果。通常の集計には含めない。
+`failures=0`、`sandbox=true`、`PASS no-outside-reads` と 10 種類の `PASS exchange` を確認する。下表の混在試料ではすべて `accepted=0`、`outside=0` になる。`outside-control=1` は計測器の確認用に、空の専用ボードをペースト操作の外から 1 回読んだ結果。通常の集計には含めない。
 
 ## 一般クリップボードでの実機確認
 
@@ -16,9 +16,24 @@
 2. Source を前面に保ったまま、別プロセスで `spikes/paste/build/Paste.app/Contents/MacOS/Paste panel` を起動する。両アプリの `button` 行は主画面左上を原点とするボタン中央の座標を示す。
 3. ペーストせずにパネル上でマウスを動かす。表示から 60 秒以上経ち、ログに `checkpoint` が出るまで待つ。`moves` が正、`attempts=0 queries=0 outside=0` であることを確認する。問い合わせが 1 回でもあれば不合格。移動を検出できなければ再測定する。
 4. **ペースト** を押す。許可表示が出たら、直前の `query`、表示内容、選んだ操作を記録する。結果が出たらほかをクリックせず、英字キーを 1 回押す。Paste の `before-paste`、`result`、0.3 秒後の `after-paste` で `front=dev.keimvm.ShelfPaste.Source` と `key=false` を確認し、Source の `keys` が 1 増えることを確かめる。
-5. 同じ内容で再試行する。次に Source の **web**、**empty**、**unsupported**、**mixed**、**promise**、**missing** を順に押し、その都度手順 4 を繰り返す。許可、拒否、キャンセルは OS が提示した条件ごとに試す。表示されない選択肢は未確認とする。
+5. 同じ内容で再試行する。次に Source の **web**、**empty**、**unsupported**、下表の混在試料を順に押す。毎回 `written=true` を確認してから手順 4 を繰り返す。許可、拒否、キャンセルは OS が提示した条件ごとに試す。表示されない選択肢は未確認とする。
 6. Paste の **例文を選択**、**本文をコピー** を順に押す。`copied=true` でも `queries` が増えず、`outside=0` を保つことを確認する。両アプリをそれぞれ **終了** で閉じる。
 
 合格条件は **text** と **web** だけで `accepted` が 1 増えること。試作は [Samples.swift](Samples.swift) の値と照合し、一致しない値を保持しない。`result=none` だけでは拒否と空を区別できない。
 
-**mixed** はアプリに同梱した試料のファイル URL、**missing** は存在しないファイルの URL を例文と同じ項目に載せる。**promise** は File Promise の型と例文を載せる。Source の `fileType` と Paste の `fileType board`、`item` を比較する。macOS 27.3 の一般ボードでは **missing** が文章として追加された。専用ボードの成功だけで実装に進めない。
+## 混在試料の比較
+
+| Source のボタン | 1 項目目 | 2 項目目 |
+|---|---|---|
+| **mixed** | 同梱の `sample.txt` のファイル URL と例文 | なし |
+| **promise** | File Promise の型と例文 | なし |
+| **missing** | 存在しないファイルの URL と例文 | なし |
+| **sibling** | `sample.txt` と同じフォルダに存在しない `missing.txt` の URL と例文 | なし |
+| **missingWeb** | **missing** のファイル URL と **web** の Web URL・ラベル | なし |
+| **separate** | 例文 | **missing** のファイル URL |
+
+Source の `source sample` 行の `fileType` は書き込み前の試料に `.fileURL` があるかを示す。書き込み直後の `source readback` 行と、ペースト時の `paste` 行を比較する。`items` は項目数、`board` はボード全体、`item` は先頭から順に各項目の `.fileURL` の有無を示す。本文と URL の値は記録しない。
+
+**separate** では両方の行で `board=true item=false,true items=2` になるかを確認する。Paste は比較のため、複数項目でも各項目とボードの型を問い合わせる。2 項目なら一覧を含めて計 4 回で、値は読まない。
+
+macOS 27.3 の一般クリップボードでは、以前の検証で **missing** を文章として追加した。混在試料で `accepted` が増えたら、項目数や型の違いと `result` を記録する。専用ボードの結果だけでは一般クリップボードでの混在の除外は確認できない。

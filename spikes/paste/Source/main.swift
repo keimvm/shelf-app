@@ -1,7 +1,22 @@
 import AppKit
 
+@MainActor
+func writeSample(_ sample: Sample, to board: NSPasteboard, keys: Int = 0) -> Bool {
+    let items = sample.items
+    let offersFile = items.contains { $0.types.contains(.fileURL) }
+    let ok = write(items, to: board)
+    report("source sample=\(sample.rawValue) fileType=\(offersFile) written=\(ok) keys=\(keys)")
+    guard ok else { return false }
+    if let types = board.pasteboardItems?.map(\.types) {
+        report("source readback \(fileTypeSummary(board: board.types, items: types))")
+    } else {
+        report("source readback items=nil")
+    }
+    return true
+}
+
 if let (sample, board) = testBoard() {
-    exit(write(sample.items, to: board) ? 0 : 1)
+    exit(writeSample(sample, to: board) ? 0 : 1)
 }
 
 final class SourceWindow: NSWindow {
@@ -20,11 +35,8 @@ final class SourceWindow: NSWindow {
 
     @objc func supply(_ sender: NSButton) {
         let sample = Sample.allCases[sender.tag]
-        let items = sample.items
-        let offersFile = items.contains { $0.types.contains(.fileURL) }
-        let ok = write(items, to: .general)
+        let ok = writeSample(sample, to: .general, keys: keys)
         status.stringValue = "\(sample.rawValue) • 書き込み \(ok ? "成功" : "失敗")"
-        report("source sample=\(sample.rawValue) fileType=\(offersFile) written=\(ok) keys=\(keys)")
     }
 
     @objc func finish() { NSApp.terminate(nil) }
@@ -41,7 +53,7 @@ source.contentView!.addSubview(source.status)
 for (index, sample) in Sample.allCases.enumerated() {
     let button = NSButton(title: sample.rawValue, target: source, action: #selector(SourceWindow.supply(_:)))
     button.tag = index
-    button.frame = NSRect(x: 8 + index % 3 * 132, y: 94 - index / 3 * 40, width: 128, height: 34)
+    button.frame = NSRect(x: 8 + index % 3 * 132, y: 99 - index / 3 * 31, width: 128, height: 30)
     source.contentView!.addSubview(button)
 }
 let quit = NSButton(title: "終了", target: source, action: #selector(SourceWindow.finish))
