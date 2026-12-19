@@ -3,6 +3,48 @@ import Testing
 @testable import Shelf
 
 @MainActor
+final class TestClipboard: ShelfClipboard {
+    let board: NSPasteboard
+    var unavailable = false
+    var reportedTypes: [NSPasteboard.PasteboardType]?
+    private(set) var metadataReads = 0
+
+    init(board: NSPasteboard) { self.board = board }
+
+    var pasteboardItems: [NSPasteboardItem]? {
+        metadataReads += 1
+        return unavailable ? nil : board.pasteboardItems
+    }
+
+    var types: [NSPasteboard.PasteboardType]? {
+        metadataReads += 1
+        return reportedTypes ?? board.types
+    }
+
+    func clearContents() -> Int { board.clearContents() }
+    func setString(_ string: String, forType type: NSPasteboard.PasteboardType) -> Bool {
+        board.setString(string, forType: type)
+    }
+}
+
+private final class PasteProvider: NSObject, NSPasteboardItemDataProvider {
+    typealias Flavor = NSPasteboard.PasteboardType
+    var values: [Flavor: String] = [:]
+    private(set) var requests: [Flavor] = []
+
+    func item(_ types: Flavor...) -> NSPasteboardItem {
+        let item = NSPasteboardItem()
+        precondition(item.setDataProvider(self, forTypes: types))
+        return item
+    }
+
+    func pasteboard(_ board: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: Flavor) {
+        requests.append(type)
+        if let value = values[type] { item.setString(value, forType: type) }
+    }
+}
+
+@MainActor
 final class InboundReaderTests {
     @MainActor
     private final class Received {
@@ -137,6 +179,92 @@ final class InboundReaderTests {
         let (accepted, items) = read()
         #expect(!accepted)
         #expect(items.isEmpty)
+    }
+
+    @Test func pasteRejectsMultipleItemsAndFileTypesBeforeRequestingAnyValue() throws {
+        let reader = InboundReader(storage: files.storage)
+        let provider = PasteProvider()
+        let clipboard = TestClipboard(board: pasteboard)
+        try #require(pasteboard.writeObjects([provider.item(.string), provider.item(.URL)]))
+        #expect(reader.readPaste(clipboard) == .failure(.unsupported))
+        #expect(provider.requests.isEmpty)
+
+        let fileTypes = ["public.file-url", "com.apple.pasteboard.promised-file-url"] + NSFilePromiseReceiver.readableDraggedTypes
+        clipboard.reportedTypes = [.URL, .string]
+        for type in fileTypes {
+            pasteboard.clearContents()
+            try #require(pasteboard.writeObjects([provider.item(.URL, .string, .init(type))]))
+            #expect(reader.readPaste(clipboard) == .failure(.unsupported))
+            #expect(provider.requests.isEmpty)
+        }
+        pasteboard.clearContents()
+        try #require(pasteboard.writeObjects([provider.item(.URL, .string)]))
+        for type in fileTypes + ["NSFilenamesPboardType", "Apple files promise pasteboard type", "NSPromiseContentsPboardType"] {
+            clipboard.reportedTypes = [.URL, .string, .init(type)]
+            #expect(reader.readPaste(clipboard) == .failure(.unsupported))
+            #expect(provider.requests.isEmpty)
+        }
+        clipboard.reportedTypes = nil
+        #expect(reader.readPaste(clipboard) == .failure(.unavailable))
+        #expect(provider.requests == [.URL])
+    }
+
+    @Test(arguments: ["http://example.org", "HTTPS://example.org/a%20b?x=1#abc"])
+    func pasteRequestsOnlyTheURLAndWritesTheLink(value: String) throws {
+        let provider = PasteProvider()
+        provider.values = [.URL: value, .string: "label", InboundReader.urlNameType: "name"]
+        try #require(pasteboard.writeObjects([provider.item(.URL, .string, InboundReader.urlNameType)]))
+        let item = try InboundReader(storage: files.storage).readPaste(pasteboard).get()
+        #expect(provider.requests == [.URL])
+        #expect(item.name == "example.org.webloc")
+        let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: item.url), format: nil)
+        #expect(plist as? [String: String] == ["URL": value])
+    }
+
+    @Test(arguments: [
+        "file:///tmp/example", "mailto:example@example.org", "https:///missing", "https://example.org/a b",
+        "http://host:65536", "https://%0a", "http://%2F", "https://[bad]",
+    ])
+    func pasteNeverFallsBackToALabel(value: String) throws {
+        let provider = PasteProvider()
+        provider.values = [.URL: value, .string: "label"]
+        try #require(pasteboard.writeObjects([provider.item(.string, .URL)]))
+        #expect(InboundReader(storage: files.storage).readPaste(pasteboard) == .failure(.unsupported))
+        #expect(provider.requests == [.URL])
+    }
+
+    @Test func pasteDistinguishesEmptyUnavailableAndUnsupportedText() throws {
+        let reader = InboundReader(storage: files.storage)
+        let provider = PasteProvider()
+        #expect(reader.readPaste(pasteboard) == .failure(.empty))
+        try #require(pasteboard.writeObjects([provider.item(.string)]))
+        #expect(reader.readPaste(pasteboard) == .failure(.unavailable))
+        #expect(provider.requests == [.string])
+        pasteboard.clearContents()
+        pasteboard.setString("", forType: .string)
+        #expect(reader.readPaste(pasteboard) == .failure(.empty))
+        pasteboard.clearContents()
+        pasteboard.setString(" \n FiLe:///tmp/secret", forType: .string)
+        #expect(reader.readPaste(pasteboard) == .failure(.unsupported))
+        pasteboard.clearContents()
+        try #require(pasteboard.writeObjects([provider.item(.png)]))
+        #expect(reader.readPaste(pasteboard) == .failure(.unsupported))
+        #expect(provider.requests == [.string])
+        pasteboard.clearContents()
+        try #require(pasteboard.writeObjects([provider.item(.string, .rtf)]))
+        #expect(reader.readPaste(pasteboard) == .failure(.unsupported))
+        #expect(provider.requests == [.string])
+    }
+
+    @Test(arguments: ["https://example.org/", "見出し\n<p>例</p>\r\n"])
+    func pastedStringsStayTextEvenForLinks(text: String) throws {
+        let provider = PasteProvider()
+        provider.values = [.string: text]
+        try #require(pasteboard.writeObjects([provider.item(.string)]))
+        let item = try InboundReader(storage: files.storage).readPaste(pasteboard).get()
+        #expect(provider.requests == [.string])
+        #expect(item.url.pathExtension == "txt")
+        #expect(try Data(contentsOf: item.url) == Data(text.utf8))
     }
 
     @Test(arguments: [

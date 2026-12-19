@@ -2,11 +2,12 @@ import AppKit
 import Testing
 @testable import Shelf
 
-/// The × of each item and the menus that take items off or empty the shelf (F14).
 @MainActor
 final class ShelfViewControllerTests {
     private let files = TestFiles()
     private let shelf = Shelf()
+    private let clipboard = TestClipboard(board: .withUniqueName())
+    private let reader: InboundReader
     private let controller: ShelfViewController
     private let window: NSWindow
     private let first = GeneratedFile(url: URL(fileURLWithPath: "/nonexistent/first.txt"))
@@ -14,7 +15,8 @@ final class ShelfViewControllerTests {
 
     init() {
         shelf.append([.generated(first, .text), .generated(second, .text)])
-        controller = ShelfViewController(shelf: shelf, reader: InboundReader(storage: files.storage))
+        reader = InboundReader(storage: files.storage)
+        controller = ShelfViewController(shelf: shelf, reader: reader, clipboard: clipboard)
         window = NSWindow(contentViewController: controller)
         window.setContentSize(ShelfController.size)
         controller.view.layoutSubtreeIfNeeded()
@@ -22,6 +24,7 @@ final class ShelfViewControllerTests {
 
     isolated deinit {
         window.close()
+        clipboard.board.releaseGlobally()
     }
 
     /// The view of the item named `name`.
@@ -40,6 +43,161 @@ final class ShelfViewControllerTests {
         return try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: 0,
                                                windowNumber: window.windowNumber, context: nil, eventNumber: 0,
                                                clickCount: 1, pressure: 1))
+    }
+
+    private func startEmpty() {
+        shelf.onChange = { [weak controller] in controller?.reload() }
+        shelf.remove([first.id, second.id])
+    }
+
+    private var messages: [String] {
+        controller.view.descendants.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }.map(\.stringValue)
+    }
+
+    @Test func onlyPasteReadsTheClipboardAndTheResultCanBeDraggedOut() throws {
+        startEmpty()
+        let button = try #require(controller.button("ペースト"))
+        #expect(button.acceptsFirstMouse(for: nil))
+        #expect(!button.needsPanelToBecomeKey)
+        #expect(button.frame.maxX < ShelfController.size.width / 2 - 18)
+        #expect(button.frame.width >= button.fittingSize.width)
+        #expect(controller.view.bounds.size == ShelfController.size)
+        #expect(controller.toolsHeight == 0)
+
+        let body = "<h1>原文</h1>\r\n"
+        let file = try files.storage.write(Data(body.utf8), named: "original.txt")
+        shelf.append([.generated(file, .text)])
+        window.setContentSize(CGSize(width: ShelfController.size.width, height: 400))
+        let move = try event(.mouseMoved, in: controller.view)
+        controller.mouseEntered(with: move)
+        controller.mouseMoved(with: move)
+        try controller.cell(0).onSelect?(file.id, false)
+        try controller.press("本文を確認")
+        try controller.press("コピー")
+        #expect(clipboard.board.string(forType: .string) == body)
+        #expect(clipboard.metadataReads == 0)
+
+        try controller.press("ペースト")
+        #expect(clipboard.metadataReads == 2)
+        try #require(shelf.items.count == 2)
+        let pasted = shelf.items[1]
+        #expect(pasted.url.pathExtension == "txt")
+        #expect(try Data(contentsOf: pasted.url) == Data(body.utf8))
+        #expect(controller.selectedIDs == [file.id])
+        var dragged: [URL] = []
+        controller.startDragging = { _, items, _, source in
+            dragged = items.compactMap { $0.item as? URL }
+            #expect(source.operationMask(for: .outsideApplication) == .copy)
+            source.end([])
+        }
+        let origin = try itemView(named: pasted.name)
+        origin.mouseDown(with: try event(.leftMouseDown, in: origin))
+        origin.mouseDragged(with: try event(.leftMouseDragged, in: origin, x: 24))
+        #expect(dragged == [pasted.url])
+        #expect(clipboard.metadataReads == 2)
+    }
+
+    @Test func failedPasteAndRetryKeepThePreviewAndSelectionOrder() throws {
+        startEmpty()
+        window.setContentSize(CGSize(width: ShelfController.size.width, height: 500))
+        let a = try files.storage.write(Data("first".utf8), named: "a.txt")
+        let b = try files.storage.write(Data("second".utf8), named: "b.txt")
+        shelf.append([.generated(a, .text), .generated(b, .text)])
+        try controller.cell(1).onSelect?(b.id, false)
+        try controller.cell(0).onSelect?(a.id, true)
+        try controller.press("Markdown にまとめる")
+        let preview = try #require(controller.view.descendants.compactMap { $0 as? NSTextView }.first)
+        let expected = preview.string
+        let before = shelf.items
+        let height = controller.toolsHeight
+        clipboard.board.setString("https://example.org/path", forType: .URL)
+        clipboard.unavailable = true
+        try controller.press("ペースト")
+        #expect(clipboard.metadataReads == 1)
+        #expect(messages.contains("クリップボードを読み取れませんでした"))
+        #expect(shelf.items == before)
+        #expect(controller.selectedIDs == [b.id, a.id])
+        #expect(preview.isDescendant(of: controller.view))
+
+        clipboard.unavailable = false
+        controller.mouseMoved(with: try event(.mouseMoved, in: controller.view))
+        #expect(clipboard.metadataReads == 1)
+        #expect(shelf.items == before)
+        try controller.press("ペースト")
+        try controller.press("ペースト")
+        #expect(clipboard.metadataReads == 5)
+        #expect(!messages.contains("クリップボードを読み取れませんでした"))
+        #expect(shelf.items.map(\.name) == ["a.txt", "b.txt", "example.org.webloc", "example.org 2.webloc"])
+        #expect(controller.selectedIDs == [b.id, a.id])
+        #expect(controller.toolsHeight == height)
+        #expect(preview.isDescendant(of: controller.view))
+        try controller.press("コピー")
+        #expect(clipboard.board.string(forType: .string) == expected)
+        #expect(clipboard.metadataReads == 5)
+    }
+
+    @Test func pasteLeavesTheHTMLResultReadyToDrag() throws {
+        startEmpty()
+        window.setContentSize(CGSize(width: ShelfController.size.width, height: 400))
+        clipboard.board.setString("<h1>Original</h1>", forType: .string)
+        try controller.press("ペースト")
+        let original = try #require(shelf.items.first)
+        try controller.cell(0).onSelect?(original.id, false)
+        try controller.press("HTML ファイルにする")
+        let html = try #require(controller.view.descendants.compactMap { $0 as? ShelfDragOriginView }.first {
+            $0.accessibilityLabel() == "index.html をドラッグしてコピー"
+        })
+        clipboard.board.clearContents()
+        clipboard.board.setString("second", forType: .string)
+        try controller.press("ペースト")
+        #expect(shelf.items.count == 2)
+        #expect(controller.selectedIDs == [original.id])
+        #expect(html.isDescendant(of: controller.view))
+        #expect(html.onDragOut != nil)
+    }
+
+    @Test func pasteErrorsLeavePromiseStatusAndItemsAlone() async throws {
+        startEmpty()
+        let receiver = DeferredPromiseReceiver(names: ["late.txt"])
+        reader.onPendingFilesChanged = { [weak controller] in controller?.updatePromiseStatus() }
+        reader.receivePromises([receiver]) { [shelf] in shelf.append($0) }
+        try controller.press("ペースト")
+        #expect(clipboard.metadataReads == 1)
+        #expect(messages.contains("受信待ち 1件"))
+        #expect(messages.contains("ペーストする内容がありません"))
+        #expect(!messages.contains("ここにドロップ"))
+        clipboard.board.setString("file:///tmp/test", forType: .string)
+        try controller.press("ペースト")
+        #expect(clipboard.metadataReads == 3)
+        #expect(messages.contains("文章か Web リンクを1件コピーしてください"))
+        #expect(!messages.contains("ペーストする内容がありません"))
+        #expect(shelf.items.isEmpty)
+        await receiver.deliver(to: reader, error: CocoaError(.fileWriteUnknown))
+        #expect(messages.contains("受信完了・失敗 1件"))
+        clipboard.board.clearContents()
+        clipboard.board.setString("retry", forType: .string)
+        try controller.press("ペースト")
+        #expect(clipboard.metadataReads == 5)
+        #expect(messages.contains("受信完了・失敗 1件"))
+        #expect(!messages.contains("文章か Web リンクを1件コピーしてください"))
+        #expect(shelf.items.map(\.name) == ["retry.txt"])
+    }
+
+    @Test func saveFailureKeepsTheSelectionAndDoesNotRetry() throws {
+        let blocked = URL(fileURLWithPath: files.storage.root.path, isDirectory: false)
+        try Data("keep".utf8).write(to: blocked)
+        try controller.cell(1).onSelect?(second.id, false)
+        let before = shelf.items
+        clipboard.board.setString("new", forType: .string)
+        try controller.press("ペースト")
+        #expect(clipboard.metadataReads == 2)
+        #expect(messages.contains("ペーストした内容を保存できませんでした"))
+        #expect(try Data(contentsOf: blocked) == Data("keep".utf8))
+        #expect(shelf.items == before)
+        #expect(controller.selectedIDs == [second.id])
+        try controller.press("選択解除")
+        #expect(!messages.contains("ペーストした内容を保存できませんでした"))
+        #expect(clipboard.metadataReads == 2)
     }
 
     @Test func itemIconsLeaveFileDropsToTheShelf() throws {
