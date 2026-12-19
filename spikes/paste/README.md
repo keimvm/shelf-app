@@ -19,7 +19,7 @@
 5. 同じ内容で再試行する。次に Source の **web**、**empty**、**unsupported**、下表の混在試料を順に押す。毎回 `written=true` を確認してから手順 4 を繰り返す。許可、拒否、キャンセルは OS が提示した条件ごとに試す。表示されない選択肢は未確認とする。
 6. **本文をコピー** を押す。`copied=true` でも `queries` が増えず、`outside=0` を保つことを確認する。両アプリをそれぞれ **終了** で閉じる。
 
-合格条件は **text** と **web** だけで `accepted` が 1 増えること。試作は [Samples.swift](Samples.swift) の値と照合し、一致しない値を保持しない。`result=none` だけでは拒否と空を区別できない。
+**text** と **web** は読み取りが許可されれば `accepted` が 1 増え、**empty** と **unsupported** では増えない。混在試料は下記のとおり、受信側で見える形式で判定する。試作は [Samples.swift](Samples.swift) の値と照合し、一致しない値を保持しない。`result=none` だけでは拒否と空を区別できない。
 
 ## 許可表示と本文の取得失敗を区別する
 
@@ -48,7 +48,9 @@ Source の `source sample` 行の `fileType` は書き込み前の試料に `.fi
 
 **separate** では、専用ボードの両方の行に `board=true item=false,true items=2` と出る。Paste は一覧、各項目の型、ボードの型を計 4 回問い合わせ、値を読まずに拒否する。
 
-一般クリップボードで同じ **separate** を試し、次のように 2 件が 1 件に減って `result=text` になれば、誤受信を再現できた。混在試料で `accepted` が増えたら不合格とする。[macOS 27.3 での結果](../../docs/verification.md#135-コピー元と受信側で見えるファイル-url-の違い9)にはほかの試料との違いも記録した。
+一般クリップボードでも、複数項目、ファイル URL 型、File Promise 型のいずれかが受信側に見えたら、値を読まずに拒否する。`accepted` が増えたら不合格。`fileType` は File Promise 型の有無を示さないので、**promise** では `result=none` と値の問い合わせがないことも確認する。
+
+たとえば **separate** が次のように文章 1 件として届いた場合は、`result=text` で `accepted` が 1 増えれば合格。[macOS 27.3 での記録](../../docs/verification.md#135-コピー元と受信側で見えるファイル-url-の違い9)では **missing** と **sibling** も同じ条件になった。**missingWeb** で Web URL とラベルだけが 1 項目に残った場合は `result=web` を期待する。
 
 ```text
 source readback fileType board=true item=false,true items=2
