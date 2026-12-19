@@ -38,6 +38,10 @@ final class ShelfController {
 
     var isVisible: Bool { panel?.isVisible ?? false }
 
+    private var panelSize: CGSize {
+        CGSize(width: Self.size.width, height: Self.size.height + (viewController?.toolsHeight ?? 0))
+    }
+
     /// Shows the shelf beside `point` (global, bottom-left origin), kept inside that screen. A shelf
     /// already on screen comes over to `point` unless it is under it. The app is not activated (F4).
     func show(near point: CGPoint) {
@@ -45,7 +49,7 @@ final class ShelfController {
         if panel.isVisible, NSMouseInRect(point, panel.frame, false) { return }
         let screen = NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) } ?? NSScreen.main
         let visibleFrame = screen?.visibleFrame ?? CGRect(origin: .zero, size: Self.size)
-        panel.setFrame(Self.frame(for: Self.size, beside: point, gap: Self.gap, in: visibleFrame), display: true)
+        panel.setFrame(Self.frame(for: panelSize, beside: point, gap: Self.gap, in: visibleFrame), display: true)
         if !panel.isVisible {
             panel.orderFrontRegardless()
             onChange?()
@@ -107,6 +111,12 @@ final class ShelfController {
         controller.onTakeOut = { [weak self] ids in self?.remove(ids, keepingFilesFor: Self.temporaryFilesGrace) }
         controller.onRemove = { [weak self] ids in self?.remove(ids, keepingFilesFor: 0) }
         controller.onClear = { [weak self] in self?.clear() }
+        controller.onToolsHeightChange = { [weak self, weak panel] in
+            guard let self, let panel, let screen = panel.screen else { return }
+            let size = panelSize
+            let origin = CGPoint(x: panel.frame.minX, y: panel.frame.maxY - size.height)
+            panel.setFrame(Self.frame(for: size, at: origin, in: screen.visibleFrame), display: true)
+        }
         panel.contentViewController = controller
         self.panel = panel
         viewController = controller
@@ -118,6 +128,11 @@ final class ShelfController {
     nonisolated static func frame(for size: CGSize, beside point: CGPoint, gap: CGFloat, in bounds: CGRect) -> CGRect {
         var origin = CGPoint(x: point.x + gap, y: point.y - size.height / 2)
         if origin.x + size.width > bounds.maxX { origin.x = point.x - gap - size.width }
+        return frame(for: size, at: origin, in: bounds)
+    }
+
+    private nonisolated static func frame(for size: CGSize, at point: CGPoint, in bounds: CGRect) -> CGRect {
+        var origin = point
         origin.x = min(max(origin.x, bounds.minX), bounds.maxX - size.width)
         origin.y = min(max(origin.y, bounds.minY), bounds.maxY - size.height)
         return CGRect(origin: origin, size: size)

@@ -26,7 +26,7 @@ final class ShelfViewControllerTests {
 
     /// The view of the item named `name`.
     private func itemView(named name: String) throws -> ShelfDragOriginView {
-        try #require(Self.descendants(of: controller.view).compactMap { $0 as? ShelfDragOriginView }.first {
+        try #require(controller.view.descendants.compactMap { $0 as? ShelfDragOriginView }.first {
             $0.subviews.contains { ($0 as? NSTextField)?.stringValue == name }
         })
     }
@@ -35,8 +35,68 @@ final class ShelfViewControllerTests {
         try #require(itemView.subviews.compactMap { $0 as? NSButton }.first)
     }
 
-    private static func descendants(of view: NSView) -> [NSView] {
-        view.subviews + view.subviews.flatMap(descendants(of:))
+    private func event(_ type: NSEvent.EventType, in view: NSView, x: CGFloat = 20) throws -> NSEvent {
+        let point = view.convert(NSPoint(x: x, y: 20), to: nil)
+        return try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                                               windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                               clickCount: 1, pressure: 1))
+    }
+
+    @Test func onlyReleasingInsideTheSameItemBelowTheDragThresholdSelectsIt() throws {
+        let origin = try itemView(named: "first.txt")
+        origin.mouseUp(with: try event(.leftMouseUp, in: origin))
+        origin.mouseDown(with: try event(.leftMouseDown, in: origin, x: 1))
+        origin.mouseUp(with: try event(.leftMouseUp, in: origin, x: -1))
+        origin.mouseDown(with: try event(.leftMouseDown, in: origin))
+        origin.mouseUp(with: try event(.leftMouseUp, in: origin, x: 23))
+        origin.mouseDown(with: try event(.leftMouseDown, in: origin))
+        origin.mouseDragged(with: try event(.leftMouseDragged, in: origin, x: 22.9))
+        #expect(controller.selectedIDs.isEmpty)
+        origin.mouseUp(with: try event(.leftMouseUp, in: origin, x: 22.9))
+        #expect(controller.selectedIDs == [first.id])
+        #expect(try controller.cell(0).showsSelection)
+
+        let other = try itemView(named: "second.txt")
+        other.mouseDown(with: try event(.leftMouseDown, in: other))
+        other.mouseUp(with: try event(.leftMouseUp, in: other))
+        controller.reload()
+        #expect(controller.selectedIDs == [second.id])
+        #expect(try !controller.cell(0).showsSelection)
+        #expect(try controller.cell(1).showsSelection)
+    }
+
+    @Test func draggingOrOpeningAMenuCancelsTheClick() throws {
+        let origin = try itemView(named: "first.txt")
+        var drags = 0
+        origin.onDragOut = { _ in drags += 1 }
+        let drag = try event(.leftMouseDragged, in: origin, x: 23)
+        origin.mouseDragged(with: drag)
+        #expect(drags == 0)
+        origin.mouseDown(with: try event(.leftMouseDown, in: origin))
+        origin.mouseDragged(with: drag)
+        origin.mouseDragged(with: drag)
+        origin.mouseUp(with: try event(.leftMouseUp, in: origin))
+        #expect(drags == 1)
+        origin.mouseDown(with: try event(.leftMouseDown, in: origin))
+        _ = origin.menu(for: try event(.rightMouseDown, in: origin))
+        origin.mouseUp(with: try event(.leftMouseUp, in: origin))
+        #expect(controller.selectedIDs.isEmpty)
+    }
+
+    @Test(arguments: [true, false])
+    func reuseOrAnIDChangeDiscardsThePress(reuse: Bool) throws {
+        let cell = try controller.cell(0)
+        let origin = try itemView(named: "first.txt")
+        var drags = 0
+        cell.onDragOut = { _, _ in drags += 1 }
+        origin.mouseDown(with: try event(.leftMouseDown, in: origin))
+        if reuse { cell.prepareForReuse() } else { cell.item = .generated(second, .text) }
+        origin.mouseDragged(with: try event(.leftMouseDragged, in: origin, x: 24))
+        #expect(drags == 0)
+        origin.mouseDown(with: try event(.leftMouseDown, in: origin))
+        if reuse { cell.prepareForReuse() } else { cell.item = .generated(first, .text) }
+        origin.mouseUp(with: try event(.leftMouseUp, in: origin))
+        #expect(controller.selectedIDs.isEmpty)
     }
 
     @Test func removeButtonTakesOnlyItsItemOff() throws {
@@ -127,5 +187,27 @@ final class ShelfViewControllerTests {
         shelf.remove([first.id, second.id])
         menu.delegate?.menuNeedsUpdate?(menu)
         #expect(!menu.items[0].isEnabled)
+    }
+}
+
+extension NSView {
+    var descendants: [NSView] { subviews + subviews.flatMap(\.descendants) }
+}
+
+extension ShelfViewController {
+    func cell(_ index: Int) throws -> ShelfItemView {
+        view.layoutSubtreeIfNeeded()
+        let grid = try #require(view.descendants.compactMap { $0 as? NSCollectionView }.first)
+        return try #require(grid.item(at: IndexPath(item: index, section: 0)) as? ShelfItemView)
+    }
+
+    func button(_ title: String) -> NSButton? {
+        view.descendants.compactMap { $0 as? NSButton }.first { $0.title == title }
+    }
+
+    func press(_ title: String) throws {
+        let button = try #require(button(title))
+        button.performClick(nil)
+        view.layoutSubtreeIfNeeded()
     }
 }

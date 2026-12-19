@@ -21,6 +21,7 @@ final class ShelfPanel: NSPanel {
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         hidesOnDeactivate = false
+        becomesKeyOnlyIfNeeded = true
         isMovableByWindowBackground = false
         // Otherwise the transparent title bar moves the panel along with a drag out of the
         // drag-all control in it. `performDrag(with:)` still moves it.

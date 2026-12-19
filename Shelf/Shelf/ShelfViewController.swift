@@ -13,9 +13,43 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     var onRemove: (([ShelfItem.ID]) -> Void)?
     /// Called when the user empties the shelf through a menu (F14).
     var onClear: (() -> Void)?
+    var onToolsHeightChange: (() -> Void)?
+
+    private struct Selection {
+        enum Body {
+            case idle, preview(String), failed(String)
+        }
+
+        let id: ShelfItem.ID
+        let canPreview: Bool
+        var body: Body = .idle
+
+        init(_ item: ShelfItem) {
+            id = item.id
+            if case .generated(_, .text) = item {
+                canPreview = item.isAvailable
+                if !canPreview { body = .failed("本文を読み込めません") }
+            } else {
+                canPreview = false
+            }
+        }
+    }
+
+    private var selection: Selection? {
+        didSet {
+            if oldValue?.id != selection?.id {
+                for case let cell as ShelfItemView in collectionView.visibleItems() {
+                    cell.showsSelection = cell.item?.id == selection?.id
+                }
+            }
+            updateTools()
+        }
+    }
+    var selectedIDs: [ShelfItem.ID] { selection.map { [$0.id] } ?? [] }
 
     private let shelf: Shelf
     private let reader: InboundReader
+    private let copyPasteboard: NSPasteboard?
     private let log = Logger(subsystem: "dev.keimvm.Shelf", category: "shelf")
     private let collectionView = NSCollectionView()
     private let hint = NSTextField(labelWithString: "ここにドロップ")
@@ -23,12 +57,15 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private lazy var collapsedStatus = promiseStatus.heightAnchor.constraint(equalToConstant: 0)
     private let dragAll = ShelfDragOriginView()
     private let dragAllCount = NSTextField(labelWithString: "")
+    private let tools = NSStackView()
+    var toolsHeight: CGFloat { tools.fittingSize.height }
     /// The drag in progress, kept alive until it ends.
     private var dragSource: ShelfDragSource?
 
-    init(shelf: Shelf, reader: InboundReader) {
+    init(shelf: Shelf, reader: InboundReader, copyPasteboard: NSPasteboard? = nil) {
         self.shelf = shelf
         self.reader = reader
+        self.copyPasteboard = copyPasteboard
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -65,6 +102,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
+
+        tools.orientation = .vertical
+        tools.alignment = .centerX
+        tools.setHuggingPriority(.required, for: .vertical)
 
         let handle = ShelfHandleView()
         // Hiding keeps the items, so the button does not look like closing for good.
@@ -110,7 +151,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             subview.translatesAutoresizingMaskIntoConstraints = false
             background.addSubview(subview)
         }
-        for subview in [promiseStatus, scrollView, hint] {
+        for subview in [promiseStatus, scrollView, hint, tools] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             dropView.addSubview(subview)
         }
@@ -142,9 +183,13 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             promiseStatus.trailingAnchor.constraint(equalTo: dropView.trailingAnchor, constant: -8),
 
             scrollView.topAnchor.constraint(equalTo: promiseStatus.bottomAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: dropView.bottomAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: tools.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: dropView.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: dropView.trailingAnchor),
+
+            tools.leadingAnchor.constraint(equalTo: dropView.leadingAnchor),
+            tools.trailingAnchor.constraint(equalTo: dropView.trailingAnchor),
+            tools.bottomAnchor.constraint(equalTo: dropView.bottomAnchor),
 
             hint.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
             hint.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
@@ -193,6 +238,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     /// Shows the shelf's current items.
     func reload() {
+        if let selection {
+            let current = shelf.items.first { $0.id == selection.id }.map(Selection.init)
+            if current?.canPreview != selection.canPreview { self.selection = current }
+        }
         updateHint()
         let available = shelf.items.filter(\.isAvailable).count
         dragAll.isHidden = available == 0
@@ -202,6 +251,105 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         // The pointer may now be over another item, as after clicking a × (the next item takes its place).
         collectionView.layoutSubtreeIfNeeded()
         updateHover()
+    }
+
+    private func select(_ id: ShelfItem.ID) {
+        guard selection?.id != id, let item = shelf.items.first(where: { $0.id == id }) else { return }
+        selection = Selection(item)
+    }
+
+    @objc private func clearSelection(_ sender: NSButton) {
+        guard sender.isDescendant(of: tools) else { return }
+        selection = nil
+    }
+
+    @objc private func cancelPreview(_ sender: NSButton) {
+        guard sender.isDescendant(of: tools) else { return }
+        selection?.body = .idle
+    }
+
+    private func readSelectedText() -> String? {
+        guard let id = selection?.id, case .generated(let file, .text) = shelf.refreshedItem(id: id),
+              file.isAvailable else { return nil }
+        guard let text = try? file.readText() else {
+            selection?.body = .failed("本文を読み込めません")
+            return nil
+        }
+        return text
+    }
+
+    @objc private func previewText(_ sender: NSButton) {
+        guard sender.isDescendant(of: tools), let text = readSelectedText() else { return }
+        selection?.body = .preview(text)
+    }
+
+    @objc private func copyText(_ sender: NSButton) {
+        guard sender.isDescendant(of: tools), case .preview(let preview) = selection?.body,
+              let current = readSelectedText() else { return }
+        guard current.utf8.elementsEqual(preview.utf8) else {
+            selection?.body = .failed("本文が変わりました。再度確認してください")
+            return
+        }
+        let pasteboard = copyPasteboard ?? .general
+        pasteboard.clearContents()
+        guard pasteboard.setString(preview, forType: .string) else {
+            selection?.body = .failed("コピーできませんでした")
+            return
+        }
+        selection?.body = .idle
+    }
+
+    private func updateTools() {
+        let oldHeight = toolsHeight
+        defer {
+            if toolsHeight != oldHeight { onToolsHeightChange?() }
+        }
+        tools.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        guard let selection else {
+            tools.edgeInsets = NSEdgeInsets()
+            return
+        }
+        tools.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+
+        func button(_ title: String, _ action: Selector) -> NSButton {
+            let button = FirstMouseButton(title: title, target: self, action: action)
+            button.controlSize = .small
+            return button
+        }
+
+        let row = NSStackView()
+        switch selection.body {
+        case .preview(let text):
+            let scroll = NSTextView.scrollableTextView()
+            let body = scroll.documentView as! NSTextView
+            body.isEditable = false
+            body.isSelectable = false
+            body.isRichText = false
+            body.font = .systemFont(ofSize: NSFont.systemFontSize)
+            body.textContainerInset = NSSize(width: 2, height: 6)
+            body.string = text
+            tools.addArrangedSubview(scroll)
+            scroll.widthAnchor.constraint(equalTo: tools.widthAnchor, constant: -16).isActive = true
+            scroll.heightAnchor.constraint(equalToConstant: 112).isActive = true
+            row.addArrangedSubview(button("キャンセル", #selector(cancelPreview(_:))))
+            row.addArrangedSubview(button("コピー", #selector(copyText(_:))))
+        case .idle, .failed:
+            if case .failed(let message) = selection.body {
+                let error = NSTextField(labelWithString: message)
+                error.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+                error.alignment = .center
+                error.textColor = .systemRed
+                tools.addArrangedSubview(error)
+            }
+            let count = NSTextField(labelWithString: "\(selectedIDs.count)件選択")
+            count.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            row.addArrangedSubview(count)
+            if selection.canPreview {
+                row.addArrangedSubview(button("本文を確認", #selector(previewText(_:))))
+            }
+        }
+        row.addArrangedSubview(button("選択解除", #selector(clearSelection(_:))))
+        tools.addArrangedSubview(row)
     }
 
     /// Marks the item under the pointer as hovered and the others not.
@@ -304,6 +452,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let view = collectionView.makeItem(withIdentifier: ShelfItemView.identifier, for: indexPath)
         if let itemView = view as? ShelfItemView {
             itemView.item = shelf.items[indexPath.item]
+            itemView.showsSelection = itemView.item?.id == selection?.id
+            itemView.onSelect = { [weak self] id in self?.select(id) }
             itemView.onDragOut = { [weak self] itemView, event in self?.dragOut(from: itemView, event: event) }
             itemView.onMenu = { [weak self] itemView in self?.menu(for: itemView) }
             itemView.onRemove = { [weak self] itemView in self?.remove(itemView) }

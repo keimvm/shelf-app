@@ -9,6 +9,7 @@ final class ShelfItemView: NSCollectionViewItem {
 
     /// Called when a drag starts on this item.
     var onDragOut: ((ShelfItemView, NSEvent) -> Void)?
+    var onSelect: ((ShelfItem.ID) -> Void)?
     /// Makes the menu for a secondary click on this item.
     var onMenu: ((ShelfItemView) -> NSMenu?)?
     /// Called when the × is clicked.
@@ -19,6 +20,14 @@ final class ShelfItemView: NSCollectionViewItem {
         didSet { removeButton.isHidden = !isHovered }
     }
 
+    var showsSelection = false {
+        didSet {
+            container.layer?.borderWidth = showsSelection ? 2 : 0
+            container.setAccessibilitySelected(showsSelection)
+        }
+    }
+
+    private let container = ShelfDragOriginView()
     private let status = NSTextField(labelWithString: "見つかりません")
     private lazy var removeButton = FirstMouseButton(
         image: NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "シェルフから外す")!,
@@ -28,6 +37,7 @@ final class ShelfItemView: NSCollectionViewItem {
 
     var item: ShelfItem? {
         didSet {
+            if oldValue?.id != item?.id { container.cancelPress() }
             guard let item else { return }
             imageView?.image = NSWorkspace.shared.icon(forFile: item.url.path)
             imageView?.alphaValue = item.isAvailable ? 1 : 0.35
@@ -58,7 +68,13 @@ final class ShelfItemView: NSCollectionViewItem {
         removeButton.toolTip = "シェルフから外す"
         removeButton.isHidden = true
 
-        let container = ShelfDragOriginView()
+        container.wantsLayer = true
+        container.layer?.cornerRadius = 8
+        container.layer?.borderColor = NSColor.controlAccentColor.cgColor
+        container.onClick = { [weak self] in
+            guard let self, let id = item?.id else { return }
+            onSelect?(id)
+        }
         container.onDragOut = { [weak self] event in
             guard let self else { return }
             onDragOut?(self, event)
@@ -98,6 +114,8 @@ final class ShelfItemView: NSCollectionViewItem {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        container.cancelPress()
+        showsSelection = false
         isHovered = false
     }
 

@@ -19,6 +19,23 @@ struct FileIdentity: Equatable, Sendable {
     }
 }
 
+extension GeneratedFile {
+    func readText() throws -> String {
+        guard let identity, !identity.isDirectory else { throw CocoaError(.fileReadNoSuchFile) }
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(fd, &info) == 0, FileIdentity(info) == identity else { throw CocoaError(.fileReadNoSuchFile) }
+        guard let data = try handle.readToEnd() else { throw CocoaError(.fileReadCorruptFile) }
+        // Preserve a leading U+FEFF and reject any byte sequence that needed repair.
+        let text = String(decoding: data, as: UTF8.self)
+        guard text.utf8.elementsEqual(data) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
+        guard FileIdentity(url) == identity else { throw CocoaError(.fileReadNoSuchFile) }
+        return text
+    }
+}
+
 @MainActor
 final class TemporaryStorage {
     nonisolated let root: URL
