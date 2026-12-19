@@ -43,7 +43,7 @@ final class ShelfControllerTests {
     private let files = TestFiles()
     private let transfers = ResultTransfers()
     private let controller: ShelfController
-    private let pasteboard = NSPasteboard.withUniqueName()
+    private let clipboard = TestClipboard()
     /// A point on the main screen, away from its edges.
     private let point: CGPoint
 
@@ -55,7 +55,6 @@ final class ShelfControllerTests {
 
     isolated deinit {
         controller.hide()
-        pasteboard.releaseGlobally()
     }
 
     /// A point just inside the shelf shown beside `cursor`, which has room on its right.
@@ -64,12 +63,8 @@ final class ShelfControllerTests {
     }
 
     private func putText(_ text: String) throws -> ShelfItem {
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
         controller.show(near: point)
-        let accepted = controller.reader.read(pasteboard) { [controller] items in controller.shelf.append(items) }
-        #expect(accepted)
-        return try #require(controller.shelf.items.last)
+        return try clipboard.dropText(text, into: controller.shelf, using: controller.reader)
     }
 
     @Test func toggleShowsAndHides() {
@@ -122,7 +117,7 @@ final class ShelfControllerTests {
         #expect(screen.contains(panel.frame))
         #expect(grid.frame.size == original)
         #expect(!panel.isKeyWindow)
-        let body = try #require(view.view.descendants.compactMap { $0 as? NSTextView }.first)
+        let body = try #require(view.textPreview)
         #expect(!body.needsPanelToBecomeKey)
         #expect(body.registeredDraggedTypes.isEmpty)
         for title in ["キャンセル", "コピー", "選択解除"] {
@@ -145,7 +140,12 @@ final class ShelfControllerTests {
     }
 
     @Test func reorderingAcrossScrollAndRemovalKeepsShelfOrder() throws {
-        let items = try (1...15).map { try putText("文章 \($0)") }
+        let items = try (1...15).map { index in
+            let text = "文章 \(index)"
+            return ShelfItem.generated(try files.storage.write(Data(text.utf8), named: "\(text).txt"), .text)
+        }
+        controller.shelf.append(items)
+        controller.show(near: point)
         let view = try #require(controller.viewController)
         let grid = try #require(view.view.descendants.compactMap { $0 as? NSCollectionView }.first)
         view.view.layoutSubtreeIfNeeded()
@@ -198,7 +198,7 @@ final class ShelfControllerTests {
         try view.cell(0).onSelect?(first.id, false)
         try view.press("本文を確認")
         let other = try putText("other")
-        let dragAll = try #require(view.view.subviews.compactMap { $0 as? ShelfDragOriginView }.first)
+        let dragAll = try #require(view.dragAllOrigin)
         #expect(dragAll.accessibilityLabel() == "すべての項目をドラッグ（2件）")
         view.onTakeOut?([other.id])
         #expect(controller.shelf.items == [first])
@@ -280,43 +280,6 @@ final class ShelfControllerTests {
 }
 
 extension ShelfControllerTests {
-    private var htmlOrigin: ShelfDragOriginView? {
-        controller.viewController?.view.descendants.compactMap { $0 as? ShelfDragOriginView }.first {
-            $0.accessibilityLabel() == "index.html をドラッグしてコピー"
-        }
-    }
-
-    private func drag(_ origin: ShelfDragOriginView) throws -> (writer: Any, end: (NSDragOperation) -> Void) {
-        let view = try #require(controller.viewController)
-        let window = try #require(origin.window)
-        var started: ([NSDraggingItem], ShelfDragSource)?
-        let start = view.startDragging
-        defer { view.startDragging = start }
-        view.startDragging = { _, items, _, source in started = (items, source) }
-        func event(_ type: NSEvent.EventType, dx: CGFloat) throws -> NSEvent {
-            let point = origin.convert(NSPoint(x: origin.bounds.midX + dx, y: origin.bounds.midY), to: nil)
-            return try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
-                                                   windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-                                                   clickCount: 1, pressure: 1))
-        }
-        origin.mouseDown(with: try event(.leftMouseDown, dx: 0))
-        origin.mouseDragged(with: try event(.leftMouseDragged, dx: 4))
-        let (items, source) = try #require(started)
-        try #require(items.count == 1)
-        #expect(source.operationMask(for: .outsideApplication) == .copy)
-        #expect(source.operationMask(for: .withinApplication).isEmpty)
-        return (items[0].item, source.end)
-    }
-
-    private func dragHTML() throws -> (provider: NSFilePromiseProvider, end: (NSDragOperation) -> Void) {
-        let origin = try #require(htmlOrigin)
-        let (writer, end) = try drag(origin)
-        let provider = try #require(writer as? NSFilePromiseProvider)
-        let delegate = try #require(provider.delegate)
-        #expect(delegate.filePromiseProvider(provider, fileNameForType: provider.fileType) == "index.html")
-        return (provider, end)
-    }
-
     @Test func htmlControlsFitThePanelAndLetTheUserReturnOrClearSelection() throws {
         let input = try putText("page")
         let view = try #require(controller.viewController)
@@ -324,7 +287,7 @@ extension ShelfControllerTests {
         let gridSize = grid.frame.size
         try view.cell(0).onSelect?(input.id, false)
         view.view.layoutSubtreeIfNeeded()
-        #expect(htmlOrigin == nil)
+        #expect(view.htmlOrigin == nil)
         for title in ["本文を確認", "HTML ファイルにする", "選択解除"] {
             let button = try #require(view.button(title))
             #expect(button.frame.width >= button.fittingSize.width)
@@ -333,7 +296,7 @@ extension ShelfControllerTests {
             #expect(!button.needsPanelToBecomeKey)
         }
         try view.press("HTML ファイルにする")
-        let origin = try #require(htmlOrigin)
+        let origin = try #require(view.htmlOrigin)
         let icon = try #require(origin.descendants.compactMap { $0 as? NSImageView }.first)
         let name = try #require(origin.descendants.compactMap { $0 as? NSTextField }.first { $0.stringValue == "index.html" })
         #expect(icon.image != nil)
@@ -347,11 +310,11 @@ extension ShelfControllerTests {
         #expect(grid.frame.size == gridSize)
         #expect(transfers.counts == (waiting: 0, writing: 0))
         try view.press("戻る")
-        #expect(htmlOrigin == nil)
+        #expect(view.htmlOrigin == nil)
         #expect(view.selectedIDs == [input.id])
         try view.press("HTML ファイルにする")
         try view.press("選択解除")
-        #expect(htmlOrigin == nil)
+        #expect(view.htmlOrigin == nil)
         #expect(view.selectedIDs.isEmpty)
     }
 
@@ -367,7 +330,7 @@ extension ShelfControllerTests {
         try Data("after generation".utf8).write(to: input.url)
         view.reload()
         for _ in 1...10 {
-            let (provider, end) = try dragHTML()
+            let (provider, end) = try view.dragHTML()
             end(.copy)
             #expect(transfers.counts == (waiting: 1, writing: 0))
             let copy = try recipients.storage.makeFolder().appendingPathComponent("index.html")
@@ -378,12 +341,33 @@ extension ShelfControllerTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: files.storage.root.path) == [input.name])
         #expect(controller.shelf.items == [input])
         #expect(view.selectedIDs == [input.id])
-        #expect(htmlOrigin != nil)
-        let all = try #require(view.view.subviews.compactMap { $0 as? ShelfDragOriginView }.first)
+        #expect(view.htmlOrigin != nil)
+        let all = try #require(view.dragAllOrigin)
         #expect(all.accessibilityLabel() == "すべての項目をドラッグ（1件）")
-        let direct = try drag(all)
-        #expect(direct.writer as? URL == input.url)
+        let direct = try view.drag(all)
+        #expect(direct.writers as? [URL] == [input.url])
         direct.end([])
+    }
+
+    @Test func dragAllSkipsMissingOriginalsAndKeepsItemsAddedDuringTheDrag() throws {
+        let original = try files.makeFile("report.txt", contents: "original")
+        let missing = ShelfItem.file(FileReference(url: original))
+        let first = try putText("first")
+        controller.shelf.append([missing])
+        let second = try putText("second")
+        let view = try #require(controller.viewController)
+        let all = try #require(view.dragAllOrigin)
+        try FileManager.default.removeItem(at: original)
+        try Data("replacement".utf8).write(to: original)
+
+        let drag = try view.drag(all)
+        #expect(drag.writers as? [URL] == [first.url, second.url])
+        let late = try putText("late")
+        drag.end(.copy)
+
+        #expect(controller.shelf.items.map(\.id) == [missing.id, late.id])
+        #expect(controller.shelf.items.map(\.isAvailable) == [false, true])
+        #expect(try String(contentsOf: original, encoding: .utf8) == "replacement")
     }
 
     @Test func onlyAnAcceptedDirectDragTakesTheMaterialOut() throws {
@@ -398,34 +382,36 @@ extension ShelfControllerTests {
         try view.cell(0).onSelect?(input.id, false)
         try view.press("HTML ファイルにする")
         let target = try files.storage.makeFolder().appendingPathComponent("index.html")
-        let cancelled = try dragHTML()
+        let cancelled = try view.dragHTML()
         cancelled.end([])
         #expect(transfers.counts == (waiting: 0, writing: 0))
         #expect(throws: CocoaError(.userCancelled)) { try cancelled.provider.write(to: target) }
-        let failed = try dragHTML()
+        let failed = try view.dragHTML()
         try Data("keep".utf8).write(to: target)
         #expect(throws: POSIXError(.EEXIST)) { try failed.provider.write(to: target) }
         failed.end(.copy)
         #expect(try Data(contentsOf: target) == Data("keep".utf8))
         #expect(transfers.counts == (waiting: 0, writing: 0))
-        let retry = try dragHTML()
+        let retry = try view.dragHTML()
         let copy = try files.storage.makeFolder().appendingPathComponent("index.html")
         try retry.provider.write(to: copy)
         retry.end(.copy)
         #expect(try Data(contentsOf: copy) == Data("<p>日本語</p>\n".utf8))
         let cell = try #require(try view.cell(0).view as? ShelfDragOriginView)
-        try drag(cell).end([])
+        let cancelledDirect = try view.drag(cell)
+        #expect(cancelledDirect.writers as? [URL] == [input.url])
+        cancelledDirect.end([])
         #expect(taken.isEmpty)
         #expect(controller.shelf.items == [input])
         #expect(view.selectedIDs == [input.id])
-        #expect(htmlOrigin != nil)
-        let direct = try drag(cell)
-        #expect(direct.writer as? URL == input.url)
+        #expect(view.htmlOrigin != nil)
+        let direct = try view.drag(cell)
+        #expect(direct.writers as? [URL] == [input.url])
         direct.end(.copy)
         #expect(taken == [[input.id]])
         #expect(controller.shelf.items.isEmpty)
         #expect(view.selectedIDs.isEmpty)
-        #expect(htmlOrigin == nil)
+        #expect(view.htmlOrigin == nil)
     }
 
     @Test func delayedDragCompletionAndWritesKeepTheirOwnHTMLAfterASelectionChange() throws {
@@ -434,17 +420,17 @@ extension ShelfControllerTests {
         let view = try #require(controller.viewController)
         try view.cell(0).onSelect?(first.id, false)
         try view.press("HTML ファイルにする")
-        let old = try dragHTML()
+        let old = try view.dragHTML()
         try view.cell(1).onSelect?(second.id, false)
-        #expect(htmlOrigin == nil)
+        #expect(view.htmlOrigin == nil)
         try view.press("HTML ファイルにする")
         old.end(.copy)
         #expect(controller.shelf.items == [first, second])
         #expect(view.selectedIDs == [second.id])
-        let next = try dragHTML()
+        let next = try view.dragHTML()
         next.end(.copy)
         controller.clear()
-        #expect(htmlOrigin == nil)
+        #expect(view.htmlOrigin == nil)
         #expect(transfers.counts == (waiting: 2, writing: 0))
         for (provider, text) in [(next.provider, "second"), (old.provider, "first")] {
             let copy = try files.storage.makeFolder().appendingPathComponent("index.html")

@@ -13,8 +13,7 @@ final class TextCopyTests {
     init() {
         pasteboard.setString("keep", forType: .string)
         controller = ShelfViewController(shelf: shelf, reader: InboundReader(storage: files.storage), clipboard: pasteboard)
-        window = NSWindow(contentViewController: controller)
-        window.setContentSize(CGSize(width: ShelfController.size.width, height: 400))
+        window = controller.makeTestWindow(height: 400)
         shelf.onChange = { [weak controller] in controller?.reload() }
     }
 
@@ -30,7 +29,7 @@ final class TextCopyTests {
     }
 
     private var preview: NSTextView? {
-        controller.view.descendants.compactMap { $0 as? NSTextView }.first
+        controller.textPreview
     }
 
     @Test func onlyExplicitCopyWritesTheEntirePreviewAndKeepsTheSelection() throws {
@@ -178,30 +177,22 @@ final class TextCopyTests {
         try controller.press(action)
         #expect(controller.selectedIDs == [old.id])
         #expect(shelf.items.map(\.isAvailable) == [false])
-        #expect(controller.view.descendants.contains { ($0 as? NSTextField)?.stringValue == "本文を読み込めません" })
+        #expect(labels.contains("本文を読み込めません"))
         #expect(preview == nil)
         #expect(!labels.contains("index.html"))
         #expect(controller.button("コピー") == nil)
         #expect(pasteboard.string(forType: .string) == "keep")
     }
 
-    @Test func aLinkBackToTheSameFileCannotSupplyText() throws {
-        let file = try add("private")
-        let moved = files.storage.root.appendingPathComponent("moved.txt")
-        try FileManager.default.moveItem(at: file.url, to: moved)
-        try FileManager.default.createSymbolicLink(at: file.url, withDestinationURL: moved)
-        #expect(throws: (any Error).self) { try file.readText() }
-    }
-
     @Test func invalidUTF8AndChangesToTheSameFileRequireANewPreview() throws {
         let file = try files.storage.write(Data([0xFF]), named: "bad.txt")
         shelf.append([.generated(file, .text)])
         try controller.cell(0).onSelect?(file.id, false)
-        #expect(!controller.view.descendants.contains { ($0 as? NSTextField)?.stringValue == "本文を読み込めません" })
+        #expect(!labels.contains("本文を読み込めません"))
         try controller.press("本文を確認")
         #expect(preview == nil)
         #expect(controller.button("コピー") == nil)
-        #expect(controller.view.descendants.contains { ($0 as? NSTextField)?.stringValue == "本文を読み込めません" })
+        #expect(labels.contains("本文を読み込めません"))
         try Data("é".utf8).write(to: file.url)
         try controller.press("本文を確認")
         #expect(preview?.string == "é")

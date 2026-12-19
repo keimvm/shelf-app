@@ -2,35 +2,39 @@ import Foundation
 import Testing
 @testable import Shelf
 
-struct ShelfModelTests {
+final class ShelfModelTests {
+    private let files = TestFiles()
+    private let shelf = Shelf()
+
+    deinit {
+        shelf.releaseAccess()
+    }
+
     private func file(_ path: String) -> ShelfItem {
-        .file(FileReference(url: URL(fileURLWithPath: path)))
+        .file(FileReference(url: files.storage.root.appendingPathComponent(path)))
     }
 
     @Test func appendKeepsOrder() {
-        let shelf = Shelf()
-        let text = ShelfItem.generated(GeneratedFile(url: URL(fileURLWithPath: "/tmp/x/a.txt")), .text)
-        shelf.append([file("/tmp/one"), text, file("/tmp/two")])
+        let text = ShelfItem.generated(GeneratedFile(url: files.storage.root.appendingPathComponent("x/a.txt")), .text)
+        shelf.append([file("one"), text, file("two")])
         #expect(shelf.items.map(\.name) == ["one", "a.txt", "two"])
     }
 
     @Test func sameFileIsNotAddedTwice() {
-        let shelf = Shelf()
-        shelf.append([file("/tmp/one")])
-        shelf.append([file("/tmp/./one"), file("/tmp/two")])
+        shelf.append([file("one")])
+        shelf.append([file("./one"), file("two")])
         #expect(shelf.items.map(\.name) == ["one", "two"])
     }
 
     @Test func batchKeepsFirstOccurrenceOfEachOriginalAndAllGeneratedItems() {
-        let shelf = Shelf()
-        let first = file("/tmp/one")
-        let second = file("/tmp/two")
+        let first = file("one")
+        let second = file("two")
         let text = ShelfItem.generated(GeneratedFile(url: first.url), .text)
         let anotherText = ShelfItem.generated(GeneratedFile(url: first.url), .text)
         var changes = 0
         shelf.onChange = { changes += 1 }
 
-        shelf.append([text, first, second, file("/tmp/./one"), anotherText, second])
+        shelf.append([text, first, second, file("./one"), anotherText, second])
         #expect(shelf.items == [text, first, second, anotherText])
         #expect(changes == 1)
 
@@ -44,20 +48,18 @@ struct ShelfModelTests {
     }
 
     @Test func onChangeOnlyWhenSomethingWasAdded() {
-        let shelf = Shelf()
         var changes = 0
         shelf.onChange = { changes += 1 }
-        shelf.append([file("/tmp/one")])
-        shelf.append([file("/tmp/one")])
+        shelf.append([file("one")])
+        shelf.append([file("one")])
         shelf.append([])
         #expect(changes == 1)
     }
 
     @Test func removeTakesOffOnlySelectedItemsInShelfOrder() {
-        let shelf = Shelf()
-        let first = file("/tmp/one")
-        let text = ShelfItem.generated(GeneratedFile(url: URL(fileURLWithPath: "/tmp/x/a.txt")), .text)
-        shelf.append([first, text, file("/tmp/two")])
+        let first = file("one")
+        let text = ShelfItem.generated(GeneratedFile(url: files.storage.root.appendingPathComponent("x/a.txt")), .text)
+        shelf.append([first, text, file("two")])
         var changes = 0
         shelf.onChange = { changes += 1 }
 
@@ -69,10 +71,9 @@ struct ShelfModelTests {
     }
 
     @Test func removingAStaleListKeepsNewItemsUntilCleared() {
-        let shelf = Shelf()
-        let first = file("/tmp/one")
-        let text = ShelfItem.generated(GeneratedFile(url: URL(fileURLWithPath: "/tmp/note.txt")), .text)
-        let last = file("/tmp/two")
+        let first = file("one")
+        let text = ShelfItem.generated(GeneratedFile(url: files.storage.root.appendingPathComponent("note.txt")), .text)
+        let last = file("two")
         shelf.append([first, text, last])
         var changes = 0
         shelf.onChange = { changes += 1 }
@@ -89,16 +90,9 @@ struct ShelfModelTests {
     }
 
     @Test func refreshMarksDeletedFilesMissing() throws {
-        let storage = TestFiles.makeStorage()
-        defer { try? FileManager.default.removeItem(at: storage.root) }
-        let directory = try storage.directory()
-        let kept = directory.appendingPathComponent("kept.txt")
-        let deleted = directory.appendingPathComponent("deleted.txt")
-        try Data("x".utf8).write(to: kept)
-        try Data("x".utf8).write(to: deleted)
+        let kept = try files.makeFile("kept.txt")
+        let deleted = try files.makeFile("deleted.txt")
 
-        let shelf = Shelf()
-        defer { shelf.releaseAccess() }
         shelf.append([
             .file(FileReference(url: kept)),
             .file(FileReference(url: deleted)),
@@ -117,14 +111,8 @@ struct ShelfModelTests {
 
     @Test(arguments: [false, true])
     func refreshFollowsOriginalWhenRenamed(reuseOldPath: Bool) throws {
-        let storage = TestFiles.makeStorage()
-        defer { try? FileManager.default.removeItem(at: storage.root) }
-        let directory = try storage.directory()
-        let original = directory.appendingPathComponent("report.txt")
-        let moved = directory.appendingPathComponent("moved.txt")
-        try Data("ORIGINAL".utf8).write(to: original)
-        let shelf = Shelf()
-        defer { shelf.releaseAccess() }
+        let original = try files.makeFile("report.txt", contents: "ORIGINAL")
+        let moved = files.storage.root.appendingPathComponent("moved.txt")
         let reference = FileReference(url: original)
         shelf.append([.file(reference)])
 
@@ -142,18 +130,13 @@ struct ShelfModelTests {
 
     @Test(arguments: [false, true])
     func refreshFollowsRenameAndRestorationFromTrash(reuseOldPath: Bool) throws {
-        let storage = TestFiles.makeStorage()
-        defer { try? FileManager.default.removeItem(at: storage.root) }
-        let directory = try storage.directory()
-        let original = directory.appendingPathComponent("file.txt")
+        let directory = try files.storage.directory()
         let renamed = directory.appendingPathComponent("File.txt")
         let trash = directory.appendingPathComponent(".Trash", isDirectory: true)
         let trashed = trash.appendingPathComponent("File.txt")
         try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
-        try Data("original".utf8).write(to: original)
+        let original = try files.makeFile("file.txt", contents: "original")
 
-        let shelf = Shelf()
-        defer { shelf.releaseAccess() }
         shelf.append([.file(FileReference(url: original))])
         var changes = 0
         shelf.onChange = { changes += 1 }
@@ -171,22 +154,15 @@ struct ShelfModelTests {
         if reuseOldPath { try FileManager.default.removeItem(at: renamed) }
         try FileManager.default.moveItem(at: trashed, to: renamed)
         shelf.refreshFiles()
-        #expect(shelf.items.map(\.isAvailable) == [true])
+        try #require(shelf.items.map(\.isAvailable) == [true])
         #expect(try String(contentsOf: shelf.items[0].url, encoding: .utf8) == "original")
         shelf.refreshFiles()
         #expect(changes == 3)
     }
 
     @Test func takingOutAnotherItemAtTheOldPathKeepsTheDeletedOriginal() throws {
-        let storage = TestFiles.makeStorage()
-        defer { try? FileManager.default.removeItem(at: storage.root) }
-        let directory = try storage.directory()
-        let original = directory.appendingPathComponent("report.txt")
-        let other = directory.appendingPathComponent("other.txt")
-        try Data("ORIGINAL".utf8).write(to: original)
-        try Data("OTHER".utf8).write(to: other)
-        let shelf = Shelf()
-        defer { shelf.releaseAccess() }
+        let original = try files.makeFile("report.txt", contents: "ORIGINAL")
+        let other = try files.makeFile("other.txt", contents: "OTHER")
         shelf.append([.file(FileReference(url: original)), .file(FileReference(url: other))])
 
         try FileManager.default.removeItem(at: original)
@@ -201,18 +177,12 @@ struct ShelfModelTests {
     }
 
     @Test func takingOutAnotherItemAtTheOldPathKeepsTheTrashedOriginal() throws {
-        let storage = TestFiles.makeStorage()
-        defer { try? FileManager.default.removeItem(at: storage.root) }
-        let directory = try storage.directory()
-        let original = directory.appendingPathComponent("report.txt")
-        let other = directory.appendingPathComponent("other.txt")
+        let directory = try files.storage.directory()
         let trash = directory.appendingPathComponent(".Trash", isDirectory: true)
         let trashed = trash.appendingPathComponent("report.txt")
         try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
-        try Data("ORIGINAL".utf8).write(to: original)
-        try Data("OTHER".utf8).write(to: other)
-        let shelf = Shelf()
-        defer { shelf.releaseAccess() }
+        let original = try files.makeFile("report.txt", contents: "ORIGINAL")
+        let other = try files.makeFile("other.txt", contents: "OTHER")
         shelf.append([.file(FileReference(url: original)), .file(FileReference(url: other))])
 
         try FileManager.default.moveItem(at: original, to: trashed)

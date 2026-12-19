@@ -2,31 +2,6 @@ import AppKit
 import Testing
 @testable import Shelf
 
-@MainActor
-final class TestClipboard: ShelfClipboard {
-    let board: NSPasteboard
-    var unavailable = false
-    var reportedTypes: [NSPasteboard.PasteboardType]?
-    private(set) var metadataReads = 0
-
-    init(board: NSPasteboard) { self.board = board }
-
-    var pasteboardItems: [NSPasteboardItem]? {
-        metadataReads += 1
-        return unavailable ? nil : board.pasteboardItems
-    }
-
-    var types: [NSPasteboard.PasteboardType]? {
-        metadataReads += 1
-        return reportedTypes ?? board.types
-    }
-
-    func clearContents() -> Int { board.clearContents() }
-    func setString(_ string: String, forType type: NSPasteboard.PasteboardType) -> Bool {
-        board.setString(string, forType: type)
-    }
-}
-
 private final class PasteProvider: NSObject, NSPasteboardItemDataProvider {
     typealias Flavor = NSPasteboard.PasteboardType
     var values: [Flavor: String] = [:]
@@ -46,28 +21,20 @@ private final class PasteProvider: NSObject, NSPasteboardItemDataProvider {
 
 @MainActor
 final class InboundReaderTests {
-    @MainActor
-    private final class Received {
-        var items: [ShelfItem] = []
-    }
-
     private let files = TestFiles()
-    private let pasteboard = NSPasteboard.withUniqueName()
-
-    isolated deinit {
-        pasteboard.releaseGlobally()
-    }
+    private let clipboard = TestClipboard()
+    private var pasteboard: NSPasteboard { clipboard.board }
 
     private func read() -> (accepted: Bool, items: [ShelfItem]) {
-        let received = Received()
-        let accepted = InboundReader(storage: files.storage).read(pasteboard) { received.items += $0 }
-        return (accepted, received.items)
+        var items: [ShelfItem] = []
+        let accepted = InboundReader(storage: files.storage).read(pasteboard) { items += $0 }
+        return (accepted, items)
     }
 
-    private func makeFile(_ name: String, contents: String = "x") throws -> URL {
+    private func makeFile(_ name: String) throws -> URL {
         let url = files.storage.root.appendingPathComponent("originals", isDirectory: true).appendingPathComponent(name)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data(contents.utf8).write(to: url)
+        try Data("x".utf8).write(to: url)
         return url
     }
 
@@ -97,9 +64,13 @@ final class InboundReaderTests {
         item.setString("some text", forType: .string)
         pasteboard.writeObjects([item])
 
-        let (_, items) = read()
-        #expect(items.count == 1)
-        #expect(items.first.map { if case .file = $0 { true } else { false } } == true)
+        let (accepted, items) = read()
+        #expect(accepted)
+        #expect(items.map(\.url.standardizedFileURL) == [a.standardizedFileURL])
+        guard case .file = items.first else {
+            Issue.record("expected a file reference")
+            return
+        }
     }
 
     @Test func webURLBecomesWeblocNamedByTitle() throws {
@@ -184,7 +155,6 @@ final class InboundReaderTests {
     @Test func pasteRejectsMultipleItemsAndFileTypesBeforeRequestingAnyValue() throws {
         let reader = InboundReader(storage: files.storage)
         let provider = PasteProvider()
-        let clipboard = TestClipboard(board: pasteboard)
         try #require(pasteboard.writeObjects([provider.item(.string), provider.item(.URL)]))
         #expect(reader.readPaste(clipboard) == .failure(.unsupported))
         #expect(provider.requests.isEmpty)

@@ -6,7 +6,7 @@ import Testing
 final class ShelfViewControllerTests {
     private let files = TestFiles()
     private let shelf = Shelf()
-    private let clipboard = TestClipboard(board: .withUniqueName())
+    private let clipboard = TestClipboard()
     private let reader: InboundReader
     private let controller: ShelfViewController
     private let window: NSWindow
@@ -17,14 +17,11 @@ final class ShelfViewControllerTests {
         shelf.append([.generated(first, .text), .generated(second, .text)])
         reader = InboundReader(storage: files.storage)
         controller = ShelfViewController(shelf: shelf, reader: reader, clipboard: clipboard)
-        window = NSWindow(contentViewController: controller)
-        window.setContentSize(ShelfController.size)
-        controller.view.layoutSubtreeIfNeeded()
+        window = controller.makeTestWindow()
     }
 
     isolated deinit {
         window.close()
-        clipboard.board.releaseGlobally()
     }
 
     /// The view of the item named `name`.
@@ -36,13 +33,6 @@ final class ShelfViewControllerTests {
 
     private func removeButton(in itemView: ShelfDragOriginView) throws -> NSButton {
         try #require(itemView.subviews.compactMap { $0 as? NSButton }.first)
-    }
-
-    private func event(_ type: NSEvent.EventType, in view: NSView, x: CGFloat = 20, flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
-        let point = view.convert(NSPoint(x: x, y: 20), to: nil)
-        return try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: 0,
-                                               windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-                                               clickCount: 1, pressure: 1))
     }
 
     private func startEmpty() {
@@ -84,16 +74,10 @@ final class ShelfViewControllerTests {
         #expect(pasted.url.pathExtension == "txt")
         #expect(try Data(contentsOf: pasted.url) == Data(body.utf8))
         #expect(controller.selectedIDs == [file.id])
-        var dragged: [URL] = []
-        controller.startDragging = { _, items, _, source in
-            dragged = items.compactMap { $0.item as? URL }
-            #expect(source.operationMask(for: .outsideApplication) == .copy)
-            source.end([])
-        }
         let origin = try itemView(named: pasted.name)
-        origin.mouseDown(with: try event(.leftMouseDown, in: origin))
-        origin.mouseDragged(with: try event(.leftMouseDragged, in: origin, x: 24))
-        #expect(dragged == [pasted.url])
+        let drag = try controller.drag(origin)
+        #expect(drag.writers as? [URL] == [pasted.url])
+        drag.end([])
         #expect(clipboard.metadataReads == 2)
     }
 
@@ -106,7 +90,7 @@ final class ShelfViewControllerTests {
         try controller.cell(1).onSelect?(b.id, false)
         try controller.cell(0).onSelect?(a.id, true)
         try controller.press("Markdown にまとめる")
-        let preview = try #require(controller.view.descendants.compactMap { $0 as? NSTextView }.first)
+        let preview = try #require(controller.textPreview)
         let expected = preview.string
         let before = shelf.items
         let height = controller.toolsHeight
@@ -140,12 +124,6 @@ final class ShelfViewControllerTests {
         clipboard.board.clearContents()
         try #require(clipboard.board.setString(value, forType: type))
         try controller.press("ペースト")
-    }
-
-    private var htmlResult: ShelfDragOriginView? {
-        controller.view.descendants.compactMap { $0 as? ShelfDragOriginView }.first {
-            $0.accessibilityLabel() == "index.html をドラッグしてコピー"
-        }
     }
 
     @Test func pastedHTMLCanBeDeliveredTwice() throws {
@@ -187,19 +165,13 @@ final class ShelfViewControllerTests {
         try controller.cell(sources.count).onSelect?(reply.id, false)
         #expect(controller.selectedIDs == [reply.id])
         try controller.press("HTML ファイルにする")
-        let result = try #require(htmlResult)
+        let result = try #require(controller.htmlOrigin)
         let recipients = TestFiles()
         for _ in 0..<2 {
-            var provider: NSFilePromiseProvider?
-            controller.startDragging = { _, items, _, source in
-                #expect(items.count == 1)
-                provider = items.first?.item as? NSFilePromiseProvider
-                source.end(.copy)
-            }
-            result.mouseDown(with: try event(.leftMouseDown, in: result))
-            result.mouseDragged(with: try event(.leftMouseDragged, in: result, x: 24))
+            let drag = try controller.dragHTML()
+            drag.end(.copy)
             let destination = try recipients.storage.makeFolder().appendingPathComponent("index.html")
-            try #require(provider).write(to: destination)
+            try drag.provider.write(to: destination)
             #expect(try Data(contentsOf: destination) == Data(answer.utf8))
             #expect(shelf.items == sources + [reply])
             #expect(controller.selectedIDs == [reply.id])
@@ -214,19 +186,22 @@ final class ShelfViewControllerTests {
         let original = try #require(shelf.items.first)
         try controller.cell(0).onSelect?(original.id, false)
         try controller.press("HTML ファイルにする")
-        let html = try #require(htmlResult)
+        let html = try #require(controller.htmlOrigin)
         try paste("second", as: .string)
         #expect(shelf.items.count == 2)
         #expect(controller.selectedIDs == [original.id])
         #expect(html.isDescendant(of: controller.view))
-        #expect(html.onDragOut != nil)
+        let drag = try controller.dragHTML()
+        drag.end(.copy)
+        let destination = try files.storage.makeFolder().appendingPathComponent("index.html")
+        try drag.provider.write(to: destination)
+        #expect(try Data(contentsOf: destination) == Data("<h1>Original</h1>".utf8))
     }
 
     @Test func pasteErrorsLeavePromiseStatusAndItemsAlone() async throws {
         startEmpty()
-        let receiver = DeferredPromiseReceiver(names: ["late.txt"])
         reader.onPendingFilesChanged = { [weak controller] in controller?.updatePromiseStatus() }
-        reader.receivePromises([receiver]) { [shelf] in shelf.append($0) }
+        let receiver = try reader.receive(["late.txt"], into: shelf)
         try controller.press("ペースト")
         #expect(clipboard.metadataReads == 1)
         #expect(messages.contains("受信待ち 1件"))
@@ -383,8 +358,7 @@ final class ShelfViewControllerTests {
     }
 
     @Test func finderIsDisabledWhenAnotherFileReplacesTheOriginal() throws {
-        let original = try files.storage.directory().appendingPathComponent("report.txt")
-        try Data("ORIGINAL".utf8).write(to: original)
+        let original = try files.makeFile("report.txt", contents: "ORIGINAL")
         shelf.append([.file(FileReference(url: original))])
         controller.reload()
         let view = try itemView(named: "report.txt")
@@ -397,25 +371,13 @@ final class ShelfViewControllerTests {
     }
 
     @Test func oldMenuLeavesANewItemAtTheSamePathOnTheShelf() throws {
-        shelf.remove([first.id, second.id])
-        let pasteboard = NSPasteboard.withUniqueName()
-        defer { pasteboard.releaseGlobally() }
-        let reader = InboundReader(storage: files.storage)
-        func putNote(_ body: String) throws -> ShelfItem {
-            pasteboard.clearContents()
-            pasteboard.setString("Note\n\(body)", forType: .string)
-            let accepted = reader.read(pasteboard) { [shelf] in shelf.append($0) }
-            #expect(accepted)
-            controller.reload()
-            return try #require(shelf.items.last)
-        }
-
+        startEmpty()
         controller.onRemove = { [shelf] in shelf.remove($0) }
-        let old = try putNote("first")
+        let old = try clipboard.dropText("Note\nfirst", into: shelf, using: reader)
         let menu = try #require(try itemView(named: "Note.txt").onMenu?())
         let remove = try #require(menu.item(withTitle: "シェルフから外す"))
         try FileManager.default.moveItem(at: old.url, to: files.storage.root.appendingPathComponent("moved.txt"))
-        let new = try putNote("second")
+        let new = try clipboard.dropText("Note\nsecond", into: shelf, using: reader)
         #expect(old.url == new.url)
 
         menu.performActionForItem(at: menu.index(of: remove))
@@ -452,11 +414,74 @@ final class ShelfViewControllerTests {
     }
 }
 
+@MainActor
+private func event(
+    _ type: NSEvent.EventType, in view: NSView, x: CGFloat = 20, y: CGFloat = 20, flags: NSEvent.ModifierFlags = []
+) throws -> NSEvent {
+    let window = try #require(view.window)
+    let point = view.convert(NSPoint(x: x, y: y), to: nil)
+    return try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: 0,
+                                           windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                           clickCount: 1, pressure: 1))
+}
+
 extension NSView {
     var descendants: [NSView] { subviews + subviews.flatMap(\.descendants) }
 }
 
 extension ShelfViewController {
+    func makeTestWindow(height: CGFloat = ShelfController.size.height) -> NSWindow {
+        let size = NSSize(width: ShelfController.size.width, height: height)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless,
+                              backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = self
+        window.setContentSize(size)
+        view.layoutSubtreeIfNeeded()
+        return window
+    }
+
+    var textPreview: NSTextView? {
+        view.descendants.compactMap { $0 as? NSTextView }.first
+    }
+
+    var dragAllOrigin: ShelfDragOriginView? {
+        view.subviews.compactMap { $0 as? ShelfDragOriginView }.first
+    }
+
+    var htmlOrigin: ShelfDragOriginView? {
+        view.descendants.compactMap { $0 as? ShelfDragOriginView }.first {
+            $0.accessibilityLabel() == "index.html をドラッグしてコピー"
+        }
+    }
+
+    func drag(_ origin: ShelfDragOriginView) throws -> (writers: [Any], end: (NSDragOperation) -> Void) {
+        var started: ([NSDraggingItem], ShelfDragSource)?
+        let start = startDragging
+        defer { startDragging = start }
+        startDragging = { _, items, _, source in
+            #expect(started == nil)
+            started = (items, source)
+        }
+        let center = NSPoint(x: origin.bounds.midX, y: origin.bounds.midY)
+        origin.mouseDown(with: try event(.leftMouseDown, in: origin, x: center.x, y: center.y))
+        origin.mouseDragged(with: try event(.leftMouseDragged, in: origin, x: center.x + 4, y: center.y))
+        let (items, source) = try #require(started)
+        #expect(source.operationMask(for: .outsideApplication) == .copy)
+        #expect(source.operationMask(for: .withinApplication).isEmpty)
+        return (items.map(\.item), source.end)
+    }
+
+    func dragHTML() throws -> (provider: NSFilePromiseProvider, end: (NSDragOperation) -> Void) {
+        let origin = try #require(htmlOrigin)
+        let (writers, end) = try drag(origin)
+        try #require(writers.count == 1)
+        let provider = try #require(writers.first as? NSFilePromiseProvider)
+        let delegate = try #require(provider.delegate)
+        #expect(delegate.filePromiseProvider(provider, fileNameForType: provider.fileType) == "index.html")
+        return (provider, end)
+    }
+
     func cell(_ index: Int) throws -> ShelfItemView {
         view.layoutSubtreeIfNeeded()
         let grid = try #require(view.descendants.compactMap { $0 as? NSCollectionView }.first)

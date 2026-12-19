@@ -23,11 +23,6 @@ final class FilePromiseTests {
         controller.remove(shelf.items.map(\.id), keepingFilesFor: 0)
     }
 
-    private func receive(_ receiver: DeferredPromiseReceiver) {
-        let shelf = shelf
-        reader.receivePromises([receiver]) { shelf.append($0) }
-    }
-
     private func dropView() throws -> ShelfDropView {
         let view = try #require(controller.viewController?.view)
         view.layoutSubtreeIfNeeded()
@@ -41,8 +36,7 @@ final class FilePromiseTests {
     @Test func aLateFileKeepsTheSelectionPreviewAndStatusVisible() async throws {
         let text = try files.storage.write(Data("text".utf8), named: "Note.txt")
         shelf.append([.generated(text, .text)])
-        let receiver = DeferredPromiseReceiver(names: ["bad.txt", "late.txt"])
-        receive(receiver)
+        let receiver = try reader.receive(["bad.txt", "late.txt"], into: shelf)
         await receiver.deliver(to: reader, error: CocoaError(.fileWriteUnknown))
         let view = try #require(controller.viewController)
         let cell = try view.cell(0)
@@ -74,8 +68,7 @@ final class FilePromiseTests {
             shelf.append([.generated(try files.storage.write(Data([0xff]), named: name), .text)])
         }
         let ids = shelf.items.map(\.id)
-        let receiver = DeferredPromiseReceiver(names: ["failed.html", "late.html"])
-        receive(receiver)
+        let receiver = try reader.receive(["failed.html", "late.html"], into: shelf)
         let view = try #require(controller.viewController)
         let panel = try #require(view.view.window)
         let screen = try #require(panel.screen?.visibleFrame)
@@ -85,7 +78,7 @@ final class FilePromiseTests {
         for (index, id) in ids.enumerated() { try view.cell(index).onSelect?(id, true) }
         try view.press("Markdown にまとめる")
         let copy = try #require(view.button("1件のみコピー"))
-        let textView = try #require(view.view.descendants.compactMap { $0 as? NSTextView }.first)
+        let textView = try #require(view.textPreview)
         #expect(!textView.needsPanelToBecomeKey)
         #expect(textView.registeredDraggedTypes.isEmpty)
         #expect(!panel.isKeyWindow)
@@ -116,7 +109,7 @@ final class FilePromiseTests {
         #expect(last.visibleRect.contains(last.bounds))
         #expect(grid.frame.size == size)
         #expect(screen.contains(panel.frame))
-        let dragAll = try #require(view.view.subviews.compactMap { $0 as? ShelfDragOriginView }.first)
+        let dragAll = try #require(view.dragAllOrigin)
         #expect(dragAll.accessibilityLabel() == "すべての項目をドラッグ（7件）")
         #expect(textView.string.contains("chosen"))
     }
@@ -128,8 +121,7 @@ final class FilePromiseTests {
         #expect(idleFrame.height == ShelfController.size.height - ShelfViewController.handleHeight)
         #expect(try messages() == ["ここにドロップ"])
 
-        let failed = DeferredPromiseReceiver(names: ["a.txt", "b.txt"])
-        receive(failed)
+        let failed = try reader.receive(["a.txt", "b.txt"], into: shelf)
         #expect(try messages() == ["受信待ち 2件"])
         await failed.deliver(to: reader, error: CocoaError(.fileWriteUnknown))
         #expect(try messages() == ["受信待ち 1件・失敗 1件"])
@@ -147,8 +139,7 @@ final class FilePromiseTests {
         #expect(controller.isVisible)
         #expect(shelf.items.isEmpty)
 
-        let next = DeferredPromiseReceiver(names: ["next.txt"])
-        receive(next)
+        let next = try reader.receive(["next.txt"], into: shelf)
         #expect(try messages() == ["受信待ち 1件"])
         _ = try next.writeNextFile()
         await next.deliver(to: reader)
@@ -160,15 +151,14 @@ final class FilePromiseTests {
     }
 
     @Test func overlappingDropsKeepFailuresSeparateFromTheDragCount() async throws {
-        let view = try #require(controller.viewController?.view)
-        let dragAll = try #require(view.subviews.compactMap { $0 as? ShelfDragOriginView }.first)
+        let controllerView = try #require(controller.viewController)
+        let view = controllerView.view
+        let dragAll = try #require(controllerView.dragAllOrigin)
         let count = try #require(dragAll.subviews.compactMap { $0 as? NSTextField }.first)
         shelf.append([.file(FileReference(url: files.storage.root.appendingPathComponent("missing.txt")))])
-        let first = DeferredPromiseReceiver(names: ["a.txt", "b.txt"])
-        let second = DeferredPromiseReceiver(names: ["c.txt"])
-        receive(first)
+        let first = try reader.receive(["a.txt", "b.txt"], into: shelf)
         await first.deliver(to: reader, error: CocoaError(.fileWriteUnknown))
-        receive(second)
+        let second = try reader.receive(["c.txt"], into: shelf)
         #expect(try messages() == ["受信待ち 2件・失敗 1件"])
         #expect(dragAll.isHidden)
 
@@ -194,11 +184,7 @@ final class FilePromiseTests {
     @Test func lastItemDoesNotHideShelfWhileAFileIsStillArriving() async throws {
         let existing = GeneratedFile(url: files.storage.root.appendingPathComponent("existing.txt"))
         shelf.append([.generated(existing, .text)])
-        let receiver = DeferredPromiseReceiver(names: ["promised.txt"])
-
-        let shelf = shelf
-        let accepted = reader.receivePromises([receiver]) { shelf.append($0) }
-        #expect(accepted)
+        let receiver = try reader.receive(["promised.txt"], into: shelf)
         #expect(reader.pendingFileCount == 1)
         takeAll()
         #expect(shelf.items.isEmpty)
@@ -215,10 +201,8 @@ final class FilePromiseTests {
     }
 
     @Test func waitsForEveryFileAcrossOverlappingDrops() async throws {
-        let first = DeferredPromiseReceiver(names: ["first.txt", "second.txt"])
-        let second = DeferredPromiseReceiver(names: ["third.txt"])
-        receive(first)
-        receive(second)
+        let first = try reader.receive(["first.txt", "second.txt"], into: shelf)
+        let second = try reader.receive(["third.txt"], into: shelf)
         #expect(reader.pendingFileCount == 3)
 
         let firstFile = try first.writeNextFile()
@@ -248,11 +232,26 @@ final class FilePromiseTests {
         #expect(!controller.isVisible)
     }
 
+    @Test func aDeliveryCannotClaimTheOtherDropsFileWithTheSameName() async throws {
+        let first = try reader.receive(["note.txt"], into: shelf)
+        let second = try reader.receive(["note.txt"], into: shelf)
+        let file = try second.writeNextFile()
+
+        await first.deliver(file, to: reader)
+        #expect(shelf.items.isEmpty)
+        #expect(try messages() == ["受信待ち 1件・失敗 1件"])
+
+        await second.deliver(to: reader)
+        #expect(shelf.items.map(\.url) == [file])
+        #expect(try String(contentsOf: file, encoding: .utf8) == "promised contents")
+        #expect(try messages() == ["受信完了・失敗 1件"])
+    }
+
     @Test func clearingDuringDeliveryKeepsTheFolderUntilTheLastFailure() async throws {
         let first = DeferredPromiseReceiver(names: ["first.txt"])
         let second = DeferredPromiseReceiver(names: ["second.txt"])
-        let shelf = shelf
-        reader.receivePromises([first, second]) { shelf.append($0) }
+        let accepted = reader.receivePromises([first, second]) { [shelf] in shelf.append($0) }
+        try #require(accepted)
         let file = try first.writeNextFile()
         let folder = file.deletingLastPathComponent()
         await first.deliver(to: reader)
@@ -270,10 +269,9 @@ final class FilePromiseTests {
     @Test func deferredHideFinishesWhenEveryPendingFileFails() async throws {
         let existing = GeneratedFile(url: files.storage.root.appendingPathComponent("existing.txt"))
         shelf.append([.generated(existing, .text)])
-        let receiver = DeferredPromiseReceiver(names: ["first.txt", "second.txt"])
-        receive(receiver)
+        let receiver = try reader.receive(["first.txt", "second.txt"], into: shelf)
         takeAll()
-        let error = NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError)
+        let error = CocoaError(.userCancelled)
 
         await receiver.deliver(to: reader, error: error)
         #expect(reader.pendingFileCount == 1)
@@ -287,31 +285,28 @@ final class FilePromiseTests {
     }
 
     @Test func unverifiedDeliveryCountsAsAFailure() async throws {
-        let receiver = DeferredPromiseReceiver(names: ["missing.png"])
-        receive(receiver)
+        let receiver = try reader.receive(["missing.png"], into: shelf)
         await receiver.deliver(to: reader)
         #expect(try messages() == ["受信完了・失敗 1件"])
         #expect(shelf.items.isEmpty)
     }
 
     @Test(arguments: [["failed.txt"], []])
-    func failedReceptionDoesNotHideAnUnusedEmptyShelf(names: [String]) async {
-        let receiver = DeferredPromiseReceiver(names: names)
-        receive(receiver)
+    func failedReceptionDoesNotHideAnUnusedEmptyShelf(names: [String]) async throws {
+        let receiver = try reader.receive(names, into: shelf)
         #expect(reader.pendingFileCount == 1)
 
-        await receiver.deliver(to: reader, error: NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError))
+        await receiver.deliver(to: reader, error: CocoaError(.userCancelled))
         #expect(reader.pendingFileCount == 0)
         #expect(controller.isVisible)
-        #expect((try? FileManager.default.contentsOfDirectory(atPath: files.storage.root.path)) == [])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: files.storage.root.path).isEmpty)
     }
 
     @Test func failedReceptionCannotEstablishOwnershipOfAPartialFile() async throws {
-        let receiver = DeferredPromiseReceiver(names: ["partial.txt"])
-        receive(receiver)
+        let receiver = try reader.receive(["partial.txt"], into: shelf)
         let partial = try receiver.writeNextFile()
 
-        await receiver.deliver(to: reader, error: NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError))
+        await receiver.deliver(to: reader, error: CocoaError(.fileWriteUnknown))
 
         #expect(reader.pendingFileCount == 0)
         #expect(shelf.items.isEmpty)
@@ -322,13 +317,12 @@ final class FilePromiseTests {
 
     @Test(arguments: [0, 1])
     func failedReceptionPreservesOtherFilesInTheDrop(failedIndex: Int) async throws {
-        let receiver = DeferredPromiseReceiver(names: ["first.txt", "second.txt"])
-        receive(receiver)
+        let receiver = try reader.receive(["first.txt", "second.txt"], into: shelf)
         var files: [URL] = []
         for index in 0..<2 {
             let url = try receiver.writeNextFile()
             files.append(url)
-            let error = index == failedIndex ? NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError) : nil
+            let error = index == failedIndex ? CocoaError(.fileWriteUnknown) : nil
             await receiver.deliver(to: reader, error: error)
             if index == 0 {
                 // The next provider still needs this folder, even if the first delivery failed.

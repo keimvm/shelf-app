@@ -6,49 +6,32 @@ struct FileReferenceTests {
     private let files = TestFiles()
     private var directory: URL { files.storage.root }
 
-    private func makeFile(_ name: String) throws -> URL {
-        let url = try files.storage.directory().appendingPathComponent(name)
-        try Data("x".utf8).write(to: url)
-        return url
-    }
-
     private func refresh(_ reference: FileReference) -> FileReference {
         reference.refreshed { _ in }
     }
 
     @Test func bookmarkIsMadeAtDropTime() throws {
-        let reference = FileReference(url: try makeFile("a.txt"))
+        let reference = FileReference(url: try files.makeFile("a.txt"))
         #expect(reference.bookmark != nil)
         #expect(!reference.isMissing)
     }
 
-    @Test func followsRename() throws {
-        let original = try makeFile("a.txt")
+    @Test(arguments: ["b.txt", "moved/a.txt"])
+    func followsOriginalAfterMove(destination: String) throws {
+        let original = try files.makeFile("a.txt")
         let reference = FileReference(url: original)
-        let renamed = directory.appendingPathComponent("b.txt")
-        try FileManager.default.moveItem(at: original, to: renamed)
-
-        let refreshed = refresh(reference)
-        #expect(!refreshed.isMissing)
-        #expect(refreshed.url.standardizedFileURL.resolvingSymlinksInPath() == renamed.standardizedFileURL.resolvingSymlinksInPath())
-    }
-
-    @Test func followsMoveToAnotherFolder() throws {
-        let original = try makeFile("a.txt")
-        let reference = FileReference(url: original)
-        let folder = directory.appendingPathComponent("moved", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let moved = folder.appendingPathComponent("a.txt")
+        let moved = directory.appendingPathComponent(destination)
+        try FileManager.default.createDirectory(at: moved.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.moveItem(at: original, to: moved)
 
         let refreshed = refresh(reference)
         #expect(!refreshed.isMissing)
-        #expect(refreshed.url.lastPathComponent == "a.txt")
-        #expect(refreshed.url.deletingLastPathComponent().lastPathComponent == "moved")
+        #expect(refreshed.url.standardizedFileURL.resolvingSymlinksInPath() == moved.standardizedFileURL.resolvingSymlinksInPath())
+        #expect(try String(contentsOf: refreshed.url, encoding: .utf8) == "x")
     }
 
     @Test func followsAnotherMoveWhileStartingAccess() throws {
-        let original = try makeFile("report.txt")
+        let original = try files.makeFile("report.txt")
         let reference = FileReference(url: original)
         let moved = directory.appendingPathComponent("moved.txt")
         let final = directory.appendingPathComponent("final.txt")
@@ -70,7 +53,7 @@ struct FileReferenceTests {
     }
 
     @Test func deletedFileIsMissing() throws {
-        let original = try makeFile("a.txt")
+        let original = try files.makeFile("a.txt")
         let reference = FileReference(url: original)
         try FileManager.default.removeItem(at: original)
 
@@ -85,33 +68,26 @@ struct FileReferenceTests {
         #expect(refresh(reference).isMissing)
     }
 
-    @Test func fileInTrashIsMissing() throws {
-        let original = try makeFile("a.txt")
+    @Test(arguments: [".Trash", ".Trashes"])
+    func fileIsMissingOnlyWhileInTrash(folder: String) throws {
+        let original = try files.makeFile("a.txt")
         let reference = FileReference(url: original)
-        let trash = directory.appendingPathComponent(".Trash", isDirectory: true)
-        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
-        try FileManager.default.moveItem(at: original, to: trash.appendingPathComponent("a.txt"))
-
-        #expect(refresh(reference).isMissing)
-    }
-
-    @Test func fileIsFoundAgainWhenItComesBack() throws {
-        let original = try makeFile("a.txt")
-        let reference = FileReference(url: original)
-        let trash = directory.appendingPathComponent(".Trash", isDirectory: true)
+        let trash = directory.appendingPathComponent(folder, isDirectory: true)
         try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
         let trashed = trash.appendingPathComponent("a.txt")
         try FileManager.default.moveItem(at: original, to: trashed)
         let missing = refresh(reference)
+        #expect(missing.isMissing)
         try FileManager.default.moveItem(at: trashed, to: original)
 
         let restored = refresh(missing)
         #expect(!restored.isMissing)
-        #expect(restored.url.lastPathComponent == "a.txt")
+        #expect(restored.url == original)
+        #expect(try String(contentsOf: restored.url, encoding: .utf8) == "x")
     }
 
     @Test func accessIsStartedOnTheResolvedURL() throws {
-        let reference = FileReference(url: try makeFile("a.txt"))
+        let reference = FileReference(url: try files.makeFile("a.txt"))
         var accessed: [URL] = []
         _ = reference.refreshed { accessed.append($0) }
         #expect(accessed.map(\.lastPathComponent) == ["a.txt"])
