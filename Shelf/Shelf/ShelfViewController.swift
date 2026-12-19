@@ -339,10 +339,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             }
             text = preview
         case .markdown(let preview):
-            let current = shelf.markdown(for: selectedIDs)
-            // Refreshing files can synchronously reload the shelf and replace the controls.
+            let refreshed = shelf.markdown(for: selectedIDs)
             guard sender.isDescendant(of: tools) else { return }
-            guard preview.matchesSelection(selectedIDs, in: shelf), preview.hasSameResults(as: current) else {
+            guard preview.matchesSelection(selectedIDs, in: shelf), preview.hasSameResults(as: refreshed) else {
                 selection?.body = .failed("項目が変わりました。再度確認してください")
                 return
             }
@@ -426,7 +425,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             case .markdown: row.addArrangedSubview(button("Markdown にまとめる", #selector(previewMarkdown(_:))))
             case nil:
                 if count > 1 {
-                    tools.addArrangedSubview(label("対象は文章、Web URL、参照の HTML です"))
+                    tools.addArrangedSubview(label("対象は文章、Webリンク、HTMLファイルです"))
                 }
             }
         }

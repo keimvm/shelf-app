@@ -1,6 +1,5 @@
 import AppKit
 
-/// The selection order is independent of the grid's shelf order.
 final class SelectionList: NSScrollView {
     private final class Rows: NSStackView {
         override var isFlipped: Bool { true }
