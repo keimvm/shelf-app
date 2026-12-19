@@ -35,11 +35,19 @@ final class ShelfViewControllerTests {
         try #require(itemView.subviews.compactMap { $0 as? NSButton }.first)
     }
 
-    private func event(_ type: NSEvent.EventType, in view: NSView, x: CGFloat = 20) throws -> NSEvent {
+    private func event(_ type: NSEvent.EventType, in view: NSView, x: CGFloat = 20, flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
         let point = view.convert(NSPoint(x: x, y: 20), to: nil)
-        return try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+        return try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: 0,
                                                windowNumber: window.windowNumber, context: nil, eventNumber: 0,
                                                clickCount: 1, pressure: 1))
+    }
+
+    @Test func itemIconsLeaveFileDropsToTheShelf() throws {
+        let icon = try #require(try controller.cell(0).imageView)
+        let dropView = try #require(controller.view.descendants.compactMap { $0 as? ShelfDropView }.first)
+        #expect(icon.isDescendant(of: dropView))
+        #expect(dropView.registeredDraggedTypes.contains(.fileURL))
+        #expect(icon.registeredDraggedTypes.isEmpty)
     }
 
     @Test func onlyReleasingInsideTheSameItemBelowTheDragThresholdSelectsIt() throws {
@@ -63,6 +71,36 @@ final class ShelfViewControllerTests {
         #expect(controller.selectedIDs == [second.id])
         #expect(try !controller.cell(0).showsSelection)
         #expect(try controller.cell(1).showsSelection)
+    }
+
+    @Test func commandClickTogglesInClickOrderAndPlainClickReplacesIt() throws {
+        window.setContentSize(CGSize(width: ShelfController.size.width, height: 400))
+        func click(_ index: Int, _ flags: NSEvent.ModifierFlags = []) throws {
+            let origin = try controller.cell(index).view
+            origin.mouseDown(with: try event(.leftMouseDown, in: origin, flags: flags))
+            origin.mouseUp(with: try event(.leftMouseUp, in: origin, flags: flags))
+        }
+        try click(1)
+        try click(0, .command)
+        controller.reload()
+        #expect(controller.selectedIDs == [second.id, first.id])
+        let cell = try controller.cell(0)
+        #expect(cell.selectionNumber == 2)
+        #expect(try controller.cell(1).selectionNumber == 1)
+        cell.isHovered = true
+        let badge = try #require(cell.view.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == "2" })
+        #expect(!badge.isHidden)
+        #expect(try !badge.frame.intersects(removeButton(in: itemView(named: "first.txt")).frame))
+        try click(1, .command)
+        #expect(controller.selectedIDs == [first.id])
+        #expect(try controller.cell(0).selectionNumber == 1)
+        try click(1, .command)
+        #expect(controller.selectedIDs == [first.id, second.id])
+        try click(1)
+        #expect(controller.selectedIDs == [second.id])
+        try click(1, .command)
+        #expect(controller.selectedIDs.isEmpty)
+        #expect(controller.toolsHeight == 0)
     }
 
     @Test func draggingOrOpeningAMenuCancelsTheClick() throws {

@@ -32,6 +32,17 @@ struct MarkdownPreview {
     func matchesSelection(_ selectedIDs: [ShelfItem.ID], in shelf: Shelf) -> Bool {
         ids == selectedIDs && Set(selectedIDs).isSubset(of: shelf.items.lazy.map(\.id))
     }
+
+    func hasSameResults(as other: MarkdownPreview) -> Bool {
+        entries.elementsEqual(other.entries) { left, right in
+            guard left.id == right.id else { return false }
+            switch (left.result, right.result) {
+            case (.success(let a), .success(let b)): return a.utf8.elementsEqual(b.utf8)
+            case (.failure(let a), .failure(let b)): return a == b
+            default: return false
+            }
+        }
+    }
 }
 
 extension Shelf {
@@ -43,6 +54,17 @@ extension Shelf {
             let result = byID[id]?.markdown(remaining: &remaining) ?? .failure(.removed)
             return MarkdownPreview.Entry(id: id, result: result)
         })
+    }
+}
+
+extension ShelfItem {
+    var supportsMarkdown: Bool {
+        switch self {
+        case .generated(_, .text), .generated(_, .webURL): true
+        case .generated(_, .promise): false
+        case .file(let reference):
+            reference.identity?.isDirectory == false && ["html", "htm"].contains(url.pathExtension.lowercased())
+        }
     }
 }
 
@@ -75,7 +97,7 @@ private extension ShelfItem {
                 guard let link = Self.webLink(data) else { return .failure(.invalidLink) }
                 return .success("出典：<\(link)>")
             case .file(let reference):
-                guard ["html", "htm"].contains(url.pathExtension.lowercased()) else { return .failure(.unsupported) }
+                guard supportsMarkdown else { return .failure(.unsupported) }
                 let block = try Self.codeBlock(read(reference.identity), language: "html")
                 let line = name.components(separatedBy: .newlines).joined(separator: " ")
                 let ticks = Self.delimiter(for: line, minimum: 1)

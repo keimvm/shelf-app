@@ -18,8 +18,10 @@ cat > "$app/Contents/Info.plist" <<EOF
 EOF
 
 cp -R "$src/Items" "$work/"
-sed -i '' 's/\.read(upToCount:/\.tracedRead(upToCount:/g' "$work"/Items/*.swift
+sed -i '' -e 's/\.read(upToCount:/\.tracedRead(upToCount:/g' \
+    -e 's/\.readToEnd()/\.tracedReadToEnd()/g' "$work"/Items/*.swift
 grep -qF '.tracedRead(upToCount:' "$work"/Items/*.swift
+grep -qF '.tracedReadToEnd()' "$work"/Items/*.swift
 xcrun swiftc -swift-version 6 -parse-as-library -target "$(uname -m)-apple-macos14.0" \
     -O -whole-module-optimization "$work"/Items/*.swift "$src"/Shelf/*.swift Panel.swift \
     -o "$app/Contents/MacOS/Markdown"

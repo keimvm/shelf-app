@@ -16,36 +16,49 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     var onToolsHeightChange: (() -> Void)?
 
     private struct Selection {
+        enum Action { case text, markdown }
         enum Body {
-            case idle, preview(String), failed(String)
+            case idle, text(String), markdown(MarkdownPreview), failed(String)
         }
 
-        let id: ShelfItem.ID
-        let canPreview: Bool
+        let ids: [ShelfItem.ID]
+        let names: [String]
+        let action: Action?
         var body: Body = .idle
 
-        init(_ item: ShelfItem) {
-            id = item.id
-            if case .generated(_, .text) = item {
-                canPreview = item.isAvailable
-                if !canPreview { body = .failed("本文を読み込めません") }
+        init?(_ ids: [ShelfItem.ID], in shelf: Shelf) {
+            let byID = Dictionary(shelf.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let items = ids.compactMap { byID[$0] }
+            guard let first = items.first else { return nil }
+            self.ids = items.map(\.id)
+            names = items.map(\.name)
+            if items.count > 1 {
+                action = items.contains(where: \.supportsMarkdown) ? .markdown : nil
+            } else if case .generated(_, .text) = first {
+                action = first.isAvailable ? .text : nil
+                if !first.isAvailable { body = .failed("本文を読み込めません") }
             } else {
-                canPreview = false
+                action = nil
             }
         }
     }
 
     private var selection: Selection? {
         didSet {
-            if oldValue?.id != selection?.id {
+            if oldValue?.ids != selection?.ids {
                 for case let cell as ShelfItemView in collectionView.visibleItems() {
-                    cell.showsSelection = cell.item?.id == selection?.id
+                    showSelection(in: cell)
                 }
             }
             updateTools()
         }
     }
-    var selectedIDs: [ShelfItem.ID] { selection.map { [$0.id] } ?? [] }
+    var selectedIDs: [ShelfItem.ID] { selection?.ids ?? [] }
+
+    private func showSelection(in cell: ShelfItemView) {
+        let index = cell.item.flatMap { selectedIDs.firstIndex(of: $0.id) }
+        cell.selectionNumber = index.map { $0 + 1 }
+    }
 
     private let shelf: Shelf
     private let reader: InboundReader
@@ -58,6 +71,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private let dragAll = ShelfDragOriginView()
     private let dragAllCount = NSTextField(labelWithString: "")
     private let tools = NSStackView()
+    private weak var orderList: SelectionList?
     var toolsHeight: CGFloat { tools.fittingSize.height }
     /// The drag in progress, kept alive until it ends.
     private var dragSource: ShelfDragSource?
@@ -239,8 +253,15 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     /// Shows the shelf's current items.
     func reload() {
         if let selection {
-            let current = shelf.items.first { $0.id == selection.id }.map(Selection.init)
-            if current?.canPreview != selection.canPreview { self.selection = current }
+            var current = Selection(selection.ids, in: shelf)
+            if current?.ids != selection.ids {
+                self.selection = current
+            } else if current?.action != selection.action || current?.names != selection.names {
+                if case .markdown = selection.body {
+                    current?.body = .failed("項目が変わりました。再度確認してください")
+                }
+                self.selection = current
+            }
         }
         updateHint()
         let available = shelf.items.filter(\.isAvailable).count
@@ -253,9 +274,24 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         updateHover()
     }
 
-    private func select(_ id: ShelfItem.ID) {
-        guard selection?.id != id, let item = shelf.items.first(where: { $0.id == id }) else { return }
-        selection = Selection(item)
+    private func select(_ id: ShelfItem.ID, command: Bool) {
+        guard shelf.items.contains(where: { $0.id == id }) else { return }
+        var ids = command ? selectedIDs : []
+        if let index = ids.firstIndex(of: id) {
+            ids.remove(at: index)
+        } else {
+            ids.append(id)
+        }
+        if ids != selectedIDs { selection = Selection(ids, in: shelf) }
+    }
+
+    @objc private func moveSelectionUp(_ sender: NSButton) {
+        guard sender.tag > 0, sender.isDescendant(of: tools) else { return }
+        var ids = selectedIDs
+        ids.swapAt(sender.tag, sender.tag - 1)
+        selection = Selection(ids, in: shelf)
+        view.layoutSubtreeIfNeeded()
+        orderList?.reveal(sender.tag - 1)
     }
 
     @objc private func clearSelection(_ sender: NSButton) {
@@ -268,9 +304,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         selection?.body = .idle
     }
 
-    private func readSelectedText() -> String? {
-        guard let id = selection?.id, case .generated(let file, .text) = shelf.refreshedItem(id: id),
-              file.isAvailable else { return nil }
+    private func readSelectedText(_ sender: NSButton) -> String? {
+        guard selection?.action == .text, let id = selectedIDs.first,
+              case .generated(let file, .text) = shelf.refreshedItem(id: id),
+              sender.isDescendant(of: tools), file.isAvailable else { return nil }
         guard let text = try? file.readText() else {
             selection?.body = .failed("本文を読み込めません")
             return nil
@@ -279,20 +316,42 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     @objc private func previewText(_ sender: NSButton) {
-        guard sender.isDescendant(of: tools), let text = readSelectedText() else { return }
-        selection?.body = .preview(text)
+        guard sender.isDescendant(of: tools), let text = readSelectedText(sender) else { return }
+        selection?.body = .text(text)
     }
 
-    @objc private func copyText(_ sender: NSButton) {
-        guard sender.isDescendant(of: tools), case .preview(let preview) = selection?.body,
-              let current = readSelectedText() else { return }
-        guard current.utf8.elementsEqual(preview.utf8) else {
-            selection?.body = .failed("本文が変わりました。再度確認してください")
+    @objc private func previewMarkdown(_ sender: NSButton) {
+        guard sender.isDescendant(of: tools) else { return }
+        let preview = shelf.markdown(for: selectedIDs)
+        guard preview.matchesSelection(selectedIDs, in: shelf) else { return }
+        selection?.body = .markdown(preview)
+    }
+
+    @objc private func copyPreview(_ sender: NSButton) {
+        guard sender.isDescendant(of: tools), let body = selection?.body else { return }
+        let text: String
+        switch body {
+        case .text(let preview):
+            guard let current = readSelectedText(sender) else { return }
+            guard current.utf8.elementsEqual(preview.utf8) else {
+                selection?.body = .failed("本文が変わりました。再度確認してください")
+                return
+            }
+            text = preview
+        case .markdown(let preview):
+            let refreshed = shelf.markdown(for: selectedIDs)
+            guard sender.isDescendant(of: tools) else { return }
+            guard preview.matchesSelection(selectedIDs, in: shelf), preview.hasSameResults(as: refreshed) else {
+                selection?.body = .failed("項目が変わりました。再度確認してください")
+                return
+            }
+            text = preview.body
+        case .idle, .failed:
             return
         }
         let pasteboard = copyPasteboard ?? .general
         pasteboard.clearContents()
-        guard pasteboard.setString(preview, forType: .string) else {
+        guard pasteboard.setString(text, forType: .string) else {
             selection?.body = .failed("コピーできませんでした")
             return
         }
@@ -317,39 +376,75 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             return button
         }
 
+        func label(_ text: String, color: NSColor = .labelColor) -> NSTextField {
+            let label = NSTextField(labelWithString: text)
+            label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            label.textColor = color
+            return label
+        }
+
+        func addOrderList(_ summary: String, preview: MarkdownPreview? = nil) {
+            tools.addArrangedSubview(label(summary))
+            let list = SelectionList(names: selection.names, preview: preview, target: self, action: #selector(moveSelectionUp(_:)))
+            tools.addArrangedSubview(list)
+            list.widthAnchor.constraint(equalTo: tools.widthAnchor, constant: -16).isActive = true
+            orderList = list
+        }
+
         let row = NSStackView()
+        let count = selection.ids.count
         switch selection.body {
-        case .preview(let text):
-            let scroll = NSTextView.scrollableTextView()
-            let body = scroll.documentView as! NSTextView
-            body.isEditable = false
-            body.isSelectable = false
-            body.isRichText = false
-            body.font = .systemFont(ofSize: NSFont.systemFontSize)
-            body.textContainerInset = NSSize(width: 2, height: 6)
-            body.string = text
-            tools.addArrangedSubview(scroll)
-            scroll.widthAnchor.constraint(equalTo: tools.widthAnchor, constant: -16).isActive = true
-            scroll.heightAnchor.constraint(equalToConstant: 112).isActive = true
+        case .text(let text):
+            addPreview(text)
             row.addArrangedSubview(button("キャンセル", #selector(cancelPreview(_:))))
-            row.addArrangedSubview(button("コピー", #selector(copyText(_:))))
+            row.addArrangedSubview(button("コピー", #selector(copyPreview(_:))))
+        case .markdown(let preview):
+            let omitted = preview.omissions.count
+            let included = count - omitted
+            var summary = "\(count)件選択・\(included)件コピー可"
+            if omitted > 0 { summary += "・\(omitted)件除外" }
+            addOrderList(summary, preview: preview)
+            row.addArrangedSubview(button("キャンセル", #selector(cancelPreview(_:))))
+            if included > 0 {
+                addPreview(preview.body)
+                let title = included == count ? "コピー" : "\(included)件のみコピー"
+                row.addArrangedSubview(button(title, #selector(copyPreview(_:))))
+            }
         case .idle, .failed:
             if case .failed(let message) = selection.body {
-                let error = NSTextField(labelWithString: message)
-                error.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-                error.alignment = .center
-                error.textColor = .systemRed
-                tools.addArrangedSubview(error)
+                tools.addArrangedSubview(label(message, color: .systemRed))
             }
-            let count = NSTextField(labelWithString: "\(selectedIDs.count)件選択")
-            count.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-            row.addArrangedSubview(count)
-            if selection.canPreview {
-                row.addArrangedSubview(button("本文を確認", #selector(previewText(_:))))
+            if count == 1 {
+                tools.addArrangedSubview(label("⌘クリックで複数選択", color: .secondaryLabelColor))
+                row.addArrangedSubview(label("1件選択"))
+            } else {
+                addOrderList("\(count)件選択")
+            }
+            switch selection.action {
+            case .text: row.addArrangedSubview(button("本文を確認", #selector(previewText(_:))))
+            case .markdown: row.addArrangedSubview(button("Markdown にまとめる", #selector(previewMarkdown(_:))))
+            case nil:
+                if count > 1 {
+                    tools.addArrangedSubview(label("対象は文章、Webリンク、HTMLファイルです"))
+                }
             }
         }
         row.addArrangedSubview(button("選択解除", #selector(clearSelection(_:))))
         tools.addArrangedSubview(row)
+    }
+
+    private func addPreview(_ text: String) {
+        let scroll = NSTextView.scrollableTextView()
+        let body = scroll.documentView as! NSTextView
+        body.isEditable = false
+        body.isSelectable = false
+        body.isRichText = false
+        body.font = .systemFont(ofSize: NSFont.systemFontSize)
+        body.textContainerInset = NSSize(width: 2, height: 6)
+        body.string = text
+        tools.addArrangedSubview(scroll)
+        scroll.widthAnchor.constraint(equalTo: tools.widthAnchor, constant: -16).isActive = true
+        scroll.heightAnchor.constraint(equalToConstant: 112).isActive = true
     }
 
     /// Marks the item under the pointer as hovered and the others not.
@@ -452,8 +547,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let view = collectionView.makeItem(withIdentifier: ShelfItemView.identifier, for: indexPath)
         if let itemView = view as? ShelfItemView {
             itemView.item = shelf.items[indexPath.item]
-            itemView.showsSelection = itemView.item?.id == selection?.id
-            itemView.onSelect = { [weak self] id in self?.select(id) }
+            showSelection(in: itemView)
+            itemView.onSelect = { [weak self] id, command in self?.select(id, command: command) }
             itemView.onDragOut = { [weak self] itemView, event in self?.dragOut(from: itemView, event: event) }
             itemView.onMenu = { [weak self] itemView in self?.menu(for: itemView) }
             itemView.onRemove = { [weak self] itemView in self?.remove(itemView) }

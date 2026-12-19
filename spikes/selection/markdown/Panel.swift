@@ -1,11 +1,20 @@
 import AppKit
 
 extension FileHandle {
-    func tracedRead(upToCount count: Int) throws -> Data? {
+    private func recordRead() {
         var info = stat()
         precondition(fstat(fileDescriptor, &info) == 0)
         MainActor.assumeIsolated { Panel.reads.append(info.st_ino) }
+    }
+
+    func tracedRead(upToCount count: Int) throws -> Data? {
+        recordRead()
         return try read(upToCount: count)
+    }
+
+    func tracedReadToEnd() throws -> Data? {
+        recordRead()
+        return try readToEnd()
     }
 }
 
@@ -38,7 +47,8 @@ enum Panel {
         let controller = ShelfController(storage: TemporaryStorage(root: root.appendingPathComponent("generated")))
         let shelf = controller.shelf
         controller.show(near: CGPoint(x: 160, y: 460))
-        let view = controller.viewController!.view
+        let panel = controller.viewController!
+        let view = panel.view
         let drop = view.subviews.compactMap { $0 as? ShelfDropView }.first!
 
         let quote = "行頭から引用\r\n\r\n末尾に絵文字 🐈\n"
@@ -52,7 +62,7 @@ enum Panel {
         precondition(controller.isVisible && shelf.items.count == 100 && reads.isEmpty)
         let indices = [98, 99, 0]
         let ids = indices.map { shelf.items[$0].id }
-        func check(_ name: String) {
+        func check(_ name: String) -> (body: String, reads: [ino_t]) {
             reads.removeAll()
             let preview = shelf.markdown(for: ids)
             precondition(preview.ids == ids && preview.omissions.isEmpty)
@@ -72,12 +82,14 @@ enum Panel {
             precondition(q.upperBound <= s.lowerBound && s.upperBound <= f.lowerBound && f.upperBound <= c.lowerBound)
             precondition(!body.contains("UNSELECTED") && !body.contains("REPLACEMENT"))
             print(body)
+            return (body, expected)
         }
-        check("sample0.html")
+        _ = check("sample0.html")
         let moved = root.appendingPathComponent("renamed.html")
         try fm.moveItem(at: files[0], to: moved)
         try Data("REPLACEMENT".utf8).write(to: files[0])
-        check("renamed.html")
+        let expected = check("renamed.html")
+        checkSelection(in: panel, ids: ids, expected: expected)
         try await Task.sleep(for: .milliseconds(300))
         precondition(controller.isVisible && view.window?.isKeyWindow == false)
         precondition(front != nil && NSWorkspace.shared.frontmostApplication?.processIdentifier == front)
@@ -87,5 +99,38 @@ enum Panel {
         precondition(original == Data(code.utf8) && replacement == Data("REPLACEMENT".utf8))
         try fm.removeItem(at: root)
         print("PASS originals unchanged, non-key panel, same frontmost app")
+    }
+
+    static func checkSelection(in panel: ShelfViewController, ids: [ShelfItem.ID], expected: (body: String, reads: [ino_t])) {
+        let view = panel.view
+        reads.removeAll()
+        let grid = descendants(view).compactMap { $0 as? NSCollectionView }.first!
+        for index in [98, 0, 99] {
+            let path = IndexPath(item: index, section: 0)
+            grid.scrollToItems(at: [path], scrollPosition: .centeredVertically)
+            view.layoutSubtreeIfNeeded()
+            let cell = grid.item(at: path)!.view
+            let location = cell.convert(NSPoint(x: cell.bounds.midX, y: cell.bounds.midY), to: nil)
+            func click(_ type: NSEvent.EventType) -> NSEvent {
+                NSEvent.mouseEvent(with: type, location: location, modifierFlags: index == 98 ? [] : .command,
+                                  timestamp: 0, windowNumber: view.window!.windowNumber, context: nil,
+                                  eventNumber: 0, clickCount: 1, pressure: 1)!
+            }
+            cell.mouseDown(with: click(.leftMouseDown))
+            cell.mouseUp(with: click(.leftMouseUp))
+        }
+        precondition(panel.selectedIDs == [ids[0], ids[2], ids[1]], "Command-click order")
+        let buttons = descendants(view).compactMap { $0 as? NSButton }
+        buttons.first { $0.title == "↑" && $0.tag == 2 }!.performClick(nil)
+        precondition(panel.selectedIDs == ids && reads.isEmpty, "Reordering should not read the files")
+        let generate = descendants(view).compactMap { $0 as? NSButton }.first { $0.title == "Markdown にまとめる" }!
+        generate.performClick(nil)
+        let preview = descendants(view).compactMap { $0 as? NSTextView }.first!
+        precondition(preview.string.utf8.elementsEqual(expected.body.utf8) && reads == expected.reads)
+        print("PASS selection and reorder reads=0, preview reads=\(reads.count) in selection order")
+    }
+
+    static func descendants(_ view: NSView) -> [NSView] {
+        view.subviews + view.subviews.flatMap { descendants($0) }
     }
 }
