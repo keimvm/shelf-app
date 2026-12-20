@@ -14,10 +14,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let toggleItem = NSMenuItem(title: "", action: #selector(toggleShelf(_:)), keyEquivalent: "")
     private let clearItem = NSMenuItem(title: "シェルフを空にする", action: #selector(clearShelf(_:)), keyEquivalent: "")
-    private let shakeItem = NSMenuItem(title: "シェイクで開く", action: #selector(toggleShake(_:)), keyEquivalent: "")
+    private let shakeItem = NSMenuItem(title: "シェイクで開く", action: #selector(toggleShake), keyEquivalent: "")
     private var sensitivityItems: [NSMenuItem] = []
-    private let loginItem = NSMenuItem(title: "ログイン時に開く", action: #selector(toggleOpenAtLogin(_:)), keyEquivalent: "")
+    private let loginItem = NSMenuItem(title: "ログイン時に開く", action: #selector(toggleOpenAtLogin), keyEquivalent: "")
     private var shortcutRecorder: HotKeyRecorder?
+    private var settings: SettingsWindow?
 
     init(preferences: Preferences, shelfHotKey: GlobalHotKey, shelf: ShelfController) {
         self.preferences = preferences
@@ -48,7 +49,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             item.target = self
             menu.addItem(item)
         }
-        let shortcutItem = NSMenuItem(title: "表示のショートカット…", action: #selector(changeShortcut(_:)), keyEquivalent: "")
+        menu.addItem(.separator())
+        let settingsItem = NSMenuItem(title: "設定…", action: #selector(showSettings), keyEquivalent: ",")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+        let shortcutItem = NSMenuItem(title: "表示のショートカット…", action: #selector(changeShortcut), keyEquivalent: "")
         shortcutItem.target = self
         menu.addItem(shortcutItem)
         menu.addItem(.separator())
@@ -104,7 +109,20 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         shelf.clear()
     }
 
-    @objc private func changeShortcut(_ sender: NSMenuItem) {
+    @objc private func showSettings() {
+        if settings == nil {
+            let window = SettingsWindow(preferences: preferences, shelf: shelf, registeredShortcut: { [shelfHotKey] in
+                shelfHotKey.hotKey
+            })
+            window.changeShortcut = { [unowned self] in changeShortcut() }
+            window.toggleShake = { [unowned self] in toggleShake() }
+            window.toggleLogin = { [unowned self] in toggleOpenAtLogin() }
+            settings = window
+        }
+        settings?.showWindow(nil)
+    }
+
+    @objc private func changeShortcut() {
         if let shortcutRecorder {
             shortcutRecorder.show()
             return
@@ -120,23 +138,27 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         recorder.onClose = { [unowned self] in
             shelfHotKey.register(preferences.shelfHotKey)
             shortcutRecorder = nil
+            settings?.refreshGeneral()
         }
         shortcutRecorder = recorder
         recorder.show()
     }
 
-    @objc private func toggleShake(_ sender: NSMenuItem) {
+    @objc private func toggleShake() {
         preferences.isShakeEnabled.toggle()
         onShakeChanged?(preferences.isShakeEnabled)
+        settings?.refreshGeneral()
     }
 
     @objc private func selectSensitivity(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
               let sensitivity = ShakeSensitivity(rawValue: raw) else { return }
         preferences.shakeSensitivity = sensitivity
+        settings?.refreshGeneral()
     }
 
-    @objc private func toggleOpenAtLogin(_ sender: NSMenuItem) {
+    @objc private func toggleOpenAtLogin() {
+        defer { settings?.refreshGeneral() }
         let service = SMAppService.mainApp
         do {
             switch service.status {
