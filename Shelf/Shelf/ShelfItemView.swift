@@ -6,6 +6,7 @@ final class ShelfItemView: NSCollectionViewItem {
     var onDragOut: ((ShelfItem.ID, NSEvent) -> Void)?
     var onSelect: ((ShelfItem.ID, _ command: Bool) -> Void)?
     var onOpen: ((ShelfItem.ID) -> Void)?
+    var onQuickLook: ((ShelfItem.ID) -> Void)?
     var onMenu: ((ShelfItem.ID) -> NSMenu?)?
     var onRemove: ((ShelfItem.ID) -> Void)?
 
@@ -17,9 +18,13 @@ final class ShelfItemView: NSCollectionViewItem {
         target: self, action: #selector(remove)
     )
     private lazy var number = FirstMouseButton(title: "", target: self, action: #selector(toggle))
+    private var quickLookButton: FirstMouseButton?
 
     var isHovered = false {
-        didSet { removeButton.isHidden = !isHovered }
+        didSet {
+            removeButton.isHidden = !isHovered
+            quickLookButton?.isHidden = !isHovered
+        }
     }
 
     var showsSelection: Bool { selectionNumber != nil }
@@ -54,6 +59,7 @@ final class ShelfItemView: NSCollectionViewItem {
     var item: ShelfItem? {
         didSet {
             if oldValue?.id != item?.id { container.cancelPress() }
+            updateQuickLook()
             guard let item else { return }
             let icon = NSWorkspace.shared.icon(forFile: item.url.path)
             imageView?.image = icon
@@ -65,6 +71,28 @@ final class ShelfItemView: NSCollectionViewItem {
             view.toolTip = item.isAvailable ? item.name : "\(item.name)（見つかりません）"
             preview.show(item, icon: icon)
         }
+    }
+
+    private func updateQuickLook() {
+        guard let item, item.canQuickLook else {
+            container.onQuickLook = nil
+            quickLookButton?.removeFromSuperview()
+            quickLookButton = nil
+            return
+        }
+        container.onQuickLook = { [weak self, id = item.id] in self?.onQuickLook?(id) }
+        if quickLookButton == nil {
+            let button = FirstMouseButton(image: NSImage(systemSymbolName: "eye", accessibilityDescription: nil)!,
+                                          target: self, action: #selector(previewFile(_:)))
+            button.frame = NSRect(x: view.bounds.maxX - 41, y: 55, width: 26, height: 26)
+            button.autoresizingMask = .minXMargin
+            button.toolTip = "クイックルック"
+            button.isHidden = !isHovered
+            style(button)
+            container.addSubview(button)
+            quickLookButton = button
+        }
+        quickLookButton?.setAccessibilityLabel("\(item.name) をクイックルック")
     }
 
     private var captionWidth: CGFloat = 0
@@ -119,17 +147,8 @@ final class ShelfItemView: NSCollectionViewItem {
         removeButton.isHidden = true
         number.frame.size = NSSize(width: 26, height: 26)
         number.autoresizingMask = [.minXMargin, .minYMargin]
-        for button in [removeButton, number] {
-            button.isBordered = false
-            button.contentTintColor = NSColor(srgbRed: 0.11, green: 0.18, blue: 0.28, alpha: 1)
-            button.wantsLayer = true
-            button.layer?.cornerRadius = button.frame.height / 2
-            button.layer?.backgroundColor = NSColor.white.cgColor
-            button.layer?.borderColor = NSColor.white.cgColor
-            button.layer?.shadowOpacity = 0.18
-            button.layer?.shadowRadius = 3
-            button.layer?.shadowOffset = CGSize(width: 0, height: -1)
-        }
+        style(removeButton)
+        style(number)
 
         container.onClick = { [weak self] action in
             guard let self, let id = item?.id else { return }
@@ -160,9 +179,22 @@ final class ShelfItemView: NSCollectionViewItem {
         textField = label
     }
 
+    private func style(_ button: NSButton) {
+        button.isBordered = false
+        button.contentTintColor = NSColor(srgbRed: 0.11, green: 0.18, blue: 0.28, alpha: 1)
+        button.wantsLayer = true
+        button.layer?.cornerRadius = button.frame.height / 2
+        button.layer?.backgroundColor = NSColor.white.cgColor
+        button.layer?.borderColor = NSColor.white.cgColor
+        button.layer?.shadowOpacity = 0.18
+        button.layer?.shadowRadius = 3
+        button.layer?.shadowOffset = CGSize(width: 0, height: -1)
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
         container.cancelPress()
+        item = nil
         preview.reset()
         number.layer?.removeAnimation(forKey: "order")
         selectionNumber = nil
@@ -177,5 +209,11 @@ final class ShelfItemView: NSCollectionViewItem {
     @objc private func remove() {
         container.cancelPress()
         if let id = item?.id { onRemove?(id) }
+    }
+
+    @objc private func previewFile(_ sender: NSButton) {
+        guard sender === quickLookButton else { return }
+        container.cancelPress()
+        container.onQuickLook?()
     }
 }

@@ -788,7 +788,51 @@ final class ShelfViewControllerTests {
         #expect(controller.selectedIDs == [available.id])
     }
 
-    @Test func finderIsDisabledWhenAnotherFileReplacesTheOriginal() throws {
+    @Test func quickLookFromAnOldMenuFollowsRenamesAndRejectsAReplacement() throws {
+        startEmpty()
+        let file = FileReference(url: try files.makeFile("before.txt"))
+        shelf.append([.file(file)])
+        window.orderFrontRegardless()
+        let menu = try #require(try itemView(named: "before.txt").onMenu?())
+        let preview = try #require(menu.item(withTitle: "クイックルック"))
+        let moved = files.storage.root.appendingPathComponent("after.txt")
+        try FileManager.default.moveItem(at: file.url, to: moved)
+        _ = try files.makeFile("before.txt", contents: "OTHER")
+        menu.performActionForItem(at: menu.index(of: preview))
+        let panel = try #require(controller.quickLookPanel)
+        #expect(panel.item.url == moved)
+        panel.performClose(nil)
+        #expect(controller.quickLookPanel == nil)
+        try FileManager.default.removeItem(at: moved)
+        _ = try files.makeFile("after.txt", contents: "OTHER")
+        menu.performActionForItem(at: menu.index(of: preview))
+        #expect(controller.quickLookPanel == nil)
+        #expect(controller.selectedIDs.isEmpty && opened.isEmpty)
+        #expect(clipboard.metadataReads == 0)
+    }
+
+    @Test func quickLookGestureCancelsThePressAndReuseClearsTheAction() throws {
+        startEmpty()
+        let file = FileReference(url: try files.makeFile("sample.txt"))
+        shelf.append([.file(file)])
+        let cell = try controller.cell(0)
+        let origin = try itemView(named: "sample.txt")
+        var requests: [ShelfItem.ID] = []
+        cell.onQuickLook = { requests.append($0) }
+        let down = try event(.leftMouseDown, in: origin)
+        origin.mouseDown(with: down)
+        origin.quickLook(with: down)
+        origin.mouseUp(with: try event(.leftMouseUp, in: origin))
+        #expect(requests == [file.id])
+        #expect(controller.selectedIDs.isEmpty)
+        cell.prepareForReuse()
+        #expect(origin.onQuickLook == nil)
+        cell.item = .generated(first, .text)
+        #expect(origin.onQuickLook == nil)
+        #expect(!origin.subviews.contains { $0.toolTip == "クイックルック" })
+    }
+
+    @Test func finderAndQuickLookAreDisabledWhenAnotherFileReplacesTheOriginal() throws {
         let original = try files.makeFile("report.txt", contents: "ORIGINAL")
         shelf.append([.file(FileReference(url: original))])
         controller.reload()
@@ -799,6 +843,8 @@ final class ShelfViewControllerTests {
         let menu = try #require(view.onMenu?())
         let reveal = try #require(menu.item(withTitle: "Finder に表示"))
         #expect(!reveal.isEnabled)
+        let preview = try #require(menu.item(withTitle: "クイックルック"))
+        #expect(!preview.isEnabled)
     }
 
     @Test func oldMenuLeavesANewItemAtTheSamePathOnTheShelf() throws {
