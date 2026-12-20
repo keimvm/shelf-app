@@ -71,30 +71,35 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 
 [scripts/make-icon.swift](../scripts/make-icon.swift) の描画を変更し、`swift scripts/make-icon.swift` を実行します。[AppIcon.appiconset](../Shelf/Resources/Assets.xcassets/AppIcon.appiconset) の PNG を確認します。
 
-## 配布用 ZIP を作る
+## 配布用 DMG を確認する
 
-次のコマンドは Release 版を再ビルドし、既存の `build/Shelf.zip` を置き換えます。GitHub には公開しません。
+次のコマンドは Release 版をビルドし、確認用の `build/Shelf.dmg` を作成または置き換えます。証明書や GitHub へのログインは不要です。インストール済みの Shelf は変更しません。
 
 ```sh
 scripts/release.sh --dry-run
+scripts/dmg/check.sh
 ```
 
-[配布スクリプト](../scripts/release.sh)は署名を保つために `ditto` を使います。展開後のアプリを確認するには、新しいディレクトリで署名と対応アーキテクチャを調べます。
+**この DMG はローカル確認専用です。** アプリはアドホック署名のままで、Apple の公証を受けていません。公開中の v0.2.0 は ZIP です。
 
-```sh
-dest=$(mktemp -d)
-ditto -x -k build/Shelf.zip "$dest"
-codesign --verify --strict --deep "$dest/Shelf.app"
-lipo -archs "$dest/Shelf.app/Contents/MacOS/Shelf"
-```
+[確認スクリプト](../scripts/dmg/check.sh)は DMG を読み取り専用で開き、配置データ、背景、`/Applications` へのリンクを調べます。アプリを一時フォルダにコピーし、ビルド元と内容が一致すること、署名が有効なこと、`arm64` と `x86_64` の両方を含むことを確認します。
 
-`codesign` が成功し、`lipo` に `arm64` と `x86_64` が出ることを確認します。アドホック署名の検証では、開発元の身元や Apple の公証は確認できません。
+続いて `build/Shelf.dmg` を Finder で開きます。[インストール案内](install.md)どおり、左に Shelf、右に Applications、間に右向きの矢印があることを確認します。確認後はコピーせずにディスクを取り出します。
+
+[背景の Swift スクリプト](../scripts/dmg/background.swift)が日本語の手順と猫を描きます。[FinderLayout](../scripts/dmg/FinderLayout) は DMG のルートに `.DS_Store` として置く Finder の表示設定です。背景の参照先は `.background/install.png` です。配置を変更するときは[検証記録](verification.md#25-dmg-の表示とコピー2026-12-20)を参照してください。
 
 ## GitHub Releases に公開する
 
-1. [受け入れ基準](PRD.md#10-受け入れ基準)と未確認事項を確認します。配布する機能に合わせて [README](../README.md) と [開発版の操作例](tools.md) を更新します。
-2. Xcode の Shelf ターゲットで **Version**（`MARKETING_VERSION`）を上げます。テストと ZIP の確認を済ませ、変更をコミットして `origin` に push します。
-3. GitHub CLI（`gh`）で公開先に認証します。作業ツリーに未コミットの変更がなく、公開対象のコミットが HEAD であることを確認します。
-4. **公開するときだけ** `scripts/release.sh` を引数なしで実行します。HEAD を対象に `v<MARKETING_VERSION>` のリリースを作り、`Shelf.zip` を添付します。
+公開には秘密鍵付きの **Developer ID Application** 証明書と、[Apple の公証サービス](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)の認証情報が必要です。初回は `xcrun notarytool store-credentials Shelf` でキーチェーンに認証情報を保存します。次の証明書名は `security find-identity -v -p codesigning` に表示される実際の名前に置き換えます。
 
-未コミットの変更がある場合、HEAD がリモートブランチに含まれない場合、同じタグのリリースがある場合は停止します。
+```sh
+export SHELF_SIGN_IDENTITY='Developer ID Application: 氏名 (チームID)'
+export SHELF_NOTARY_PROFILE='Shelf'
+```
+
+1. Xcode の Shelf ターゲットで **Version**（`MARKETING_VERSION`）を上げます。[受け入れ基準](PRD.md#10-受け入れ基準)、テスト、DMG の表示とコピーを確認します。
+2. 配布内容に合わせて[インストール案内](install.md)と[開発版の操作例](tools.md)を更新します。変更をコミットして `origin` に push します。
+3. GitHub CLI（`gh`）で公開先に認証します。**公開するときだけ** `scripts/release.sh` を引数なしで実行します。
+4. 公開された `Shelf.dmg` のダウンロードを確認します。[README](../README.md) のリンク、インストール手順、アイコン、更新方法を新しい配布版に合わせます。
+
+[配布スクリプト](../scripts/release.sh)は、未コミットの変更、未 push の HEAD、公開済みのバージョンを検出すると停止します。公開時はアプリのコピーと DMG に署名し、DMG を Apple に送ります。公証の承認、チケットの添付と検証がすべて成功すると、HEAD を対象に `v<MARKETING_VERSION>` を作成します。リリースの冒頭に DMG へのリンクとインストール案内が入ります。公開に `build/Shelf.dmg` は使いません。

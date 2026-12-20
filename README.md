@@ -2,7 +2,7 @@
 
 Shelf は、Mac のメニューバーに常駐するファイルの一時置き場です。ドラッグしたままポインタを振ると、すぐ横にシェルフが現れます。別々のフォルダにある企画書、写真、日程表を集めてから、メールを開いてまとめて添付できます。
 
-**[Shelf.zip をダウンロード](https://github.com/keimvm/shelf-app/releases/latest/download/Shelf.zip)**　macOS 14 以降 · Apple Silicon / Intel · [リリース一覧](https://github.com/keimvm/shelf-app/releases)
+**[Shelf v0.2.0 をダウンロード（ZIP）](https://github.com/keimvm/shelf-app/releases/download/v0.2.0/Shelf.zip)**　macOS 14 以降 · Apple Silicon / Intel · [リリース一覧](https://github.com/keimvm/shelf-app/releases)
 
 ![ファイルをドラッグしたまま左右に振る。シェルフに置く。右上の件数アイコンからメールへまとめてドラッグする。](docs/shelf-workflow.svg)
 
@@ -65,5 +65,6 @@ Shelf はドロップするまでドラッグの内容を読みません。ア�
 [配布版 v0.2.0](https://github.com/keimvm/shelf-app/releases/tag/v0.2.0) には、開発版の **ペースト**、**Markdown にまとめる**、**HTML ファイルにする** は含まれません。
 
 - [開発版で文章やリンクを集め、Markdown や HTML にする](docs/tools.md)
+- [次回配布用の DMG を作って確認する](docs/development.md#配布用-dmg-を確認する)
 - [ソースからビルドする・テストする・配布する](docs/development.md)
 - [製品仕様と設計判断](docs/PRD.md) · [macOS での検証記録](docs/verification.md) · [MIT ライセンス](LICENSE)
