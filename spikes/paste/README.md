@@ -1,10 +1,18 @@
-# 明示的なペーストの検証（#9）
+# ペースト時に受信側から見える形式を調べる
 
-製品の `ShelfPanel` を使う検証用の `Paste` と、コピー元とキー入力先を兼ねる `Source` を別の Bundle ID で起動する。製品の起動、権限の追加、設定の変更は不要。結果と N3 案は[検証記録 §13](../../docs/verification.md#13-明示的なペースト92026-12-19)に記す。
+コピー元の `Source` と受信側の `Paste` を別の Bundle ID で動かす。`Paste` は製品の `ShelfPanel` と試作用の [Probe](Probe.swift) を使う。製品の起動、権限の追加、設定の変更は不要。
+
+[試作の観測結果 §13](../../docs/verification.md#13-明示的なペースト92026-12-19)と[製品の専用ボード試験 §20](../../docs/verification.md#20-シェルフのペースト122026-12-20)を区別する。製品の受け入れ条件は [PRD §5.2](../../docs/PRD.md#52-ペーストの受け入れ条件)に従う。
 
 ## 専用ボードの自動テスト
 
-リポジトリのルートで `spikes/paste/build.sh` を実行する。両アプリのビルドと署名を確認し、同一プロセスの `Paste test` と、別プロセスの Source と Paste による `exchange` を実行する。どちらも専用ボードを使い、ウインドウは表示しない。
+リポジトリのルートで次を実行する。一般クリップボードは使わない。
+
+```sh
+spikes/paste/build.sh
+```
+
+スクリプトは両アプリをビルドし、署名を検証する。続いて同一プロセスの `Paste test` と、別プロセスの Source と Paste による `exchange` を実行する。どちらも専用ボードを使い、ウインドウは表示しない。
 
 `failures=0`、`sandbox=true`、`PASS no-outside-reads` と 10 種類の `PASS exchange` を確認する。下表の混在試料ではすべて `accepted=0`、`outside=0` になる。`outside-control=1` は計測器の確認用に、空の専用ボードをペースト操作の外から 1 回読んだ結果。通常の集計には含めない。
 
@@ -12,11 +20,11 @@
 
 **Source のサンプルボタンと Paste の「本文をコピー」は一般クリップボードを上書きする。** 以前の内容は保存・復元しない。検証用の環境で行う。確認中にほかのデータをコピーしない。両アプリのログは標準出力に出る。
 
-1. `spikes/paste/build/Source.app/Contents/MacOS/Source` を起動する。**text** を押し、`written=true` を確認する。英字キーを 1 回押し、`keys` が増えることを確認する。
-2. Source を前面に保ったまま、別プロセスで `spikes/paste/build/Paste.app/Contents/MacOS/Paste panel` を起動する。両アプリの `button` 行は主画面左上を原点とするボタン中央の座標を示す。
+1. `spikes/paste/build/Source.app/Contents/MacOS/Source` を起動する。別のターミナルで `spikes/paste/build/Paste.app/Contents/MacOS/Paste panel` を起動する。両アプリの `button` 行は主画面左上を原点とするボタン中央の座標を示す。
+2. Source の **text** を押し、`written=true` を確認する。英字キーを 1 回押し、`keys` が増えることを確認する。以降は Source を前面に保つ。
 3. ペーストせずにパネル上でマウスを動かす。表示から 60 秒以上経ち、ログに `checkpoint` が出るまで待つ。`moves` が正、`attempts=0 queries=0 outside=0` であることを確認する。問い合わせが 1 回でもあれば不合格。移動を検出できなければ再測定する。
 4. Paste の **例文を選択** をオンにして、**ペースト** を押す。許可表示が出たら、直前のログ、表示内容、選んだ操作を記録する。結果が出たらほかをクリックせず、英字キーを 1 回押す。Paste の `before-paste`、`result`、0.3 秒後の `after-paste` で `front=dev.keimvm.ShelfPaste.Source` と `key=false` を確認し、Source の `keys` が 1 増えることを確かめる。
-5. 同じ内容で再試行する。次に Source の **web**、**empty**、**unsupported**、下表の混在試料を順に押す。毎回 `written=true` を確認してから手順 4 を繰り返す。許可、拒否、キャンセルは OS が提示した条件ごとに試す。表示されない選択肢は未確認とする。
+5. 同じ内容で再試行する。次に Source の **web**、**empty**、**unsupported**、下表の混在試料を順に押す。毎回 `written=true` と `selected=true` を確認する。**例文を選択** は押すたびに切り替わるので、オンのまま **ペースト** 以降の操作を繰り返す。許可、拒否、キャンセルは OS が提示した条件ごとに試す。表示されない選択肢は未確認とする。
 6. **本文をコピー** を押す。`copied=true` でも `queries` が増えず、`outside=0` を保つことを確認する。両アプリをそれぞれ **終了** で閉じる。
 
 **text** と **web** は読み取りが許可されれば `accepted` が 1 増え、**empty** と **unsupported** では増えない。混在試料は下記のとおり、受信側で見える形式で判定する。試作は [Samples.swift](Samples.swift) の値と照合し、一致しない値を保持しない。`result=none` だけでは拒否と空を区別できない。
