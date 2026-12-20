@@ -80,7 +80,7 @@ scripts/release.sh --dry-run
 scripts/dmg/check.sh
 ```
 
-**この DMG はローカル確認専用です。** アプリはアドホック署名のままで、Apple の公証を受けていません。公開中の v0.2.0 は ZIP です。
+この DMG は、無料で配布する版と同じアドホック署名のアプリを含みます。`--dry-run` では Apple に送信せず、GitHub にも公開しません。公開中の v0.2.0 は ZIP です。
 
 [確認スクリプト](../scripts/dmg/check.sh)は DMG を読み取り専用で開き、配置データ、背景、`/Applications` へのリンクを調べます。アプリを一時フォルダにコピーし、ビルド元と内容が一致すること、署名が有効なこと、`arm64` と `x86_64` の両方を含むことを確認します。
 
@@ -90,16 +90,22 @@ scripts/dmg/check.sh
 
 ## GitHub Releases に公開する
 
-公開には秘密鍵付きの **Developer ID Application** 証明書と、[Apple の公証サービス](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)の認証情報が必要です。初回は `xcrun notarytool store-credentials Shelf` でキーチェーンに認証情報を保存します。次の証明書名は `security find-identity -v -p codesigning` に表示される実際の名前に置き換えます。
+当面は Apple Developer Program に加入せず、未公証の DMG を配布します。リリースのダウンロードリンクに **未公証** と表示し、[インストール手順](install.md)に[初回の警告への対処](install-ad-hoc.md)を添えます。
+
+1. Xcode の Shelf ターゲットで **Version**（`MARKETING_VERSION`）が未公開の番号か確認します。公開済みなら番号を上げます。[受け入れ基準](PRD.md#10-受け入れ基準)、テスト、DMG の表示とコピーを確認します。
+2. 配布内容に合わせて[インストール案内](install.md)と[開発版の操作例](tools.md)を更新し、変更をコミットして `origin` に push します。GitHub CLI（`gh`）で公開先に認証します。
+3. **未公証版を公開するときだけ** `scripts/release.sh --publish-ad-hoc` を実行します。
+4. 公開された `Shelf.dmg` のダウンロードを確認します。[README](../README.md) のリンク、インストール手順、アイコン、更新方法を新しい配布版に合わせます。
+
+[配布スクリプト](../scripts/release.sh)は、未コミットの変更、未 push の HEAD、公開済みのバージョンを検出すると停止します。公開時は DMG を作り直し、HEAD を対象に `v<MARKETING_VERSION>` のリリースを作成します。手元の `build/Shelf.dmg` はアップロードしません。
+
+### 将来、公証版を公開する場合
+
+秘密鍵付きの **Developer ID Application** 証明書と、[Apple の公証サービス](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)の認証情報を用意します。初回は `xcrun notarytool store-credentials Shelf` でキーチェーンに認証情報を保存します。次の証明書名は `security find-identity -v -p codesigning` に表示される実際の名前に置き換えます。
 
 ```sh
 export SHELF_SIGN_IDENTITY='Developer ID Application: 氏名 (チームID)'
 export SHELF_NOTARY_PROFILE='Shelf'
 ```
 
-1. Xcode の Shelf ターゲットで **Version**（`MARKETING_VERSION`）を上げます。[受け入れ基準](PRD.md#10-受け入れ基準)、テスト、DMG の表示とコピーを確認します。
-2. 配布内容に合わせて[インストール案内](install.md)と[開発版の操作例](tools.md)を更新します。変更をコミットして `origin` に push します。
-3. GitHub CLI（`gh`）で公開先に認証します。**公開するときだけ** `scripts/release.sh` を引数なしで実行します。
-4. 公開された `Shelf.dmg` のダウンロードを確認します。[README](../README.md) のリンク、インストール手順、アイコン、更新方法を新しい配布版に合わせます。
-
-[配布スクリプト](../scripts/release.sh)は、未コミットの変更、未 push の HEAD、公開済みのバージョンを検出すると停止します。公開時はアプリのコピーと DMG に署名し、DMG を Apple に送ります。公証の承認、チケットの添付と検証がすべて成功すると、HEAD を対象に `v<MARKETING_VERSION>` を作成します。リリースの冒頭に DMG へのリンクとインストール案内が入ります。公開に `build/Shelf.dmg` は使いません。
+上の手順 3 で **公証版を公開するときだけ** `scripts/release.sh` を引数なしで実行します。アプリのコピーと DMG に署名し、DMG を Apple に送ります。公証の承認、チケットの添付と検証がすべて成功した場合に限り公開します。失敗しても未公証版には切り替えません。

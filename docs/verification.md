@@ -1072,6 +1072,7 @@ macOS 27.3、Apple Silicon、Xcode 27.3 で [配布用 DMG の確認](developmen
 - **Finder の表示**　Computer Use で開いた DMG に、左の黒猫、右の Applications、矢印、コピーと起動の手順、メニューバーの猫の見本が表示された。Finder がタブで開く設定でも手順を読めた。
 - **配置データ**　作業用 DMG を Finder で直接編集すると、背景への参照に作業パスが残った。そこで RAM ディスクで表示を設定し、作成元ディスクのブックマークと未使用領域のデータを除いた [FinderLayout](../scripts/dmg/FinderLayout) を使った。ボリューム名は Shelf、背景は `.background/install.png`、左上からのアイコン中心は (145, 158) と (495, 158) pt。別に作った読み取り専用 DMG でも背景を表示できた。
 - **コピー**　`Applications` は `/Applications` へのリンクだった。アプリを一時フォルダにコピーし、ビルド元とファイルの内容が一致した。署名は有効で、権限は N2 の 3 つ、実行形式は arm64 と x86_64。リンク先を `/System/Applications` に変えた試験用 DMG は [確認スクリプト](../scripts/dmg/check.sh) が拒否した。
-- **公開の判定**　外部コマンドを模擬し、署名失敗、公証の拒否・通信失敗・応答不備、チケットの添付・検証失敗で公開処理に進まないことを確認した。
+- **未公証版**　Git と GitHub CLI を模擬して `--publish-ad-hoc` を実行し、公開処理に渡した v0.3.0 の DMG と案内を確認した。コピーしたアプリはアドホック署名で、`codesign --verify --deep --strict` は成功した。Gatekeeper の `spctl --assess --type execute` は `rejected`（終了コード 3）を返した。未公証版の案内にだけ、未公証の表示と[初回の警告への対処](install-ad-hoc.md)が入った。
+- **公開の判定**　外部コマンドを模擬し、未コミットの変更、未 push の HEAD、公開済みのバージョン、署名検証の失敗で未公証版を公開しないことを確認した。公証版は署名失敗、公証の拒否・通信失敗・応答不備、チケットの添付・検証失敗で公開を中止し、未公証版には切り替わらなかった。
 
 Developer ID での署名、Apple への公証申請、GitHub への公開、ダウンロード後の初回起動、実際のアプリケーションフォルダへの置き換え、macOS 14 と Intel Mac での表示は未確認。
