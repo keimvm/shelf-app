@@ -43,7 +43,7 @@ extension SettingsWindow {
         content.addRow(preview(input, visible: visible))
         let defaults = ToolSettings()
         let changed = order != defaults.order(for: input) || visible != defaults.visible(for: input)
-        section("表示するツール", trailing: resetButton(enabled: changed))
+        section("表示するツール", trailing: resetButton(enabled: changed, action: #selector(reset)))
         let rows = order.enumerated().map { index, tool in
             var views: [NSView] = []
             if order.count > 1 {

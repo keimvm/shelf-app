@@ -89,12 +89,12 @@ final class SettingsSidebar: NSView {
 }
 
 final class ShelfPreview: NSView {
-    init(content: NSView) {
+    init(content: NSView, size: NSSize = NSSize(width: 360, height: 122), radius: CGFloat = 22) {
         super.init(frame: .zero)
         let panel: NSView
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
-            glass.cornerRadius = 22
+            glass.cornerRadius = radius
             glass.contentView = content
             panel = glass
         } else {
@@ -103,7 +103,7 @@ final class ShelfPreview: NSView {
             material.state = .active
             material.material = .popover
             material.wantsLayer = true
-            material.layer?.cornerRadius = 22
+            material.layer?.cornerRadius = radius
             material.layer?.masksToBounds = true
             material.embed(content)
             panel = material
@@ -114,8 +114,8 @@ final class ShelfPreview: NSView {
             heightAnchor.constraint(equalToConstant: 198),
             panel.centerXAnchor.constraint(equalTo: centerXAnchor),
             panel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            panel.widthAnchor.constraint(equalToConstant: 360),
-            panel.heightAnchor.constraint(equalToConstant: 122),
+            panel.widthAnchor.constraint(equalToConstant: size.width),
+            panel.heightAnchor.constraint(equalToConstant: size.height),
         ])
     }
 

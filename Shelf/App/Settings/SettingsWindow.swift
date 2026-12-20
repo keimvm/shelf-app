@@ -19,11 +19,12 @@ private final class SettingsPanel: NSPanel {
 
 final class SettingsWindow: NSWindowController, NSWindowDelegate {
     enum Page: CaseIterable {
-        case general, catalog, images, text, web, files, multiple
+        case general, shelf, catalog, images, text, web, files, multiple
 
         var title: String {
             switch self {
             case .general: "一般"
+            case .shelf: "シェルフ"
             case .catalog: "ツール管理"
             case .images: "画像"
             case .text: "テキスト"
@@ -36,6 +37,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         var icon: (String, NSColor) {
             switch self {
             case .general: ("gearshape", .secondaryLabelColor)
+            case .shelf: ("tray", .systemBlue)
             case .catalog: ("square.grid.2x2", .systemIndigo)
             case .images: ("photo", .systemBlue)
             case .text: ("textformat", .systemTeal)
@@ -47,7 +49,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
         var inputs: [ToolInput] {
             switch self {
-            case .general, .catalog: []
+            case .general, .shelf, .catalog: []
             case .images: [.png, .jpeg, .heic]
             case .text: [.text]
             case .web: [.web]
@@ -181,6 +183,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             showAssignment(input)
         } else if page == .catalog {
             showCatalog()
+        } else if page == .shelf {
+            showShelf()
         } else {
             showGeneral()
         }
@@ -227,6 +231,16 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             stack.addRow(row)
         }
         content.addRow(SettingsCard(stack))
+    }
+
+    func resetButton(enabled: Bool, action: Selector) -> NSButton {
+        let button = NSButton(title: "標準に戻す", target: self, action: action)
+        button.image = NSImage(systemSymbolName: "arrow.counterclockwise", accessibilityDescription: nil)
+        button.imagePosition = .imageLeading
+        button.isBordered = false
+        button.contentTintColor = .linkColor
+        button.isEnabled = enabled
+        return button
     }
 
     func note(_ text: String) {

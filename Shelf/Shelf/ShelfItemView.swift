@@ -2,7 +2,6 @@ import AppKit
 
 final class ShelfItemView: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("ShelfItemView")
-    static let size = NSSize(width: 188, height: 202)
 
     var onDragOut: ((ShelfItemView, NSEvent) -> Void)?
     var onSelect: ((ShelfItem.ID, _ command: Bool) -> Void)?
@@ -39,7 +38,7 @@ final class ShelfItemView: NSCollectionViewItem {
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white,
             ])
             let width = max(26, ceil(number.attributedTitle.size().width) + 10)
-            number.frame = NSRect(x: 173 - width, y: 161, width: width, height: 26)
+            number.frame = NSRect(x: container.bounds.maxX - 15 - width, y: container.bounds.maxY - 41, width: width, height: 26)
             number.imagePosition = showsSelection ? .noImage : .imageOnly
             guard selectionNumber != oldValue, showsSelection, container.window?.isVisible == true,
                   !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
@@ -66,21 +65,34 @@ final class ShelfItemView: NSCollectionViewItem {
         }
     }
 
+    private var captionWidth: CGFloat = 0
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        if captionWidth != container.bounds.width, let item {
+            textField?.stringValue = caption(item.name)
+        }
+    }
+
     private func caption(_ name: String) -> String {
+        captionWidth = container.bounds.width
         let name = name.components(separatedBy: .newlines).joined(separator: " ")
         let string = NSAttributedString(string: name, attributes: [.font: Self.captionFont])
         let typesetter = CTTypesetterCreateWithAttributedString(string)
-        let count = CTTypesetterSuggestClusterBreak(typesetter, 0, 126)
+        var count = CTTypesetterSuggestClusterBreak(typesetter, 0, max(1, captionWidth - 62))
         guard count > 0, count < string.length else { return name }
         let text = name as NSString
+        let dot = text.range(of: ".", options: .backwards).location
+        if dot > 0, dot < count { count = dot }
         return text.substring(to: count) + "\n" + text.substring(from: count)
     }
 
     private static let captionFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
 
     override func loadView() {
-        container.frame.size = Self.size
+        container.frame.size = ShelfLayout.CardSize.standard.size
         preview.frame = container.bounds
+        preview.autoresizingMask = [.width, .height]
         let icon = NSImageView(frame: NSRect(x: 16, y: 15, width: 22, height: 22))
         // NSImageView's default registration intercepts Finder drops meant for ShelfDropView.
         icon.unregisterDraggedTypes()
@@ -95,13 +107,16 @@ final class ShelfItemView: NSCollectionViewItem {
         status.font = .systemFont(ofSize: 12, weight: .medium)
         status.textColor = .systemRed
         status.alignment = .center
-        status.frame = NSRect(x: 5, y: 79, width: 178, height: 18)
+        status.frame = NSRect(x: 5, y: container.bounds.midY - 22, width: container.bounds.width - 10, height: 18)
+        status.autoresizingMask = [.width, .minYMargin, .maxYMargin]
         status.isHidden = true
 
-        removeButton.frame = NSRect(x: 0, y: 179, width: 23, height: 23)
+        removeButton.frame = NSRect(x: 0, y: container.bounds.maxY - 23, width: 23, height: 23)
+        removeButton.autoresizingMask = .minYMargin
         removeButton.toolTip = "シェルフから外す"
         removeButton.isHidden = true
-        number.frame = NSRect(x: 147, y: 161, width: 26, height: 26)
+        number.frame.size = NSSize(width: 26, height: 26)
+        number.autoresizingMask = [.minXMargin, .minYMargin]
         for button in [removeButton, number] {
             button.isBordered = false
             button.contentTintColor = NSColor(srgbRed: 0.11, green: 0.18, blue: 0.28, alpha: 1)

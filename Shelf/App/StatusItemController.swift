@@ -44,45 +44,51 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
 
-        for item in [toggleItem, clearItem] {
+        func add(_ item: NSMenuItem, symbol: String, to parent: NSMenu) {
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            #if compiler(>=6.4)
+            if #available(macOS 27.0, *) { item.preferredImageVisibility = .visible }
+            #endif
             item.target = self
-            menu.addItem(item)
+            parent.addItem(item)
         }
+
+        add(toggleItem, symbol: "tray", to: menu)
+        add(clearItem, symbol: "xmark.circle", to: menu)
         menu.addItem(.separator())
-        let settingsItem = NSMenuItem(title: "設定…", action: #selector(showSettings), keyEquivalent: ",")
-        settingsItem.target = self
-        menu.addItem(settingsItem)
+
+        let shortcuts = NSMenu()
         let shortcutItem = NSMenuItem(title: "表示のショートカット…", action: #selector(changeShortcut), keyEquivalent: "")
-        shortcutItem.target = self
-        menu.addItem(shortcutItem)
-        menu.addItem(.separator())
-
-        shakeItem.target = self
-        menu.addItem(shakeItem)
-
-        let sensitivityMenu = NSMenu()
+        add(shortcutItem, symbol: "keyboard", to: shortcuts)
+        add(loginItem, symbol: "power", to: shortcuts)
+        shortcuts.addItem(.separator())
+        add(shakeItem, symbol: "cursorarrow.motionlines", to: shortcuts)
+        shortcuts.addItem(.sectionHeader(title: "シェイクの感度"))
         for sensitivity in ShakeSensitivity.allCases {
             let item = NSMenuItem(title: sensitivity.title, action: #selector(selectSensitivity(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = sensitivity.rawValue
-            sensitivityMenu.addItem(item)
+            shortcuts.addItem(item)
             sensitivityItems.append(item)
         }
-        let sensitivityItem = NSMenuItem(title: "感度", action: nil, keyEquivalent: "")
-        sensitivityItem.submenu = sensitivityMenu
-        menu.addItem(sensitivityItem)
+        let triggers = NSMenuItem(title: "呼び出しと起動", action: nil, keyEquivalent: "")
+        triggers.submenu = shortcuts
+        add(triggers, symbol: "cursorarrow.motionlines", to: menu)
+        let settingsItem = NSMenuItem(title: "設定…", action: #selector(showSettings), keyEquivalent: ",")
+        add(settingsItem, symbol: "gearshape", to: menu)
         menu.addItem(.separator())
 
-        loginItem.target = self
-        menu.addItem(loginItem)
-        menu.addItem(.separator())
-
-        menu.addItem(NSMenuItem(title: "Okineko を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        let quit = NSMenuItem(title: "Okineko を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        add(quit, symbol: "power", to: menu)
+        quit.target = NSApp
         return menu
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         toggleItem.title = shelf.isVisible ? "シェルフを隠す" : "シェルフを表示"
+        toggleItem.image = NSImage(systemSymbolName: shelf.isVisible ? "minus.circle" : "tray", accessibilityDescription: nil)
+        let count = shelf.shelf.items.count
+        clearItem.badge = count == 0 ? nil : NSMenuItemBadge(string: "\(count)件")
         // Shown only; the global shortcut is what toggles the shelf. Only a registered one is shown.
         let hotKey = shelfHotKey.hotKey
         toggleItem.keyEquivalent = hotKey?.keyEquivalent ?? ""
@@ -181,6 +187,9 @@ extension StatusItemController: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(clearShelf(_:)) {
             return !shelf.shelf.items.isEmpty
+        }
+        if menuItem.action == #selector(selectSensitivity(_:)) {
+            return preferences.isShakeEnabled
         }
         return true
     }

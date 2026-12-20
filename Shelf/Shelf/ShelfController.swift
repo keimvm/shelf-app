@@ -5,11 +5,7 @@ import AppKit
 /// Hiding the shelf keeps its items; only taking them out or removing them does away with them.
 @MainActor
 final class ShelfController {
-    static let size = CGSize(width: width(for: 4), height: 276)
-
-    static func width(for columns: Int) -> CGFloat {
-        CardStrip.inset * 2 + CGFloat(columns) * CardStrip.step - 4
-    }
+    static let size = ShelfLayout().size
     /// Space between the cursor and the shelf shown beside it, so the item under the cursor stays in view.
     static let gap: CGFloat = 32
     /// How long a generated file outlives its item after it was dragged out. The destination may still
@@ -19,6 +15,12 @@ final class ShelfController {
     let shelf = Shelf()
     let reader: InboundReader
     private let transfers: ResultTransfers
+    var layout = ShelfLayout() {
+        didSet {
+            guard layout != oldValue, let panel, panel.isVisible, let screen = panel.screen else { return }
+            viewController?.shelfLayout = layout.fitting(width: screen.visibleFrame.width)
+        }
+    }
     var toolSettings = ToolSettings() {
         didSet { viewController?.toolSettings = toolSettings }
     }
@@ -48,21 +50,18 @@ final class ShelfController {
 
     var isVisible: Bool { panel?.isVisible ?? false }
 
-    private var panelSize: CGSize {
-        let columns = viewController?.columns ?? 4
-        return CGSize(width: Self.width(for: columns), height: Self.size.height + (viewController?.extraHeight ?? 0))
-    }
-
     /// Shows the shelf beside `point` (global, bottom-left origin), kept inside that screen. A shelf
     /// already on screen comes over to `point` unless it is under it. The app is not activated (F4).
     func show(near point: CGPoint) {
-        let panel = panel ?? makePanel()
-        if panel.isVisible, NSMouseInRect(point, panel.frame, false) { return }
+        if contains(point) { return }
         let screen = NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) } ?? NSScreen.main
         let visibleFrame = screen?.visibleFrame ?? CGRect(origin: .zero, size: Self.size)
         let room = max(visibleFrame.maxX - point.x, point.x - visibleFrame.minX) - Self.gap
-        viewController?.columns = (2...4).last { Self.width(for: $0) <= room } ?? 2
-        panel.setFrame(Self.frame(for: panelSize, beside: point, gap: Self.gap, in: visibleFrame), display: true)
+        let fitted = layout.fitting(width: room)
+        let panel = panel ?? makePanel(layout: fitted)
+        viewController?.shelfLayout = fitted
+        let size = viewController?.panelSize ?? fitted.size
+        panel.setFrame(Self.frame(for: size, beside: point, gap: Self.gap, in: visibleFrame), display: true)
         if !panel.isVisible {
             panel.orderFrontRegardless()
             onChange?()
@@ -112,17 +111,18 @@ final class ShelfController {
         if hidesWhenEmpty && shelf.items.isEmpty && !emptiedWhileReceiving { hide() }
     }
 
-    private func makePanel() -> ShelfPanel {
-        let panel = ShelfPanel(contentRect: CGRect(origin: .zero, size: Self.size))
+    private func makePanel(layout: ShelfLayout) -> ShelfPanel {
         let controller = ShelfViewController(shelf: shelf, reader: reader, transfers: transfers)
+        controller.shelfLayout = layout
         controller.toolSettings = toolSettings
         controller.onHide = { [weak self] in self?.hide() }
         controller.onTakeOut = { [weak self] ids in self?.remove(ids, keepingFilesFor: Self.temporaryFilesGrace) }
         controller.onRemove = { [weak self] ids in self?.remove(ids, keepingFilesFor: 0) }
         controller.onClear = { [weak self] in self?.clear() }
-        controller.onToolsHeightChange = { [weak self, weak panel] in
-            guard let self, let panel, let screen = panel.screen else { return }
-            let size = panelSize
+        let panel = ShelfPanel(contentRect: controller.view.frame)
+        controller.onSizeChange = { [weak controller, weak panel] in
+            guard let controller, let panel, let screen = panel.screen else { return }
+            let size = controller.panelSize
             let origin = CGPoint(x: panel.frame.minX, y: panel.frame.maxY - size.height)
             panel.setFrame(Self.frame(for: size, at: origin, in: screen.visibleFrame), display: true)
         }

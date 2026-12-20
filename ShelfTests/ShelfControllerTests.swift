@@ -7,6 +7,16 @@ struct ShelfPlacementTests {
     private let gap: CGFloat = 32
     private let screen = CGRect(x: 0, y: 0, width: 1800, height: 1144)
 
+    @Test func fitUsesWholeCardsAndOnlyShrinksThemWhenTwoDoNotFit() {
+        let preferred = ShelfLayout(columns: 6, cardSize: .large)
+        #expect(preferred.fitting(width: 1600) == preferred)
+        #expect(preferred.fitting(width: 724) == ShelfLayout(columns: 3, cardSize: .large))
+        #expect(preferred.fitting(width: 723) == ShelfLayout(columns: 2, cardSize: .large))
+        #expect(preferred.fitting(width: 491) == ShelfLayout(columns: 2, cardSize: .standard))
+        #expect(preferred.fitting(width: 400) == ShelfLayout(columns: 2, cardSize: .small))
+        #expect(preferred.size == CGSize(width: 1420, height: 310))
+    }
+
     @Test func besideCursorOnTheRightWhenItFits() {
         let frame = ShelfController.frame(for: size, beside: CGPoint(x: 900, y: 500), gap: gap, in: screen)
         #expect(frame == CGRect(x: 932, y: 400, width: 260, height: 200))
@@ -143,10 +153,10 @@ final class ShelfControllerTests {
     @Test func addedCardsAreRevealedAndTheCornerButtonsToggleSelectionAcrossPages() throws {
         controller.show(near: point)
         let view = try #require(controller.viewController)
-        let items = try (0...view.columns).map { index in
+        let items = try (0...view.shelfLayout.columns).map { index in
             try clipboard.dropText("資料 \(index)", into: controller.shelf, using: controller.reader)
         }
-        let last = try view.cell(view.columns)
+        let last = try view.cell(view.shelfLayout.columns)
         #expect(last.view.visibleRect.contains(last.view.bounds))
 
         func toggle(_ cell: ShelfItemView) throws {
@@ -170,16 +180,45 @@ final class ShelfControllerTests {
         let first = try view.cell(0)
         #expect(first.view.visibleRect.contains(first.view.bounds))
         try toggle(first)
-        #expect(view.selectedIDs == [items[view.columns].id, items[0].id])
+        #expect(view.selectedIDs == [items[view.shelfLayout.columns].id, items[0].id])
         #expect(first.selectionNumber == 2)
         try view.press("選択順")
         #expect(view.view.descendants.contains { $0 is SelectionList })
         try view.press("選択順")
         #expect(!view.view.descendants.contains { $0 is SelectionList })
         try page("次のカード")
-        try toggle(view.cell(view.columns))
+        try toggle(view.cell(view.shelfLayout.columns))
         #expect(view.selectedIDs == [items[0].id])
         #expect(controller.shelf.items == items)
+    }
+
+    @Test func resizingAtTheEndKeepsTheLastCardAndItsControlsOnScreen() throws {
+        let items = try (0..<7).map { index in
+            ShelfItem.generated(try files.storage.write(Data(), named: "調べもの\(index).webloc"), .webURL)
+        }
+        controller.shelf.append(items)
+        controller.show(near: point)
+        let view = try #require(controller.viewController)
+        try view.cell(6).onSelect?(items[6].id, false)
+        for size in [ShelfLayout.CardSize.small, .large, .standard] {
+            controller.layout = ShelfLayout(columns: 2, cardSize: size)
+            let cell = try view.cell(6)
+            #expect(cell.view.visibleRect.contains(cell.view.bounds))
+            #expect(cell.view.bounds.size == size.size)
+            #expect(cell.selectionNumber == 1)
+            cell.isHovered = true
+            let buttons = cell.view.subviews.compactMap { $0 as? NSButton }
+            try #require(buttons.count == 2)
+            for button in buttons {
+                #expect(cell.view.bounds.contains(button.frame))
+                let point = cell.view.convert(NSPoint(x: button.frame.midX, y: button.frame.midY), to: cell.view.superview)
+                #expect(cell.view.hitTest(point) === button)
+            }
+            #expect(buttons[0].frame.maxY == size.size.height)
+            #expect(buttons[1].frame.maxX == size.size.width - 15)
+            #expect(view.view.descendants.contains { ($0 as? NSTextField)?.stringValue == "6〜7 / 7" })
+            if size == .small { #expect(cell.textField?.stringValue.hasSuffix("\n.webloc") == true) }
+        }
     }
 
     @Test func reorderingAcrossScrollAndRemovalKeepsShelfOrder() throws {
