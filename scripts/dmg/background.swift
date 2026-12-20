@@ -34,8 +34,8 @@ func step(_ number: String, _ text: String, at y: CGFloat) {
     title.draw(at: NSPoint(x: x + 40, y: y - title.size().height / 2))
 }
 
-step("1", "Shelf を右のフォルダにドラッグ", at: 306)
-step("2", "右のフォルダを開き、Shelf をダブルクリック", at: 76)
+step("1", "Okineko を右のフォルダにドラッグ", at: 306)
+step("2", "右のフォルダを開き、Okineko をダブルクリック", at: 76)
 
 let iconCenterY = canvas.height - 158
 let arrow = NSBezierPath()

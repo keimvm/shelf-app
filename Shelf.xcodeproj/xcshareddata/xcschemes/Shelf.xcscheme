@@ -15,7 +15,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "5E1F00000000000000000010"
-               BuildableName = "Shelf.app"
+               BuildableName = "Okineko.app"
                BlueprintName = "Shelf"
                ReferencedContainer = "container:Shelf.xcodeproj">
             </BuildableReference>
@@ -55,7 +55,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "5E1F00000000000000000010"
-            BuildableName = "Shelf.app"
+            BuildableName = "Okineko.app"
             BlueprintName = "Shelf"
             ReferencedContainer = "container:Shelf.xcodeproj">
          </BuildableReference>
@@ -72,7 +72,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "5E1F00000000000000000010"
-            BuildableName = "Shelf.app"
+            BuildableName = "Okineko.app"
             BlueprintName = "Shelf"
             ReferencedContainer = "container:Shelf.xcodeproj">
          </BuildableReference>

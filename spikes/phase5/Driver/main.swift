@@ -1,7 +1,7 @@
 // Phase 5 driver: reproduces drags and shakes with synthetic mouse events (CGEvent, global
 // top-left coordinates). Requires the invoking process to be trusted for Accessibility. Test code.
 //
-//   driver shelves [owner]                         print on-screen windows of `owner` (default Shelf)
+//   driver shelves [owner]                         print on-screen windows of `owner` (default Okineko)
 //   driver drag <fromX> <fromY> <toX> <toY>        press, move, release
 //   driver shakedrop <fromX> <fromY> [<atX> <atY>]  drag from a source, shake (at at), drop on the new shelf
 //   driver shake <fromX> <fromY> [options]         drag from a source, shake, release back on it;
@@ -9,7 +9,7 @@
 //       --amp <pt>      swing length (default 120)        --swings <n>  half cycles (default 8)
 //       --ms <ms>       one swing's duration (default 75) --angle <deg> 0 = horizontal (default 0)
 //       --hz <hz>       event rate (default 120)          --jitter <pt> random off-axis noise
-//       --nodrag        move without the button (no drag) --owners a,b  apps to watch (default Shelf)
+//       --nodrag        move without the button (no drag) --owners a,b  apps to watch (default Okineko)
 //       --keep          leave shelves open (default: close every shelf before and after)
 //   driver click <x> <y>                           click
 //   driver find <bundleID> <title> [window]        print the center of an AX element
@@ -95,12 +95,12 @@ func click(_ point: CGPoint) {
 /// fading out on top of a button).
 func closeAllShelves() {
     for _ in 0..<5 {
-        let open = windows(owners: ["Shelf"])
+        let open = windows(owners: ["Okineko"])
         if open.isEmpty { return }
         usleep(400_000)
         for window in open { click(closeButton(of: window)) }
     }
-    if !windows(owners: ["Shelf"]).isEmpty { print("warning: a shelf is still open") }
+    if !windows(owners: ["Okineko"]).isEmpty { print("warning: a shelf is still open") }
 }
 
 func option(_ name: String, _ fallback: Double) -> Double {
@@ -134,7 +134,7 @@ let args = CommandLine.arguments
 let numbers = args.dropFirst(2).prefix { Double($0) != nil }.prefix(4).compactMap { Double($0) }
 switch args.count > 1 ? args[1] : "" {
 case "shelves":
-    for window in windows(owners: [args.count > 2 ? args[2] : "Shelf"]) {
+    for window in windows(owners: [args.count > 2 ? args[2] : "Okineko"]) {
         print(window.owner, window.id, Int(window.frame.minX), Int(window.frame.minY), Int(window.frame.width), Int(window.frame.height))
     }
 case "drag":
@@ -145,7 +145,7 @@ case "drag":
     post(.leftMouseUp, to)
     usleep(500_000)
 case "shakedrop":
-    let owner = "Shelf"
+    let owner = "Okineko"
     let before = Set(windows(owners: [owner]).map(\.id))
     let from = CGPoint(x: numbers[0], y: numbers[1])
     var current = beginDrag(at: from)
@@ -169,7 +169,7 @@ case "shakedrop":
     usleep(800_000)
     print(shelf.owner, shelf.id, Int(shelf.frame.minX), Int(shelf.frame.minY), Int(shelf.frame.width), Int(shelf.frame.height))
 case "shake":
-    let owners = Set((args.firstIndex(of: "--owners").map { args[$0 + 1] } ?? "Shelf").split(separator: ",").map(String.init))
+    let owners = Set((args.firstIndex(of: "--owners").map { args[$0 + 1] } ?? "Okineko").split(separator: ",").map(String.init))
     if !args.contains("--keep") { closeAllShelves() }
     let before = Set(windows(owners: owners).map(\.id))
     let from = CGPoint(x: numbers[0], y: numbers[1])

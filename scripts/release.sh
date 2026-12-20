@@ -1,5 +1,5 @@
 #!/bin/sh
-# Publishes Shelf.dmg as GitHub Release v<MARKETING_VERSION>, notarized by default.
+# Publishes Okineko.dmg as GitHub Release v<MARKETING_VERSION>, notarized by default.
 # --dry-run builds an ad hoc copy locally. --publish-ad-hoc publishes an ad hoc build.
 set -eu
 cd "$(dirname "$0")/.."
@@ -51,7 +51,7 @@ if [ "$mode" != local ]; then
 
 $(cat docs/install-ad-hoc.md)"
     fi
-    notes="**[Shelf をダウンロード（${label}）](https://github.com/keimvm/shelf-app/releases/download/$tag/Shelf.dmg)**
+    notes="**[Okineko をダウンロード（${label}）](https://github.com/keimvm/shelf-app/releases/download/$tag/Okineko.dmg)**
 
 $install"
 fi
@@ -59,30 +59,30 @@ fi
 work=$(mktemp -d "$PWD/build/release.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
-payload="$work/Shelf"
-dmg="$work/Shelf.dmg"
+payload="$work/Okineko"
+dmg="$work/Okineko.dmg"
 mkdir -p "$payload/.background"
-ditto "$app" "$payload/Shelf.app"
+ditto "$app" "$payload/Okineko.app"
 ln -s /Applications "$payload/Applications"
 cp scripts/dmg/FinderLayout "$payload/.DS_Store"
 swift scripts/dmg/background.swift "$payload/.background/install.png"
 
 if [ "$mode" = notarized ]; then
     codesign --force --sign "$SHELF_SIGN_IDENTITY" --options runtime --timestamp \
-        --entitlements Shelf/Resources/Shelf.entitlements "$payload/Shelf.app"
+        --entitlements Shelf/Resources/Shelf.entitlements "$payload/Okineko.app"
 fi
-codesign --verify --deep --strict "$payload/Shelf.app"
-hdiutil create -quiet -volname Shelf -fs HFS+ -srcfolder "$payload" -format UDZO "$dmg"
+codesign --verify --deep --strict "$payload/Okineko.app"
+hdiutil create -quiet -volname Okineko -fs HFS+ -srcfolder "$payload" -format UDZO "$dmg"
 hdiutil verify -quiet "$dmg"
 
 if [ "$mode" = local ]; then
-    mv -f "$dmg" build/Shelf.dmg
-    echo "build/Shelf.dmg を作りました（${tag}、アドホック署名、未公証・未公開）。"
+    mv -f "$dmg" build/Okineko.dmg
+    echo "build/Okineko.dmg を作りました（${tag}、アドホック署名、未公証・未公開）。"
     exit 0
 fi
 
 if [ "$mode" = notarized ]; then
-    codesign --sign "$SHELF_SIGN_IDENTITY" --timestamp --identifier dev.keimvm.Shelf.dmg "$dmg"
+    codesign --sign "$SHELF_SIGN_IDENTITY" --timestamp --identifier dev.keimvm.Okineko.dmg "$dmg"
     codesign --verify --strict "$dmg"
     if ! xcrun notarytool submit "$dmg" --keychain-profile "$SHELF_NOTARY_PROFILE" \
         --wait --output-format json > "$work/notary.json" ||
@@ -95,5 +95,5 @@ if [ "$mode" = notarized ]; then
     xcrun stapler validate "$dmg"
 fi
 
-gh release create "$tag" "$dmg" --target "$commit" --title "Shelf $version" \
+gh release create "$tag" "$dmg" --target "$commit" --title "Okineko $version" \
     --notes "$notes" --generate-notes

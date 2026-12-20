@@ -1,6 +1,6 @@
 # 1 つのサービスでファイル、テキスト、URL を受け取る
 
-廃止した F13 の[検証記録 §6](../../docs/verification.md#6-1-つのサービスでファイルテキストurl-を受け取る2026-10-24)を再現する。検証アプリ `CaptureSpike` は `NSSendFileTypes` と `NSSendTypes` の両方を宣言する。現在の Shelf はこのサービスを登録しない。
+廃止した F13 の[検証記録 §6](../../docs/verification.md#6-1-つのサービスでファイルテキストurl-を受け取る2026-10-24)を再現する。検証アプリ `CaptureSpike` は `NSSendFileTypes` と `NSSendTypes` の両方を宣言する。現在の Okineko はこのサービスを登録しない。
 
 ## 3 種類の入力を送る
 

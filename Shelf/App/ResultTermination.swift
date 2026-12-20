@@ -50,7 +50,7 @@ private final class TransferPanel: NSPanel {
     init() {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 420, height: 140),
                    styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
-        title = "Shelf を終了"
+        title = "Okineko を終了"
         level = .modalPanel
         worksWhenModal = true
         hidesOnDeactivate = false
@@ -81,7 +81,7 @@ private final class TransferPanel: NSPanel {
         cancel.isHidden = counts.waiting == 0
         if counts.waiting == 0 {
             wait.isHidden = true
-            message.stringValue = "書き込みが終わると Shelf を終了します。\n書き込み中の転送は取り消せません。"
+            message.stringValue = "書き込みが終わると Okineko を終了します。\n書き込み中の転送は取り消せません。"
         } else if !wait.isHidden {
             message.stringValue = "受け取り先からの要求を待っています。\n未開始分を取り消すと、そのファイルは届きません。"
         }
@@ -89,7 +89,7 @@ private final class TransferPanel: NSPanel {
 
     @objc private func waitForTransfers() {
         wait.isHidden = true
-        message.stringValue = "すべての転送が終わると Shelf を終了します。\n未開始分は待っている間も取り消せます。"
+        message.stringValue = "すべての転送が終わると Okineko を終了します。\n未開始分は待っている間も取り消せます。"
     }
 
     @objc private func cancelWaiting() { onCancelWaiting?() }

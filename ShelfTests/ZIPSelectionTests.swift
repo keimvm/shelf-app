@@ -77,13 +77,13 @@ final class ZIPSelectionTests {
         await (try start()).value
         try view.press("中身")
         #expect(view.textPreview?.string == "1. 地図.pdf\n2. 地図 2.pdf")
-        let drag = try view.dragResult(named: "Shelf.zip")
+        let drag = try view.dragResult(named: "Okineko.zip")
         drag.end(.copy)
         try view.press("中身")
         #expect(view.textPreview == nil)
-        #expect(view.resultOrigin(named: "Shelf.zip") != nil)
+        #expect(view.resultOrigin(named: "Okineko.zip") != nil)
         let destination = TestFiles()
-        let copy = try destination.storage.makeFolder().appendingPathComponent("Shelf.zip")
+        let copy = try destination.storage.makeFolder().appendingPathComponent("Okineko.zip")
         try drag.provider.write(to: copy)
         try destination.storage.checkZIP(at: copy, contents: [
             "地図.pdf": Data("map".utf8), "地図 2.pdf": Data("second map".utf8),
@@ -108,7 +108,7 @@ final class ZIPSelectionTests {
         await (try start()).value
         try view.press("中身")
         resize()
-        for control in [try #require(view.resultOrigin(named: "Shelf.zip")) as NSView,
+        for control in [try #require(view.resultOrigin(named: "Okineko.zip")) as NSView,
                         try #require(view.button("中身")), try #require(view.button("戻る"))] {
             #expect(view.view.bounds.contains(control.convert(control.bounds, to: view.view)))
             #expect(control.frame.width >= control.fittingSize.width)
@@ -132,33 +132,33 @@ final class ZIPSelectionTests {
         shelf.append([.generated(late, .text)])
         await task.value
         view.view.layoutSubtreeIfNeeded()
-        let result = try #require(view.resultOrigin(named: "Shelf.zip"))
+        let result = try #require(view.resultOrigin(named: "Okineko.zip"))
         let labels = result.descendants.compactMap { ($0 as? NSTextField)?.stringValue }
         #expect(labels.contains { $0.contains("2件収録") })
         #expect(view.view.bounds.contains(result.convert(result.bounds, to: view.view)))
         let all = try view.drag(#require(view.dragAllOrigin))
         #expect(all.writers as? [URL] == shelf.items.map(\.url))
         all.end([])
-        let cancelled = try view.dragResult(named: "Shelf.zip")
+        let cancelled = try view.dragResult(named: "Okineko.zip")
         cancelled.end([])
-        let first = try view.dragResult(named: "Shelf.zip")
+        let first = try view.dragResult(named: "Okineko.zip")
         first.end(.copy)
-        let second = try view.dragResult(named: "Shelf.zip")
+        let second = try view.dragResult(named: "Okineko.zip")
         second.end(.copy)
         #expect(transfers.counts == (waiting: 2, writing: 0))
         #expect(view.selectedIDs == [original.id, photo.id])
         #expect(shelf.items.count == 4)
         try view.press("戻る")
-        #expect(view.resultOrigin(named: "Shelf.zip") == nil)
+        #expect(view.resultOrigin(named: "Okineko.zip") == nil)
         #expect(view.button("ZIP にまとめる") != nil)
         shelf.remove(view.selectedIDs)
         try Data("edited".utf8).write(to: renamed)
         let destination = TestFiles()
-        let rejected = try destination.storage.directory().appendingPathComponent("Shelf.zip")
+        let rejected = try destination.storage.directory().appendingPathComponent("Okineko.zip")
         #expect(throws: CocoaError(.userCancelled)) { try cancelled.provider.write(to: rejected) }
         for provider in [second.provider, first.provider] {
             #expect(provider.fileType == UTType.zip.identifier)
-            let copy = try destination.storage.makeFolder().appendingPathComponent("Shelf.zip")
+            let copy = try destination.storage.makeFolder().appendingPathComponent("Okineko.zip")
             try provider.write(to: copy)
             try destination.storage.checkZIP(at: copy, contents: ["更新.pdf": Data("map".utf8), "湖.png": Data("photo".utf8)])
         }
@@ -186,7 +186,7 @@ final class ZIPSelectionTests {
         for field in [item, message] {
             #expect(view.view.bounds.contains(field.convert(field.bounds, to: view.view)))
         }
-        #expect(view.resultOrigin(named: "Shelf.zip") == nil)
+        #expect(view.resultOrigin(named: "Okineko.zip") == nil)
         #expect(view.button("ZIP にまとめる") != nil)
         #expect(view.selectedIDs == [shelf.items[0].id, shelf.items[3].id])
     }
@@ -194,19 +194,19 @@ final class ZIPSelectionTests {
     @Test func onlyChangesToTheSelectedItemsDiscardAnExistingResult() async throws {
         try select([0, 1])
         await (try start()).value
-        let result = try #require(view.resultOrigin(named: "Shelf.zip"))
+        let result = try #require(view.resultOrigin(named: "Okineko.zip"))
         view.toolSettings.setVisible(false, tool: .zip, for: .multiple)
         shelf.remove([shelf.items[2].id])
-        #expect(view.resultOrigin(named: "Shelf.zip") === result)
+        #expect(view.resultOrigin(named: "Okineko.zip") === result)
         try select([1])
-        #expect(view.resultOrigin(named: "Shelf.zip") == nil)
+        #expect(view.resultOrigin(named: "Okineko.zip") == nil)
         try select([1])
-        #expect(view.resultOrigin(named: "Shelf.zip") == nil)
+        #expect(view.resultOrigin(named: "Okineko.zip") == nil)
         #expect(view.button("ZIP にまとめる") == nil)
         view.toolSettings.reset(.multiple)
         await (try start()).value
         shelf.remove([shelf.items[0].id])
-        #expect(view.resultOrigin(named: "Shelf.zip") == nil)
+        #expect(view.resultOrigin(named: "Okineko.zip") == nil)
         #expect(view.selectedIDs == [shelf.items[0].id])
     }
 
@@ -240,7 +240,7 @@ final class ZIPSelectionTests {
         }
         resume.signal()
         await task.value
-        #expect(view.resultOrigin(named: "Shelf.zip") == nil)
+        #expect(view.resultOrigin(named: "Okineko.zip") == nil)
         #expect(view.button("キャンセル") == nil)
         if view.selectedIDs.count == 2 { #expect(view.button("ZIP にまとめる") != nil) }
     }

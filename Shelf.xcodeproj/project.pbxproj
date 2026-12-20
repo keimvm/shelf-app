@@ -17,7 +17,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		5E1F00000000000000000004 /* Shelf.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Shelf.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		5E1F00000000000000000004 /* Okineko.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Okineko.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5E1F00000000000000000005 /* ShelfTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ShelfTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -77,7 +77,7 @@
 		5E1F00000000000000000003 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				5E1F00000000000000000004 /* Shelf.app */,
+				5E1F00000000000000000004 /* Okineko.app */,
 				5E1F00000000000000000005 /* ShelfTests.xctest */,
 			);
 			name = Products;
@@ -102,8 +102,8 @@
 				5E1F00000000000000000006 /* Shelf */,
 			);
 			name = Shelf;
-			productName = Shelf;
-			productReference = 5E1F00000000000000000004 /* Shelf.app */;
+			productName = Okineko;
+			productReference = 5E1F00000000000000000004 /* Okineko.app */;
 			productType = "com.apple.product-type.application";
 		};
 		5E1F00000000000000000020 /* ShelfTests */ = {
@@ -275,7 +275,8 @@
 					"@executable_path/../Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = dev.keimvm.Shelf;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_MODULE_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = Okineko;
 			};
 			name = Debug;
 		};
@@ -292,7 +293,8 @@
 					"@executable_path/../Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = dev.keimvm.Shelf;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_MODULE_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = Okineko;
 			};
 			name = Release;
 		};
@@ -303,7 +305,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.keimvm.ShelfTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Shelf.app/Contents/MacOS/Shelf";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Okineko.app/Contents/MacOS/Okineko";
 			};
 			name = Debug;
 		};
@@ -314,7 +316,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.keimvm.ShelfTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Shelf.app/Contents/MacOS/Shelf";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Okineko.app/Contents/MacOS/Okineko";
 			};
 			name = Release;
 		};

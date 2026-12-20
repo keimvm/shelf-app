@@ -37,7 +37,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let isEmpty = count == 0
         statusItem.button?.image = NSImage(resource: isEmpty ? .statusCatSleeping : .statusCatAwake)
         statusItem.button?.title = isEmpty ? "" : "\(count)"
-        statusItem.button?.setAccessibilityLabel(isEmpty ? "Shelf" : "Shelf（\(count) 項目）")
+        statusItem.button?.setAccessibilityLabel(isEmpty ? "Okineko" : "Okineko（\(count) 項目）")
     }
 
     private func makeMenu() -> NSMenu {
@@ -77,7 +77,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.addItem(loginItem)
         menu.addItem(.separator())
 
-        menu.addItem(NSMenuItem(title: "Shelf を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: "Okineko を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         return menu
     }
 

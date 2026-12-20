@@ -21,7 +21,7 @@ grep -qF 'shelf.show(near: NSEvent.mouseLocation)' Shelf/App/AppDelegate.swift
 xcodebuild -project Shelf.xcodeproj -scheme Shelf -configuration Release \
     -destination 'generic/platform=macOS' -derivedDataPath "$work/dd" \
     -quiet build PRODUCT_BUNDLE_IDENTIFIER="$id"
-app="$work/dd/Build/Products/Release/Shelf.app"
+app="$work/dd/Build/Products/Release/Okineko.app"
 codesign --verify --strict "$app"
 test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = "$id"
 
@@ -37,4 +37,4 @@ xcrun swiftc ../../Board.swift -o board
 echo "検証用フォルダ  $work"
 echo "検証用 Bundle ID  $id"
 open "$work"
-exec "$app/Contents/MacOS/Shelf" -shakeEnabled NO -newShelfHotKey '{}'
+exec "$app/Contents/MacOS/Okineko" -shakeEnabled NO -newShelfHotKey '{}'

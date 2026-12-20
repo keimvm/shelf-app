@@ -1,6 +1,6 @@
 # Sandbox 内でドラッグとパネル表示を確かめる
 
-[検証記録の U1〜U4](../../docs/verification.md#1-検証項目)を再現する。受け取り側は Sandbox 内で動く `ShelfSpike`、送り側は Sandbox 外の `DragSource`。どちらも Shelf 本体とは別のアプリである。
+[検証記録の U1〜U4](../../docs/verification.md#1-検証項目)を再現する。受け取り側は Sandbox 内で動く `ShelfSpike`、送り側は Sandbox 外の `DragSource`。どちらも Okineko 本体とは別のアプリである。
 
 ## ファイルを用意する
 

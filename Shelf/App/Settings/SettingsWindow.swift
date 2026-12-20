@@ -84,7 +84,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             backing: .buffered, defer: false
         )
         super.init(window: panel)
-        panel.title = "Shelf 設定"
+        panel.title = "Okineko 設定"
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.isReleasedWhenClosed = false
@@ -148,7 +148,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.widthAnchor.constraint(equalToConstant: 44).isActive = true
         icon.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        let brand = NSStackView.row([icon, settingsLabel("Shelf", size: 21, weight: .bold)], spacing: 6)
+        let brand = NSStackView.row([icon, settingsLabel("Okineko", size: 21, weight: .bold)], spacing: 6)
         sidebar.addArrangedSubview(brand)
         sidebar.setCustomSpacing(18, after: brand)
         for item in Page.allCases {

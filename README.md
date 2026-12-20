@@ -1,8 +1,12 @@
-# Shelf
+# Okineko（オキネコ）
 
-Shelf は、Mac のメニューバーに常駐するファイルの一時置き場です。ドラッグしたままポインタを振ると、すぐ横にシェルフが現れます。別々のフォルダにある企画書、写真、日程表を集めてから、メールを開いてまとめて添付できます。
+Okineko は、Mac のメニューバーに常駐するファイルの一時置き場です。ドラッグしたままポインタを振ると、すぐ横にシェルフが現れます。別々のフォルダにある企画書、写真、日程表を集めてから、メールを開いてまとめて添付できます。
+
+[開発版](docs/tools.md)で Shelf から **Okineko** に改名しました。ファイルを置くと、メニューバーの猫が目を開けます。シェルフが空になると、また眠ります。
 
 **[Shelf v0.2.0 をダウンロード（ZIP）](https://github.com/keimvm/shelf-app/releases/download/v0.2.0/Shelf.zip)**　macOS 14 以降 · Apple Silicon / Intel · [リリース一覧](https://github.com/keimvm/shelf-app/releases)
+
+以下は配布版 **Shelf v0.2.0** の使い方です。メニューバーにはトレイのアイコンが表示されます。
 
 ![ファイルをドラッグしたまま左右に振る。シェルフに置く。右上の件数アイコンからメールへまとめてドラッグする。](docs/shelf-workflow.svg)
 
@@ -62,9 +66,9 @@ Shelf はドロップするまでドラッグの内容を読みません。ア�
 
 ## 開発版とドキュメント
 
-[配布版 v0.2.0](https://github.com/keimvm/shelf-app/releases/tag/v0.2.0) には、開発版の **ペースト**、**Markdown にまとめる**、**HTML ファイルにする** は含まれません。
+[配布版 v0.2.0](https://github.com/keimvm/shelf-app/releases/tag/v0.2.0) には、開発版の **ペースト**、**Markdown にまとめる**、**HTML ファイルにする**、**ZIP にまとめる** は含まれません。
 
-- [開発版でテキストやリンクを集め、Markdown や HTML にする](docs/tools.md)
+- [Okineko で資料を ZIP や Markdown にまとめる・HTML を作る](docs/tools.md)
 - [次回配布用の DMG を作って確認する](docs/development.md#配布用-dmg-を確認する)
 - [ソースからビルドする・テストする・配布する](docs/development.md)
 - [製品仕様と設計判断](docs/PRD.md) · [macOS での検証記録](docs/verification.md) · [MIT ライセンス](LICENSE)
