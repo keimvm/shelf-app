@@ -56,7 +56,7 @@ struct HotKey: Equatable, Sendable {
         return result + (Self.specialKeys[Int(keyCode)]?.name ?? Self.character(for: keyCode)?.uppercased() ?? "?")
     }
 
-    private static let functionKeyCodes: Set<Int> = [
+    private static let functionKeyCodes: [Int] = [
         kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10,
         kVK_F11, kVK_F12, kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20,
     ]
@@ -82,11 +82,7 @@ struct HotKey: Equatable, Sendable {
             kVK_JIS_Eisu: (nil, "英数"),
             kVK_JIS_Kana: (nil, "かな"),
         ]
-        let functionKeys = [
-            kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10,
-            kVK_F11, kVK_F12, kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20,
-        ]
-        for (index, keyCode) in functionKeys.enumerated() {
+        for (index, keyCode) in functionKeyCodes.enumerated() {
             keys[keyCode] = (NSF1FunctionKey + index, "F\(index + 1)")
         }
         return keys

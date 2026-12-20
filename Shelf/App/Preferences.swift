@@ -29,8 +29,7 @@ final class Preferences {
         static let hidesWhenEmpty = "hidesWhenEmpty"
         /// Still the 0.1 name, so a shortcut chosen then carries over.
         static let shelfHotKey = "newShelfHotKey"
-        /// Settings of earlier versions that no longer exist; removed so that nothing is left behind.
-        static let retired = ["placesFinderSelection"]
+        static let retiredFinderSelection = "placesFinderSelection"
     }
 
     private let defaults: UserDefaults
@@ -42,7 +41,7 @@ final class Preferences {
             Key.shakeSensitivity: ShakeSensitivity.standard.rawValue,
             Key.shelfHotKey: Self.dictionary(for: .shelfDefault),
         ])
-        Key.retired.forEach(defaults.removeObject(forKey:))
+        defaults.removeObject(forKey: Key.retiredFinderSelection)
     }
 
     var isShakeEnabled: Bool {

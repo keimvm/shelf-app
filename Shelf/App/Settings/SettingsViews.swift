@@ -55,12 +55,12 @@ final class SettingsButton: NSButton {
 }
 
 final class SettingsCard: NSView {
-    let tint: NSColor
+    private let tint: NSColor
 
-    init(_ content: NSView, tint: NSColor = .settingsCard, padding: CGFloat = 16) {
+    init(_ content: NSView, tint: NSColor = .settingsCard) {
         self.tint = tint
         super.init(frame: .zero)
-        embed(content, horizontal: padding)
+        embed(content, horizontal: 16)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -91,6 +91,7 @@ final class SettingsSidebar: NSView {
 final class ShelfPreview: NSView {
     init(content: NSView, size: NSSize = NSSize(width: 360, height: 122), radius: CGFloat = 22) {
         super.init(frame: .zero)
+        setAccessibilityLabel("シェルフのプレビュー")
         let panel: NSView
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()

@@ -134,7 +134,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
         // Released while recording so that pressing the current combination reaches the recorder.
         shelfHotKey.register(nil)
-        let recorder = HotKeyRecorder(title: "シェルフを表示するショートカット", hotKey: preferences.shelfHotKey)
+        let recorder = HotKeyRecorder(hotKey: preferences.shelfHotKey)
         recorder.onCommit = { [unowned self] hotKey in
             guard shelfHotKey.register(hotKey) else { return false }
             preferences.shelfHotKey = hotKey

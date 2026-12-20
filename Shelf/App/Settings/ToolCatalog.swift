@@ -129,7 +129,7 @@ extension SettingsWindow: NSSearchFieldDelegate {
                 group([option("ファイル名", icon: "doc", control: file)])
                 note("次に HTML ファイルを作るときから使います。")
             } else {
-                let control = toggle("拡張子を含める", isOn: tools.includesExtension, action: #selector(extensionChanged))
+                let control = toggle(isOn: tools.includesExtension, action: #selector(extensionChanged))
                 group([option("拡張子を含める", icon: "textformat", control: control)])
                 note("このツールを使うすべての形式に反映されます。")
             }

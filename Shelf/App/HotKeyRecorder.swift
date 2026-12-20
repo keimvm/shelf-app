@@ -15,7 +15,7 @@ final class HotKeyRecorder: NSObject, NSWindowDelegate {
     private let messageLabel: NSTextField
     private static let message = "使うキーの組み合わせを押してください。⌃・⌥・⌘ のどれかを含めます（F1〜F20 は単独でも使えます）。"
 
-    init(title: String, hotKey: HotKey?) {
+    init(hotKey: HotKey?) {
         panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 320, height: 160),
             styleMask: [.nonactivatingPanel, .titled, .closable],
@@ -26,7 +26,7 @@ final class HotKeyRecorder: NSObject, NSWindowDelegate {
         messageLabel = NSTextField(wrappingLabelWithString: Self.message)
         super.init()
 
-        panel.title = title
+        panel.title = "シェルフを表示するショートカット"
         panel.level = .modalPanel
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.hidesOnDeactivate = false

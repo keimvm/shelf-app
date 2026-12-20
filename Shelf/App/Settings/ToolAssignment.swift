@@ -73,7 +73,8 @@ extension SettingsWindow {
                     views.append(move)
                 }
             }
-            let control = toggle("「\(tool.title)」を表示", isOn: visible.contains(tool), action: #selector(visibilityChanged))
+            let control = toggle(isOn: visible.contains(tool), action: #selector(visibilityChanged))
+            control.setAccessibilityLabel("「\(tool.title)」を表示")
             control.tag = index
             views.append(control)
             let row = NSStackView.row(views, spacing: 8)
@@ -118,9 +119,7 @@ extension SettingsWindow {
         stack.edgeInsets = NSEdgeInsets(top: 9, left: 20, bottom: 14, right: 20)
         example.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40).isActive = true
         actions.heightAnchor.constraint(equalToConstant: 34).isActive = true
-        let preview = ShelfPreview(content: stack)
-        preview.setAccessibilityLabel("シェルフのプレビュー")
-        return preview
+        return ShelfPreview(content: stack)
     }
 
     @objc private func formatChanged(_ sender: NSSegmentedControl) {
