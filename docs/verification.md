@@ -1160,10 +1160,12 @@ macOS 14〜26、Intel 実機、クラウド上の未ダウンロードファイ�
 macOS 27.3（26C62）、Apple Silicon で確認した。[確認用 DMG](development.md#配布用-dmg-を確認する) から取り出した本体と同梱のサービスは、インストール版と別の Bundle ID で署名し直した。権限は本体が N2 の 3 つ、サービスはそのうち Sandbox と利用者が選んだファイルの読み書きだけ。一般クリップボードは使っていない。
 
 - **登録**　Xcode でサービスを Application ターゲットにすると、ビルド先にある単体のサービスと本体に同梱したサービスの両方が登録され、Finder が単体の方を参照した。実行形式の Bundle ターゲットに変えると、登録されたサービスは同梱先だけになった。`scripts/test.sh` ではテスト用アプリにサービスが入らないことも確認した。
-- **送り先**　試作ではサービスが 3 件を受け取っても、親アプリの `Bundle(url:)` から ID を取得できなかった。親ディレクトリの読み取り可否も `false` だった。同梱先の `Contents/Helpers` から親アプリの URL を求めて渡すと、追加の権限なしで 3 件が届いた。ファイルとフォルダが分かれ、最初の 1 件が本体の起動完了前に届く場合があった。
+- **送り先**　試作ではサービスが 3 件を受け取っても、親アプリの `Bundle(url:)` から ID を取得できなかった。親ディレクトリの読み取り可否も `false` だった。同梱先の `Contents/Helpers` から親アプリの URL を求めて渡すと、追加の権限なしで 3 件が届いた。
+- **受信順**　別途、起動と受信のログを加えた Release ビルドで、未起動の本体に 2 ファイルと 1 フォルダを一度に送った。シェルフを用意した後、`applicationDidFinishLaunching` の前に 1 件、後に 2 件が届き、3 件とも利用可能になった。
 - **追加と再表示**　Computer Use で Finder から `Bravo.md` を ⌃⇧N で送り、シェルフで選択した。同じファイルを含む 2 ファイルと 1 フォルダを追加すると、全 3 件で `Bravo.md` の選択番号は 1 のままだった。隠して同じ 3 件を送ると、件数と選択を保って再表示した。右クリックの **サービス** に **Okinekoに置く** が出た。
-- **起動と入力先**　初回登録後に本体を終了し、サービスの自動終了を確認した。Finder で 3 件を選んだまま ⌃⇧N を送ると、3 件とも取り出せる状態で表示された。追加中に `NSWorkspace.didActivateApplicationNotification` で他アプリへの切り替えは観測しなかった。XCUITest で Finder メニューの **サービス** → **Okinekoに置く** を実行したときも、Finder が前面に残り、選択も 3 件のままだった。
-- **コピー**　XCUITest の `press` で Finder の空白にドラッグした試行では保存先に届かなかった。シェルフ基準の座標ではテストが本体を前面に出した。Finder 基準の座標で `click(forDuration:thenDragTo:withVelocity:thenHoldForDuration:)` を使い、右上の **全3件** を Finder のフォルダ名にドラッグすると、3 件がコピーされた。フォルダ内を含む全ファイルを `cmp` で照合した。コピー先はすべて別の inode で、原本の SHA-256、inode、更新日時、サイズは変わらなかった。
-- **書類の関連付け**　検証用コピーの登録前後で `.txt`、`.md`、フォルダを開く既定のアプリは変わらず、`NSWorkspace.urlsForApplications(toOpen:)` の候補に Okineko は現れなかった。
+- **起動と入力先**　DMG から取り出した本体を一度起動してサービスを登録し、両方のプロセスが終了したことを確認した。Finder で 3 件を選び、Computer Use で ⌃⇧N を送ると、3 件ともシェルフに並んだ。XCUITest で Finder メニューの **サービス** → **Okinekoに置く** を実行したときも、Finder が前面に残り、選択も 3 件のままだった。
+- **コピー**　XCUITest で Finder のウインドウを座標の基準にして、シェルフ右上の **全3件** を Finder のフォルダ名にドラッグした。⌃⇧N を送る前からコピーが終わるまで、`NSWorkspace.didActivateApplicationNotification` で他アプリへの切り替えは観測せず、毎秒確認した前面アプリも Finder だった。フォルダ内を含む全ファイルを `cmp` で照合した。コピー先はすべて別の inode で、原本の SHA-256、inode、更新日時、サイズは変わらなかった。
+- **ドラッグの再現方法**　Finder の空白に `press` でドラッグした試行では保存先に届かなかった。シェルフを座標の基準にした試行では、XCUITest に本体の `Activate` が記録され、本体が前面になった。コピーに成功した試行では Finder を基準に `click(forDuration:thenDragTo:withVelocity:thenHoldForDuration:)` を使った。
+- **書類の関連付け**　サービスの登録前と登録中で `.txt`、`.md`、フォルダを開く既定のアプリは変わらず、`NSWorkspace.urlsForApplications(toOpen:)` の候補に Okineko は現れなかった。一方、`open -g -a` で検証用の本体を指定して `Bravo.md` を開くと、Finder のサービスを経由せずにシェルフに追加された。
 
 検証後にコピーとサービスの登録を解除した。物理キーボード、システム設定で変更したキー、macOS 14〜26、Intel 実機、公証版、インストール先での更新と削除は未確認。
