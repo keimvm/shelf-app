@@ -68,6 +68,21 @@ final class SettingsWindowTests {
         #expect(Preferences(defaults: defaults.defaults).toolSettings.visible(for: .text) == [.text, .html])
     }
 
+    @Test func zipCatalogAndMultipleSelectionShareTheSavedOrderAndVisibility() throws {
+        try press("ツール管理")
+        try press("ZIP にまとめる")
+        let labels = views.compactMap { ($0 as? NSTextField)?.stringValue }
+        #expect(labels.contains("Shelf.zip"))
+        try press("複数選択")
+        try press("「ZIP にまとめる」を上へ移動")
+        try toggle("「ZIP にまとめる」を表示")
+        let saved = Preferences(defaults: defaults.defaults).toolSettings
+        #expect(saved.order(for: .multiple) == [.zip, .markdown])
+        #expect(saved.visible(for: .multiple) == [.markdown])
+        try press("標準に戻す")
+        #expect(shelf.toolSettings.visible(for: .multiple) == [.markdown, .zip])
+    }
+
     @Test func searchingForAFileExtensionOnlyShowsApplicableTools() throws {
         try press("ツール管理")
         let search = try #require(views.compactMap { $0 as? NSSearchField }.first)

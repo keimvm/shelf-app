@@ -21,14 +21,16 @@ extension ToolSettings {
         for input in ToolInput.allCases {
             guard let saved = dictionary[input.rawValue] as? [String: Any] else { continue }
             let allowed = Set(input.tools.map(\.rawValue))
-            if let order = saved["order"] as? [String], order.count == allowed.count, Set(order) == allowed {
+            let order = saved["order"] as? [String]
+            if let order, order.count == allowed.count, Set(order) == allowed {
                 for (index, tool) in order.compactMap(ShelfTool.init(rawValue:)).enumerated() {
                     move(tool, to: index, for: input)
                 }
             }
             if let visible = saved["visible"] as? [String], visible.count == Set(visible).count,
                Set(visible).isSubset(of: allowed) {
-                for tool in input.tools {
+                let legacyMultiple = input == .multiple && order == [ShelfTool.markdown.rawValue]
+                for tool in input.tools where !legacyMultiple || tool != .zip {
                     setVisible(visible.contains(tool.rawValue), tool: tool, for: input)
                 }
             }

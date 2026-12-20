@@ -40,7 +40,8 @@ scripts/test.sh
 | 一覧に追加した順序 | `scripts/test.sh 'ShelfModelTests/appendKeepsOrder()'` |
 | 取り出す原本と一時ファイルの識別 | `scripts/test.sh FileReferenceTests GeneratedFileTests` |
 | 文章のコピーと Markdown | `scripts/test.sh TextCopyTests MarkdownTests` |
-| シェルフの操作と HTML の転送 | `scripts/test.sh ShelfViewControllerTests ResultTransfersTests` |
+| シェルフの操作と HTML・ZIP の転送 | `scripts/test.sh ShelfViewControllerTests ResultTransfersTests` |
+| ZIP の作成と展開、同名・差し替え・上限・キャンセル・選択変更 | `scripts/test.sh ZIPArchiveTests ZIPSelectionTests` |
 | 受信と削除の順序だけ | `scripts/test.sh promises` |
 
 スイート名やテスト名は空白で区切ります。複数指定しても `xcodebuild` は 1 回です。指定した名前が 1 つでも実行されなければ失敗します。`promises` は単独で使います。
