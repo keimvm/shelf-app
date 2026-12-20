@@ -4,12 +4,8 @@ cd "$(dirname "$0")"
 mkdir -p build
 work=$(mktemp -d "$PWD/build/run.XXXXXXXX")
 id=dev.keimvm.ShelfIntegration.${work##*.}
-cp -R ../../Shelf ../../OkinekoFinderService ../../Shelf.xcodeproj "$work/"
+cp -R ../../Shelf ../../Shelf.xcodeproj "$work/"
 cd "$work"
-
-sed -i '' "s/dev\.keimvm\.Shelf/$id/g" Shelf.xcodeproj/project.pbxproj
-plutil -remove NSServices OkinekoFinderService/Info.plist
-plutil -remove CFBundleDocumentTypes Shelf/Resources/Info.plist
 
 view=Shelf/Shelf/ShelfViewController.swift
 grep -qF 'suppliedClipboard ?? NSPasteboard.general' "$view"
@@ -24,7 +20,7 @@ sed -i '' '/let shelf = ShelfController(/a\
 grep -qF 'shelf.show(near: NSEvent.mouseLocation)' Shelf/App/AppDelegate.swift
 xcodebuild -project Shelf.xcodeproj -scheme Shelf -configuration Release \
     -destination 'generic/platform=macOS' -derivedDataPath "$work/dd" \
-    -quiet build
+    -quiet build PRODUCT_BUNDLE_IDENTIFIER="$id"
 app="$work/dd/Build/Products/Release/Okineko.app"
 codesign --verify --strict "$app"
 test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = "$id"
