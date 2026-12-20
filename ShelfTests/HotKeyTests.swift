@@ -51,6 +51,42 @@ struct HotKeyTests {
         #expect(Preferences(defaults: defaults).shelfHotKey == nil)
     }
 
+    @Test func finderSetupIsOfferedOnlyOnceEvenWhenPostponed() {
+        let defaults = settings.defaults
+        #expect(Preferences(defaults: defaults).takeFinderSetupOffer())
+        let nextLaunch = Preferences(defaults: defaults)
+        #expect(!nextLaunch.takeFinderSetupOffer())
+        let finder = FinderShortcut(preferences: nextLaunch)
+        finder.refresh()
+        #expect(finder.state == .notInstalled)
+        #expect(nextLaunch.shelfHotKey == .shelfDefault)
+    }
+
+    @Test func inaccessibleBookmarkOffersRepairInSettingsInsteadOfRepeatingSetup() {
+        let preferences = Preferences(defaults: settings.defaults)
+        preferences.finderServiceBookmark = Data("invalid".utf8)
+        #expect(!preferences.takeFinderSetupOffer())
+        let finder = FinderShortcut(preferences: preferences)
+        finder.refresh()
+        #expect(finder.state == .needsRepair)
+        #expect(preferences.finderServiceBookmark != nil)
+    }
+
+    @Test func finderAndDisplayMustHaveDifferentKeysButCanBeClearedIndependently() throws {
+        let key = FinderShortcut.initialKey
+        #expect(throws: FinderShortcut.SetupError.conflict) {
+            try FinderShortcut.validate(finder: key, display: key)
+        }
+        let function = HotKey(keyCode: UInt16(kVK_F6), modifiers: [])
+        #expect(throws: FinderWorkflow.Error.self) {
+            try FinderShortcut.validate(finder: function, display: nil)
+        }
+        try FinderShortcut.validate(finder: key, display: function)
+        try FinderShortcut.validate(finder: key, display: nil)
+        try FinderShortcut.validate(finder: nil, display: key)
+        try FinderShortcut.validate(finder: nil, display: nil)
+    }
+
     @Test func shortcutChosenInVersion01CarriesOver() {
         let defaults = settings.defaults
         defaults.set(["keyCode": kVK_F6, "modifiers": 0], forKey: "newShelfHotKey")

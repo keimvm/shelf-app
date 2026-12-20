@@ -19,7 +19,7 @@ scripts/build.sh
 
 成功すると Release 版のパス `build/DerivedData.noindex/Build/Products/Release/Okineko.app` が出ます。ビルドだけではアプリは起動しません。
 
-Finder サービスは `Okineko.app/Contents/Helpers/OkinekoFinderService.app` に入ります。Xcode が[単体のビルド成果物をサービスに登録しないように](verification.md#32-finder-の選択をシェルフに追加する2026-12-20)、ターゲットの種類は Bundle、実行形式は `mh_execute`、拡張子は `app` にしています。
+Finder の選択を受け取るアプリは `Okineko.app/Contents/Helpers/OkinekoFinderService.app` に入ります。署名した本体と受信アプリにはキーを定義しません。[初回の設定](tools.md#finder-で選んだファイルを置く)で、Finder 専用のサービスを `~/Library/Services/Okinekoに置く.workflow` に保存します。開発版とインストール版でこのサービスを共有し、最後に起動した本体の場所に合わせて受信先を更新します。
 
 ## 開発版を起動する
 
@@ -43,6 +43,7 @@ scripts/test.sh
 |---|---|
 | 一覧に追加した順序 | `scripts/test.sh 'ShelfModelTests/appendKeepsOrder()'` |
 | Finder から追加したときの表示、重複と選択の保持 | `scripts/test.sh ShelfControllerTests` |
+| 初回案内、表示用との競合、サービスの更新と解除、変更されたファイルの保護 | `scripts/test.sh HotKeyTests SettingsWindowTests FinderWorkflowTests` |
 | 取り出す原本と一時ファイルの識別 | `scripts/test.sh FileReferenceTests GeneratedFileTests` |
 | テキストのコピーと Markdown | `scripts/test.sh TextCopyTests MarkdownTests` |
 | シェルフの操作と HTML・ZIP の転送 | `scripts/test.sh ShelfViewControllerTests ResultTransfersTests` |

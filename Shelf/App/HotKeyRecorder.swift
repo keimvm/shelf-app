@@ -6,8 +6,8 @@ import AppKit
 /// the panel is non-activating and becomes key instead, which still brings it the keys.
 @MainActor
 final class HotKeyRecorder: NSObject, NSWindowDelegate {
-    /// Applies the chosen combination (nil for none). Returning false keeps the panel open with an error.
-    var onCommit: ((HotKey?) -> Bool)?
+    /// Applies the chosen combination (nil for none). An error leaves the panel open.
+    var onCommit: ((HotKey?) throws -> Void)?
     var onClose: (() -> Void)?
 
     private let panel: NSPanel
@@ -15,7 +15,7 @@ final class HotKeyRecorder: NSObject, NSWindowDelegate {
     private let messageLabel: NSTextField
     private static let message = "使うキーの組み合わせを押してください。⌃・⌥・⌘ のどれかを含めます（F1〜F20 は単独でも使えます）。"
 
-    init(title: String, hotKey: HotKey?) {
+    init(title: String, hotKey: HotKey?, message: String? = nil, setup: Bool = false) {
         panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 320, height: 160),
             styleMask: [.nonactivatingPanel, .titled, .closable],
@@ -23,7 +23,7 @@ final class HotKeyRecorder: NSObject, NSWindowDelegate {
             defer: false
         )
         field = RecorderField(hotKey: hotKey)
-        messageLabel = NSTextField(wrappingLabelWithString: Self.message)
+        messageLabel = NSTextField(wrappingLabelWithString: message ?? Self.message)
         super.init()
 
         panel.title = title
@@ -35,13 +35,18 @@ final class HotKeyRecorder: NSObject, NSWindowDelegate {
 
         messageLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         messageLabel.preferredMaxLayoutWidth = 280
+        field.onRecord = { [weak messageLabel] in
+            messageLabel?.stringValue = message ?? HotKeyRecorder.message
+            messageLabel?.textColor = .labelColor
+        }
 
         let noneButton = NSButton(title: "なしにする", target: self, action: #selector(clear(_:)))
-        let cancelButton = NSButton(title: "キャンセル", target: self, action: #selector(cancel(_:)))
+        let cancelButton = NSButton(title: setup ? "あとで" : "キャンセル", target: self, action: #selector(cancel(_:)))
         cancelButton.keyEquivalent = "\u{1b}"
-        let okButton = NSButton(title: "OK", target: self, action: #selector(commit(_:)))
+        let okButton = NSButton(title: setup ? "保存先を確認…" : "OK", target: self, action: #selector(commit(_:)))
         okButton.keyEquivalent = "\r"
-        let buttons = NSStackView(views: [noneButton, NSView(), cancelButton, okButton])
+        let buttons = NSStackView(views: [NSView(), cancelButton, okButton])
+        if !setup { buttons.insertArrangedSubview(noneButton, at: 0) }
 
         let stack = NSStackView(views: [messageLabel, field, buttons])
         stack.orientation = .vertical
@@ -62,6 +67,7 @@ final class HotKeyRecorder: NSObject, NSWindowDelegate {
     func show() {
         panel.center()
         panel.makeKeyAndOrderFront(nil)
+        panel.orderFrontRegardless()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -82,11 +88,15 @@ final class HotKeyRecorder: NSObject, NSWindowDelegate {
     }
 
     private func apply(_ hotKey: HotKey?) {
-        if onCommit?(hotKey) ?? true {
+        do {
+            try onCommit?(hotKey)
             panel.close()
-        } else {
-            messageLabel.stringValue = "\(hotKey?.displayName ?? "") は使えません。ほかのアプリが使っている可能性があります。別の組み合わせを押してください。"
-            messageLabel.textColor = .systemRed
+        } catch {
+            if (error as? CocoaError)?.code != .userCancelled {
+                messageLabel.stringValue = error.localizedDescription
+                messageLabel.textColor = .systemRed
+            }
+            show()
         }
     }
 }
@@ -94,6 +104,7 @@ final class HotKeyRecorder: NSObject, NSWindowDelegate {
 /// Shows a shortcut and records the next one pressed. Combinations `HotKey(event:)` rejects, such as a
 /// plain Return or Escape, are left to the panel's buttons.
 private final class RecorderField: NSView {
+    var onRecord: (() -> Void)?
     private(set) var hotKey: HotKey? {
         didSet { label.stringValue = hotKey?.displayName ?? "なし" }
     }
@@ -142,6 +153,7 @@ private final class RecorderField: NSView {
     private func record(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, let hotKey = HotKey(event: event) else { return false }
         self.hotKey = hotKey
+        onRecord?()
         return true
     }
 }

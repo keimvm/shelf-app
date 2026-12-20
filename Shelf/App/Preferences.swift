@@ -20,6 +20,8 @@ final class Preferences {
     }
 
     private enum Key {
+        static let finderServiceBookmark = "finderServiceBookmark"
+        static let offeredFinderShortcut = "offeredFinderShortcut"
         static let appearance = "appearance"
         static let shakeEnabled = "shakeEnabled"
         static let shakeSensitivity = "shakeSensitivity"
@@ -43,6 +45,17 @@ final class Preferences {
             Key.shelfHotKey: Self.dictionary(for: .shelfDefault),
         ])
         Key.retired.forEach(defaults.removeObject(forKey:))
+    }
+
+    var finderServiceBookmark: Data? {
+        get { defaults.data(forKey: Key.finderServiceBookmark) }
+        set { defaults.set(newValue, forKey: Key.finderServiceBookmark) }
+    }
+
+    func takeFinderSetupOffer() -> Bool {
+        guard !defaults.bool(forKey: Key.offeredFinderShortcut), finderServiceBookmark == nil else { return false }
+        defaults.set(true, forKey: Key.offeredFinderShortcut)
+        return true
     }
 
     var isShakeEnabled: Bool {

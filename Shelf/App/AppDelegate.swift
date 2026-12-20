@@ -43,19 +43,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.statusItemController = statusItemController
     }
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        guard !isHostingTests else { return }
-        let service = Bundle.main.bundleURL.appending(path: "Contents/Helpers/OkinekoFinderService.app")
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = false
-        configuration.addsToRecentItems = false
-        configuration.promptsUserIfNeeded = false
-        NSWorkspace.shared.openApplication(at: service, configuration: configuration) { _, error in
-            if let error {
-                Logger(subsystem: "dev.keimvm.Shelf", category: "app")
-                    .error("Could not start Finder service: \((error as NSError).code)")
-            }
-        }
+    // Launching to accept files must not open a setup window over Finder.
+    func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
+        statusItemController?.offerFinderSetup()
+        return true
     }
 
     func application(_ sender: NSApplication, open urls: [URL]) {

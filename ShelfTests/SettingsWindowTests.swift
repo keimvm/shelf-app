@@ -94,6 +94,26 @@ final class SettingsWindowTests {
         #expect(labels.contains("Okineko"))
     }
 
+    @Test func generalLetsTheUserSetUpChangeAndRepairTheFinderShortcutSeparately() throws {
+        let name = "Finder から追加するショートカット"
+        var opened = 0
+        settings.changeFinderShortcut = { opened += 1 }
+        let key = FinderShortcut.initialKey
+        let cases: [(FinderShortcut.State, String)] = [
+            (.notInstalled, "設定する…"), (.installed(key), key.displayName),
+            (.installed(nil), "なし"), (.needsRepair, "再設定…"),
+        ]
+        for (state, title) in cases {
+            settings.finderShortcutState = { state }
+            settings.refreshGeneral()
+            let buttons = views.compactMap { $0 as? NSButton }
+            #expect(buttons.first { $0.accessibilityLabel() == name }?.title == title)
+            try press(name)
+        }
+        #expect(opened == cases.count)
+        #expect(Preferences(defaults: defaults.defaults).shelfHotKey == .shelfDefault)
+    }
+
     @Test func settingsReopenAndControlAnExistingSelection() throws {
         let file = try files.storage.write(Data("テキスト".utf8), named: "Note.txt")
         shelf.shelf.append([.generated(file, .text)])

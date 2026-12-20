@@ -10,6 +10,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     private let preferences: Preferences
     private let shelfHotKey: GlobalHotKey
+    private let finderShortcut: FinderShortcut
     private let shelf: ShelfController
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let toggleItem = NSMenuItem(title: "", action: #selector(toggleShelf(_:)), keyEquivalent: "")
@@ -24,9 +25,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         self.preferences = preferences
         self.shelfHotKey = shelfHotKey
         self.shelf = shelf
+        finderShortcut = FinderShortcut(preferences: preferences)
         super.init()
 
         statusItem.button?.imagePosition = .imageLeading
+        finderShortcut.refresh()
         statusItem.menu = makeMenu()
         update()
     }
@@ -60,6 +63,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let shortcuts = NSMenu()
         let shortcutItem = NSMenuItem(title: "表示のショートカット…", action: #selector(changeShortcut), keyEquivalent: "")
         add(shortcutItem, symbol: "keyboard", to: shortcuts)
+        let finderItem = NSMenuItem(title: "Finder から追加するショートカット…",
+                                    action: #selector(changeFinderShortcut), keyEquivalent: "")
+        add(finderItem, symbol: "folder.badge.plus", to: shortcuts)
         add(loginItem, symbol: "power", to: shortcuts)
         shortcuts.addItem(.separator())
         add(shakeItem, symbol: "cursorarrow.motionlines", to: shortcuts)
@@ -120,25 +126,60 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 shelfHotKey.hotKey
             })
             window.changeShortcut = { [unowned self] in changeShortcut() }
+            window.finderShortcutState = { [finderShortcut] in finderShortcut.state }
+            window.changeFinderShortcut = { [unowned self] in changeFinderShortcut() }
             window.toggleShake = { [unowned self] in toggleShake() }
             window.toggleLogin = { [unowned self] in toggleOpenAtLogin() }
             settings = window
         }
+        finderShortcut.refresh()
+        settings?.refreshGeneral()
         settings?.showWindow(nil)
     }
 
-    @objc private func changeShortcut() {
+    func offerFinderSetup() {
+        if preferences.takeFinderSetupOffer() { changeFinderShortcut() }
+    }
+
+    @objc private func changeShortcut() { record(.display) }
+    @objc private func changeFinderShortcut() { record(.finder) }
+
+    private enum Shortcut { case display, finder }
+
+    private func record(_ shortcut: Shortcut) {
         if let shortcutRecorder {
             shortcutRecorder.show()
             return
         }
-        // Released while recording so that pressing the current combination reaches the recorder.
+        finderShortcut.refresh()
+        let recorder: HotKeyRecorder
+        switch shortcut {
+        case .display:
+            recorder = HotKeyRecorder(title: "シェルフを表示するショートカット", hotKey: preferences.shelfHotKey)
+        case .finder:
+            let title = "Finder から追加するショートカット"
+            if case .installed(let key) = finderShortcut.state {
+                recorder = HotKeyRecorder(title: title, hotKey: key,
+                    message: "英字か数字に ⌃・⌥・⌘ のどれかを組み合わせます。⇧ も使えます。")
+            } else {
+                recorder = HotKeyRecorder(title: title, hotKey: FinderShortcut.initialKey,
+                    message: "Finder の選択をシェルフにまとめて追加できます。\nキーを選び、初回だけサービスを保存します。\n後から「設定」→「一般」でも設定できます。",
+                    setup: true)
+            }
+        }
+        // Both combinations must reach the recorder, even if they conflict.
         shelfHotKey.register(nil)
-        let recorder = HotKeyRecorder(title: "シェルフを表示するショートカット", hotKey: preferences.shelfHotKey)
-        recorder.onCommit = { [unowned self] hotKey in
-            guard shelfHotKey.register(hotKey) else { return false }
-            preferences.shelfHotKey = hotKey
-            return true
+        recorder.onCommit = { [unowned self] key in
+            switch shortcut {
+            case .display:
+                if case .installed(let finder) = finderShortcut.state {
+                    try FinderShortcut.validate(finder: finder, display: key)
+                }
+                guard shelfHotKey.register(key) else { throw FinderShortcut.SetupError.unavailable }
+                preferences.shelfHotKey = key
+            case .finder:
+                try finderShortcut.save(key)
+            }
         }
         recorder.onClose = { [unowned self] in
             shelfHotKey.register(preferences.shelfHotKey)

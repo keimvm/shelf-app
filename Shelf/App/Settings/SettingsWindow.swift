@@ -59,7 +59,10 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         }
     }
 
+    var finderShortcutState: () -> FinderShortcut.State = { .notInstalled }
+
     var changeShortcut: (() -> Void)?
+    var changeFinderShortcut: (() -> Void)?
     var toggleShake: (() -> Void)?
     var toggleLogin: (() -> Void)?
 
@@ -89,6 +92,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         panel.title = "Okineko 設定"
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.isMovableByWindowBackground = true
@@ -133,8 +137,20 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    override func showWindow(_ sender: Any?) {
+        guard let window else { return }
+        if window.isMiniaturized { window.deminiaturize(sender) }
+        window.level = .floating
+        super.showWindow(sender)
+        window.orderFrontRegardless()
+    }
+
     func windowDidBecomeKey(_ notification: Notification) {
         refreshGeneral()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        window?.level = .normal
     }
 
     func refreshGeneral() {
@@ -227,7 +243,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
                 separator.boxType = .separator
                 stack.addRow(separator)
             }
-            row.heightAnchor.constraint(equalToConstant: 56).isActive = true
+            row.heightAnchor.constraint(equalToConstant: page == .general ? 52 : 56).isActive = true
             stack.addRow(row)
         }
         content.addRow(SettingsCard(stack))
@@ -251,9 +267,14 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         content.addRow(label)
     }
 
-    func option(_ label: String, icon: String, control: NSControl) -> NSStackView {
+    func option(_ label: String, icon: String, control: NSControl, subtitle: String? = nil) -> NSStackView {
         control.setAccessibilityLabel(label)
-        return .row([settingsIcon(icon), settingsLabel(label), NSView(), control])
+        var title: NSView = settingsLabel(label)
+        if let subtitle {
+            let detail = settingsLabel(subtitle, size: 12, weight: .regular, color: .secondaryLabelColor)
+            title = NSStackView.column([title, detail], spacing: 2)
+        }
+        return .row([settingsIcon(icon), title, NSView(), control])
     }
 
     func toggle(_ label: String, isOn: Bool, action: Selector) -> NSSwitch {
@@ -273,6 +294,9 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         if savedKey != registeredShortcut() { keyTitle += "（未登録）" }
         let key = NSButton(title: keyTitle, target: self, action: #selector(record))
         key.widthAnchor.constraint(greaterThanOrEqualToConstant: 96).isActive = true
+        let state = finderShortcutState()
+        let finder = NSButton(title: state.buttonTitle, target: self, action: #selector(openFinderShortcutSettings))
+        finder.widthAnchor.constraint(greaterThanOrEqualToConstant: 96).isActive = true
         let shake = toggle("シェイクで開く", isOn: preferences.isShakeEnabled, action: #selector(shakeChanged))
         let levels = ShakeSensitivity.allCases
         let sensitivity = NSSegmentedControl(labels: levels.map(\.title), trackingMode: .selectOne,
@@ -281,10 +305,12 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         sensitivity.isEnabled = preferences.isShakeEnabled
         group([
             option("表示のショートカット", icon: "keyboard", control: key),
-            option("シェイクで開く", icon: "cursorarrow.motionlines", control: shake),
+            option("Finder から追加するショートカット", icon: "folder.badge.plus", control: finder,
+                   subtitle: state == .needsRepair ? "サービスを確認できません。もう一度設定してください。" : "選択したファイルやフォルダを追加して開きます。"),
+            option("シェイクで開く", icon: "cursorarrow.motionlines", control: shake,
+                   subtitle: "ドラッグ中にポインタを振ると、手元にシェルフが現れます。"),
             option("シェイクの感度", icon: "waveform.path", control: sensitivity),
         ])
-        note("ドラッグ中にポインタを振ると、手元にシェルフが現れます。")
         section("動作")
         let hide = toggle("空になったら隠す", isOn: preferences.hidesWhenEmpty, action: #selector(changeHiding))
         let login = SMAppService.mainApp.status
@@ -303,6 +329,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func record() { changeShortcut?() }
+    @objc private func openFinderShortcutSettings() { changeFinderShortcut?() }
     @objc private func shakeChanged() { toggleShake?() }
     @objc private func loginChanged() { toggleLogin?() }
 

@@ -7,23 +7,16 @@ final class FinderService: NSObject, NSApplicationDelegate {
     private var pendingOpens = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.servicesProvider = self
-        NSUpdateDynamicServices()
-        scheduleExit()
+        if pendingOpens == 0 { scheduleExit() }
     }
 
-    @objc(transferSelection:userData:error:)
-    func transferSelection(_ board: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
-        guard let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-              !urls.isEmpty else {
-            error.pointee = "選択したファイルやフォルダを読み取れませんでした。"
-            return
-        }
+    func application(_ sender: NSApplication, open urls: [URL]) {
+        guard !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return }
         let helpers = Bundle.main.bundleURL.deletingLastPathComponent()
         let contents = helpers.deletingLastPathComponent()
         let host = contents.deletingLastPathComponent()
         guard helpers.lastPathComponent == "Helpers", contents.lastPathComponent == "Contents", host.pathExtension == "app" else {
-            error.pointee = "Okineko が見つかりません。Okineko を起動し直してください。"
+            Logger(subsystem: "dev.keimvm.Shelf", category: "finder").error("Missing parent application")
             return
         }
 
