@@ -35,6 +35,8 @@ scripts/test.sh
 
 引数なしで Swift の全テストと [File Promise の受信と削除の検証](../.agents/skills/promise-lifetime/SKILL.md)を並行して実行します。両方が成功すると終了コードは 0 です。テストのホストはショートカットを登録せず、利用中の一時ファイルも清掃しません。
 
+全件実行では、[メインスレッドの処理を待つ 3 件](verification.md#39-全件テストとメインスレッドの待ち時間2026-12-21)を他のテストの後に別プロセスで 1 件ずつ実行します。Xcode から直接実行した場合や、テスト名を指定した場合は分けません。
+
 設定画面のフォーカスとシェルフの開閉アニメーションのテストは、画面ロック中に失敗することがあります。全件を検証するときは Mac のロックを解除しておきます。
 
 ### 変更した部分に絞る
@@ -57,7 +59,7 @@ scripts/test.sh
 scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemoved()'
 ```
 
-失敗したら、出力の末尾にある検証用ディレクトリを確認します。Xcode が結果を作成していれば、そこにある `Shelf.xcresult` を Xcode で開けます。成功時はスクリプトがこのディレクトリを削除します。
+失敗したら、出力の末尾にある検証用ディレクトリを確認します。全件実行で分けた 3 件の結果は `MainRunLoop.xcresult`、その他の結果は `Shelf.xcresult` を Xcode で開いて確認できます。成功時はスクリプトがこのディレクトリを削除します。
 
 検証用のコピーを Computer Use で操作するときは、コピー専用の Bundle ID を指定します。アプリ名で指定すると、通常の Debug 版が開くことがあります。テスト用の Debug 版が LaunchServices に残った場合は、次のコマンドでその登録を解除します。
 

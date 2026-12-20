@@ -22,6 +22,7 @@ Okineko（旧名 Shelf）の設計で判断が分かれた箇所を、実験と�
 | HTML を渡してすぐ終了できるか | [一時ファイル方式 §14](#14-ツール結果の再利用と清掃102026-12-19)、[File Promise 方式 §14.5](#145-受け取り先にだけ-html-を作る13142026-12-20)、[終了確認 §14.7](#147-変換結果の転送と終了確認132026-12-20)。ドラッグの終了だけでは書き込み完了を判定できない | [転送と終了](../tests/result-lifetime/README.md) |
 | 同じ HTML を Safari と Finder に渡せるか | [シェルフからの生成 §19](#19-棚に置いたテキストから-html-を渡す142026-12-20)、[通し試験 §21](#21-資料のコピーから-html-の再利用まで172026-12-20)。保存された内容を照合した | [資料のコピーと HTML の再利用](../tests/integration/README.md) |
 | 処理時間の比較には何を含めたか | [原本の再確認 §8](#8-原本の再確認とドロップの処理時間2026-12-19)、[統合後の比較 §21.3](#213-移行前との比較)。ドラッグの準備と転送を区別した | [選択の比較条件](#過去の試作を再現する) |
+| 単独で通るテストが全件実行で失敗するのはなぜか | [メインスレッドの待ち時間 §39](#39-全件テストとメインスレッドの待ち時間2026-12-21)。3 件の待機中に他のテストがメインスレッドを使っていた | [テストの実行](development.md#テストする) |
 
 ### 現行版の判断に使うときの注意
 
@@ -1308,3 +1309,21 @@ macOS 27.3（26C62）、Apple Silicon。§37 と同様に製品と別の Bundle 
 - B をクリックしてスペースキーで開いた。入力欄をクリックすると、B を開いたまま空白が入った。選択済みの B を再度クリックして Esc を押すとプレビューが閉じ、入力欄をクリックすると再び空白が入った。一連の操作で `frontmostApplication` は入力元のままだった。
 
 [Swift テスト](../ShelfTests/ShelfControllerTests.swift)では修飾キー、長押し、複数選択、非表示からの再表示も確認する。宛先を指定しない物理キーと macOS 14〜26 は未確認。
+
+## 39. 全件テストとメインスレッドの待ち時間（2026-12-21）
+
+[#61](https://github.com/keimvm/shelf-app/issues/61) を macOS 27.3（26C62）、Apple Silicon、Xcode 27.3（27C47）で調べた。修正前の `e42dd2f` で `scripts/test.sh` を実行すると、242 件のうち設定の最小化が失敗した。下表の各テストは `scripts/test.sh --repeat 3 'スイート名/テスト名()'` で単独実行すると各 3 回成功した。同じスキームの `xcodebuild test` に `-parallel-testing-enabled NO` を加えると全 242 件が成功した。
+
+待機中に動いたテストを特定するため、テストの開始と終了、メインキューに追加した処理の実行時刻、10 ミリ秒の待機から戻った時刻と状態を一時的に記録した。表は並列実行で失敗した回の記録。いずれも最初の再確認が 3 秒の期限を過ぎており、メインスレッドの RunLoop は通常モードだった。
+
+| テスト | 同じメインスレッドで待機中に始まった操作 | 再確認時の状態 |
+|---|---|---|
+| [SettingsWindowTests](../ShelfTests/SettingsWindowTests.swift) の `showingMinimizedSettingsRestoresThePanel` | ZIP 作成、File Promise の遅延受信と削除 | 4.00 秒後も表示中のキーウインドウで、最小化は未完了 |
+| [GeneratedFileTests](../ShelfTests/GeneratedFileTests.swift) の `delayedCleanupLeavesANewFileAtTheOldPath` | 同じ回の ZIP 作成と File Promise 受信 | 4.16 秒後も削除予定の `Control.txt` と新しい `Note.txt` が両方残った。待機開始時にメインキューへ追加した処理も 4.05 秒待った |
+| [ShelfControllerTests](../ShelfTests/ShelfControllerTests.swift) の `reopeningDuringHideLeavesOneInteractiveShelf` | ZIP のレイアウト別テスト、設定の最小化、File Promise 受信 | 4.39 秒後も子ウインドウが 1 枚あり、猫の手とシェルフが表示中。レイヤーの不透明度も 1 に戻っていなかった |
+
+開閉テストを含む `ShelfControllerTests` には、報告時の `e628293` より後に `fbb6e9d` で `@Suite(.serialized)` が加わった。これを一時的に外して 242 件を実行すると、上記 3 件が同じ回に失敗した。直列化の有無の両方で、`sample <テストホストのPID> 9 25` のメインスレッドに `ZIPSelectionTests.init()` から AppKit がウインドウにビューを載せる処理が記録された。別の作業ツリーでもビルドやテストを実行していた。外部負荷と計測自体の影響は分離していない。
+
+各テストが待つ最小化、画面更新、遅延削除にはメインスレッドの処理が必要になる。スイート内の直列化では他のスイートの処理が重なるため、[全件コマンド](../scripts/test.sh)でこの 3 件だけを別のテストホストに分けた。製品コード、3 秒の期限、アサーションは変更していない。
+
+修正後は `scripts/test.sh` が 3 回連続で成功した。毎回、通常の 239 件と別プロセスの 3 件を合わせたテスト名と引数は、修正前の直列実行と一致した（242 件、引数別に 335 回）。3 件の単独実行も各 3 回成功した。File Promise は全件実行の各回と `scripts/test.sh promises` で 148 通りすべて成功し、`scripts/test.sh FilePromiseTests` も 14 件成功した。
