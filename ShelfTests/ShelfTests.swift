@@ -26,6 +26,43 @@ final class ShelfModelTests {
         #expect(shelf.items.map(\.name) == ["one", "two"])
     }
 
+    @Test func droppingARenamedOriginalUpdatesItsNameWithoutAddingItAgain() throws {
+        let original = FileReference(url: try files.makeFile("a.txt"))
+        shelf.append([.file(original)])
+        let renamed = files.storage.root.appendingPathComponent("b.txt")
+        try FileManager.default.moveItem(at: original.url, to: renamed)
+        var changes = 0
+        shelf.onChange = { changes += 1 }
+        shelf.append([file("b.txt")])
+        #expect(shelf.items.map(\.name) == ["b.txt"])
+        #expect(shelf.items.map(\.id) == [original.id])
+        #expect(changes == 1)
+    }
+
+    @Test(arguments: [false, true])
+    func droppingAReplacementKeepsTheDeletedOriginal(refreshBeforeDrop: Bool) throws {
+        let original = FileReference(url: try files.makeFile("a.txt", contents: "ORIGINAL"))
+        shelf.append([.file(original)])
+        try FileManager.default.removeItem(at: original.url)
+        try Data("OTHER".utf8).write(to: original.url)
+        if refreshBeforeDrop { shelf.refreshFiles() }
+        let replacement = FileReference(url: original.url)
+        shelf.append([.file(replacement), file("./a.txt")])
+        #expect(shelf.items.map(\.id) == [original.id, replacement.id])
+        #expect(shelf.items.map(\.isAvailable) == [false, true])
+        shelf.refreshFiles()
+        let taken = try shelf.items.filter(\.isAvailable).map { try String(contentsOf: $0.url, encoding: .utf8) }
+        #expect(taken == ["OTHER"])
+    }
+
+    @Test func separateNamesOfAHardLinkAreDistinctOriginals() throws {
+        let original = try files.makeFile("a.txt")
+        try FileManager.default.linkItem(at: original, to: files.storage.root.appendingPathComponent("b.txt"))
+        shelf.append([file("a.txt")])
+        shelf.append([file("b.txt")])
+        #expect(shelf.items.map(\.name) == ["a.txt", "b.txt"])
+    }
+
     @Test func batchKeepsFirstOccurrenceOfEachOriginalAndAllGeneratedItems() {
         let first = file("one")
         let second = file("two")

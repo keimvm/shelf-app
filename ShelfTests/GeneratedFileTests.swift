@@ -132,6 +132,31 @@ final class GeneratedFileTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func packageCleanupRemovesOnlyDeliveredHardLinks(afterRestart: Bool) async throws {
+        let receiver = try controller.reader.receive(["note.rtfd"], into: shelf)
+        let package = try #require(receiver.folder).appendingPathComponent("note.rtfd", isDirectory: true)
+        try manager.createDirectory(at: package, withIntermediateDirectories: false)
+        let first = package.appendingPathComponent("first.txt")
+        let second = package.appendingPathComponent("second.txt")
+        let added = package.appendingPathComponent("added.txt")
+        try Data("shared".utf8).write(to: first)
+        try manager.linkItem(at: first, to: second)
+        await receiver.deliver(package, to: controller.reader)
+        try #require(shelf.items.first?.isAvailable == true)
+        try manager.linkItem(at: first, to: added)
+
+        if afterRestart {
+            TemporaryStorage(root: files.storage.root).removeAll()
+        } else {
+            controller.clear()
+        }
+
+        #expect(!manager.fileExists(atPath: first.path))
+        #expect(!manager.fileExists(atPath: second.path))
+        #expect(try String(contentsOf: added, encoding: .utf8) == "shared")
+    }
+
     @Test func packageLinksNeverGrantOwnershipOfTheirTargets() async throws {
         let receiver = try controller.reader.receive(["note.rtfd"], into: shelf)
         let package = try #require(receiver.folder).appendingPathComponent("note.rtfd", isDirectory: true)
