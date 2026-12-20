@@ -1,36 +1,5 @@
 import AppKit
-import ImageIO
-
-private enum Cover: Sendable {
-    case text(String), web(String), image(CGImage), html, folder, file, missing
-
-    actor Loader {
-        static let shared = Loader()
-
-        func load(_ url: URL, identity: FileIdentity?) -> Cover {
-            guard !Task.isCancelled else { return .file }
-            guard let identity else { return .file }
-            if identity.isDirectory { return .folder }
-            switch url.pathExtension.lowercased() {
-            case "html", "htm": return .html
-            case "png", "jpg", "jpeg", "heic", "heif", "gif", "webp":
-                let image = try? identity.withVerifiedFile(at: url) { handle, size -> CGImage? in
-                    guard size > 0, size <= 24 * 1024 * 1024,
-                          let data = try handle.read(upToCount: size), data.count == size,
-                          let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-                    return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                        kCGImageSourceCreateThumbnailFromImageAlways: true,
-                        kCGImageSourceCreateThumbnailWithTransform: true,
-                        kCGImageSourceShouldCacheImmediately: true,
-                        kCGImageSourceThumbnailMaxPixelSize: 512,
-                    ] as CFDictionary)
-                }
-                return image.map(Cover.image) ?? .file
-            default: return .file
-            }
-        }
-    }
-}
+import AVFoundation
 
 final class ShelfCardPreview: NSView {
     static let blue = NSColor(srgbRed: 0.04, green: 0.37, blue: 0.82, alpha: 1)
@@ -39,12 +8,14 @@ final class ShelfCardPreview: NSView {
         NSRect(x: 5, y: 5, width: bounds.width - 10, height: bounds.height - 52)
     }
     private var task: Task<Void, Never>?
-    private var cover: Cover = .file { didSet { needsDisplay = true } }
+    private var cover: CardCover = .file { didSet { needsDisplay = true } }
     private var format = ""
     private var icon: NSImage?
     var isSelected = false { didSet { needsDisplay = true } }
 
     override var isFlipped: Bool { true }
+
+    isolated deinit { task?.cancel() }
 
     func show(_ item: ShelfItem, icon: NSImage) {
         reset()
@@ -64,7 +35,7 @@ final class ShelfCardPreview: NSView {
         case .generated(let file, .promise): identity = file.identity
         }
         task = Task { [weak self] in
-            let result = await Cover.Loader.shared.load(item.url, identity: identity)
+            let result = await CardCover.Loader.shared.load(item.url, identity: identity)
             guard !Task.isCancelled else { return }
             self?.cover = result
         }
@@ -72,6 +43,7 @@ final class ShelfCardPreview: NSView {
 
     func reset() {
         task?.cancel()
+        task = nil
         icon = nil
         cover = .file
     }
@@ -118,13 +90,12 @@ final class ShelfCardPreview: NSView {
             title.draw(in: NSRect(x: 19, y: top, width: face.width - 28, height: 26),
                        withAttributes: [.font: font, .foregroundColor: color(0x143e40), .paragraphStyle: style])
             let body = lines.count == 2 ? String(lines[1]) : String(text.dropFirst(8))
-            style.lineBreakMode = .byCharWrapping
-            style.minimumLineHeight = 19
-            (body as NSString).draw(with: NSRect(x: 19, y: top + 30, width: face.width - 28, height: face.maxY - top - 36),
-                                     options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
-                                     attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium),
-                                                  .foregroundColor: color(0x295758), .paragraphStyle: style])
+            drawBody(body, top: top + 30, fontSize: 12, wrapping: .byCharWrapping)
             chip("テキスト", symbol: "text.alignleft", tint: color(0x08615e))
+        case .excerpt(let text):
+            gradient(0xe5faf0, 0xcfeee9)
+            drawBody(text, top: 48, fontSize: 13, wrapping: .byWordWrapping)
+            chip(format, symbol: "text.alignleft", tint: color(0x08615e))
         case .web(let host):
             drawMap()
             chip("Web リンク", symbol: "link", tint: Self.blue)
@@ -137,6 +108,15 @@ final class ShelfCardPreview: NSView {
             NSImage(cgImage: cgImage, size: size).draw(in: face, from: crop, operation: .sourceOver,
                                                       fraction: 1, respectFlipped: true, hints: nil)
             chip(format, symbol: "photo", tint: .white, dark: true)
+        case .video(let frame):
+            gradient(0x24334b, 0x101727)
+            drawFitted(frame, in: face)
+            chip(format, symbol: "film", tint: .white, dark: true)
+        case .pdf(let page):
+            gradient(0xffe4df, 0xe99c94)
+            let paper = NSRect(x: face.minX + 10, y: 46, width: face.width - 20, height: face.maxY - 54)
+            drawFitted(page, in: paper)
+            chip(format, symbol: "doc.richtext", tint: color(0xaf3029))
         case .html:
             drawCode()
             chip("HTML", symbol: "chevron.left.forwardslash.chevron.right", tint: color(0xffbc88), dark: true)
@@ -152,6 +132,23 @@ final class ShelfCardPreview: NSView {
             chip(format, symbol: "exclamationmark.triangle", tint: .systemRed)
             symbol("questionmark.folder", color: .secondaryLabelColor, in: NSRect(x: face.midX - 17, y: face.midY - 16, width: 34, height: 30))
         }
+    }
+
+    private func drawFitted(_ image: CGImage, in area: NSRect) {
+        let size = NSSize(width: image.width, height: image.height)
+        let rect = AVMakeRect(aspectRatio: size, insideRect: area)
+        NSImage(cgImage: image, size: size).draw(in: rect, from: .zero, operation: .sourceOver,
+                                                fraction: 1, respectFlipped: true, hints: nil)
+    }
+
+    private func drawBody(_ text: String, top: CGFloat, fontSize: CGFloat, wrapping: NSLineBreakMode) {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = wrapping
+        style.minimumLineHeight = 19
+        let rect = NSRect(x: 19, y: top, width: face.width - 28, height: face.maxY - top - 6)
+        (text as NSString).draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                                attributes: [.font: NSFont.systemFont(ofSize: fontSize, weight: .medium),
+                                             .foregroundColor: color(0x295758), .paragraphStyle: style])
     }
 
     private func chip(_ text: String, symbol name: String?, tint: NSColor, dark: Bool = false) {
