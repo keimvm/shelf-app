@@ -1,13 +1,14 @@
 import Foundation
 
 enum ShelfTool: String, CaseIterable, Sendable {
-    case text, html, markdown, copyLink, copyName
+    case text, html, markdown, zip, copyLink, copyName
 
     var title: String {
         switch self {
         case .text: "本文を確認"
         case .html: "HTML ファイルにする"
         case .markdown: "Markdown にまとめる"
+        case .zip: "ZIP にまとめる"
         case .copyLink: "リンクをコピー"
         case .copyName: "ファイル名をコピー"
         }
@@ -32,7 +33,7 @@ enum ToolInput: String, CaseIterable, Sendable {
         switch self {
         case .text: [.text, .html]
         case .web: [.copyLink]
-        case .multiple: [.markdown]
+        case .multiple: [.markdown, .zip]
         case .png, .jpeg, .heic, .txt, .html, .other: [.copyName]
         }
     }

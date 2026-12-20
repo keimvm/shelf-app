@@ -8,13 +8,19 @@ enum HTMLFilename: String, CaseIterable, Sendable {
     case preview = "preview.html"
 }
 
-struct HTMLResult: Sendable {
+struct FileResult: Sendable {
     let name: String
+    let type: UTType
     let data: Data
 
-    init(text: String, filename: HTMLFilename = .index) {
-        name = filename.rawValue
-        data = Data(text.utf8)
+    static func html(_ text: String, filename: HTMLFilename = .index) -> Self {
+        Self(name: filename.rawValue, type: .html, data: Data(text.utf8))
+    }
+
+    static let zipName = "Shelf.zip"
+
+    static func zip(_ data: Data) -> Self {
+        Self(name: zipName, type: .zip, data: data)
     }
 
     fileprivate func write(to url: URL) throws {
@@ -48,9 +54,9 @@ final class ResultTransfers: Sendable {
         }
     }
 
-    @MainActor func offer(_ html: HTMLResult) -> Offer {
-        let promise = Promise(html: html, transfers: self)
-        let provider = NSFilePromiseProvider(fileType: UTType.html.identifier, delegate: promise)
+    @MainActor func offer(_ result: FileResult) -> Offer {
+        let promise = Promise(result: result, transfers: self)
+        let provider = NSFilePromiseProvider(fileType: result.type.identifier, delegate: promise)
         provider.userInfo = promise // AppKit holds the delegate weakly.
         phases.withLock { $0[promise.id] = .waiting }
         notify()
@@ -90,16 +96,16 @@ final class ResultTransfers: Sendable {
     private final class Promise: NSObject, NSFilePromiseProviderDelegate, Sendable {
         private static let writes = OperationQueue()
         let id = UUID()
-        let html: HTMLResult
+        let result: FileResult
         let transfers: ResultTransfers
 
-        init(html: HTMLResult, transfers: ResultTransfers) {
-            self.html = html
+        init(result: FileResult, transfers: ResultTransfers) {
+            self.result = result
             self.transfers = transfers
         }
 
         nonisolated func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType type: String) -> String {
-            html.name
+            result.name
         }
 
         // AppKit may request the queue from an XPC thread.
@@ -115,7 +121,7 @@ final class ResultTransfers: Sendable {
             }
             defer { transfers.transition(id, from: .writing, to: nil) }
             do {
-                try html.write(to: url)
+                try result.write(to: url)
                 completionHandler(nil)
             } catch {
                 completionHandler(error)

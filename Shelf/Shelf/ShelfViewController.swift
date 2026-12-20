@@ -15,25 +15,27 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     var startDragging: (NSView, [NSDraggingItem], NSEvent, ShelfDragSource) -> Void = { view, items, event, source in
         view.beginDraggingSession(with: items, event: event, source: source)
     }
+    var makeArchive: @Sendable ([ShelfItem]) throws -> Data = ZIPArchive.make
 
     private struct Selection {
         enum Body {
-            case idle, text(String), html(HTMLResult), markdown(MarkdownPreview), failed(String)
+            case idle, text(String), markdown(MarkdownPreview)
+            case creatingZIP(Task<Void, Never>), file(FileResult)
+            case failed(String, item: String? = nil)
         }
 
         let ids: [ShelfItem.ID]
-        let names: [String]
+        let items: [ShelfItem]
         let input: ToolInput?
         var body: Body = .idle
 
-        init?(_ ids: [ShelfItem.ID], in shelf: Shelf) {
-            let byID = Dictionary(shelf.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let items = ids.compactMap { byID[$0] }
+        init?(_ ids: [ShelfItem.ID], in source: [ShelfItem]) {
+            let byID = Dictionary(source.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            items = ids.compactMap { byID[$0] }
             guard let first = items.first else { return nil }
             self.ids = items.map(\.id)
-            names = items.map(\.name)
             if items.count > 1 {
-                input = items.contains(where: \.supportsMarkdown) ? .multiple : nil
+                input = .multiple
             } else {
                 input = first.toolInput
                 if case .generated(_, .text) = first, !first.isAvailable { body = .failed("本文を読み込めません") }
@@ -43,16 +45,17 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     var toolSettings = ToolSettings() {
         didSet {
-            guard let selection, let input = selection.ids.count > 1 ? .multiple : selection.input,
+            guard let selection, let input = selection.input,
                   oldValue.visible(for: input) != toolSettings.visible(for: input) else { return }
             switch selection.body {
             case .idle, .failed: updateTools()
-            case .text, .html, .markdown: break
+            case .text, .file, .creatingZIP, .markdown: break
             }
         }
     }
 
     private var selection: Selection? {
+        willSet { zipTask?.cancel() }
         didSet {
             showPasteError(nil)
             if oldValue?.ids != selection?.ids {
@@ -64,6 +67,16 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
     }
     var selectedIDs: [ShelfItem.ID] { selection?.ids ?? [] }
+
+    var zipTask: Task<Void, Never>? {
+        if case .creatingZIP(let task) = selection?.body { task } else { nil }
+    }
+
+    func cancelZIPCreation() {
+        if zipTask != nil { selection?.body = .idle }
+    }
+
+    isolated deinit { zipTask?.cancel() }
 
     private func showSelection(in cell: ShelfItemView) {
         let index = cell.item.flatMap { selectedIDs.firstIndex(of: $0.id) }
@@ -311,10 +324,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     /// Shows the shelf's current items.
     func reload() {
         if let selection {
-            var current = Selection(selection.ids, in: shelf)
+            var current = Selection(selection.ids, in: shelf.items)
             if current?.ids != selection.ids {
                 self.selection = current
-            } else if current?.input != selection.input || current?.names != selection.names {
+            } else if current?.items != selection.items {
                 if case .markdown = selection.body {
                     current?.body = .failed("項目が変わりました。再度確認してください")
                 }
@@ -340,14 +353,14 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         } else {
             ids.append(id)
         }
-        if ids != selectedIDs { selection = Selection(ids, in: shelf) }
+        if ids != selectedIDs { selection = Selection(ids, in: shelf.items) }
     }
 
     @objc private func moveSelectionUp(_ sender: NSButton) {
         guard sender.tag > 0, sender.isDescendant(of: tools) else { return }
         var ids = selectedIDs
         ids.swapAt(sender.tag, sender.tag - 1)
-        selection = Selection(ids, in: shelf)
+        selection = Selection(ids, in: shelf.items)
         view.layoutSubtreeIfNeeded()
         orderList?.reveal(sender.tag - 1)
     }
@@ -380,7 +393,34 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     @objc private func makeHTML(_ sender: NSButton) {
         guard sender.isDescendant(of: tools), let text = readSelectedText(sender) else { return }
-        selection?.body = .html(HTMLResult(text: text, filename: toolSettings.htmlFilename))
+        selection?.body = .file(.html(text, filename: toolSettings.htmlFilename))
+    }
+
+    @objc private func makeZIP(_ sender: NSButton) {
+        guard sender.isDescendant(of: tools) else { return }
+        let ids = selectedIDs
+        guard var current = Selection(ids, in: shelf.refreshFiles()),
+              current.ids == ids, selectedIDs == ids else { return }
+        let items = current.items
+        let task = Task.detached(priority: .userInitiated) { [weak self, makeArchive] in
+            let body: Selection.Body
+            do {
+                try Task.checkCancellation()
+                body = .file(.zip(try makeArchive(items)))
+            } catch is CancellationError {
+                body = .idle
+            } catch let failure as ZIPArchive.Failure {
+                body = .failed(failure.reason, item: "\(failure.index + 1). \(items[failure.index].name)")
+            } catch {
+                body = .failed("ZIP を作成できませんでした")
+            }
+            await MainActor.run {
+                guard !Task.isCancelled else { return }
+                self?.selection?.body = body
+            }
+        }
+        current.body = .creatingZIP(task)
+        selection = current
     }
 
     @objc private func previewMarkdown(_ sender: NSButton) {
@@ -431,7 +471,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                 return
             }
             text = preview.body
-        case .idle, .failed, .html:
+        case .idle, .failed, .file, .creatingZIP:
             return
         }
         copyToClipboard(text)
@@ -470,6 +510,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             case .text: #selector(previewText(_:))
             case .html: #selector(makeHTML(_:))
             case .markdown: #selector(previewMarkdown(_:))
+            case .zip: #selector(makeZIP(_:))
             case .copyLink, .copyName: #selector(copySelection(_:))
             }
             return button(tool.title, action)
@@ -484,7 +525,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
         func addOrderList(_ summary: String, preview: MarkdownPreview? = nil) {
             tools.addArrangedSubview(label(summary))
-            let list = SelectionList(names: selection.names, preview: preview, target: self, action: #selector(moveSelectionUp(_:)))
+            let list = SelectionList(names: selection.items.map(\.name), preview: preview, target: self, action: #selector(moveSelectionUp(_:)))
             tools.addArrangedSubview(list)
             list.widthAnchor.constraint(equalTo: tools.widthAnchor, constant: -16).isActive = true
             orderList = list
@@ -497,8 +538,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             addPreview(text)
             row.addArrangedSubview(button("キャンセル", #selector(cancelPreview(_:))))
             row.addArrangedSubview(button("コピー", #selector(copyPreview(_:))))
-        case .html(let html):
-            tools.addArrangedSubview(htmlDragOrigin(for: html))
+        case .creatingZIP:
+            addOrderList("\(count)件を ZIP にまとめています…")
+            row.addArrangedSubview(button("キャンセル", #selector(cancelPreview(_:))))
+        case .file(let result):
+            tools.addArrangedSubview(fileDragOrigin(for: result, count: count))
             row.addArrangedSubview(button("戻る", #selector(cancelPreview(_:))))
         case .markdown(let preview):
             let omitted = preview.omissions.count
@@ -513,22 +557,39 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                 row.addArrangedSubview(button(title, #selector(copyPreview(_:))))
             }
         case .idle, .failed:
-            if case .failed(let message) = selection.body {
-                tools.addArrangedSubview(label(message, color: .systemRed))
+            if case .failed(let message, let item) = selection.body {
+                if let item {
+                    let name = label(item.components(separatedBy: .newlines).joined(separator: " "), color: .systemRed)
+                    name.lineBreakMode = .byTruncatingMiddle
+                    name.toolTip = item
+                    name.alignment = .center
+                    tools.addArrangedSubview(name)
+                    name.widthAnchor.constraint(equalTo: tools.widthAnchor, constant: -16).isActive = true
+                }
+                let reason = label(message, color: .systemRed)
+                reason.lineBreakMode = .byWordWrapping
+                reason.maximumNumberOfLines = 0
+                reason.preferredMaxLayoutWidth = ShelfController.size.width - 16
+                reason.alignment = .center
+                tools.addArrangedSubview(reason)
             }
-            let candidates = selection.input.map { toolSettings.visible(for: $0) } ?? []
+            let visible = selection.input.map { toolSettings.visible(for: $0) } ?? []
+            let candidates = visible.filter { $0 != .markdown || selection.items.contains(where: \.supportsMarkdown) }
             if count == 1 {
                 row.addArrangedSubview(label("1件選択"))
                 let hintRow = candidates.isEmpty ? tools : row
                 hintRow.addArrangedSubview(label("⌘クリックで複数選択", color: .secondaryLabelColor))
-                if !candidates.isEmpty {
-                    tools.addArrangedSubview(NSStackView(views: candidates.map(toolButton)))
-                }
             } else {
                 addOrderList("\(count)件選択")
-                for tool in candidates { row.addArrangedSubview(toolButton(tool)) }
-                if selection.input == nil, toolSettings.visible(for: .multiple).contains(.markdown) {
-                    tools.addArrangedSubview(label("対象は文章、Webリンク、HTMLファイルです"))
+                if candidates.isEmpty, visible.contains(.markdown) {
+                    tools.addArrangedSubview(label("Markdown の対象は文章・Web リンク・HTML", color: .secondaryLabelColor))
+                }
+            }
+            if !candidates.isEmpty {
+                if count > 1, candidates.count == 1 {
+                    row.addArrangedSubview(toolButton(candidates[0]))
+                } else {
+                    tools.addArrangedSubview(NSStackView(views: candidates.map(toolButton)))
                 }
             }
         }
@@ -536,15 +597,15 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         tools.addArrangedSubview(row)
     }
 
-    private func htmlDragOrigin(for html: HTMLResult) -> ShelfDragOriginView {
+    private func fileDragOrigin(for result: FileResult, count: Int) -> ShelfDragOriginView {
         let origin = ShelfDragOriginView()
-        let image = NSWorkspace.shared.icon(for: .html)
+        let image = NSWorkspace.shared.icon(for: result.type)
         let icon = NSImageView(image: image)
         icon.unregisterDraggedTypes()
         icon.imageScaling = .scaleProportionallyUpOrDown
-        let name = NSTextField(labelWithString: html.name)
+        let name = NSTextField(labelWithString: result.name)
         name.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
-        let hint = NSTextField(labelWithString: "ドラッグしてコピー")
+        let hint = NSTextField(labelWithString: count > 1 ? "\(count)件収録・ドラッグしてコピー" : "ドラッグしてコピー")
         hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         hint.textColor = .secondaryLabelColor
         let labels = NSStackView(views: [name, hint])
@@ -564,10 +625,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         ])
         origin.setAccessibilityElement(true)
         origin.setAccessibilityRole(.group)
-        origin.setAccessibilityLabel("\(html.name) をドラッグしてコピー")
+        origin.setAccessibilityLabel("\(result.name) をドラッグしてコピー")
+        if count > 1 { origin.setAccessibilityValue("\(count)件収録") }
         origin.onDragOut = { [weak self, weak origin] event in
             guard let self, let origin, origin.isDescendant(of: tools) else { return }
-            let offer = transfers.offer(html)
+            let offer = transfers.offer(result)
             let item = NSDraggingItem(pasteboardWriter: offer.provider)
             let point = view.convert(event.locationInWindow, from: nil)
             item.setDraggingFrame(Self.iconFrame(centeredAt: point), contents: image)

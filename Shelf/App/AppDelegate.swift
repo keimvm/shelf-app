@@ -5,6 +5,7 @@ import os
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let storage = TemporaryStorage()
     private let resultTermination = ResultTermination()
+    private weak var shelf: ShelfController?
     private var statusItemController: StatusItemController?
     /// The unit tests run inside this app. The app then leaves the user's shortcut and the
     /// files of a Shelf running at the same time (same container) alone.
@@ -20,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let preferences = Preferences()
         NSApp.appearance = preferences.appearance.value
         let shelf = ShelfController(storage: storage, transfers: resultTermination.transfers)
+        self.shelf = shelf
         shelf.toolSettings = preferences.toolSettings
         shelf.hidesWhenEmpty = preferences.hidesWhenEmpty
         let shelfHotKey = GlobalHotKey()
@@ -41,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if isHostingTests { return .terminateNow }
+        shelf?.viewController?.cancelZIPCreation()
         return resultTermination.requestQuit()
     }
 

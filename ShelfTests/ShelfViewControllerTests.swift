@@ -265,7 +265,7 @@ final class ShelfViewControllerTests {
         let result = try #require(controller.htmlOrigin)
         let recipients = TestFiles()
         for _ in 0..<2 {
-            let drag = try controller.dragHTML()
+            let drag = try controller.dragResult()
             drag.end(.copy)
             let destination = try recipients.storage.makeFolder().appendingPathComponent("index.html")
             try drag.provider.write(to: destination)
@@ -288,7 +288,7 @@ final class ShelfViewControllerTests {
         #expect(shelf.items.count == 2)
         #expect(controller.selectedIDs == [original.id])
         #expect(html.isDescendant(of: controller.view))
-        let drag = try controller.dragHTML()
+        let drag = try controller.dragResult()
         drag.end(.copy)
         let destination = try files.storage.makeFolder().appendingPathComponent("index.html")
         try drag.provider.write(to: destination)
@@ -623,10 +623,10 @@ extension ShelfViewController {
     }
 
     var htmlOrigin: ShelfDragOriginView? {
-        htmlOrigin(named: "index.html")
+        resultOrigin(named: "index.html")
     }
 
-    private func htmlOrigin(named name: String) -> ShelfDragOriginView? {
+    func resultOrigin(named name: String) -> ShelfDragOriginView? {
         view.descendants.compactMap { $0 as? ShelfDragOriginView }.first {
             $0.accessibilityLabel() == "\(name) をドラッグしてコピー"
         }
@@ -649,8 +649,8 @@ extension ShelfViewController {
         return (items.map(\.item), source.end)
     }
 
-    func dragHTML(named name: String = "index.html") throws -> (provider: NSFilePromiseProvider, end: (NSDragOperation) -> Void) {
-        let origin = try #require(htmlOrigin(named: name))
+    func dragResult(named name: String = "index.html") throws -> (provider: NSFilePromiseProvider, end: (NSDragOperation) -> Void) {
+        let origin = try #require(resultOrigin(named: name))
         let (writers, end) = try drag(origin)
         try #require(writers.count == 1)
         let provider = try #require(writers.first as? NSFilePromiseProvider)

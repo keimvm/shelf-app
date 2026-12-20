@@ -1,0 +1,200 @@
+import AppKit
+import Testing
+import UniformTypeIdentifiers
+@testable import Shelf
+
+@MainActor
+final class ZIPSelectionTests {
+    private let files = TestFiles()
+    private let shelf = Shelf()
+    private let transfers = ResultTransfers()
+    private let view: ShelfViewController
+    private let window: NSWindow
+
+    init() throws {
+        let photo = try files.makeFile("湖.png", contents: "photo")
+        let pdf = try files.makeFile("地図.pdf", contents: "map")
+        let note = try files.storage.write(Data("行程".utf8), named: "計画.txt")
+        shelf.append([.file(FileReference(url: photo)), .file(FileReference(url: pdf)), .generated(note, .text)])
+        view = ShelfViewController(shelf: shelf, reader: InboundReader(storage: files.storage), transfers: transfers)
+        window = view.makeTestWindow(height: 500)
+        shelf.onChange = { [weak view] in view?.reload() }
+    }
+
+    isolated deinit {
+        window.close()
+        shelf.releaseAccess()
+    }
+
+    private func select(_ indices: [Int]) throws {
+        for index in indices {
+            try view.cell(index).onSelect?(shelf.items[index].id, true)
+        }
+        view.view.layoutSubtreeIfNeeded()
+    }
+
+    private func start() throws -> Task<Void, Never> {
+        try view.press("ZIP にまとめる")
+        return try #require(view.zipTask)
+    }
+
+    @Test func matchingToolsFitInThePanelAndFollowSettingsInBothOrders() throws {
+        try select([0, 1])
+        #expect(view.button("Markdown にまとめる") == nil)
+        #expect(view.button("ZIP にまとめる") != nil)
+        try select([2])
+        for zipFirst in [false, true] {
+            if zipFirst { view.toolSettings.move(.zip, to: 0, for: .multiple) }
+            view.view.layoutSubtreeIfNeeded()
+            let zip = try #require(view.button("ZIP にまとめる"))
+            let markdown = try #require(view.button("Markdown にまとめる"))
+            let clear = try #require(view.button("選択解除"))
+            for button in [zip, markdown, clear] {
+                #expect(button.frame.width >= button.fittingSize.width)
+                #expect(view.view.bounds.contains(button.convert(button.bounds, to: view.view)))
+                #expect(button.acceptsFirstMouse(for: nil))
+                #expect(!button.needsPanelToBecomeKey)
+            }
+            let left = zipFirst ? zip : markdown
+            let right = zipFirst ? markdown : zip
+            #expect(left.convert(left.bounds, to: view.view).maxX < right.convert(right.bounds, to: view.view).minX)
+        }
+        view.toolSettings.setVisible(false, tool: .zip, for: .multiple)
+        #expect(view.button("Markdown にまとめる") != nil)
+        #expect(view.button("ZIP にまとめる") == nil)
+        view.toolSettings.reset(.multiple)
+        try select([0, 1])
+        #expect(view.button("Markdown にまとめる") == nil)
+        #expect(view.button("ZIP にまとめる") == nil)
+        #expect(view.button("本文を確認") != nil)
+    }
+
+    @Test func refreshedSelectionIsFrozenAtPressAndEachDragKeepsItsOwnPromise() async throws {
+        try select([1, 0])
+        let original = shelf.items[1]
+        let photo = shelf.items[0]
+        let renamed = files.storage.root.appendingPathComponent("更新.pdf")
+        try FileManager.default.moveItem(at: original.url, to: renamed)
+        view.makeArchive = { items in
+            #expect(!Thread.isMainThread)
+            #expect(items.map(\.id) == [original.id, photo.id])
+            #expect(items.map(\.url) == [renamed, photo.url])
+            return try ZIPArchive.make(items)
+        }
+        let task = try start()
+        let late = try files.storage.write(Data(), named: "後着.txt")
+        shelf.append([.generated(late, .text)])
+        await task.value
+        view.view.layoutSubtreeIfNeeded()
+        let result = try #require(view.resultOrigin(named: "Shelf.zip"))
+        let labels = result.descendants.compactMap { ($0 as? NSTextField)?.stringValue }
+        #expect(labels.contains { $0.contains("2件収録") })
+        #expect(view.view.bounds.contains(result.convert(result.bounds, to: view.view)))
+        let all = try view.drag(#require(view.dragAllOrigin))
+        #expect(all.writers as? [URL] == shelf.items.map(\.url))
+        all.end([])
+        let cancelled = try view.dragResult(named: "Shelf.zip")
+        cancelled.end([])
+        let first = try view.dragResult(named: "Shelf.zip")
+        first.end(.copy)
+        let second = try view.dragResult(named: "Shelf.zip")
+        second.end(.copy)
+        #expect(transfers.counts == (waiting: 2, writing: 0))
+        #expect(view.selectedIDs == [original.id, photo.id])
+        #expect(shelf.items.count == 4)
+        try view.press("戻る")
+        #expect(view.resultOrigin(named: "Shelf.zip") == nil)
+        #expect(view.button("ZIP にまとめる") != nil)
+        shelf.remove(view.selectedIDs)
+        try Data("edited".utf8).write(to: renamed)
+        let destination = TestFiles()
+        let rejected = try destination.storage.directory().appendingPathComponent("Shelf.zip")
+        #expect(throws: CocoaError(.userCancelled)) { try cancelled.provider.write(to: rejected) }
+        for provider in [second.provider, first.provider] {
+            #expect(provider.fileType == UTType.zip.identifier)
+            let copy = try destination.storage.makeFolder().appendingPathComponent("Shelf.zip")
+            try provider.write(to: copy)
+            try destination.storage.checkZIP(at: copy, contents: ["更新.pdf": Data("map".utf8), "湖.png": Data("photo".utf8)])
+        }
+        #expect(transfers.counts == (waiting: 0, writing: 0))
+    }
+
+    @Test func failureIdentifiesTheItemAndShowsTheReasonWithoutOfferingAPartialResult() async throws {
+        let name = String(repeating: "資料", count: 35) + ".pdf"
+        let missing = try files.makeFile(name)
+        shelf.append([.file(FileReference(url: missing))])
+        try select([0, 3])
+        try FileManager.default.removeItem(at: missing)
+        let reason = "ファイルを読み込めません。元のファイルが移動または削除されていないか確認してください。"
+        view.makeArchive = { items in
+            #expect(items.map(\.isAvailable) == [true, false])
+            throw ZIPArchive.Failure(index: 1, reason: reason)
+        }
+        await (try start()).value
+        view.view.layoutSubtreeIfNeeded()
+        let fields = view.view.descendants.compactMap { $0 as? NSTextField }
+        let item = try #require(fields.first { $0.toolTip?.contains(name) == true && $0.textColor == .systemRed })
+        let message = try #require(fields.first { $0.stringValue == reason })
+        #expect(item.stringValue == "2. \(name)")
+        #expect(message.frame.height > item.frame.height)
+        for field in [item, message] {
+            #expect(view.view.bounds.contains(field.convert(field.bounds, to: view.view)))
+        }
+        #expect(view.resultOrigin(named: "Shelf.zip") == nil)
+        #expect(view.button("ZIP にまとめる") != nil)
+        #expect(view.selectedIDs == [shelf.items[0].id, shelf.items[3].id])
+    }
+
+    @Test func onlyChangesToTheSelectedItemsDiscardAnExistingResult() async throws {
+        try select([0, 1])
+        await (try start()).value
+        let result = try #require(view.resultOrigin(named: "Shelf.zip"))
+        view.toolSettings.setVisible(false, tool: .zip, for: .multiple)
+        shelf.remove([shelf.items[2].id])
+        #expect(view.resultOrigin(named: "Shelf.zip") === result)
+        try select([1])
+        #expect(view.resultOrigin(named: "Shelf.zip") == nil)
+        try select([1])
+        #expect(view.resultOrigin(named: "Shelf.zip") == nil)
+        #expect(view.button("ZIP にまとめる") == nil)
+        view.toolSettings.reset(.multiple)
+        await (try start()).value
+        shelf.remove([shelf.items[0].id])
+        #expect(view.resultOrigin(named: "Shelf.zip") == nil)
+        #expect(view.selectedIDs == [shelf.items[0].id])
+    }
+
+    enum Change: CaseIterable { case cancel, reselect, reorder, remove, clear, quit }
+
+    @Test(arguments: Change.allCases)
+    func cancelledWorkCannotPublishEvenWhenTheSameSelectionReturns(_ change: Change) async throws {
+        try select([0, 1])
+        let (started, signal) = AsyncStream.makeStream(of: Void.self)
+        let resume = DispatchSemaphore(value: 0)
+        view.makeArchive = { _ in
+            signal.yield(())
+            signal.finish()
+            try #require(resume.wait(timeout: .now() + 5) == .success)
+            #expect(Task.isCancelled)
+            return Data([1])
+        }
+        let task = try start()
+        for await _ in started { break }
+        switch change {
+        case .cancel: try view.press("キャンセル")
+        case .reselect: try select([1, 1])
+        case .reorder:
+            let up = try #require(view.view.descendants.compactMap { $0 as? NSButton }.first { $0.title == "↑" && $0.tag == 1 })
+            up.performClick(nil)
+            #expect(view.selectedIDs == [shelf.items[1].id, shelf.items[0].id])
+        case .remove: shelf.remove([shelf.items[0].id])
+        case .clear: try view.press("選択解除")
+        case .quit: view.cancelZIPCreation()
+        }
+        resume.signal()
+        await task.value
+        #expect(view.resultOrigin(named: "Shelf.zip") == nil)
+        #expect(view.button("キャンセル") == nil)
+        if view.selectedIDs.count == 2 { #expect(view.button("ZIP にまとめる") != nil) }
+    }
+}

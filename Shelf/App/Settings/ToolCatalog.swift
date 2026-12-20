@@ -28,6 +28,9 @@ extension ShelfTool {
         case .markdown:
             ("arrow.down.doc", .systemIndigo, "引用や出典を選択順にまとめます。",
              "2件以上選ぶと、文章を引用、Web リンクを出典、HTML ファイルをコードとしてまとめます。コピーの前に除外した項目を確認できます。")
+        case .zip:
+            ("doc.zipper", .systemPurple, "選んだ項目を1つの ZIP にします。",
+             "2件以上、合計64 MiB までのファイルを選択順にまとめます。同名のファイルには連番を付けます。フォルダやシンボリックリンクが含まれると作成できません。")
         case .copyLink:
             ("link", .systemBlue, "リンク先の URL をコピーします。",
              "Web リンクの URL だけをコピーします。リンク先のページは開きません。文字列として届いた URL は文章として扱います。")
@@ -215,6 +218,7 @@ extension SettingsWindow: NSSearchFieldDelegate {
         case .text: ("選択した文章", "確認してコピー")
         case .html: ("選択した文章", tools.htmlFilename.rawValue)
         case .markdown: ("引用 ＋ 出典", "Markdown")
+        case .zip: ("画像 ＋ PDF", FileResult.zipName)
         case .copyName: ("資料.txt", tools.includesExtension ? "資料.txt" : "資料")
         case .copyLink: ("Web リンク", "https://example.com")
         }

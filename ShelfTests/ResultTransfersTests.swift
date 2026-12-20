@@ -11,7 +11,7 @@ final class ResultTransfersTests {
 
     @Test func tenCopiesUseTheSameBytesWithoutOfferingASenderFile() throws {
         let text = "<p>棚 🗂️</p>\r\n" + String(repeating: "x", count: 1_000_000) + "\n"
-        let html = HTMLResult(text: text)
+        let html = FileResult.html(text)
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         var copies: [URL] = []
@@ -44,7 +44,7 @@ final class ResultTransfersTests {
         let text = "一行目\r\n二行目\n"
         let input = try source.storage.write(Data(text.utf8), named: "source.txt")
         shelf.shelf.append([.generated(input, .text)])
-        let html = HTMLResult(text: try input.readText())
+        let html = FileResult.html(try input.readText())
         let first = transfers.offer(html)
         let delayed = transfers.offer(html)
         first.end(.copy)
@@ -74,14 +74,14 @@ final class ResultTransfersTests {
     }
 
     @Test func delayedRequestKeepsTheOldResultAfterRegeneration() throws {
-        var html = HTMLResult(text: "first")
+        var html = FileResult.html("first")
         let provider: NSFilePromiseProvider
         do {
             let old = transfers.offer(html)
             old.end(.copy)
             provider = old.provider
         }
-        html = HTMLResult(text: "second")
+        html = FileResult.html("second")
         let next = transfers.offer(html)
         let first = try files.storage.makeFolder().appendingPathComponent("index.html")
         let second = try files.storage.makeFolder().appendingPathComponent("index.html")
@@ -97,7 +97,7 @@ final class ResultTransfersTests {
     @Test func terminationReceivesChangesInTheModalRunLoop() throws {
         var notified = false
         let transfers = ResultTransfers { notified = true }
-        let offer = transfers.offer(HTMLResult(text: "page"))
+        let offer = transfers.offer(FileResult.html("page"))
         offer.end(.copy)
         RunLoop.main.run(mode: .modalPanel, before: Date())
         #expect(notified)
@@ -113,7 +113,7 @@ final class ResultTransfersTests {
     }
 
     @Test func cancellingOneDragAndThenAllWaitingRejectsLateRequests() throws {
-        let html = HTMLResult(text: "page")
+        let html = FileResult.html("page")
         let cancelled = transfers.offer(html)
         let accepted = transfers.offer(html)
         let url = try files.storage.directory().appendingPathComponent("index.html")
@@ -128,8 +128,8 @@ final class ResultTransfersTests {
     }
 
     @Test func cancellationAndDuplicatesCannotEndAWriteInsideItsCompletion() throws {
-        let active = transfers.offer(HTMLResult(text: "first"))
-        let waiting = transfers.offer(HTMLResult(text: "second"))
+        let active = transfers.offer(FileResult.html("first"))
+        let waiting = transfers.offer(FileResult.html("second"))
         let folder = try files.storage.directory()
         let original = folder.appendingPathComponent("index.html")
         let duplicate = folder.appendingPathComponent("other.html")
@@ -154,7 +154,7 @@ final class ResultTransfersTests {
         try Data("original".utf8).write(to: original)
         try manager.createSymbolicLink(at: link, withDestinationURL: original)
         for url in [original, link] {
-            let offer = transfers.offer(HTMLResult(text: "new"))
+            let offer = transfers.offer(FileResult.html("new"))
             #expect(throws: POSIXError(.EEXIST)) { try offer.provider.write(to: url) }
             #expect(transfers.counts == (waiting: 0, writing: 0))
         }

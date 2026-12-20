@@ -12,11 +12,23 @@ struct ToolSettingsTests {
         #expect(tools.htmlFilename == .index)
         #expect(tools.includesExtension)
         #expect(tools.visible(for: .text) == [.text, .html])
-        #expect(tools.visible(for: .multiple) == [.markdown])
+        #expect(tools.visible(for: .multiple) == [.markdown, .zip])
         for input in ToolInput.allCases where input != .text && input != .multiple {
             #expect(tools.order(for: input) == (input == .web ? [.copyLink] : [.copyName]))
             #expect(tools.visible(for: input).isEmpty)
         }
+    }
+
+    @Test(arguments: [true, false])
+    func existingMarkdownSettingsStartWithZIPVisible(markdownVisible: Bool) {
+        settings.defaults.set([
+            "multiple": ["order": ["markdown"], "visible": markdownVisible ? ["markdown"] : []]
+        ], forKey: "toolSettings")
+        let tools = preferences.toolSettings
+        #expect(tools.order(for: .multiple) == [.markdown, .zip])
+        #expect(tools.visible(for: .multiple) == (markdownVisible ? [.markdown, .zip] : [.zip]))
+        preferences.toolSettings = tools
+        #expect(preferences.toolSettings == tools)
     }
 
     @Test func restoringAndResettingOneInputPreservesOtherInputsAndSharedOutput() {
@@ -39,7 +51,7 @@ struct ToolSettingsTests {
         #expect(restored.visible(for: .text) == [.html, .text])
         restored.reset(.text)
         #expect(restored.visible(for: .text) == [.text, .html])
-        #expect(restored.visible(for: .multiple).isEmpty)
+        #expect(restored.visible(for: .multiple) == [.zip])
         #expect(restored.visible(for: .web) == [.copyLink])
         #expect(restored.visible(for: .png) == [.copyName])
         #expect(restored.htmlFilename == .preview)

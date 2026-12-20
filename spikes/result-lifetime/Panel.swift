@@ -12,7 +12,7 @@ final class Panel: NSObject, NSApplicationDelegate {
     private enum Delivery {
         case file(Output)
         case promise(PromisedHTML)
-        case product(HTMLResult)
+        case product(FileResult)
     }
 
     private let window = ShelfPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 104))
@@ -37,7 +37,7 @@ final class Panel: NSObject, NSApplicationDelegate {
         case .product, .productDelayed:
             make = {
                 let bytes = PromisedHTML.pageData($0)
-                return .product(HTMLResult(text: String(decoding: bytes, as: UTF8.self)))
+                return .product(.html(String(decoding: bytes, as: UTF8.self)))
             }
         }
         output = try make(generation)

@@ -1,0 +1,111 @@
+import Foundation
+import Testing
+@testable import Shelf
+
+@MainActor
+struct ZIPArchiveTests {
+    private let files = TestFiles()
+
+    @Test func extractsOnlyTheSelectedFilesWithTheirOriginalBytesAndDistinctNames() throws {
+        let storage = files.storage
+        let first = try storage.makeFolder().appendingPathComponent("資料.pdf")
+        let second = try storage.makeFolder().appendingPathComponent("資料.pdf")
+        let binary = Data((0...255).map(UInt8.init)) + Data(repeating: 0xFF, count: 1024 * 1024)
+        try binary.write(to: first)
+        try Data("別の資料".utf8).write(to: second)
+        let text = try storage.write(Data("本文\r\n".utf8), named: "メモ.txt")
+        let link = try PropertyListSerialization.data(fromPropertyList: ["URL": "https://example.org/"], format: .xml, options: 0)
+        let web = try storage.write(link, named: "出典.webloc")
+        let empty = try storage.write(Data(), named: "空.png")
+        let other = try files.makeFile("資料 2.PDF", contents: "先着")
+        _ = try files.makeFile("選択外.txt")
+        let zip = try ZIPArchive.make([
+            .file(FileReference(url: second)), .file(FileReference(url: other)), .file(FileReference(url: first)),
+            .generated(text, .text), .generated(web, .webURL), .generated(empty, .promise),
+        ])
+        let archive = try storage.write(zip, named: "Shelf.zip")
+        let expected = [
+            "資料.pdf": Data("別の資料".utf8), "資料 2.PDF": Data("先着".utf8), "資料 3.pdf": binary,
+            "メモ.txt": Data("本文\r\n".utf8), "出典.webloc": link, "空.png": Data(),
+        ]
+        try storage.checkZIP(at: archive.url, contents: expected)
+        #expect(try Data(contentsOf: first) == binary)
+        #expect(try Data(contentsOf: second) == Data("別の資料".utf8))
+    }
+
+    @Test func refusesToFollowLinksOrReadAReplacementAndReportsTheFailingItem() throws {
+        let folder = try files.storage.makeFolder()
+        let original = try files.makeFile("原本.png")
+        let first = ShelfItem.file(FileReference(url: original))
+        let link = folder.appendingPathComponent("参照.png")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: original)
+        let replaced = try files.storage.write(Data(), named: "受信.pdf")
+        try Data("replacement".utf8).write(to: replaced.url, options: .atomic)
+        let hidden = try files.makeFile("._photo")
+        let unsafe = try files.makeFile("..\\escape")
+        let missing = try files.makeFile("削除.pdf")
+        let stale = FileReference(url: missing)
+        try FileManager.default.removeItem(at: missing)
+        let invalid: [ShelfItem] = [
+            .file(FileReference(url: folder)), .file(FileReference(url: link)), .generated(replaced, .promise),
+            .file(FileReference(url: hidden)), .file(FileReference(url: unsafe)), .file(stale),
+        ]
+        for item in invalid {
+            #expect {
+                _ = try ZIPArchive.make([first, item])
+            } throws: { error in
+                guard let failure = error as? ZIPArchive.Failure else { return false }
+                return failure.index == 1 && !failure.reason.isEmpty
+            }
+        }
+        #expect(try Data(contentsOf: replaced.url) == Data("replacement".utf8))
+        #expect(try Data(contentsOf: original) == Data("x".utf8))
+    }
+
+    @Test func rejectsASelectionOneByteOverTheCombinedLimit() throws {
+        let first = try files.makeFile("1.txt")
+        let large = try files.makeFile("2.bin")
+        let handle = try FileHandle(forWritingTo: large)
+        try handle.truncate(atOffset: 64 * 1024 * 1024)
+        try handle.close()
+        let items: [ShelfItem] = [.file(FileReference(url: first)), .file(FileReference(url: large))]
+        #expect {
+            _ = try ZIPArchive.make(items)
+        } throws: { error in
+            (error as? ZIPArchive.Failure)?.index == 1
+        }
+    }
+
+    @Test func anUnreachableOriginalIsReportedAsUnreadable() throws {
+        let missing = try files.storage.directory().appendingPathComponent("未取得.pdf")
+        let item = ShelfItem.file(FileReference(url: missing))
+        #expect {
+            _ = try ZIPArchive.make([item])
+        } throws: { error in
+            (error as? ZIPArchive.Failure)?.reason == "読み取れません"
+        }
+    }
+
+    @Test func cancellationDoesNotProduceAnArchive() async throws {
+        let items = try ["a.txt", "b.txt"].map { ShelfItem.file(FileReference(url: try files.makeFile($0))) }
+        let task = Task { try ZIPArchive.make(items) }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+}
+
+extension TemporaryStorage {
+    func checkZIP(at archive: URL, contents expected: [String: Data]) throws {
+        let output = try makeFolder()
+        let ditto = Process()
+        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        ditto.arguments = ["-xk", archive.path, output.path]
+        try ditto.run()
+        ditto.waitUntilExit()
+        try #require(ditto.terminationStatus == 0)
+        #expect(try Set(FileManager.default.contentsOfDirectory(atPath: output.path)) == Set(expected.keys))
+        for (name, bytes) in expected {
+            #expect(try Data(contentsOf: output.appendingPathComponent(name)) == bytes)
+        }
+    }
+}
