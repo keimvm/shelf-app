@@ -3,10 +3,20 @@ import CoreGraphics
 /// The saved layout is a maximum. Fitting it beside the pointer never changes the saved choice.
 struct ShelfLayout: Equatable {
     enum CardSize: String, CaseIterable {
-        case small, standard, large
+        case tiny, small, standard, large
+
+        var label: String {
+            switch self {
+            case .tiny: "極小"
+            case .small: "小"
+            case .standard: "標準"
+            case .large: "大"
+            }
+        }
 
         var size: CGSize {
             switch self {
+            case .tiny: CGSize(width: 108, height: 134)
             case .small: CGSize(width: 148, height: 168)
             case .standard: CGSize(width: 188, height: 202)
             case .large: CGSize(width: 228, height: 236)
@@ -35,7 +45,7 @@ struct ShelfLayout: Equatable {
         if result.size.width > width {
             result.cardSize = CardSize.allCases.last { size in
                 ShelfLayout(columns: result.columns, cardSize: size).size.width <= width
-            } ?? .small
+            } ?? .tiny
         }
         return result
     }

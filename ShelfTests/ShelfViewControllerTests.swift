@@ -225,6 +225,33 @@ final class ShelfViewControllerTests {
         try controller.press("ペースト")
     }
 
+    @Test func tinyShelfFitsASingleToolAndItsHTMLResult() throws {
+        startEmpty()
+        controller.shelfLayout = ShelfLayout(columns: 2, cardSize: .tiny)
+        controller.toolSettings.setVisible(false, tool: .text, for: .text)
+        controller.toolSettings.htmlFilename = .preview
+        func resize() {
+            window.setContentSize(controller.panelSize)
+            controller.view.layoutSubtreeIfNeeded()
+            #expect(controller.view.bounds.width == 252)
+        }
+        resize()
+        try paste("<h1>原文</h1>", as: .string)
+        let item = try #require(shelf.items.first)
+        try controller.cell(0).onSelect?(item.id, false)
+        resize()
+        let button = try #require(controller.button("HTML ファイルにする"))
+        #expect(button.frame.width >= button.fittingSize.width)
+        #expect(controller.view.bounds.contains(button.convert(button.bounds, to: controller.view)))
+        try controller.press("HTML ファイルにする")
+        resize()
+        let origin = try #require(controller.resultOrigin(named: "preview.html"))
+        #expect(controller.view.bounds.contains(origin.convert(origin.bounds, to: controller.view)))
+        for label in origin.descendants.compactMap({ $0 as? NSTextField }) {
+            #expect(label.frame.width >= label.fittingSize.width)
+        }
+    }
+
     @Test func pastedHTMLCanBeDeliveredTwice() throws {
         startEmpty()
         try pasteAndDeliverHTML(keeping: [])

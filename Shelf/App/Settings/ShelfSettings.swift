@@ -12,7 +12,7 @@ extension SettingsWindow {
         let columns = NSSegmentedControl(labels: ShelfLayout.columnRange.map { "\($0)枚" }, trackingMode: .selectOne,
                                          target: self, action: #selector(changeColumns))
         columns.selectedSegment = layout.columns - ShelfLayout.columnRange.lowerBound
-        let sizes = NSSegmentedControl(labels: ["小", "標準", "大"], trackingMode: .selectOne,
+        let sizes = NSSegmentedControl(labels: ShelfLayout.CardSize.allCases.map(\.label), trackingMode: .selectOne,
                                        target: self, action: #selector(changeCardSize))
         sizes.selectedSegment = ShelfLayout.CardSize.allCases.firstIndex(of: layout.cardSize)!
         for control in [columns, sizes] {

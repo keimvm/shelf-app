@@ -102,6 +102,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             let orderOrigin = orderList?.documentVisibleRect.origin
             let previewOrigin = previewScroll?.documentVisibleRect.origin
             strip.resize(to: shelfLayout) {
+                updateToolbar()
                 updatePager()
                 renderTools()
                 onSizeChange?()
@@ -114,6 +115,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     // Four small cards can leave less room for tools than three large ones.
     private var wideTools: Bool { shelfLayout.size.width >= ShelfController.size.width }
     private var compactTools: Bool { shelfLayout.size.width < 520 }
+    private var toolWidth: CGFloat { shelfLayout.size.width - (wideTools ? 340 : 36) }
+    private var narrow: Bool { toolWidth < 280 }
     private lazy var pagerHeight = strip.pager.heightAnchor.constraint(equalToConstant: 0)
     private var statusOverflow: CGFloat = 0
     var panelSize: CGSize {
@@ -127,6 +130,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private lazy var collapsedStatus = promiseStatus.heightAnchor.constraint(equalToConstant: 0)
     private let pasteStatus = NSTextField(labelWithString: "")
     private lazy var collapsedPasteStatus = pasteStatus.heightAnchor.constraint(equalToConstant: 0)
+    private lazy var pasteButton = ShelfButton("ペースト", symbol: "list.clipboard", radius: 16,
+                                               target: self, action: #selector(pasteItem(_:)))
+    private let dragAllIcon = NSImageView(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)!)
     private let dragAll = ShelfDragOriginView()
     private let dragAllCount = NSTextField(labelWithString: "")
     private let tools = NSStackView()
@@ -198,7 +204,6 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         hideButton.contentTintColor = .labelColor
         hideButton.toolTip = "隠す（項目は残ります）"
 
-        let pasteButton = ShelfButton("ペースト", symbol: "list.clipboard", radius: 16, target: self, action: #selector(pasteItem(_:)))
         pasteButton.toolTip = "テキストか Web リンクを1件追加"
 
         emptyState.orientation = .vertical
@@ -223,7 +228,6 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         pasteStatus.setAccessibilityElement(true)
         pasteStatus.setAccessibilityLabel("ペーストの結果")
 
-        let dragAllIcon = NSImageView(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)!)
         let grip = settingsIcon("circle.grid.3x3.fill", color: .labelColor, size: 11)
         grip.unregisterDraggedTypes()
         dragAllIcon.unregisterDraggedTypes()
@@ -241,10 +245,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             let center = NSPoint(x: dragAll.bounds.midX, y: dragAll.bounds.midY)
             beginDragOut(shelf.refreshFiles(), from: dragAll.convert(Self.iconFrame(centeredAt: center), to: view), event: event)
         }
-        for subview in [dragAllIcon, dragAllCount, grip] {
-            subview.translatesAutoresizingMaskIntoConstraints = false
-            dragAll.addSubview(subview)
-        }
+        let dragContents = NSStackView.row([dragAllIcon, dragAllCount, grip], spacing: 7)
+        dragContents.setCustomSpacing(6, after: dragAllIcon)
+        dragContents.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 13)
+        dragAll.embed(dragContents)
 
         foreground = [dropView, handle, hideButton, pasteButton, dragAll]
         for subview in foreground {
@@ -279,21 +283,14 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             dragAll.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -17),
             dragAll.centerYAnchor.constraint(equalTo: handle.centerYAnchor),
             dragAll.heightAnchor.constraint(equalToConstant: 32),
-            dragAllIcon.leadingAnchor.constraint(equalTo: dragAll.leadingAnchor, constant: 14),
-            dragAllIcon.centerYAnchor.constraint(equalTo: dragAll.centerYAnchor),
-            dragAllCount.leadingAnchor.constraint(equalTo: dragAllIcon.trailingAnchor, constant: 6),
-            dragAllCount.centerYAnchor.constraint(equalTo: dragAll.centerYAnchor),
-            grip.leadingAnchor.constraint(equalTo: dragAllCount.trailingAnchor, constant: 7),
-            grip.trailingAnchor.constraint(equalTo: dragAll.trailingAnchor, constant: -13),
-            grip.centerYAnchor.constraint(equalTo: dragAll.centerYAnchor),
 
             promiseStatus.topAnchor.constraint(equalTo: handle.bottomAnchor),
             promiseStatus.leadingAnchor.constraint(equalTo: strip.leadingAnchor, constant: 8),
             promiseStatus.trailingAnchor.constraint(equalTo: strip.trailingAnchor, constant: -8),
 
             pasteStatus.topAnchor.constraint(equalTo: promiseStatus.bottomAnchor),
-            pasteStatus.leadingAnchor.constraint(equalTo: promiseStatus.leadingAnchor),
-            pasteStatus.trailingAnchor.constraint(equalTo: promiseStatus.trailingAnchor),
+            pasteStatus.leadingAnchor.constraint(equalTo: dropView.leadingAnchor, constant: 8),
+            pasteStatus.trailingAnchor.constraint(equalTo: dropView.trailingAnchor, constant: -8),
 
             strip.topAnchor.constraint(equalTo: pasteStatus.bottomAnchor),
             strip.bottomAnchor.constraint(equalTo: pager.topAnchor),
@@ -397,6 +394,16 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         pagerHeight.constant = strip.pager.isHidden ? 0 : 34
     }
 
+    private func updateToolbar() {
+        pasteButton.imagePosition = narrow ? .imageOnly : .imageLeading
+        dragAllIcon.isHidden = narrow
+        let available = shelf.items.count(where: \.isAvailable)
+        dragAll.isHidden = available == 0
+        let prefix = available == shelf.items.count ? "全" : "渡せる"
+        dragAllCount.stringValue = (narrow ? "" : prefix) + "\(available)件"
+        dragAll.setAccessibilityLabel("すべての項目をドラッグ（\(available)件）")
+    }
+
     /// Shows the shelf's current items.
     func reload() {
         let oldPagerHeight = pagerHeight.constant
@@ -411,15 +418,14 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             }
         }
         showPasteError(nil)
-        let available = shelf.items.count(where: \.isAvailable)
-        dragAll.isHidden = available == 0
-        dragAllCount.stringValue = (available == shelf.items.count ? "全" : "渡せる") + "\(available)件"
-        dragAll.setAccessibilityLabel("すべての項目をドラッグ（\(available)件）")
+        updateToolbar()
         if oldPagerHeight != pagerHeight.constant { onSizeChange?() }
         view.layoutSubtreeIfNeeded()
         let added = shelf.items.count - strip.count
         strip.reload(count: shelf.items.count)
-        if added > 0, view.window != nil { handle.confirm("\(added)件追加しました") }
+        if added > 0, view.window != nil {
+            handle.confirm(narrow ? "\(added)件追加" : "\(added)件追加しました")
+        }
     }
 
     private func select(_ id: ShelfItem.ID, command: Bool) {
@@ -446,7 +452,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         selection = Selection(ids, in: shelf.items, showsOrder: true)
         view.layoutSubtreeIfNeeded()
         orderList?.revealMoveUp(to: sender.tag - 1)
-        handle.confirm("\(sender.tag)番目に移動しました")
+        handle.confirm(narrow ? "\(sender.tag)番に移動" : "\(sender.tag)番目に移動しました")
     }
 
     @objc private func clearSelection(_ sender: NSButton) {
@@ -575,7 +581,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             return
         }
         selection?.body = .idle
-        handle.confirm("コピーしました")
+        handle.confirm(narrow ? "コピー完了" : "コピーしました")
     }
 
     private func updateTools() {
@@ -606,7 +612,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let left = NSStackView.column([header], spacing: 6)
         let right = NSStackView.column([], spacing: 8, alignment: .trailing)
         header.widthAnchor.constraint(equalTo: left.widthAnchor).isActive = true
-        let actions = NSStackView.row([NSView()], spacing: 8)
+        let spacer = NSView()
+        let actions = NSStackView.row([spacer], spacing: 8)
         func addResult(_ result: FileResult) {
             let origin = fileDragOrigin(for: result, count: count)
             // With two small cards the result and the return buttons need separate rows.
@@ -676,7 +683,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                 let reason = NSTextField(wrappingLabelWithString: message)
                 reason.font = .systemFont(ofSize: 12, weight: .medium)
                 reason.textColor = .systemRed
-                reason.preferredMaxLayoutWidth = shelfLayout.size.width - (wideTools ? 340 : 36)
+                reason.preferredMaxLayoutWidth = toolWidth
                 right.addRow(reason)
             }
             let visible = selection.input.map { toolSettings.visible(for: $0) } ?? []
@@ -695,12 +702,12 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                 hint.font = .systemFont(ofSize: 12, weight: .medium)
                 hint.textColor = .secondaryLabelColor
                 hint.alignment = .right
-                hint.preferredMaxLayoutWidth = shelfLayout.size.width - (wideTools ? 340 : 36)
+                hint.preferredMaxLayoutWidth = toolWidth
                 right.addRow(hint)
             } else {
                 let buttons = candidates.map { toolButton($0, for: selection) }
                 if buttons.count == 1 {
-                    buttons[0].widthAnchor.constraint(equalToConstant: 280).isActive = true
+                    buttons[0].widthAnchor.constraint(equalToConstant: min(280, toolWidth)).isActive = true
                     right.addArrangedSubview(buttons[0])
                 } else {
                     let group = NSStackView.row(buttons)
@@ -713,9 +720,20 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                 }
             }
         }
-        if actions.arrangedSubviews.count > 1 { right.addRow(actions) }
+        if actions.arrangedSubviews.count > 1 {
+            if narrow && actions.fittingSize.width > toolWidth {
+                spacer.removeFromSuperview()
+                actions.orientation = .vertical
+                actions.alignment = .trailing
+            }
+            right.addRow(actions)
+        }
         header.addArrangedSubview(NSView())
         header.addArrangedSubview(link("選択解除", #selector(clearSelection(_:))))
+        if narrow && header.fittingSize.width > toolWidth {
+            summary.removeFromSuperview()
+            left.insertArrangedSubview(summary, at: 0)
+        }
         if showOrder {
             let list = SelectionList(names: selection.items.map(\.name), preview: markdown, target: self, action: #selector(moveSelectionUp(_:)))
             left.addRow(list)
@@ -784,7 +802,12 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         icon.imageScaling = .scaleProportionallyUpOrDown
         let name = settingsLabel(result.name, size: 15, weight: .semibold)
         let action = compactTools ? "ドラッグしてコピー" : "何度でもドラッグしてコピー"
-        let hint = settingsLabel(count > 1 ? "\(count)件収録・\(action)" : action, size: 11, color: .secondaryLabelColor)
+        let detail = switch count {
+        case 1: action
+        case _ where narrow: "\(count)件収録・ドラッグ"
+        default: "\(count)件収録・\(action)"
+        }
+        let hint = settingsLabel(detail, size: 11, color: .secondaryLabelColor)
         let labels = NSStackView.column([name, hint], spacing: 3)
         let grip = settingsIcon("circle.grid.3x3.fill", size: 12)
         grip.unregisterDraggedTypes()
@@ -794,7 +817,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         NSLayoutConstraint.activate([
             icon.widthAnchor.constraint(equalToConstant: 40),
             icon.heightAnchor.constraint(equalToConstant: 40),
-            origin.widthAnchor.constraint(equalToConstant: compactTools ? 262 : 350),
+            origin.widthAnchor.constraint(equalToConstant: min(toolWidth, compactTools ? 262 : 350)),
         ])
         origin.setAccessibilityElement(true)
         origin.setAccessibilityRole(.group)
@@ -971,6 +994,7 @@ private final class ShelfHandleView: NSView {
         super.init(frame: frame)
         message.isHidden = true
         message.lineBreakMode = .byTruncatingTail
+        message.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         message.translatesAutoresizingMaskIntoConstraints = false
         addSubview(message)
         let center = message.centerXAnchor.constraint(equalTo: centerXAnchor)
