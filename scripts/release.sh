@@ -69,8 +69,6 @@ swift scripts/dmg/background.swift "$payload/.background/install.png"
 
 if [ "$mode" = notarized ]; then
     codesign --force --sign "$SHELF_SIGN_IDENTITY" --options runtime --timestamp \
-        --entitlements OkinekoFinderService/Service.entitlements "$payload/Okineko.app/Contents/Helpers/OkinekoFinderService.app"
-    codesign --force --sign "$SHELF_SIGN_IDENTITY" --options runtime --timestamp \
         --entitlements Shelf/Resources/Shelf.entitlements "$payload/Okineko.app"
 fi
 codesign --verify --deep --strict "$payload/Okineko.app"

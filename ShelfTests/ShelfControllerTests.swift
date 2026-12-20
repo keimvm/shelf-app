@@ -148,44 +148,6 @@ final class ShelfControllerTests {
         #expect(controller.shelf.items.map(\.name) == ["keep me.txt"])
     }
 
-    @Test func openingFilesAddsSplitDeliveriesAndKeepsTheSelection() throws {
-        let folder = try files.storage.makeFolder()
-        let first = try files.makeFile("first.txt")
-        let second = try files.makeFile("second.txt")
-
-        controller.openFiles([folder], near: point)
-        #expect(controller.isVisible)
-        let view = try #require(controller.viewController)
-        let id = try #require(controller.shelf.items.first?.id)
-        try view.cell(0).onSelect?(id, false)
-        controller.openFiles([first, second, folder], near: point)
-        #expect(controller.isVisible)
-        #expect(controller.shelf.items.map(\.url) == [folder, first, second])
-        #expect(controller.shelf.items.map(\.isAvailable) == [true, true, true])
-        #expect(view.selectedIDs == [id])
-
-        controller.hide()
-        controller.openFiles([first, second], near: point)
-        #expect(controller.isVisible)
-        #expect(controller.shelf.items.map(\.url) == [folder, first, second])
-        #expect(view.selectedIDs == [id])
-    }
-
-    @Test func openingURLsRequiresAFileAndNeverRemovesTheOriginal() throws {
-        let web = try #require(URL(string: "https://example.com"))
-        controller.openFiles([], near: point)
-        controller.openFiles([web], near: point)
-        #expect(!controller.isVisible)
-        #expect(controller.shelf.items.isEmpty)
-
-        let file = try files.makeFile("original.txt")
-        controller.openFiles([web, file], near: point)
-        #expect(controller.isVisible)
-        #expect(controller.shelf.items.map(\.url) == [file])
-        controller.clear()
-        #expect(try String(contentsOf: file, encoding: .utf8) == "x")
-    }
-
     @Test func previewKeepsTheGridAndControlsOnScreenAcrossHideAndShow() throws {
         let item = try putText("first\nsecond")
         let view = try #require(controller.viewController)

@@ -30,7 +30,7 @@ run_tests() {
     if [ "$repeat" != 1 ]; then set -- "$@" -test-iterations "$repeat"; fi
     xcodebuild test -project Shelf.xcodeproj -scheme Shelf \
         -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build/DerivedData.noindex \
-        -resultBundlePath "$result" -quiet EXCLUDED_SOURCE_FILE_NAMES=OkinekoFinderService.app "$@"
+        -resultBundlePath "$result" -quiet "$@"
 }
 
 mkdir -p build
