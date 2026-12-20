@@ -34,11 +34,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     /// Shows the number of items on the shelf. Call after it changes.
     func update() {
         let count = shelf.shelf.items.count
-        statusItem.button?.image = NSImage(
-            systemSymbolName: count == 0 ? "tray" : "tray.full",
-            accessibilityDescription: count == 0 ? "Shelf" : "Shelf（\(count) 項目）"
-        )
-        statusItem.button?.title = count == 0 ? "" : "\(count)"
+        let isEmpty = count == 0
+        statusItem.button?.image = NSImage(resource: isEmpty ? .statusCatSleeping : .statusCatAwake)
+        statusItem.button?.title = isEmpty ? "" : "\(count)"
+        statusItem.button?.setAccessibilityLabel(isEmpty ? "Shelf" : "Shelf（\(count) 項目）")
     }
 
     private func makeMenu() -> NSMenu {

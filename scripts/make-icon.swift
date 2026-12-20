@@ -1,43 +1,43 @@
 #!/usr/bin/env swift
-// Draws the app icon (files in a tray) and writes Shelf/Resources/Assets.xcassets/AppIcon.appiconset.
+// Draws Keeper, the Shelf app icon.
 // Usage: swift scripts/make-icon.swift
 import AppKit
 
-// The artwork is laid out on a 100-unit design grid (y down); the icon body spans 6...94.
-let designBody = CGRect(x: 6, y: 6, width: 88, height: 88)
-// macOS icon grid on a 1024 canvas: an 824-point body inset by 100.
-let bodyInset = 100.0 / 1024.0
-let cornerRatio = 185.4 / 824.0
+// Keeper sits on a 256-unit square inside the macOS icon grid (824 of 1024 pixels).
+let canvas = CGRect(x: 0, y: 0, width: 256, height: 256)
 
-func color(_ hex: UInt32) -> CGColor {
+func color(_ hex: UInt32, alpha: CGFloat = 1) -> CGColor {
     CGColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
-            blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+            blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
 }
 
-func fillRoundedRect(_ ctx: CGContext, _ rect: CGRect, radius: CGFloat, rotation degrees: CGFloat,
-                     around center: CGPoint, _ fill: CGColor) {
-    ctx.saveGState()
-    ctx.translateBy(x: center.x, y: center.y)
-    ctx.rotate(by: degrees * .pi / 180)
-    ctx.translateBy(x: -center.x, y: -center.y)
-    ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
-    ctx.setFillColor(fill)
-    ctx.fillPath()
-    ctx.restoreGState()
-}
-
-func trayPath() -> CGPath {
+func tilePath() -> CGPath {
     let path = CGMutablePath()
-    path.move(to: CGPoint(x: 22, y: 54))
-    path.addLine(to: CGPoint(x: 37, y: 54))
-    path.addLine(to: CGPoint(x: 41, y: 61))
-    path.addLine(to: CGPoint(x: 59, y: 61))
-    path.addLine(to: CGPoint(x: 63, y: 54))
-    path.addLine(to: CGPoint(x: 78, y: 54))
-    path.addLine(to: CGPoint(x: 78, y: 68))
-    path.addArc(tangent1End: CGPoint(x: 78, y: 73), tangent2End: CGPoint(x: 73, y: 73), radius: 5)
-    path.addLine(to: CGPoint(x: 27, y: 73))
-    path.addArc(tangent1End: CGPoint(x: 22, y: 73), tangent2End: CGPoint(x: 22, y: 68), radius: 5)
+    path.move(to: CGPoint(x: 128, y: 0))
+    for turn in 0..<4 {
+        let rotation = CGAffineTransform(translationX: 128, y: 128).rotated(by: CGFloat(turn) * .pi / 2)
+        path.addLine(to: CGPoint(x: 30, y: -128), transform: rotation)
+        path.addCurve(to: CGPoint(x: 100, y: -117), control1: CGPoint(x: 65, y: -128),
+                      control2: CGPoint(x: 83, y: -128), transform: rotation)
+        path.addQuadCurve(to: CGPoint(x: 117, y: -100), control: CGPoint(x: 110, y: -111), transform: rotation)
+        path.addCurve(to: CGPoint(x: 128, y: -30), control1: CGPoint(x: 128, y: -83),
+                      control2: CGPoint(x: 128, y: -65), transform: rotation)
+    }
+    path.closeSubpath()
+    return path
+}
+
+func pocketPath() -> CGPath {
+    let path = CGMutablePath()
+    path.move(to: CGPoint(x: 29, y: 83))
+    path.addCurve(to: CGPoint(x: 44, y: 76), control1: CGPoint(x: 28, y: 73), control2: CGPoint(x: 35, y: 70))
+    path.addLine(to: CGPoint(x: 85, y: 102))
+    path.addCurve(to: CGPoint(x: 171, y: 102), control1: CGPoint(x: 108, y: 99), control2: CGPoint(x: 148, y: 99))
+    path.addLine(to: CGPoint(x: 212, y: 76))
+    path.addCurve(to: CGPoint(x: 227, y: 83), control1: CGPoint(x: 221, y: 70), control2: CGPoint(x: 228, y: 73))
+    path.addLine(to: CGPoint(x: 219, y: 151))
+    path.addCurve(to: CGPoint(x: 128, y: 218), control1: CGPoint(x: 214, y: 195), control2: CGPoint(x: 183, y: 218))
+    path.addCurve(to: CGPoint(x: 37, y: 151), control1: CGPoint(x: 73, y: 218), control2: CGPoint(x: 42, y: 195))
     path.closeSubpath()
     return path
 }
@@ -47,55 +47,110 @@ func render(pixels: Int) -> NSBitmapImageRep {
                                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     let ctx = NSGraphicsContext(bitmapImageRep: rep)!.cgContext
-    let size = CGFloat(pixels)
-    // Flip to y-down so the coordinates match the design grid.
-    ctx.translateBy(x: 0, y: size)
-    ctx.scaleBy(x: 1, y: -1)
+    let inset = CGFloat(pixels) * 100 / 1024
+    let scale = (CGFloat(pixels) - 2 * inset) / canvas.width
+    ctx.translateBy(x: inset, y: CGFloat(pixels) - inset)
+    ctx.scaleBy(x: scale, y: -scale)
+    ctx.setLineCap(.round)
+    ctx.setLineJoin(.round)
 
-    let body = CGRect(x: 0, y: 0, width: size, height: size).insetBy(dx: size * bodyInset, dy: size * bodyInset)
-    let bodyPath = CGPath(roundedRect: body, cornerWidth: body.width * cornerRatio,
-                          cornerHeight: body.width * cornerRatio, transform: nil)
-
-    // Body with a soft drop shadow. Shadow offsets ignore the flip, so a negative y falls downward.
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -size * 0.01), blur: size * 0.02,
-                  color: CGColor(gray: 0, alpha: 0.3))
-    ctx.addPath(bodyPath)
-    ctx.setFillColor(color(0x185FA5))
-    ctx.fillPath()
-    ctx.restoreGState()
-
-    // Gentle top-to-bottom shading inside the body.
-    ctx.saveGState()
-    ctx.addPath(bodyPath)
-    ctx.clip()
-    let shading = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-                             colors: [color(0x2471BD), color(0x14528F)] as CFArray, locations: [0, 1])!
-    ctx.drawLinearGradient(shading, start: CGPoint(x: 0, y: body.minY), end: CGPoint(x: 0, y: body.maxY), options: [])
-    ctx.restoreGState()
-
-    // Map the design grid onto the body.
-    let scale = body.width / designBody.width
-    ctx.translateBy(x: body.minX, y: body.minY)
-    ctx.scaleBy(x: scale, y: scale)
-    ctx.translateBy(x: -designBody.minX, y: -designBody.minY)
-
-    // The inside of the tray, seen through the dip in its front edge.
-    ctx.setFillColor(color(0x0C447C))
-    ctx.fill(CGRect(x: 30, y: 54, width: 40, height: 10))
-
-    // At 32 px and below the back file blurs into the front one, so it is left out.
-    // The files run down into the tray, below its front edge.
-    if pixels > 32 {
-        fillRoundedRect(ctx, CGRect(x: 31, y: 26, width: 19, height: 38), radius: 2.5, rotation: -7,
-                        around: CGPoint(x: 40, y: 42), color(0x85B7EB))
+    func gradient(_ colors: [CGColor]) -> CGGradient {
+        CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors as CFArray, locations: nil)!
     }
-    fillRoundedRect(ctx, CGRect(x: 48, y: 22, width: 21, height: 42), radius: 2.5, rotation: 6,
-                    around: CGPoint(x: 58, y: 40), color(0xE6F1FB))
-    ctx.addPath(trayPath())
-    ctx.setFillColor(color(0xB5D4F4))
-    ctx.fillPath()
 
+    func shade(_ path: CGPath, _ colors: [UInt32], from: CGPoint, to: CGPoint) {
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.clip()
+        ctx.drawLinearGradient(gradient(colors.map { color($0) }), start: from, end: to,
+                               options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        ctx.restoreGState()
+    }
+
+    func glow(_ center: CGPoint, radius: CGFloat, tint: UInt32, alpha: CGFloat) {
+        let stops = gradient([color(tint, alpha: alpha), color(tint, alpha: 0)])
+        ctx.drawRadialGradient(stops, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [])
+    }
+
+    // Quartz shadows use device coordinates, even when the drawing is scaled and flipped.
+    func shadow(_ path: CGPath, offset: CGFloat, blur: CGFloat, alpha: CGFloat) {
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -offset * scale), blur: blur * scale,
+                      color: color(0x001839, alpha: alpha))
+        ctx.setFillColor(color(0x102241))
+        ctx.addPath(path)
+        ctx.fillPath()
+        ctx.restoreGState()
+    }
+
+    let tile = tilePath()
+    shadow(tile, offset: 6, blur: 10, alpha: 0.2)
+    ctx.addPath(tile)
+    ctx.clip()
+    shade(tile, [0x92FFFA, 0x27E8DF, 0x00B7DE, 0x027BEB],
+          from: CGPoint(x: 38, y: 8), to: CGPoint(x: 225, y: 246))
+    glow(CGPoint(x: 26, y: 49), radius: 161, tint: 0xB8FFDC, alpha: 0.73)
+    glow(CGPoint(x: 233, y: 38), radius: 174, tint: 0x02DCCC, alpha: 0.57)
+    ctx.addPath(tile)
+    ctx.setLineWidth(3)
+    ctx.setStrokeColor(color(0xFFFFFF, alpha: 0.32))
+    ctx.strokePath()
+
+    // The note and its two lines rotate together behind the ears.
+    ctx.saveGState()
+    ctx.translateBy(x: 127, y: 104)
+    ctx.rotate(by: -12 * .pi / 180)
+    let note = CGPath(roundedRect: CGRect(x: -61, y: -60, width: 124, height: 124),
+                      cornerWidth: 18, cornerHeight: 18, transform: nil)
+    shadow(note, offset: 7, blur: 17, alpha: 0.38)
+    shade(note, [0xFFFFFF, 0xFFFFF0, 0xFFE8C4], from: CGPoint(x: 26, y: -51), to: CGPoint(x: 44, y: 14))
+    if pixels > 16 {
+        ctx.setLineWidth(pixels <= 32 ? 9 : 6)
+        ctx.setStrokeColor(color(0xFF9654))
+        ctx.strokeLineSegments(between: [CGPoint(x: -42, y: -39), CGPoint(x: 12, y: -39)])
+        ctx.setStrokeColor(color(0xFFC174))
+        ctx.strokeLineSegments(between: [CGPoint(x: -42, y: -25), CGPoint(x: 34, y: -25)])
+    }
+    ctx.restoreGState()
+
+    let pocket = pocketPath()
+    shadow(pocket, offset: 10, blur: 19, alpha: 0.36)
+    shadow(pocket, offset: 5, blur: 6, alpha: 0.33)
+    ctx.addPath(pocket)
+    ctx.clip()
+    shade(pocket, [0x314262, 0x162342, 0x0A0C21, 0x05071A],
+          from: CGPoint(x: 106, y: 82), to: CGPoint(x: 141, y: 209))
+    glow(CGPoint(x: 92, y: 80), radius: 94, tint: 0x8494AB, alpha: 0.53)
+    glow(CGPoint(x: 215, y: 86), radius: 60, tint: 0x0D1931, alpha: 0.77)
+    // Cast light inward from outside the pocket, keeping both ears crisp.
+    ctx.saveGState()
+    ctx.setShadow(offset: .zero, blur: 14 * scale, color: color(0x83AFFF, alpha: 0.78))
+    ctx.addRect(canvas)
+    ctx.addPath(pocket)
+    ctx.fillPath(using: .evenOdd)
+    ctx.restoreGState()
+    ctx.addPath(pocket)
+    ctx.setStrokeColor(color(0xC1E1FF, alpha: 0.33))
+    ctx.setLineWidth(2)
+    ctx.strokePath()
+
+    // Keep the eyes distinct when the mouth would be smaller than a pixel.
+    for x in [98.0, 158.0] {
+        let width: CGFloat = pixels <= 32 ? 24 : 16.6
+        let eye = CGPath(ellipseIn: CGRect(x: x - width / 2, y: 134, width: width, height: 29), transform: nil)
+        ctx.setFillColor(color(0x030518))
+        ctx.fillEllipse(in: eye.boundingBox.offsetBy(dx: 0, dy: 2))
+        shade(eye, [0xFFFFF4, 0xFFD74C, 0xFFA408], from: CGPoint(x: x, y: 135), to: CGPoint(x: x, y: 162))
+        glow(CGPoint(x: x - 1, y: 141), radius: 7, tint: 0xFFFFFF, alpha: 0.85)
+    }
+    if pixels > 32 {
+        ctx.move(to: CGPoint(x: 120, y: 162))
+        ctx.addQuadCurve(to: CGPoint(x: 128, y: 161), control: CGPoint(x: 124, y: 168))
+        ctx.addQuadCurve(to: CGPoint(x: 136, y: 162), control: CGPoint(x: 132, y: 168))
+        ctx.setLineWidth(4.1)
+        ctx.setStrokeColor(color(0xD6E6FF, alpha: 0.94))
+        ctx.strokePath()
+    }
     return rep
 }
 
