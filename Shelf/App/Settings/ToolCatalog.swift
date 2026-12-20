@@ -119,7 +119,7 @@ extension SettingsWindow: NSSearchFieldDelegate {
         example.heightAnchor.constraint(equalToConstant: 76).isActive = true
         content.addRow(SettingsCard(example, tint: tool.info.color.withAlphaComponent(0.12)))
         if let setting = tool.setting(in: tools) {
-            section("共通設定", trailing: resetButton(enabled: setting != tool.setting(in: ToolSettings())))
+            section("共通設定", trailing: resetButton(enabled: setting != tool.setting(in: ToolSettings()), action: #selector(reset)))
             if tool == .html {
                 let file = NSPopUpButton()
                 file.addItems(withTitles: HTMLFilename.allCases.map(\.rawValue))
@@ -173,17 +173,7 @@ extension SettingsWindow: NSSearchFieldDelegate {
         }
     }
 
-    func resetButton(enabled: Bool) -> NSButton {
-        let button = NSButton(title: "標準に戻す", target: self, action: #selector(reset))
-        button.image = NSImage(systemSymbolName: "arrow.counterclockwise", accessibilityDescription: nil)
-        button.imagePosition = .imageLeading
-        button.isBordered = false
-        button.contentTintColor = .linkColor
-        button.isEnabled = enabled
-        return button
-    }
-
-    @objc private func reset() {
+    @objc func reset() {
         let defaults = ToolSettings()
         switch detail {
         case .html: tools.htmlFilename = defaults.htmlFilename

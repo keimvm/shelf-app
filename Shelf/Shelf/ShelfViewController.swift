@@ -11,7 +11,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     var onRemove: (([ShelfItem.ID]) -> Void)?
     /// Called when the user empties the shelf through a menu (F14).
     var onClear: (() -> Void)?
-    var onToolsHeightChange: (() -> Void)?
+    var onSizeChange: (() -> Void)?
     var startDragging: (NSView, [NSDraggingItem], NSEvent, ShelfDragSource) -> Void = { view, items, event, source in
         view.beginDraggingSession(with: items, event: event, source: source)
     }
@@ -92,23 +92,33 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private var clipboard: any ShelfClipboard { suppliedClipboard ?? NSPasteboard.general }
     private let log = Logger(subsystem: "dev.keimvm.Shelf", category: "shelf")
     private let handle = ShelfHandleView()
-    private let strip = CardStrip()
+    private lazy var strip = CardStrip(cardSize: shelfLayout.cardSize.size)
     private var collectionView: NSCollectionView { strip.cards }
-    var columns = 4 {
+    var shelfLayout = ShelfLayout() {
         didSet {
-            guard columns != oldValue, isViewLoaded else { return }
+            guard shelfLayout != oldValue, isViewLoaded else { return }
             let orderOrigin = orderList?.documentVisibleRect.origin
             let previewOrigin = previewScroll?.documentVisibleRect.origin
-            updatePager()
-            updateTools()
-            view.layoutSubtreeIfNeeded()
+            strip.resize(to: shelfLayout) {
+                updatePager()
+                renderTools()
+                onSizeChange?()
+                view.layoutSubtreeIfNeeded()
+            }
             if let orderOrigin { orderList?.documentView?.scroll(orderOrigin) }
             if let previewOrigin { previewScroll?.documentView?.scroll(previewOrigin) }
         }
     }
+    // Four small cards can leave less room for tools than three large ones.
+    private var wideTools: Bool { shelfLayout.size.width >= ShelfController.size.width }
+    private var compactTools: Bool { shelfLayout.size.width < 520 }
     private lazy var pagerHeight = strip.pager.heightAnchor.constraint(equalToConstant: 0)
     private var statusOverflow: CGFloat = 0
-    var extraHeight: CGFloat { toolsHeight + pagerHeight.constant + statusOverflow }
+    var panelSize: CGSize {
+        var size = shelfLayout.size
+        size.height += toolsHeight + pagerHeight.constant + statusOverflow
+        return size
+    }
     private let dropView = ShelfDropView()
     private let emptyState = NSStackView()
     private let hint = NSTextField(labelWithString: "ここにドロップ")
@@ -142,7 +152,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     override func loadView() {
-        let background = NSView(frame: NSRect(origin: .zero, size: ShelfController.size))
+        updatePager()
+        let background = NSView(frame: NSRect(origin: .zero, size: panelSize))
         background.wantsLayer = true
         background.layer?.cornerRadius = 30
         background.layer?.cornerCurve = .continuous
@@ -275,8 +286,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             grip.centerYAnchor.constraint(equalTo: dragAll.centerYAnchor),
 
             promiseStatus.topAnchor.constraint(equalTo: handle.bottomAnchor),
-            promiseStatus.leadingAnchor.constraint(equalTo: dropView.leadingAnchor, constant: 8),
-            promiseStatus.trailingAnchor.constraint(equalTo: dropView.trailingAnchor, constant: -8),
+            promiseStatus.leadingAnchor.constraint(equalTo: strip.leadingAnchor, constant: 8),
+            promiseStatus.trailingAnchor.constraint(equalTo: strip.trailingAnchor, constant: -8),
 
             pasteStatus.topAnchor.constraint(equalTo: promiseStatus.bottomAnchor),
             pasteStatus.leadingAnchor.constraint(equalTo: promiseStatus.leadingAnchor),
@@ -287,8 +298,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             pager.centerXAnchor.constraint(equalTo: dropView.centerXAnchor),
             pager.bottomAnchor.constraint(equalTo: tools.topAnchor),
             pagerHeight,
-            strip.leadingAnchor.constraint(equalTo: dropView.leadingAnchor),
-            strip.trailingAnchor.constraint(equalTo: dropView.trailingAnchor),
+            strip.leadingAnchor.constraint(equalTo: dropView.leadingAnchor, constant: ShelfLayout.inset),
+            strip.trailingAnchor.constraint(equalTo: dropView.trailingAnchor, constant: -ShelfLayout.inset),
 
             tools.leadingAnchor.constraint(equalTo: dropView.leadingAnchor),
             tools.trailingAnchor.constraint(equalTo: dropView.trailingAnchor),
@@ -366,12 +377,12 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let overflow = promiseStatus.isHidden || pasteStatus.isHidden ? 0 : pasteStatus.intrinsicContentSize.height
         if statusOverflow != overflow {
             statusOverflow = overflow
-            onToolsHeightChange?()
+            onSizeChange?()
         }
     }
 
     private func updatePager() {
-        strip.pager.isHidden = shelf.items.count <= columns
+        strip.pager.isHidden = shelf.items.count <= shelfLayout.columns
         pagerHeight.constant = strip.pager.isHidden ? 0 : 34
     }
 
@@ -396,7 +407,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         dragAll.isHidden = available == 0
         dragAllCount.stringValue = (available == shelf.items.count ? "全" : "渡せる") + "\(available)件"
         dragAll.setAccessibilityLabel("すべての項目をドラッグ（\(available)件）")
-        if oldPagerHeight != pagerHeight.constant { onToolsHeightChange?() }
+        if oldPagerHeight != pagerHeight.constant { onSizeChange?() }
         view.layoutSubtreeIfNeeded()
         let added = shelf.items.count - strip.count
         strip.reload(count: shelf.items.count)
@@ -566,9 +577,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     private func updateTools() {
         let oldHeight = toolsHeight
-        defer {
-            if toolsHeight != oldHeight { onToolsHeightChange?() }
-        }
+        renderTools()
+        if toolsHeight != oldHeight { onSizeChange?() }
+    }
+
+    private func renderTools() {
         tools.arrangedSubviews.forEach { $0.removeFromSuperview() }
         orderList = nil
         previewScroll = nil
@@ -591,6 +604,15 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let right = NSStackView.column([], spacing: 8, alignment: .trailing)
         header.widthAnchor.constraint(equalTo: left.widthAnchor).isActive = true
         let actions = NSStackView.row([NSView()], spacing: 8)
+        func addResult(_ result: FileResult) {
+            let origin = fileDragOrigin(for: result, count: count)
+            // With two small cards the result and the return buttons need separate rows.
+            if shelfLayout.size.width < 412 {
+                right.addArrangedSubview(origin)
+            } else {
+                actions.addArrangedSubview(origin)
+            }
+        }
         var showOrder = selection.showsOrder
         var markdown: MarkdownPreview?
 
@@ -613,11 +635,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             let contents = ShelfButton("中身", target: self, action: #selector(toggleContents(_:)))
             contents.state = expanded ? .on : .off
             contents.setAccessibilityExpanded(expanded)
-            actions.addArrangedSubview(fileDragOrigin(for: .zip(archive.data), count: count))
+            addResult(.zip(archive.data))
             actions.addArrangedSubview(contents)
             actions.addArrangedSubview(link("戻る", #selector(cancelPreview(_:))))
         case .html(let html):
-            actions.addArrangedSubview(fileDragOrigin(for: html, count: count))
+            addResult(html)
             actions.addArrangedSubview(link("戻る", #selector(cancelPreview(_:))))
         case .markdown(let preview):
             markdown = preview
@@ -651,7 +673,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                 let reason = NSTextField(wrappingLabelWithString: message)
                 reason.font = .systemFont(ofSize: 12, weight: .medium)
                 reason.textColor = .systemRed
-                reason.preferredMaxLayoutWidth = columns == 4 ? 456 : ShelfController.width(for: columns) - 36
+                reason.preferredMaxLayoutWidth = shelfLayout.size.width - (wideTools ? 340 : 36)
                 right.addRow(reason)
             }
             let visible = selection.input.map { toolSettings.visible(for: $0) } ?? []
@@ -666,7 +688,12 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                 } else {
                     message = "利用できるツールがありません"
                 }
-                right.addArrangedSubview(settingsLabel(message, size: 12, color: .secondaryLabelColor))
+                let hint = NSTextField(wrappingLabelWithString: message)
+                hint.font = .systemFont(ofSize: 12, weight: .medium)
+                hint.textColor = .secondaryLabelColor
+                hint.alignment = .right
+                hint.preferredMaxLayoutWidth = shelfLayout.size.width - (wideTools ? 340 : 36)
+                right.addRow(hint)
             } else {
                 let buttons = candidates.map { toolButton($0, for: selection) }
                 if buttons.count == 1 {
@@ -675,9 +702,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                 } else {
                     let group = NSStackView.row(buttons)
                     group.distribution = .fillEqually
-                    if columns == 2 { group.orientation = .vertical; group.alignment = .trailing }
+                    if compactTools { group.orientation = .vertical; group.alignment = .trailing }
                     right.addRow(group)
-                    if columns == 2 {
+                    if compactTools {
                         for button in buttons { button.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true }
                     }
                 }
@@ -695,10 +722,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let separator = NSBox()
         separator.boxType = .separator
         tools.addRow(separator)
-        let content = NSStackView.row([], spacing: columns == 4 ? 16 : 8)
+        let content = NSStackView.row([], spacing: wideTools ? 16 : 8)
         content.edgeInsets = NSEdgeInsets(top: 0, left: 18, bottom: 0, right: 18)
         tools.addRow(content)
-        if columns == 4 {
+        if wideTools {
             content.addArrangedSubview(left)
             content.addArrangedSubview(right)
             left.widthAnchor.constraint(equalToConstant: 288).isActive = true
@@ -753,7 +780,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         icon.unregisterDraggedTypes()
         icon.imageScaling = .scaleProportionallyUpOrDown
         let name = settingsLabel(result.name, size: 15, weight: .semibold)
-        let action = columns == 2 ? "ドラッグしてコピー" : "何度でもドラッグしてコピー"
+        let action = compactTools ? "ドラッグしてコピー" : "何度でもドラッグしてコピー"
         let hint = settingsLabel(count > 1 ? "\(count)件収録・\(action)" : action, size: 11, color: .secondaryLabelColor)
         let labels = NSStackView.column([name, hint], spacing: 3)
         let grip = settingsIcon("circle.grid.3x3.fill", size: 12)
@@ -764,7 +791,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         NSLayoutConstraint.activate([
             icon.widthAnchor.constraint(equalToConstant: 40),
             icon.heightAnchor.constraint(equalToConstant: 40),
-            origin.widthAnchor.constraint(equalToConstant: columns == 2 ? 262 : 350),
+            origin.widthAnchor.constraint(equalToConstant: compactTools ? 262 : 350),
         ])
         origin.setAccessibilityElement(true)
         origin.setAccessibilityRole(.group)
@@ -818,7 +845,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         scroll.wantsLayer = true
         scroll.layer?.cornerRadius = 12
         scroll.layer?.masksToBounds = true
-        scroll.heightAnchor.constraint(equalToConstant: columns == 4 ? 122 : 90).isActive = true
+        scroll.heightAnchor.constraint(equalToConstant: wideTools ? 122 : 90).isActive = true
         return scroll
     }
 

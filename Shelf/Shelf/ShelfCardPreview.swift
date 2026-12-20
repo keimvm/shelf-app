@@ -35,7 +35,9 @@ private enum Cover: Sendable {
 final class ShelfCardPreview: NSView {
     static let blue = NSColor(srgbRed: 0.04, green: 0.37, blue: 0.82, alpha: 1)
     private let ink = NSColor(srgbRed: 0.1, green: 0.18, blue: 0.29, alpha: 1)
-    private let face = NSRect(x: 5, y: 5, width: 178, height: 150)
+    private var face: NSRect {
+        NSRect(x: 5, y: 5, width: bounds.width - 10, height: bounds.height - 52)
+    }
     private var task: Task<Void, Never>?
     private var cover: Cover = .file { didSet { needsDisplay = true } }
     private var format = ""
@@ -112,12 +114,13 @@ final class ShelfCardPreview: NSView {
             let font = NSFont(name: "HiraMinProN-W6", size: 18) ?? .systemFont(ofSize: 18, weight: .semibold)
             let style = NSMutableParagraphStyle()
             style.lineBreakMode = .byTruncatingTail
-            title.draw(in: NSRect(x: 19, y: 53, width: 150, height: 26),
+            let top = face.height < 140 ? 46.0 : 53.0
+            title.draw(in: NSRect(x: 19, y: top, width: face.width - 28, height: 26),
                        withAttributes: [.font: font, .foregroundColor: color(0x143e40), .paragraphStyle: style])
             let body = lines.count == 2 ? String(lines[1]) : String(text.dropFirst(8))
             style.lineBreakMode = .byCharWrapping
             style.minimumLineHeight = 19
-            (body as NSString).draw(with: NSRect(x: 19, y: 83, width: 150, height: 60),
+            (body as NSString).draw(with: NSRect(x: 19, y: top + 30, width: face.width - 28, height: face.maxY - top - 36),
                                      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
                                      attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium),
                                                   .foregroundColor: color(0x295758), .paragraphStyle: style])
@@ -140,12 +143,14 @@ final class ShelfCardPreview: NSView {
         case .file, .folder:
             let folder = if case .folder = cover { true } else { false }
             if folder { gradient(0xd5e9ff, 0x77bfff) } else { gradient(0xffe4d0, 0xf4967c) }
-            icon?.draw(in: NSRect(x: 53, y: 51, width: 82, height: 82), from: .zero, operation: .sourceOver,
+            let side = round(face.height * 0.55)
+            let rect = NSRect(x: face.midX - side / 2, y: face.midY + 12 - side / 2, width: side, height: side)
+            icon?.draw(in: rect, from: .zero, operation: .sourceOver,
                        fraction: 1, respectFlipped: true, hints: nil)
             chip(folder ? "フォルダ" : format, symbol: folder ? "folder" : "doc", tint: ink)
         case .missing:
             chip(format, symbol: "exclamationmark.triangle", tint: .systemRed)
-            symbol("questionmark.folder", color: .secondaryLabelColor, in: NSRect(x: 77, y: 63, width: 34, height: 30))
+            symbol("questionmark.folder", color: .secondaryLabelColor, in: NSRect(x: face.midX - 17, y: face.midY - 16, width: 34, height: 30))
         }
     }
 
@@ -156,12 +161,15 @@ final class ShelfCardPreview: NSView {
             .font: NSFont.systemFont(ofSize: name == nil ? 12 : 11, weight: .semibold),
             .foregroundColor: dark ? NSColor.white : ink, .paragraphStyle: style,
         ]
-        let inset: CGFloat = name == nil ? 8 : 27
-        let width = min(name == nil ? 156 : 108, ceil(text.size(withAttributes: attributes).width) + inset + 8)
-        let rect = NSRect(x: 16, y: name == nil ? 121 : 16, width: width, height: 24)
+        let available = face.width - (name == nil ? 22 : 56)
+        let textWidth = ceil(text.size(withAttributes: attributes).width)
+        let showsSymbol = name != nil && textWidth + 35 <= available
+        let inset: CGFloat = showsSymbol ? 27 : 8
+        let width = min(available, textWidth + inset + 8)
+        let rect = NSRect(x: 16, y: name == nil ? face.maxY - 34 : 16, width: width, height: 24)
         (dark ? ink.withAlphaComponent(0.73) : .white.withAlphaComponent(0.84)).setFill()
         NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
-        if let name { symbol(name, color: tint, in: NSRect(x: 24, y: 21, width: 14, height: 14)) }
+        if showsSymbol, let name { symbol(name, color: tint, in: NSRect(x: 24, y: 21, width: 14, height: 14)) }
         text.draw(in: NSRect(x: rect.minX + inset, y: rect.minY + 5, width: width - inset - 7, height: 16),
                   withAttributes: attributes)
     }
@@ -172,10 +180,20 @@ final class ShelfCardPreview: NSView {
         image?.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 
+    /// The map and code illustrations use the original 178 × 150 drawing coordinates.
+    private func fitIllustration() {
+        face.clip()
+        let transform = NSAffineTransform()
+        transform.translateX(by: face.minX, yBy: face.minY)
+        transform.scaleX(by: face.width / 178, yBy: face.height / 150)
+        transform.translateX(by: -5, yBy: -5)
+        transform.concat()
+    }
+
     private func drawMap() {
         gradient(0xbde3cb, 0xecdcb9)
         NSGraphicsContext.saveGraphicsState()
-        face.clip()
+        fitIllustration()
         let coast = NSBezierPath()
         coast.move(to: NSPoint(x: 0, y: 150))
         coast.curve(to: NSPoint(x: 190, y: 48), controlPoint1: NSPoint(x: 140, y: 110), controlPoint2: NSPoint(x: 70, y: 70))
@@ -203,6 +221,11 @@ final class ShelfCardPreview: NSView {
         color(0xefb65e).setStroke()
         road.lineWidth = 3
         road.stroke()
+        if face.height < 140 {
+            let shift = NSAffineTransform()
+            shift.translateX(by: 0, yBy: 12)
+            shift.concat()
+        }
         let marker = NSBezierPath()
         marker.move(to: NSPoint(x: 96, y: 90))
         marker.curve(to: NSPoint(x: 76, y: 59), controlPoint1: NSPoint(x: 92, y: 85),
@@ -223,7 +246,7 @@ final class ShelfCardPreview: NSView {
     private func drawCode() {
         gradient(0x1e2444, 0x725193)
         NSGraphicsContext.saveGraphicsState()
-        face.clip()
+        fitIllustration()
         for i in 0..<16 {
             let line = NSBezierPath()
             let y = CGFloat(i) * 12

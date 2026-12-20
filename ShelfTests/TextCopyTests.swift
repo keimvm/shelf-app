@@ -72,10 +72,9 @@ final class TextCopyTests {
         text.scroll(NSPoint(x: 0, y: 350))
         let offset = text.visibleRect.minY
         #expect(offset > 0)
-        for columns in [2, 4] {
-            controller.columns = columns
-            window.setContentSize(NSSize(width: ShelfController.width(for: columns),
-                                         height: ShelfController.size.height + controller.extraHeight))
+        for layout in [ShelfLayout(columns: 2), ShelfLayout(columns: 2, cardSize: .small), ShelfLayout()] {
+            controller.shelfLayout = layout
+            window.setContentSize(controller.panelSize)
             controller.view.layoutSubtreeIfNeeded()
             #expect(preview?.string == body)
             #expect(preview?.visibleRect.minY == offset)

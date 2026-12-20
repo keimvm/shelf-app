@@ -23,6 +23,8 @@ final class Preferences {
         static let appearance = "appearance"
         static let shakeEnabled = "shakeEnabled"
         static let shakeSensitivity = "shakeSensitivity"
+        static let shelfColumns = "shelfColumns"
+        static let cardSize = "cardSize"
         static let toolSettings = "toolSettings"
         static let hidesWhenEmpty = "hidesWhenEmpty"
         /// Still the 0.1 name, so a shortcut chosen then carries over.
@@ -51,6 +53,24 @@ final class Preferences {
     var shakeSensitivity: ShakeSensitivity {
         get { defaults.string(forKey: Key.shakeSensitivity).flatMap(ShakeSensitivity.init(rawValue:)) ?? .standard }
         set { defaults.set(newValue.rawValue, forKey: Key.shakeSensitivity) }
+    }
+
+    var shelfLayout: ShelfLayout {
+        get {
+            var layout = ShelfLayout()
+            if let number = Self.number(defaults.object(forKey: Key.shelfColumns)),
+               let columns = Int(exactly: number), ShelfLayout.columnRange.contains(columns) {
+                layout.columns = columns
+            }
+            if let value = defaults.string(forKey: Key.cardSize), let size = ShelfLayout.CardSize(rawValue: value) {
+                layout.cardSize = size
+            }
+            return layout
+        }
+        set {
+            defaults.set(newValue.columns, forKey: Key.shelfColumns)
+            defaults.set(newValue.cardSize.rawValue, forKey: Key.cardSize)
+        }
     }
 
     var toolSettings: ToolSettings {

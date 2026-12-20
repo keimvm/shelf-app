@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.appearance = preferences.appearance.value
         let shelf = ShelfController(storage: storage, transfers: resultTermination.transfers)
         self.shelf = shelf
+        shelf.layout = preferences.shelfLayout
         shelf.toolSettings = preferences.toolSettings
         shelf.hidesWhenEmpty = preferences.hidesWhenEmpty
         let shelfHotKey = GlobalHotKey()

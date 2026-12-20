@@ -37,6 +37,57 @@ final class SettingsWindowTests {
         #expect(control.sendAction(control.action, to: control.target))
     }
 
+    private func choose(_ label: String, _ value: String) throws {
+        let control = try #require(views.compactMap { $0 as? NSSegmentedControl }.first { $0.accessibilityLabel() == label })
+        let index = try #require((0..<control.segmentCount).first { control.label(forSegment: $0) == value })
+        control.selectedSegment = index
+        #expect(control.sendAction(control.action, to: control.target))
+    }
+
+    @Test func shelfSizesApplyBeforeShowingAndResetWithoutChangingTheSelection() throws {
+        let saved = Preferences(defaults: defaults.defaults)
+        #expect(saved.shelfLayout.size == NSSize(width: 796, height: 276))
+        try press("シェルフ")
+        try choose("シェルフの幅", "2枚")
+        try choose("カードのサイズ", "小")
+        #expect(!shelf.isVisible)
+        #expect(saved.shelfLayout == ShelfLayout(columns: 2, cardSize: .small))
+        let file = try files.storage.write(Data("本文".utf8), named: "ノート.txt")
+        shelf.shelf.append([.generated(file, .text)])
+        shelf.show(near: .zero)
+        let view = try #require(shelf.viewController)
+        let panel = try #require(view.view.window)
+        #expect(panel.frame.size == NSSize(width: 332, height: 242))
+        try view.cell(0).onSelect?(file.id, false)
+        try view.press("本文を確認")
+        try choose("カードのサイズ", "大")
+        #expect(try view.cell(0).view.bounds.size == NSSize(width: 228, height: 236))
+        #expect(panel.frame.width == 492)
+        try choose("シェルフの幅", "6枚")
+        #expect(saved.shelfLayout == ShelfLayout(columns: 6, cardSize: .large))
+        #expect(try #require(panel.screen).visibleFrame.contains(panel.frame))
+        try press("標準に戻す")
+        #expect(saved.shelfLayout == ShelfLayout())
+        #expect(panel.frame.width == 796)
+        #expect(try view.cell(0).view.bounds.size == NSSize(width: 188, height: 202))
+        #expect(view.selectedIDs == [file.id])
+        #expect(view.textPreview?.string == "本文")
+        #expect(!panel.isKeyWindow)
+    }
+
+    @Test func invalidSizeSettingsFallBackIndividually() {
+        let stored = defaults.defaults
+        let preferences = Preferences(defaults: stored)
+        stored.set("small", forKey: "cardSize")
+        for invalid in [0, 1, 7, 2.5, true, "3"] as [Any] {
+            stored.set(invalid, forKey: "shelfColumns")
+            #expect(preferences.shelfLayout == ShelfLayout(columns: 4, cardSize: .small))
+        }
+        stored.set(3, forKey: "shelfColumns")
+        stored.set("unknown", forKey: "cardSize")
+        #expect(preferences.shelfLayout == ShelfLayout(columns: 3, cardSize: .standard))
+    }
+
     @Test func settingsShowTheAppName() {
         #expect(settings.window?.title == "Okineko 設定")
         let labels = views.compactMap { ($0 as? NSTextField)?.stringValue }

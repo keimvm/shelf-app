@@ -76,7 +76,13 @@ final class ZIPSelectionTests {
         try select([1, 3])
         await (try start()).value
         try view.press("中身")
-        #expect(view.textPreview?.string == "1. 地図.pdf\n2. 地図 2.pdf")
+        for layout in [ShelfLayout(columns: 2, cardSize: .small), ShelfLayout(columns: 6, cardSize: .large)] {
+            view.shelfLayout = layout
+            window.setContentSize(view.panelSize)
+            view.view.layoutSubtreeIfNeeded()
+            #expect(view.selectedIDs == [shelf.items[1].id, shelf.items[3].id])
+            #expect(view.textPreview?.string == "1. 地図.pdf\n2. 地図 2.pdf")
+        }
         let drag = try view.dragResult(named: "Okineko.zip")
         drag.end(.copy)
         try view.press("中身")
@@ -90,13 +96,12 @@ final class ZIPSelectionTests {
         ])
     }
 
-    @Test(arguments: [2, 3])
-    func toolsAndZIPResultFitNarrowPanels(columns: Int) async throws {
+    @Test(arguments: 2...6, ShelfLayout.CardSize.allCases)
+    func toolsAndZIPResultFitEachLayout(columns: Int, cardSize: ShelfLayout.CardSize) async throws {
         try select([0, 2])
-        view.columns = columns
+        view.shelfLayout = ShelfLayout(columns: columns, cardSize: cardSize)
         func resize() {
-            window.setContentSize(NSSize(width: ShelfController.width(for: columns),
-                                         height: ShelfController.size.height + view.extraHeight))
+            window.setContentSize(view.panelSize)
             view.view.layoutSubtreeIfNeeded()
         }
         resize()
