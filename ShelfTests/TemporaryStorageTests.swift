@@ -105,6 +105,19 @@ struct TemporaryStorageTests {
         #expect(try note.readText() == "legacy")
     }
 
+    @Test func cleanupRemovesTheFilenameRecordAfterAnExternalMove() throws {
+        let container = try storage.directory()
+        let owner = try TemporaryStorage(temporaryDirectory: container)
+        let note = try owner.write(Data("private".utf8), named: "private.txt")
+        let moved = container.appendingPathComponent("moved.txt")
+        try FileManager.default.moveItem(at: note.url, to: moved)
+
+        owner.removeAll()
+        #expect(!exists(owner.root))
+        #expect(try String(contentsOf: moved, encoding: .utf8) == "private")
+        #expect(throws: POSIXError.self) { try TemporaryStorage(temporaryDirectory: container) }
+    }
+
     @Test func movingTheLockedDirectoryDoesNotGrantOwnershipOfItsReplacement() throws {
         let container = try storage.directory()
         let owner = try TemporaryStorage(temporaryDirectory: container)
