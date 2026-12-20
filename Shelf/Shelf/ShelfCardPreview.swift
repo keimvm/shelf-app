@@ -121,7 +121,7 @@ final class ShelfCardPreview: NSView {
                                      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
                                      attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium),
                                                   .foregroundColor: color(0x295758), .paragraphStyle: style])
-            chip("文章", symbol: "text.alignleft", tint: color(0x08615e))
+            chip("テキスト", symbol: "text.alignleft", tint: color(0x08615e))
         case .web(let host):
             drawMap()
             chip("Web リンク", symbol: "link", tint: Self.blue)

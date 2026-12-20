@@ -309,7 +309,7 @@ final class ShelfViewControllerTests {
         clipboard.board.setString("file:///tmp/test", forType: .string)
         try controller.press("ペースト")
         #expect(clipboard.metadataReads == 3)
-        #expect(messages.contains("文章か Web リンクを1件コピーしてください"))
+        #expect(messages.contains("テキストか Web リンクを1件コピーしてください"))
         #expect(!messages.contains("ペーストする内容がありません"))
         #expect(shelf.items.isEmpty)
         await receiver.deliver(to: reader, error: CocoaError(.fileWriteUnknown))
@@ -319,7 +319,7 @@ final class ShelfViewControllerTests {
         try controller.press("ペースト")
         #expect(clipboard.metadataReads == 5)
         #expect(messages.contains("受信完了・失敗 1件"))
-        #expect(!messages.contains("文章か Web リンクを1件コピーしてください"))
+        #expect(!messages.contains("テキストか Web リンクを1件コピーしてください"))
         #expect(shelf.items.map(\.name) == ["retry.txt"])
     }
 

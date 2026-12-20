@@ -6,21 +6,21 @@ private extension ToolInput {
         case .png: ("朝の稜線.png", "PNG 画像")
         case .jpeg: ("朝の稜線.jpg", "JPEG 画像")
         case .heic: ("朝の稜線.heic", "HEIC 画像")
-        case .text: ("選択した文章", "湖畔に朝の光が差し込んだ。")
+        case .text: ("選択したテキスト", "湖畔に朝の光が差し込んだ。")
         case .web: ("Web リンク", "https://example.com/lake")
         case .txt: ("メモ.txt", "テキストファイル")
         case .html: ("ページ.html", "HTML ファイル")
         case .other: ("旅のしおり.pdf", "PDF ファイル")
-        case .multiple: ("3件を選択", "文章・Web リンク・ページ.html")
+        case .multiple: ("3件を選択", "テキスト・Web リンク・ページ.html")
         }
     }
 
     var hint: String {
         switch self {
         case .png, .jpeg, .heic: "Finder などから置いた画像が対象です。形式ごとに表示を変更できます。"
-        case .text: "ペーストした文章や、ドラッグした選択範囲が対象です。左端をドラッグするか矢印で並べ替えます。"
-        case .web: "Web リンクとして受け取った項目が対象です。URL に見える文字列は「文章」で設定できます。"
-        case .txt, .html, .other: "Finder などから置いたファイルが対象です。ペーストしたテキストは「文章」で設定できます。"
+        case .text: "ペーストしたテキストや、ドラッグした選択範囲が対象です。左端をドラッグするか矢印で並べ替えます。"
+        case .web: "Web リンクとして受け取った項目が対象です。URL に見える文字列は「テキスト」で設定できます。"
+        case .txt, .html, .other: "Finder などから置いたファイルが対象です。ペーストした文字列は「テキスト」で設定できます。"
         case .multiple: "2件以上選ぶと、選択した項目に対応するツールだけが表示されます。"
         }
     }

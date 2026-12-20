@@ -187,7 +187,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         hideButton.toolTip = "隠す（項目は残ります）"
 
         let pasteButton = ShelfButton("ペースト", symbol: "list.clipboard", radius: 16, target: self, action: #selector(pasteItem(_:)))
-        pasteButton.toolTip = "文章か Web リンクを1件追加"
+        pasteButton.toolTip = "テキストか Web リンクを1件追加"
 
         emptyState.orientation = .vertical
         emptyState.alignment = .centerX
@@ -197,7 +197,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         emptyState.addArrangedSubview(tray)
         hint.font = .systemFont(ofSize: 15, weight: .semibold)
         emptyState.addArrangedSubview(hint)
-        emptyState.addArrangedSubview(settingsLabel("ファイル、文章、Web リンク", size: 12, color: .secondaryLabelColor))
+        emptyState.addArrangedSubview(settingsLabel("ファイル、テキスト、Web リンク", size: 12, color: .secondaryLabelColor))
         hint.alignment = .center
 
         promiseStatus.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
@@ -337,7 +337,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private func showPasteError(_ error: InboundReader.PasteError?) {
         pasteStatus.stringValue = switch error {
         case .empty: "ペーストする内容がありません"
-        case .unsupported: "文章か Web リンクを1件コピーしてください"
+        case .unsupported: "テキストか Web リンクを1件コピーしてください"
         case .unavailable: "クリップボードを読み取れませんでした"
         case .saveFailed: "ペーストした内容を保存できませんでした"
         case nil: ""
@@ -662,7 +662,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                     message = selection.items[0].isAvailable
                         ? "カードをドラッグして渡せます" : "原本を確認してください"
                 } else if visible.contains(.markdown) {
-                    message = "Markdown の対象は文章、Web リンク、HTML ファイルです"
+                    message = "Markdown の対象はテキスト、Web リンク、HTML ファイルです"
                 } else {
                     message = "利用できるツールがありません"
                 }

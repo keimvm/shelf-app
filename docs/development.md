@@ -39,7 +39,7 @@ scripts/test.sh
 |---|---|
 | 一覧に追加した順序 | `scripts/test.sh 'ShelfModelTests/appendKeepsOrder()'` |
 | 取り出す原本と一時ファイルの識別 | `scripts/test.sh FileReferenceTests GeneratedFileTests` |
-| 文章のコピーと Markdown | `scripts/test.sh TextCopyTests MarkdownTests` |
+| テキストのコピーと Markdown | `scripts/test.sh TextCopyTests MarkdownTests` |
 | シェルフの操作と HTML・ZIP の転送 | `scripts/test.sh ShelfViewControllerTests ResultTransfersTests` |
 | ZIP の作成と展開、同名・差し替え・上限・キャンセル・選択変更 | `scripts/test.sh ZIPArchiveTests ZIPSelectionTests` |
 | 受信と削除の順序だけ | `scripts/test.sh promises` |
@@ -64,7 +64,7 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 
 [検証記録](verification.md)で、対象の操作、OS、試作と製品の違いを確認します。画面とボタンはまず Computer Use で確認し、実ドラッグやフォーカス移動の再現には XCUITest を使います。コピーの成否は保存先の内容で判定します。
 
-- [文章を選び、Markdown をコピーし、HTML を Safari と Finder に渡す](../spikes/integration/README.md)。専用ボードを使うので、一般クリップボードの許可画面は検証できません。
+- [テキストを選び、Markdown をコピーし、HTML を Safari と Finder に渡す](../spikes/integration/README.md)。専用ボードを使うので、一般クリップボードの許可画面は検証できません。
 - [HTML の転送中に再変換や終了を試す](../spikes/result-lifetime/README.md#finder-に渡す)。Finder の 1 つのウインドウに保存先を並べます。
 - [ペーストで受信側に見える形式を調べる](../spikes/paste/README.md)。一般クリップボードの試験は内容を上書きするため、専用の環境で行います。
 

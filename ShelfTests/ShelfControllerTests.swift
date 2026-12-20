@@ -184,7 +184,7 @@ final class ShelfControllerTests {
 
     @Test func reorderingAcrossScrollAndRemovalKeepsShelfOrder() throws {
         let items = try (1...15).map { index in
-            let text = "文章 \(index)"
+            let text = "テキスト \(index)"
             return ShelfItem.generated(try files.storage.write(Data(text.utf8), named: "\(text).txt"), .text)
         }
         controller.shelf.append(items)
@@ -221,7 +221,7 @@ final class ShelfControllerTests {
         #expect(view.selectedIDs == reordered)
         #expect(controller.shelf.items == items)
         #expect(try view.cell(14).selectionNumber == 14)
-        let moved = try #require(view.view.descendants.compactMap { $0 as? NSTextField }.first { $0.stringValue == "14. 文章 15.txt" })
+        let moved = try #require(view.view.descendants.compactMap { $0 as? NSTextField }.first { $0.stringValue == "14. テキスト 15.txt" })
         #expect(moved.visibleRect.contains(moved.bounds))
         try scroll(to: 0)
         #expect(try view.cell(0).selectionNumber == 1)
