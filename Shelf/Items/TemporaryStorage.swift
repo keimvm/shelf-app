@@ -1,8 +1,9 @@
+import CryptoKit
 import Foundation
 
 struct FileIdentity: Equatable, Sendable {
     let isDirectory: Bool
-    fileprivate let attribute: String
+    fileprivate let legacyAttribute: String
 
     init?(_ url: URL) {
         var info = stat()
@@ -15,7 +16,12 @@ struct FileIdentity: Equatable, Sendable {
         guard type == S_IFREG || type == S_IFDIR else { return nil }
         isDirectory = type == S_IFDIR
         let birth = info.st_birthtimespec
-        attribute = "dev.keimvm.Shelf.\(info.st_dev).\(info.st_ino).\(birth.tv_sec).\(birth.tv_nsec)"
+        legacyAttribute = "dev.keimvm.Shelf.\(info.st_dev).\(info.st_ino).\(birth.tv_sec).\(birth.tv_nsec)"
+    }
+
+    fileprivate func attribute(for path: String) -> String {
+        let digest = SHA256.hash(data: Data(path.utf8))
+        return legacyAttribute + "." + Data(digest).base64EncodedString()
     }
 
     func withVerifiedFile<T>(at url: URL, read: (FileHandle, Int) throws -> T) throws -> T {
@@ -124,20 +130,22 @@ final class TemporaryStorage {
         guard let identity = FileIdentity(folder), identity.isDirectory else { return nil }
         if identity == base { return url.lastPathComponent }
         guard FileIdentity(folder.deletingLastPathComponent()) == base,
-              matches(identity, path: folder.lastPathComponent) else { return nil }
+              matchingAttribute(identity, path: folder.lastPathComponent) != nil else { return nil }
         return folder.lastPathComponent + "/" + url.lastPathComponent
     }
 
     private nonisolated func mark(_ identity: FileIdentity, path: String) throws {
-        guard setxattr(root.path, identity.attribute, path, path.utf8.count, 0, XATTR_NOFOLLOW) == 0 else {
+        guard setxattr(root.path, identity.attribute(for: path), path, path.utf8.count, 0, XATTR_NOFOLLOW) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
     }
 
-    private func matches(_ identity: FileIdentity, path: String) -> Bool {
-        var buffer = [UInt8](repeating: 0, count: Int(PATH_MAX))
-        let count = getxattr(root.path, identity.attribute, &buffer, buffer.count, 0, XATTR_NOFOLLOW)
-        return count > 0 && String(decoding: buffer.prefix(count), as: UTF8.self) == path
+    private func matchingAttribute(_ identity: FileIdentity, path: String) -> String? {
+        var buffer = [UInt8](repeating: 0, count: path.utf8.count)
+        return [identity.attribute(for: path), identity.legacyAttribute].first { name in
+            getxattr(root.path, name, &buffer, buffer.count, 0, XATTR_NOFOLLOW) == buffer.count
+                && buffer.elementsEqual(path.utf8)
+        }
     }
 
     func discard(_ file: GeneratedFile) {
@@ -147,23 +155,23 @@ final class TemporaryStorage {
     }
 
     private func discardTree(_ file: GeneratedFile, path: String) {
-        guard let identity = file.identity, matches(identity, path: path) else { return }
+        guard let identity = file.identity, let attribute = matchingAttribute(identity, path: path) else { return }
         if identity.isDirectory, FileIdentity(file.url) == identity,
            let contents = try? FileManager.default.contentsOfDirectory(at: file.url, includingPropertiesForKeys: nil) {
             for child in contents {
                 discardTree(GeneratedFile(url: child), path: path + "/" + child.lastPathComponent)
             }
         }
-        removeEntry(file.url, identity: identity, path: path)
+        removeEntry(file.url, identity: identity, path: path, attribute: attribute)
     }
 
-    private func removeEntry(_ url: URL, identity: FileIdentity, path: String) {
+    private func removeEntry(_ url: URL, identity: FileIdentity, path: String, attribute: String) {
         guard !receivingFolders.contains(path) else { return }
         if FileIdentity(url) == identity {
             let result = identity.isDirectory ? rmdir(url.path) : unlink(url.path)
             guard result == 0 else { return }
         }
-        removexattr(root.path, identity.attribute, XATTR_NOFOLLOW)
+        removexattr(root.path, attribute, XATTR_NOFOLLOW)
     }
 
     func finishReceiving(in folder: URL) {
@@ -173,8 +181,8 @@ final class TemporaryStorage {
 
     private func discardEmptyFolder(_ folder: URL) {
         guard let identity = FileIdentity(folder), identity.isDirectory,
-              let path = managedPath(folder), matches(identity, path: path) else { return }
-        removeEntry(folder, identity: identity, path: path)
+              let path = managedPath(folder), let attribute = matchingAttribute(identity, path: path) else { return }
+        removeEntry(folder, identity: identity, path: path, attribute: attribute)
     }
 
     func removeAll() {
@@ -183,7 +191,7 @@ final class TemporaryStorage {
         for url in contents {
             discardTree(GeneratedFile(url: url), path: url.lastPathComponent)
         }
-        if matches(base, path: "."), FileIdentity(root) == base { rmdir(root.path) }
+        if matchingAttribute(base, path: ".") != nil, FileIdentity(root) == base { rmdir(root.path) }
     }
 
     /// A URL for `name` in `directory` that does not exist yet: "name.ext", "name 2.ext", …
