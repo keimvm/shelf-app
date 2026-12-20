@@ -49,6 +49,29 @@ tests/integration/run.sh
 3. 同じカードを Finder の **A** にドラッグする。カードが外れ、`cmp Edit.txt A/Edit.txt` が無出力で成功することを確認する。
 4. 元の `Edit.txt` だけをもう一度編集して保存する。`cat A/Edit.txt` で、コピーが手順 2 の内容を保っていることを確認する。
 
+## 3 件から選んだ 2 件を渡す
+
+A、B とは独立して試せる。準備で開いた検証用フォルダで次を実行する。
+
+```sh
+mkdir Selected Attachments
+printf 'PICK_FIRST\n' > One.txt
+printf 'SKIP_SECOND\n' > Two.txt
+printf 'PICK_THIRD\n' > Three.txt
+```
+
+1. 空のシェルフに `One.txt`、`Two.txt`、`Three.txt` を 1 件ずつ置き、左からこの順に並んでいることを確認する。
+2. 1 枚目と 3 枚目の **＋** を押す。**1** が付いたカードの本体を Finder の **Selected** へドラッグする。シェルフには `Two.txt` だけが残る。
+3. `Two.txt` を **×** で外し、再び手順 1 の順に置く。同じ 2 件を選び、宛先を空にしたメールの新規メッセージの本文へドラッグする。添付は `One.txt` と `Three.txt` の 2 件だけで、シェルフには `Two.txt` だけが残る。
+4. 添付を **Attachments** に保存し、メールは送信せずに閉じる。以下の照合で、各フォルダの一覧に選んだ 2 件だけが出て、すべての `cmp` が成功することを確認する。
+
+```sh
+for folder in Selected Attachments; do
+    ls -1 "$folder"
+    cmp One.txt "$folder/One.txt" && cmp Three.txt "$folder/Three.txt" || break
+done
+```
+
 ## 終了後に照合する
 
 **検証** メニューから **Okineko を終了** を選び、検証用フォルダで次を実行する。
