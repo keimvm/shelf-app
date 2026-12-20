@@ -21,7 +21,9 @@ scripts/build.sh
 
 ## 開発版を起動する
 
-**ビルドしたアプリを開く前に、必要な項目を保存して起動中の Okineko または旧版の Shelf を終了してください。** 通常の Debug 版、Release 版、インストール版は同じコンテナを使います。起動時の清掃で、もう一方が使用中の一時ファイルが消えるおそれがあります。
+**ビルドしたアプリを開く前に、必要な項目を保存して起動中の Okineko または旧版の Shelf を終了してください。** 通常の Debug 版、Release 版、インストール版は同じコンテナを使います。開発版がすでに一時フォルダを使用中なら、後から開いた開発版はそのまま終了します。
+
+Shelf v0.2.0 と Okineko v0.3.0 はこの制限に従わず、互いの一時ファイルを消すことがあります。開発版はこの 2 つと保存先を分け、旧版の終了後に残った一時ファイルも清掃しません。
 
 - インストールせずに試すには、出力された `Okineko.app` を開きます。[開発版の操作例](tools.md)を試せます。
 - Xcode でデバッグするには、[Shelf.xcodeproj](../Shelf.xcodeproj) を開き、スキーム **Shelf** を選んで実行します。
@@ -77,6 +79,7 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 - [テキストを選び、Markdown をコピーし、HTML を Safari と Finder に渡す](../tests/integration/README.md)。専用ボードを使うので、一般クリップボードの許可画面は検証できません。
 - [HTML の転送中に再変換や終了を試す](../tests/result-lifetime/README.md#finder-に渡す)。Finder の 1 つのウインドウに保存先を並べます。
 - [ペーストで受信側に見える形式を調べる](../tests/paste/README.md)。一般クリップボードの試験は内容を上書きするため、専用の環境で行います。
+- [同時起動と異常終了後の清掃を調べる](../tests/storage-lifetime/run.py)には、タグ `v0.2.0` と `v0.3.0` のある作業ツリーで `/usr/bin/python3 tests/storage-lifetime/run.py` を実行します。毎回専用の Bundle ID を発行し、開発版のコピーと両タグの清掃処理を同じ Sandbox コンテナで動かします。
 
 初期のドラッグ実験や旧方式との比較は、[過去の試作を再現する手順](verification.md#過去の試作を再現する)を参照してください。
 

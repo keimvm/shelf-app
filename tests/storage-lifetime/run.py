@@ -26,6 +26,8 @@ precondition(ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] == 
 precondition(FileManager.default.temporaryDirectory.path == "{tmp}")
 """
 probe = """
+@MainActor
+func exercise(_ storage: TemporaryStorage) throws {
     let name = ProcessInfo.processInfo.environment["TRIAL_NAME"]!
     let directory = try storage.directory()
     #if SHELF_02
@@ -35,6 +37,7 @@ probe = """
     #endif
     FileHandle.standardOutput.write(Data((directory.path + "\\n").utf8))
     _ = readLine()
+}
 """
 
 
@@ -42,7 +45,7 @@ def build_current():
     for folder in ["Shelf", "Shelf.xcodeproj"]:
         shutil.copytree(folder, work / folder)
     main = work / "Shelf/App/main.swift"
-    main.write_text(guard + main.read_text())
+    main.write_text(guard + probe + main.read_text())
     # Keep both app lifecycle callbacks. Replace shortcut registration, UI and updates.
     delegate = work / "Shelf/App/AppDelegate.swift"
     anchor = "        let preferences = Preferences()"
@@ -51,9 +54,7 @@ def build_current():
         raise ValueError("AppDelegate の検証位置を確認してください")
     delegate.write_text(source.replace(anchor, """
         if ProcessInfo.processInfo.environment["TRIAL_NAME"] != nil {
-            do {
-                """ + probe + """
-            } catch { fatalError(String(describing: error)) }
+            try! exercise(storage)
             NSApp.terminate(nil)
             return
         }
@@ -83,7 +84,12 @@ def build_old(tag):
         source.write_bytes(subprocess.check_output(["git", "show", f"{tag}:Shelf/Items/{name}.swift"]))
         sources.append(source)
     main = work / "main.swift"
-    main.write_text(guard + "let storage = TemporaryStorage()\nstorage.removeAll()\n" + probe + "storage.removeAll()\n")
+    main.write_text(guard + probe + """
+let storage = TemporaryStorage()
+storage.removeAll()
+try exercise(storage)
+storage.removeAll()
+""")
     subprocess.run(["xcrun", "swiftc", "-swift-version", "6", *flags, *sources, main, "-o", binary], check=True)
     subprocess.run(["codesign", "-fs", "-", "--entitlements", "tests/Local.entitlements", app], check=True)
     return binary
@@ -91,6 +97,9 @@ def build_old(tag):
 
 @contextmanager
 def launch(binary, name, *, crash=False):
+    info = plistlib.loads((binary.parents[1] / "Info.plist").read_bytes())
+    if info["CFBundleIdentifier"] != bundle_id:
+        raise ValueError("検証専用の Bundle ID が必要です")
     with subprocess.Popen([binary], env=dict(os.environ, TRIAL_NAME=name),
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
         try:
@@ -154,13 +163,22 @@ for tag in ["v0.3.0", "v0.2.0"]:
     old = build_old(tag)
     for earlier, later in [(old, current), (current, old)]:
         order = tag + (" first" if earlier == old else " last")
-        with ExitStack() as owner, ExitStack() as newcomer:
+        with ExitStack() as owner:
             a = owner.enter_context(launch(earlier, "earlier"))
-            b = newcomer.enter_context(launch(later, "later"))
-            check(order + " launch", a, b, foreign)
-            owner.close()
-            check(order + " exit", b, foreign, removed=[a])
+            with launch(later, "later") as b:
+                check(order + " launch", a, b, foreign)
+                owner.close()
+                check(order + " exit", b, foreign, removed=[a])
         check(order + " both closed", foreign, removed=[a, b])
+
+    with launch(old, "legacy", crash=True) as legacy:
+        check(tag + " before crash", legacy, foreign)
+    with launch(current, "fresh") as fresh:
+        check(tag + " after crash", legacy, fresh, foreign)
+    check(tag + " after current exit", legacy, foreign, removed=[fresh])
+    with launch(old, "recovered") as recovered:
+        check(tag + " recovery", recovered, foreign, removed=[legacy])
+    check(tag + " recovery exit", foreign, removed=[recovered])
 
 if failures:
     raise SystemExit("\n".join(failures))

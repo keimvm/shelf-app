@@ -76,6 +76,49 @@ struct TemporaryStorageTests {
         #expect(exists(storage.root))
     }
 
+    @Test func secondLaunchCannotClearAnActiveDropOrClaimAnEmptyShelf() throws {
+        let container = try storage.directory()
+        let owner = try TemporaryStorage(temporaryDirectory: container)
+        let folder = try owner.makeFolder(receiving: true)
+        let note = try owner.write(Data("active".utf8), named: "note.txt")
+
+        #expect(throws: POSIXError.self) { try TemporaryStorage(temporaryDirectory: container) }
+        #expect(try note.readText() == "active")
+        #expect(exists(folder))
+
+        owner.finishReceiving(in: folder)
+        owner.removeAll()
+        #expect(!exists(folder))
+        #expect(!exists(note.url))
+        #expect(throws: POSIXError.self) { try TemporaryStorage(temporaryDirectory: container) }
+        #expect(try owner.directory() == owner.root)
+    }
+
+    @Test func launchCannotFollowALinkToTheOldShelf() throws {
+        let container = try storage.directory()
+        let old = TemporaryStorage(root: container.appendingPathComponent("Shelves", isDirectory: true))
+        let note = try old.write(Data("legacy".utf8), named: "note.txt")
+        let link = container.appendingPathComponent("Okineko")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: old.root)
+
+        #expect(throws: (any Error).self) { try TemporaryStorage(temporaryDirectory: container) }
+        #expect(try note.readText() == "legacy")
+    }
+
+    @Test func movingTheLockedDirectoryDoesNotGrantOwnershipOfItsReplacement() throws {
+        let container = try storage.directory()
+        let owner = try TemporaryStorage(temporaryDirectory: container)
+        let moved = container.appendingPathComponent("moved")
+        try FileManager.default.moveItem(at: owner.root, to: moved)
+        let replacement = try TemporaryStorage(temporaryDirectory: container)
+        let note = try replacement.write(Data("other".utf8), named: "note.txt")
+
+        owner.discard(note)
+        owner.removeAll()
+        #expect(throws: (any Error).self) { try owner.directory() }
+        #expect(try note.readText() == "other")
+    }
+
     @Test func uniqueURLNumbersTakenNames() throws {
         let directory = try storage.directory()
         let first = TemporaryStorage.uniqueURL(for: "note.txt", in: directory)

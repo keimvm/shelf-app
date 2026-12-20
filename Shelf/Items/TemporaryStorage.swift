@@ -58,21 +58,41 @@ extension GeneratedFile {
 @MainActor
 final class TemporaryStorage {
     nonisolated let root: URL
+    private nonisolated let lock: FileHandle?
     private var receivingFolders: Set<String> = []
 
-    nonisolated init(root: URL = FileManager.default.temporaryDirectory.appendingPathComponent("Shelves", isDirectory: true)) {
+    // Old versions clear Shelves without taking a lock. Keep this directory in place
+    // so every launch locks the same inode, even during cleanup and termination.
+    init(temporaryDirectory: URL = FileManager.default.temporaryDirectory) throws {
+        root = temporaryDirectory.appendingPathComponent("Okineko", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let fd = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_EXLOCK | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        lock = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
+    // Tests and probes supply an isolated directory of their own.
+    nonisolated init(root: URL) {
         self.root = root
+        lock = nil
+    }
+
+    private nonisolated var rootIdentity: FileIdentity? {
+        guard let identity = FileIdentity(root), identity.isDirectory else { return nil }
+        if let lock {
+            var info = stat()
+            guard fstat(lock.fileDescriptor, &info) == 0, FileIdentity(info) == identity else { return nil }
+        }
+        return identity
     }
 
     nonisolated func directory() throws -> URL {
-        if let identity = FileIdentity(root) {
-            guard identity.isDirectory else { throw CocoaError(.fileWriteNoPermission) }
-        } else {
-            try FileManager.default.createDirectory(at: root.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-            guard let identity = FileIdentity(root) else { throw CocoaError(.fileWriteUnknown) }
-            try mark(identity, path: ".")
-        }
+        if rootIdentity != nil { return root }
+        guard lock == nil else { throw CocoaError(.fileWriteNoPermission) }
+        try FileManager.default.createDirectory(at: root.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        guard let identity = rootIdentity else { throw CocoaError(.fileWriteUnknown) }
+        try mark(identity, path: ".")
         return root
     }
 
@@ -125,7 +145,7 @@ final class TemporaryStorage {
     }
 
     private func managedPath(_ url: URL) -> String? {
-        guard let base = FileIdentity(root), base.isDirectory else { return nil }
+        guard let base = rootIdentity else { return nil }
         let folder = url.deletingLastPathComponent()
         guard let identity = FileIdentity(folder), identity.isDirectory else { return nil }
         if identity == base { return url.lastPathComponent }
@@ -186,12 +206,12 @@ final class TemporaryStorage {
     }
 
     func removeAll() {
-        guard let base = FileIdentity(root), base.isDirectory,
+        guard let base = rootIdentity,
               let contents = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return }
         for url in contents {
             discardTree(GeneratedFile(url: url), path: url.lastPathComponent)
         }
-        if matchingAttribute(base, path: ".") != nil, FileIdentity(root) == base { rmdir(root.path) }
+        if lock == nil, matchingAttribute(base, path: ".") != nil, FileIdentity(root) == base { rmdir(root.path) }
     }
 
     /// A URL for `name` in `directory` that does not exist yet: "name.ext", "name 2.ext", …
