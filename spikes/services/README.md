@@ -1,6 +1,6 @@
 # Finder の選択をサービスで受け取る
 
-[検証記録 §4](../../docs/verification.md#4-services-による新規シェルフに置くの検証2026-10-24)で調べた旧 F13 の実験。`ServiceSpike` が、ファイルを受け取る `placeFiles` と、何も受け取らない `openEmpty` を登録する。現在の Shelf はどちらも使わない。
+[検証記録 §4](../../docs/verification.md#4-services-による新規シェルフに置くの検証2026-10-24)で調べた旧 F13 の実験。`ServiceSpike` が、ファイルを受け取る `placeFiles` と、何も受け取らない `openEmpty` を登録する。現在の Okineko はどちらも使わない。
 
 ## 試料とサービスを用意する
 

@@ -1,14 +1,17 @@
 #!/bin/sh
-# Builds Shelf (Release), replaces /Applications/Shelf.app with it, and launches it.
+# Builds Okineko (Release), replaces /Applications/Okineko.app with it, and launches it.
 set -eu
 cd "$(dirname "$0")/.."
-dest=/Applications/Shelf.app
+dest=/Applications/Okineko.app
 
-if pgrep -xq Shelf; then
-    echo "Shelf が起動しています。メニューの「Shelf を終了」で終了してから実行してください。" >&2
-    exit 1
-fi
-# Refuse to delete an unrelated app that happens to be named Shelf.app.
+# The old and new apps share a sandbox container.
+for name in Okineko Shelf; do
+    if pgrep -xq "$name"; then
+        echo "$name が起動しています。メニューの「$name を終了」で終了してから実行してください。" >&2
+        exit 1
+    fi
+done
+# Refuse to delete an unrelated app that happens to be named Okineko.app.
 if [ -e "$dest" ] && [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$dest/Contents/Info.plist" 2>/dev/null)" != dev.keimvm.Shelf ]; then
     echo "$dest は別のアプリです。置き換えません。" >&2
     exit 1

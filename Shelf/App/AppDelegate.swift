@@ -8,7 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private weak var shelf: ShelfController?
     private var statusItemController: StatusItemController?
     /// The unit tests run inside this app. The app then leaves the user's shortcut and the
-    /// files of a Shelf running at the same time (same container) alone.
+    /// files of another instance using the same container alone.
     private let isHostingTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
 
     func applicationDidFinishLaunching(_ notification: Notification) {

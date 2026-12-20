@@ -34,7 +34,7 @@ spikes/integration/run.sh
 
 ## 終了後に照合する
 
-**検証** メニューから **Shelf を終了** を選び、検証用フォルダで次を実行する。
+**検証** メニューから **Okineko を終了** を選び、検証用フォルダで次を実行する。
 
 ```sh
 cmp A.txt A/index.html && cmp B.txt B/index.html && shasum -a 256 -c originals.sha

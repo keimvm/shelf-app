@@ -17,7 +17,7 @@ struct FileResult: Sendable {
         Self(name: filename.rawValue, type: .html, data: Data(text.utf8))
     }
 
-    static let zipName = "Shelf.zip"
+    static let zipName = "Okineko.zip"
 
     static func zip(_ data: Data) -> Self {
         Self(name: zipName, type: .zip, data: data)

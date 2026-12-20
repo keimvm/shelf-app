@@ -37,6 +37,12 @@ final class SettingsWindowTests {
         #expect(control.sendAction(control.action, to: control.target))
     }
 
+    @Test func settingsShowTheAppName() {
+        #expect(settings.window?.title == "Okineko 設定")
+        let labels = views.compactMap { ($0 as? NSTextField)?.stringValue }
+        #expect(labels.contains("Okineko"))
+    }
+
     @Test func settingsReopenAndControlAnExistingSelection() throws {
         let file = try files.storage.write(Data("テキスト".utf8), named: "Note.txt")
         shelf.shelf.append([.generated(file, .text)])
@@ -72,7 +78,7 @@ final class SettingsWindowTests {
         try press("ツール管理")
         try press("ZIP にまとめる")
         let labels = views.compactMap { ($0 as? NSTextField)?.stringValue }
-        #expect(labels.contains("Shelf.zip"))
+        #expect(labels.contains("Okineko.zip"))
         try press("複数選択")
         try press("「ZIP にまとめる」を上へ移動")
         try toggle("「ZIP にまとめる」を表示")

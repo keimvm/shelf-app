@@ -1,6 +1,6 @@
-# Shelf をビルドして検証する
+# Okineko をビルドして検証する
 
-macOS に Xcode をインストールします。Shelf は Swift と AppKit を使います。外部ライブラリのセットアップは不要です。
+macOS に Xcode をインストールします。Okineko は Swift と AppKit を使います。外部ライブラリのセットアップは不要です。
 
 初めて取得する場合は次を実行します。以降のコマンドはリポジトリのルートで実行してください。
 
@@ -9,21 +9,23 @@ git clone https://github.com/keimvm/shelf-app.git
 cd shelf-app
 ```
 
+Xcode のプロジェクト、スキーム、ターゲット、Swift モジュールの名前は `Shelf` のままです。旧版の設定とコンテナを引き継ぐため、Bundle ID は `dev.keimvm.Shelf` を使います。
+
 ## 作業中のソースをビルドする
 
 ```sh
 scripts/build.sh
 ```
 
-成功すると Release 版のパス `build/DerivedData.noindex/Build/Products/Release/Shelf.app` が出ます。ビルドだけではアプリは起動しません。
+成功すると Release 版のパス `build/DerivedData.noindex/Build/Products/Release/Okineko.app` が出ます。ビルドだけではアプリは起動しません。
 
 ## 開発版を起動する
 
-**ビルドしたアプリを開く前に、必要な項目を保存して起動中の Shelf を終了してください。** 通常の Debug 版、Release 版、インストール版は同じコンテナを使います。起動時の清掃で、もう一方が使用中の一時ファイルが消えるおそれがあります。
+**ビルドしたアプリを開く前に、必要な項目を保存して起動中の Okineko または旧版の Shelf を終了してください。** 通常の Debug 版、Release 版、インストール版は同じコンテナを使います。起動時の清掃で、もう一方が使用中の一時ファイルが消えるおそれがあります。
 
-- インストールせずに試すには、出力された `Shelf.app` を開きます。[開発版の操作例](tools.md)を試せます。
+- インストールせずに試すには、出力された `Okineko.app` を開きます。[開発版の操作例](tools.md)を試せます。
 - Xcode でデバッグするには、[Shelf.xcodeproj](../Shelf.xcodeproj) を開き、スキーム **Shelf** を選んで実行します。
-- 手元の Mac にインストールするには、`scripts/install.sh` を実行します。Release 版をビルドし、`/Applications/Shelf.app` を置き換えて起動します。Shelf が起動中の場合や、既存のアプリの Bundle ID が `dev.keimvm.Shelf` と異なる場合は停止します。
+- 手元の Mac にインストールするには、`scripts/install.sh` を実行します。Release 版をビルドし、`/Applications/Okineko.app` を置き換えて起動します。旧版の `/Applications/Shelf.app` は変更しません。Okineko または Shelf が起動中の場合や、置き換え先の Bundle ID が `dev.keimvm.Shelf` と異なる場合は停止します。
 
 ## テストする
 
@@ -54,10 +56,10 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 
 失敗したら、出力の末尾にある検証用ディレクトリを確認します。Xcode が結果を作成していれば、そこにある `Shelf.xcresult` を Xcode で開けます。成功時はスクリプトがこのディレクトリを削除します。
 
-テスト用の Debug 版が LaunchServices に残り、別の Shelf が開く場合は、次のコマンドでその登録を解除します。
+検証用のコピーを Computer Use で操作するときは、コピー専用の Bundle ID を指定します。アプリ名で指定すると、通常の Debug 版が開くことがあります。テスト用の Debug 版が LaunchServices に残った場合は、次のコマンドでその登録を解除します。
 
 ```sh
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u build/DerivedData.noindex/Build/Products/Debug/Shelf.app
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u build/DerivedData.noindex/Build/Products/Debug/Okineko.app
 ```
 
 ### macOS や他のアプリとの動作を確かめる
@@ -74,7 +76,7 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 
 ## 配布用 DMG を確認する
 
-次のコマンドは Release 版をビルドし、確認用の `build/Shelf.dmg` を作成または置き換えます。証明書や GitHub へのログインは不要です。インストール済みの Shelf は変更しません。
+次のコマンドは Release 版をビルドし、確認用の `build/Okineko.dmg` を作成または置き換えます。証明書や GitHub へのログインは不要です。インストール済みのアプリは変更しません。
 
 ```sh
 scripts/release.sh --dry-run
@@ -83,9 +85,9 @@ scripts/dmg/check.sh
 
 この DMG は、無料で配布する版と同じアドホック署名のアプリを含みます。`--dry-run` では Apple に送信せず、GitHub にも公開しません。公開中の v0.2.0 は ZIP です。
 
-[確認スクリプト](../scripts/dmg/check.sh)は DMG を読み取り専用で開き、配置データ、背景、`/Applications` へのリンクを調べます。アプリを一時フォルダにコピーし、ビルド元と内容が一致すること、署名が有効なこと、`arm64` と `x86_64` の両方を含むことを確認します。
+[確認スクリプト](../scripts/dmg/check.sh)は DMG を読み取り専用で開き、配置データ、背景、`/Applications` へのリンクを調べます。アプリを一時フォルダにコピーし、ビルド元との一致、アプリ名、Bundle ID、署名、`arm64` と `x86_64` の両方を含むことを確認します。
 
-続いて `build/Shelf.dmg` を Finder で開きます。[インストール案内](install.md)どおり、左に Shelf、右に Applications、間に右向きの矢印があることを確認します。確認後はコピーせずにディスクを取り出します。
+続いて `build/Okineko.dmg` を Finder で開きます。[インストール案内](install.md)どおり、左に Okineko、右に Applications、間に右向きの矢印があることを確認します。確認後はコピーせずにディスクを取り出します。
 
 [背景の Swift スクリプト](../scripts/dmg/background.swift)が日本語の手順と猫を描きます。[FinderLayout](../scripts/dmg/FinderLayout) は DMG のルートに `.DS_Store` として置く Finder の表示設定です。背景の参照先は `.background/install.png` です。配置を変更するときは[検証記録](verification.md#25-dmg-の表示とコピー2026-12-20)を参照してください。
 
@@ -96,9 +98,9 @@ scripts/dmg/check.sh
 1. Xcode の Shelf ターゲットで **Version**（`MARKETING_VERSION`）が未公開の番号か確認します。公開済みなら番号を上げます。[受け入れ基準](PRD.md#10-受け入れ基準)、テスト、DMG の表示とコピーを確認します。
 2. 配布内容に合わせて[インストール案内](install.md)と[開発版の操作例](tools.md)を更新し、変更をコミットして `origin` に push します。GitHub CLI（`gh`）で公開先に認証します。
 3. **未公証版を公開するときだけ** `scripts/release.sh --publish-ad-hoc` を実行します。
-4. 公開された `Shelf.dmg` のダウンロードを確認します。[README](../README.md) のリンク、インストール手順、アイコン、更新方法を新しい配布版に合わせます。
+4. 公開された `Okineko.dmg` のダウンロードを確認します。[README](../README.md) のリンク、インストール手順、アイコン、更新方法を新しい配布版に合わせます。
 
-[配布スクリプト](../scripts/release.sh)は、未コミットの変更、未 push の HEAD、公開済みのバージョンを検出すると停止します。公開時は DMG を作り直し、HEAD を対象に `v<MARKETING_VERSION>` のリリースを作成します。手元の `build/Shelf.dmg` はアップロードしません。
+[配布スクリプト](../scripts/release.sh)は、未コミットの変更、未 push の HEAD、公開済みのバージョンを検出すると停止します。公開時は DMG を作り直し、HEAD を対象に `v<MARKETING_VERSION>` のリリースを作成します。手元の `build/Okineko.dmg` はアップロードしません。
 
 ### 将来、公証版を公開する場合
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env swift
-// Draws Keeper, the Shelf app icon.
+// Draws Keeper, the Okineko app icon.
 // Usage: swift scripts/make-icon.swift
 import AppKit
 
