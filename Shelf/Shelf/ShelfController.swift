@@ -83,6 +83,13 @@ final class ShelfController {
         isVisible ? hide() : show(near: point)
     }
 
+    func openFiles(_ urls: [URL], near point: CGPoint) {
+        let files = urls.filter(\.isFileURL)
+        guard !files.isEmpty else { return }
+        shelf.append(files.map { .file(FileReference(url: $0)) })
+        show(near: point)
+    }
+
     func remove(_ ids: [ShelfItem.ID], keepingFilesFor delay: TimeInterval) {
         let generated = shelf.remove(ids).compactMap { item -> GeneratedFile? in
             if case .generated(let file, _) = item { file } else { nil }

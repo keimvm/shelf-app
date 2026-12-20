@@ -11,7 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// files of another instance using the same container alone.
     private let isHostingTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    // At launch AppKit can deliver open requests before applicationDidFinishLaunching.
+    func applicationWillFinishLaunching(_ notification: Notification) {
         guard !isHostingTests else { return }
         Logger(subsystem: "dev.keimvm.Shelf", category: "app").info("Launched")
 
@@ -40,6 +41,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         shelf.onChange = { [weak statusItemController] in statusItemController?.update() }
         self.statusItemController = statusItemController
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard !isHostingTests else { return }
+        let service = Bundle.main.bundleURL.appending(path: "Contents/Helpers/OkinekoFinderService.app")
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        configuration.addsToRecentItems = false
+        configuration.promptsUserIfNeeded = false
+        NSWorkspace.shared.openApplication(at: service, configuration: configuration) { _, error in
+            if let error {
+                Logger(subsystem: "dev.keimvm.Shelf", category: "app")
+                    .error("Could not start Finder service: \((error as NSError).code)")
+            }
+        }
+    }
+
+    func application(_ sender: NSApplication, open urls: [URL]) {
+        shelf?.openFiles(urls, near: NSEvent.mouseLocation)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

@@ -33,8 +33,16 @@ if [ "$(plutil -extract CFBundleName raw "$info")" != Okineko ] ||
     exit 1
 fi
 codesign --verify --deep --strict "$copy"
-archs=$(lipo -archs "$copy/Contents/MacOS/Okineko")
-case "$archs" in
-    "arm64 x86_64"|"x86_64 arm64") echo "Okineko.dmg の配置データ、コピー、署名を確認しました（${archs}）。" ;;
-    *) echo "対応アーキテクチャが想定と異なります（${archs}）。" >&2; exit 1 ;;
-esac
+service="$copy/Contents/Helpers/OkinekoFinderService.app"
+if [ "$(plutil -extract CFBundleIdentifier raw "$service/Contents/Info.plist")" != dev.keimvm.Shelf.FinderService ]; then
+    echo "Finder サービスの Bundle ID が異なります。" >&2
+    exit 1
+fi
+for executable in "$copy/Contents/MacOS/Okineko" "$service/Contents/MacOS/OkinekoFinderService"; do
+    archs=$(lipo -archs "$executable")
+    case "$archs" in
+        "arm64 x86_64"|"x86_64 arm64") ;;
+        *) echo "${executable##*/} の対応アーキテクチャが想定と異なります（${archs}）。" >&2; exit 1 ;;
+    esac
+done
+echo "Okineko.dmg の配置データ、コピー、本体と Finder サービスの署名を確認しました（${archs}）。"

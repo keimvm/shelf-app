@@ -9,7 +9,7 @@ git clone https://github.com/keimvm/shelf-app.git
 cd shelf-app
 ```
 
-Xcode のプロジェクト、スキーム、ターゲット、Swift モジュールの名前は `Shelf` のままです。旧版の設定とコンテナを引き継ぐため、Bundle ID は `dev.keimvm.Shelf` を使います。
+Xcode のプロジェクト、スキーム、本体のターゲット、Swift モジュールの名前は `Shelf` のままです。旧版の設定とコンテナを引き継ぐため、Bundle ID は `dev.keimvm.Shelf` を使います。
 
 ## 作業中のソースをビルドする
 
@@ -18,6 +18,8 @@ scripts/build.sh
 ```
 
 成功すると Release 版のパス `build/DerivedData.noindex/Build/Products/Release/Okineko.app` が出ます。ビルドだけではアプリは起動しません。
+
+Finder サービスは `Okineko.app/Contents/Helpers/OkinekoFinderService.app` に入ります。Xcode が[単体のビルド成果物をサービスに登録しないように](verification.md#32-finder-の選択をシェルフに追加する2026-12-20)、ターゲットの種類は Bundle、実行形式は `mh_execute`、拡張子は `app` にしています。
 
 ## 開発版を起動する
 
@@ -33,13 +35,14 @@ scripts/build.sh
 scripts/test.sh
 ```
 
-引数なしで Swift の全テストと [File Promise の受信と削除の検証](../.agents/skills/promise-lifetime/SKILL.md)を並行して実行します。両方が成功すると終了コードは 0 です。テストのホストはショートカットを登録せず、利用中の一時ファイルも清掃しません。
+引数なしで Swift の全テストと [File Promise の受信と削除の検証](../.agents/skills/promise-lifetime/SKILL.md)を並行して実行します。両方が成功すると終了コードは 0 です。テストのホストはショートカットを登録せず、利用中の一時ファイルも清掃しません。`scripts/test.sh` は Finder サービスをテスト用アプリへのコピーから除外します。
 
 ### 変更した部分に絞る
 
 | 確認する動作 | コマンド |
 |---|---|
 | 一覧に追加した順序 | `scripts/test.sh 'ShelfModelTests/appendKeepsOrder()'` |
+| Finder から追加したときの表示、重複と選択の保持 | `scripts/test.sh ShelfControllerTests` |
 | 取り出す原本と一時ファイルの識別 | `scripts/test.sh FileReferenceTests GeneratedFileTests` |
 | テキストのコピーと Markdown | `scripts/test.sh TextCopyTests MarkdownTests` |
 | シェルフの操作と HTML・ZIP の転送 | `scripts/test.sh ShelfViewControllerTests ResultTransfersTests` |
@@ -85,7 +88,7 @@ scripts/dmg/check.sh
 
 この DMG は、無料で配布する版と同じアドホック署名のアプリを含みます。`--dry-run` では Apple に送信せず、GitHub にも公開しません。公開中の v0.2.0 は ZIP です。
 
-[確認スクリプト](../scripts/dmg/check.sh)は DMG を読み取り専用で開き、配置データ、背景、`/Applications` へのリンクを調べます。アプリを一時フォルダにコピーし、ビルド元との一致、アプリ名、Bundle ID、署名、`arm64` と `x86_64` の両方を含むことを確認します。
+[確認スクリプト](../scripts/dmg/check.sh)は DMG を読み取り専用で開き、配置データ、背景、`/Applications` へのリンクを調べます。アプリを一時フォルダにコピーし、ビルド元との一致とアプリ名を確認します。本体と Finder サービスの両方で Bundle ID、署名、`arm64` と `x86_64` への対応を確認します。
 
 続いて `build/Okineko.dmg` を Finder で開きます。[インストール案内](install.md)どおり、左に Okineko、右に Applications、間に右向きの矢印があることを確認します。確認後はコピーせずにディスクを取り出します。
 
