@@ -100,7 +100,7 @@ scripts/release.sh --dry-run
 scripts/dmg/check.sh
 ```
 
-この DMG は、無料で配布する版と同じアドホック署名のアプリを含みます。`--dry-run` では Apple に送信せず、GitHub にも公開しません。
+この DMG はアドホック署名のアプリを含みます。`--dry-run` では Apple に送信せず、GitHub にも公開しません。正式版の署名と公証は別途確認します。
 
 [確認スクリプト](../scripts/dmg/check.sh)は DMG を読み取り専用で開き、配置データ、背景、`/Applications` へのリンクを調べます。アプリを一時フォルダにコピーし、ビルド元との一致、アプリ名、Bundle ID、署名、`arm64` と `x86_64` の両方を含むことを確認します。
 
@@ -110,7 +110,18 @@ scripts/dmg/check.sh
 
 ## GitHub Releases に公開する
 
-当面は Apple Developer Program に加入せず、未公証の DMG を配布します。リリースのダウンロードリンクに **未公証** と表示し、[インストール手順](install.md)に[初回の警告への対処](install-ad-hoc.md)を添えます。
+### 配布方式を選ぶ
+
+**一般向けの初回リリースを 1.0 とし、以降は Developer ID 署名と Apple の公証を必須にします。** 初めて使う人が開発元を確認でき、システム設定で例外を追加せずに開けることを優先します。
+
+| 配布対象 | 費用と管理 | 初回起動 |
+|---|---|---|
+| 入手元を確認できる試用者向けの 0.x | アドホック署名には Apple Developer Program の年会費が不要。配布担当がリンクに **試用版・未公証** と表示し、[警告への対処](install-ad-hoc.md)を添える | macOS が起動を止める場合がある。入手元や安全性を確認できなければ開かない |
+| 一般向けの正式版 | [Apple Developer Program](https://developer.apple.com/jp/programs/enroll/) は年額 99 米ドル。現地通貨での金額は登録時に確認する。Account Holder が契約更新と [Developer ID 証明書](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)の発行・更新を担う | [Gatekeeper](https://support.apple.com/ja-jp/102445) が開発元と公証を確認する。ダウンロードしたアプリを開くかどうかの確認は残る |
+
+個人で加入するには、居住地域で成人であること、正式な氏名と連絡先、2 ファクタ認証を有効にした Apple Account が必要です。組織で加入する場合は法人格、契約権限のある担当者、原則として D‑U‑N‑S 番号も必要です。
+
+1.0 の候補を作る前に、管理者が加入と継続費用を承認し、契約します。配布担当が証明書の秘密鍵と公証用の認証情報を管理し、署名・公証した DMG の初回起動と旧版からの更新を確認してから正式版を公開します。条件を満たせなければ公開を延期します。どちらの配布方式でも、Sparkle は更新情報と DMG が配布元の署名どおりかを検証します。
 
 ### 更新用の署名鍵を確認する
 
@@ -127,14 +138,14 @@ tools=build/DerivedData.noindex/SourcePackages/artifacts/sparkle/Sparkle/bin
 
 1. Xcode の Shelf ターゲットで **Version**（`MARKETING_VERSION`）を次のリリース番号に、**Build**（`CURRENT_PROJECT_VERSION`）を前回より大きい整数にします。アプリは Build で新旧を比較します。[受け入れ基準](PRD.md#10-受け入れ基準)、`scripts/test.sh`、DMG の表示とコピーを確認します。
 2. 配布内容に合わせて[インストール案内](install.md)と[開発版の操作例](tools.md)を更新し、変更をコミットして `origin` に push します。GitHub CLI（`gh`）で公開先に認証します。
-3. **未公証版を公開するときだけ** `scripts/release.sh --publish-ad-hoc` を実行します。
+3. 正式版は[公証の準備](#正式版の署名と公証を準備する)を済ませ、`scripts/release.sh` を実行します。0.x の試用版を未公証で配布するときだけ `scripts/release.sh --publish-ad-hoc` を使います。
 4. 公開された `Okineko.dmg` と[最新の更新情報](https://github.com/keimvm/shelf-app/releases/latest/download/appcast.xml)を確認します。[README](../README.md) のリンク、インストール手順、アイコン、更新方法を新しい配布版に合わせます。
 
 [配布スクリプト](../scripts/release.sh)は、未コミットの変更、未 push の HEAD、使用済みのバージョン、署名鍵の不一致、前回の更新情報の署名エラーを検出すると停止します。DMG を作り直し、その DMG と `appcast.xml` に署名して検証します。両方を HEAD の `v<MARKETING_VERSION>` に添付し、最新リリースに設定します。手元の `build/Okineko.dmg` はアップロードしません。
 
-署名付きの更新情報は [Okineko v0.3.0](https://github.com/keimvm/shelf-app/releases/tag/v0.3.0) から配布しています。Shelf v0.2.0 からは DMG で移行し、以降はアプリ内で更新できます。
+署名付きの更新情報は [Okineko v0.3.0](https://github.com/keimvm/shelf-app/releases/tag/v0.3.0)（ビルド 2）から配布しています。以降の公開には前版の署名付き `appcast.xml` が必要です。Shelf v0.2.0 の利用者には、[原本の取り違えと手動更新の案内](install.md)を旧 ZIP のリリースページ冒頭にも掲載してください。修正を含む v0.3.0 の DMG を使い、旧名での修正版 ZIP は配布しません。
 
-### 将来、公証版を公開する場合
+### 正式版の署名と公証を準備する
 
 秘密鍵付きの **Developer ID Application** 証明書と、[Apple の公証サービス](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)の認証情報を用意します。初回は `xcrun notarytool store-credentials Shelf` でキーチェーンに認証情報を保存します。次の証明書名は `security find-identity -v -p codesigning` に表示される実際の名前に置き換えます。
 
@@ -143,4 +154,4 @@ export SHELF_SIGN_IDENTITY='Developer ID Application: 氏名 (チームID)'
 export SHELF_NOTARY_PROFILE='Shelf'
 ```
 
-上の手順 3 で **公証版を公開するときだけ** `scripts/release.sh` を引数なしで実行します。Sparkle の補助プロセスから順に Developer ID で署名し、アプリのライブラリ検証の例外を外します。署名した DMG を Apple に送り、公証チケットの添付と検証後に Sparkle で署名します。失敗しても未公証版には切り替えません。
+引数なしの `scripts/release.sh` は Sparkle の補助プロセスから順に Developer ID で署名し、アプリのライブラリ検証の例外を外します。署名した DMG を Apple に送り、公証チケットの添付と検証後に Sparkle で署名します。いずれかに失敗したら公開を中止します。未公証版には切り替えません。

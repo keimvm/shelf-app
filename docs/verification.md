@@ -1083,6 +1083,19 @@ XCUITest で別アプリから `NSFilePromiseProvider` 2 件をまとめてド�
 
 いずれも bookmark を作成でき、`isMissing` は `false` だった。配布タグの参照処理では別ファイルを参照しても「見つかりません」にならない。ここで確認したのはタグのソースを使った参照処理まで。配布 ZIP のアプリを起動して宛先へ渡す操作は行っていない。コンテナ外の制約は [§22.1](#221-原本の取り出しと再追加) に記す。
 
+### 23.1 v0.3.0 で Finder に取り出す（2026-12-21）
+
+macOS 27.3、Apple Silicon、Xcode 27.3。公開タグ `fbb6e9d` とアプリのソースが同じ `e42dd2f` を、専用の Bundle ID と App Sandbox でビルドした。検証用コピーではパネルを固定位置に開き、空になっても表示を保った。シェイク、ショートカット、更新確認を止めた。公開 DMG のアプリそのものは起動していない。
+
+XCUITest で Finder から原本を置いた後、原本を改名し、元の場所に別の内容で同名ファイルを作った。1 つの Finder ウインドウに並べた空のフォルダに取り出した。
+
+| 取り出し方 | 元の場所に作った別ファイル | 保存先に届いた全ファイルと本文 |
+|---|---|---|
+| カードから 1 件 | `Alpha.txt` の `OTHER` | `MovedAlpha.txt` の `ORIGINAL` |
+| 右上から全件 | `Bravo.txt` の `OTHER_TWO` | `MovedBravo.txt` の `SECOND_ORIGINAL` と、同時に置いた `Charlie.txt` の `Companion` |
+
+3 件ともコピーと原本は `cmp` で一致し、inode は異なった。旧パスの 2 件も内容が変わらず残った。
+
 ## 24. 設定画面と候補の反映（2026-12-20）
 
 macOS 27.3 で、インストール版と Bundle ID を分けた検証用アプリを使った。表示ショートカットは起動引数で未設定にした。ウインドウのない状態では Computer Use からメニューを開けなかったため、検証用コピーでは起動時に `NSMenu.performActionForItem(at:)` で **設定…** を実行した。
@@ -1232,6 +1245,16 @@ macOS 27.3（26C62）、Apple Silicon、Sparkle 2.11.0 で確認した。アド�
 [Okineko v0.3.0](https://github.com/keimvm/shelf-app/releases/tag/v0.3.0)（ビルド 2、`fbb6e9d`）を公開した。アプリが参照する URL から `appcast.xml` を取得し、記載された URL から DMG をダウンロードした。両ファイルの SHA-256 が GitHub の表示と一致し、アプリの公開鍵で両方の署名を検証できた。
 
 macOS 27.3 の Apple Silicon Mac で、DMG 内のアプリと `scripts/install.sh` でインストールしたアプリの全ファイルが一致した。メニューバーの **アップデートを確認…** で 0.3.0 が最新版と表示された。公開版から次の版へのアプリ内更新は未確認。
+
+### 34.2 次回の配布前に前版を検証する（2026-12-21）
+
+GitHub Releases から v0.3.0 の `appcast.xml` と DMG を取得し、両方の SHA-256 を GitHub の表示と照合した。配布スクリプトと同じ Sparkle 2.11.0 の `sign_update --account dev.keimvm.Shelf --verify` で両方の署名を確認した。DMG の検証には更新情報の `edSignature` を使った。
+
+配布スクリプトのコピーで Git、GitHub CLI、ビルドと公開鍵の取得を模擬し、アプリのコピー直前で止めた。前版の署名検証とビルド番号の比較は実際の処理を使った。
+
+- 前版はビルド 2。候補を 2 にすると停止し、3 にするとコピー直前まで進んだ。前版の更新情報のバージョンを改変すると署名検証で停止した。
+- 1.0.0 を `--publish-ad-hoc` で指定すると停止した。引数なしでは署名用の証明書名、公証用プロファイル名が欠けた場合にそれぞれ停止した。
+- `--dry-run` の DMG は `scripts/dmg/check.sh` を通過した。Developer ID 署名、Apple への公証申請、チケットの添付、公証版の初回起動、公開は行っていない。
 
 ## 35. 極小のカード（2026-12-20）
 
