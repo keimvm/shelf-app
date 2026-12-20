@@ -237,9 +237,17 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         dragAllCount.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
         dragAllCount.textColor = .labelColor
         dragAllCount.setAccessibilityElement(false)
-        dragAll.toolTip = "選択に関係なく、渡せるすべての項目をドラッグ"
+        dragAll.toolTip = "クリックで全選択・全解除。ドラッグで選択に関係なく渡せる全件を取り出す"
         dragAll.setAccessibilityElement(true)
         dragAll.setAccessibilityRole(.group)
+        dragAll.setAccessibilityHelp(dragAll.toolTip)
+        dragAll.onClick = { [weak self] _ in
+            guard let self else { return }
+            let ids = shelf.items.filter(\.isAvailable).map(\.id)
+            selection = Set(selectedIDs).isSuperset(of: ids)
+                ? nil
+                : Selection(ids, in: shelf.items, showsOrder: selection?.showsOrder == true)
+        }
         dragAll.onDragOut = { [weak self, weak dragAll] event in
             guard let self, let dragAll else { return }
             let center = NSPoint(x: dragAll.bounds.midX, y: dragAll.bounds.midY)
