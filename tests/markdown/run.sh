@@ -30,7 +30,7 @@ grep -qF '.tracedReadToEnd()' "$work"/Items/*.swift
         -O -target "$(uname -m)-apple-macos14.0" -- \
         Items/*.swift "$src"/Shelf/*.swift "$here/Panel.swift"
 )
-codesign --force --sign - --entitlements "$src/Resources/Shelf.entitlements" "$app"
+codesign --force --sign - --entitlements "$root/tests/Local.entitlements" "$app"
 codesign --verify --strict "$app"
 token=$(uuidgen)
 "$app/Contents/MacOS/Markdown" seed "$token"

@@ -24,7 +24,7 @@ build() {
 EOF
     swiftc -swift-version 6 -target "$(uname -m)-apple-macosx14.0" -O -whole-module-optimization \
         Samples.swift "$name/main.swift" "$@" -o "$app/Contents/MacOS/$name"
-    codesign --force --sign - --entitlements ../../Shelf/Resources/Shelf.entitlements "$app"
+    codesign --force --sign - --entitlements ../Local.entitlements "$app"
     codesign --verify --strict "$app"
 }
 
