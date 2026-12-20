@@ -430,6 +430,36 @@ final class ShelfViewControllerTests {
         #expect(controller.toolsHeight == 0)
     }
 
+    @Test func countClickSelectsAvailableItemsInShelfOrderAndClearsAnyOrder() throws {
+        window.setContentSize(CGSize(width: ShelfController.size.width, height: 500))
+        let a = try files.storage.write(Data("a".utf8), named: "a.txt")
+        let b = try files.storage.write(Data("b".utf8), named: "b.txt")
+        shelf.remove([second.id])
+        shelf.append([.generated(a, .text), .generated(b, .text)])
+        controller.reload()
+        let count = try #require(controller.dragAllOrigin)
+        func clickCount() throws {
+            count.mouseDown(with: try event(.leftMouseDown, in: count))
+            count.mouseUp(with: try event(.leftMouseUp, in: count))
+        }
+
+        try controller.cell(2).onSelect?(b.id, false)
+        try clickCount()
+        #expect(controller.selectedIDs == [a.id, b.id])
+        #expect(try controller.cell(1).selectionNumber == 1)
+        #expect(try controller.cell(2).selectionNumber == 2)
+        try clickCount()
+        #expect(controller.selectedIDs.isEmpty)
+        #expect(controller.toolsHeight == 0)
+
+        try controller.cell(2).onSelect?(b.id, false)
+        try controller.cell(1).onSelect?(a.id, true)
+        try controller.cell(0).onSelect?(first.id, true)
+        #expect(controller.selectedIDs == [b.id, a.id, first.id])
+        try clickCount()
+        #expect(controller.selectedIDs.isEmpty)
+    }
+
     @Test func draggingOrOpeningAMenuCancelsTheClick() throws {
         let origin = try itemView(named: "first.txt")
         var drags = 0
@@ -547,6 +577,10 @@ final class ShelfViewControllerTests {
         let all = try #require(controller.dragAllOrigin)
         #expect(all.accessibilityLabel() == "すべての項目をドラッグ（1件）")
         #expect(messages.contains("見つかりません"))
+        all.mouseDown(with: try event(.leftMouseDown, in: all))
+        all.mouseUp(with: try event(.leftMouseUp, in: all))
+        let available = try #require(shelf.items.first)
+        #expect(controller.selectedIDs == [available.id])
 
         if inTrash {
             try FileManager.default.moveItem(at: dropped, to: file)
@@ -559,6 +593,8 @@ final class ShelfViewControllerTests {
         let drag = try controller.drag(all)
         #expect(drag.writers as? [URL] == [other, file])
         drag.end([])
+        all.mouseUp(with: try event(.leftMouseUp, in: all, x: all.bounds.midX, y: all.bounds.midY))
+        #expect(controller.selectedIDs == [available.id])
     }
 
     @Test func finderIsDisabledWhenAnotherFileReplacesTheOriginal() throws {
