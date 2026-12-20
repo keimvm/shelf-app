@@ -6,6 +6,10 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		5E1F00000000000000000045 /* OkinekoFinderService.app in Embed Finder Service */ = {isa = PBXBuildFile; fileRef = 5E1F00000000000000000041 /* OkinekoFinderService.app */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		5E1F00000000000000000025 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -14,11 +18,33 @@
 			remoteGlobalIDString = 5E1F00000000000000000010;
 			remoteInfo = Shelf;
 		};
+		5E1F00000000000000000046 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 5E1F00000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 5E1F00000000000000000040;
+			remoteInfo = OkinekoFinderService;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		5E1F00000000000000000044 /* Embed Finder Service */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Helpers;
+			dstSubfolderSpec = 1;
+			files = (
+				5E1F00000000000000000045 /* OkinekoFinderService.app in Embed Finder Service */,
+			);
+			name = "Embed Finder Service";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		5E1F00000000000000000004 /* Okineko.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Okineko.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5E1F00000000000000000005 /* ShelfTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ShelfTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		5E1F00000000000000000041 /* OkinekoFinderService.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OkinekoFinderService.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -28,6 +54,13 @@
 				Resources/Info.plist,
 			);
 			target = 5E1F00000000000000000010 /* Shelf */;
+		};
+		5E1F00000000000000000043 /* Exceptions for "OkinekoFinderService" folder in "OkinekoFinderService" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 5E1F00000000000000000040 /* OkinekoFinderService */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -43,6 +76,14 @@
 		5E1F00000000000000000007 /* ShelfTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = ShelfTests;
+			sourceTree = "<group>";
+		};
+		5E1F00000000000000000042 /* OkinekoFinderService */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				5E1F00000000000000000043 /* Exceptions for "OkinekoFinderService" folder in "OkinekoFinderService" target */,
+			);
+			path = OkinekoFinderService;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -69,6 +110,7 @@
 			isa = PBXGroup;
 			children = (
 				5E1F00000000000000000006 /* Shelf */,
+				5E1F00000000000000000042 /* OkinekoFinderService */,
 				5E1F00000000000000000007 /* ShelfTests */,
 				5E1F00000000000000000003 /* Products */,
 			);
@@ -78,6 +120,7 @@
 			isa = PBXGroup;
 			children = (
 				5E1F00000000000000000004 /* Okineko.app */,
+				5E1F00000000000000000041 /* OkinekoFinderService.app */,
 				5E1F00000000000000000005 /* ShelfTests.xctest */,
 			);
 			name = Products;
@@ -93,10 +136,12 @@
 				5E1F00000000000000000011 /* Sources */,
 				5E1F00000000000000000012 /* Frameworks */,
 				5E1F00000000000000000013 /* Resources */,
+				5E1F00000000000000000044 /* Embed Finder Service */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				5E1F00000000000000000047 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				5E1F00000000000000000006 /* Shelf */,
@@ -126,6 +171,24 @@
 			productName = ShelfTests;
 			productReference = 5E1F00000000000000000005 /* ShelfTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		5E1F00000000000000000040 /* OkinekoFinderService */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5E1F00000000000000000050 /* Build configuration list for PBXNativeTarget "OkinekoFinderService" */;
+			buildPhases = (
+				5E1F00000000000000000048 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				5E1F00000000000000000042 /* OkinekoFinderService */,
+			);
+			name = OkinekoFinderService;
+			productName = OkinekoFinderService;
+			productReference = 5E1F00000000000000000041 /* OkinekoFinderService.app */;
+			productType = "com.apple.product-type.bundle";
 		};
 /* End PBXNativeTarget section */
 
@@ -161,6 +224,7 @@
 			projectRoot = "";
 			targets = (
 				5E1F00000000000000000010 /* Shelf */,
+				5E1F00000000000000000040 /* OkinekoFinderService */,
 				5E1F00000000000000000020 /* ShelfTests */,
 			);
 		};
@@ -198,6 +262,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		5E1F00000000000000000048 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -205,6 +276,11 @@
 			isa = PBXTargetDependency;
 			target = 5E1F00000000000000000010 /* Shelf */;
 			targetProxy = 5E1F00000000000000000025 /* PBXContainerItemProxy */;
+		};
+		5E1F00000000000000000047 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 5E1F00000000000000000040 /* OkinekoFinderService */;
+			targetProxy = 5E1F00000000000000000046 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -320,6 +396,34 @@
 			};
 			name = Release;
 		};
+		5E1F00000000000000000051 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = OkinekoFinderService/Service.entitlements;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = OkinekoFinderService/Info.plist;
+				MACH_O_TYPE = mh_execute;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.keimvm.Shelf.FinderService;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				WRAPPER_EXTENSION = app;
+			};
+			name = Debug;
+		};
+		5E1F00000000000000000052 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = OkinekoFinderService/Service.entitlements;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = OkinekoFinderService/Info.plist;
+				MACH_O_TYPE = mh_execute;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.keimvm.Shelf.FinderService;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				WRAPPER_EXTENSION = app;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -346,6 +450,15 @@
 			buildConfigurations = (
 				5E1F00000000000000000037 /* Debug */,
 				5E1F00000000000000000038 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5E1F00000000000000000050 /* Build configuration list for PBXNativeTarget "OkinekoFinderService" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5E1F00000000000000000051 /* Debug */,
+				5E1F00000000000000000052 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
