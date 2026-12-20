@@ -69,6 +69,52 @@ final class ZIPSelectionTests {
         #expect(view.button("本文を確認") != nil)
     }
 
+    @Test func contentsMatchTheDeliveredZIPAfterResolvingDuplicateNames() async throws {
+        let duplicate = try files.storage.makeFolder().appendingPathComponent("地図.pdf")
+        try Data("second map".utf8).write(to: duplicate)
+        shelf.append([.file(FileReference(url: duplicate))])
+        try select([1, 3])
+        await (try start()).value
+        try view.press("中身")
+        #expect(view.textPreview?.string == "1. 地図.pdf\n2. 地図 2.pdf")
+        let drag = try view.dragResult(named: "Shelf.zip")
+        drag.end(.copy)
+        try view.press("中身")
+        #expect(view.textPreview == nil)
+        #expect(view.resultOrigin(named: "Shelf.zip") != nil)
+        let destination = TestFiles()
+        let copy = try destination.storage.makeFolder().appendingPathComponent("Shelf.zip")
+        try drag.provider.write(to: copy)
+        try destination.storage.checkZIP(at: copy, contents: [
+            "地図.pdf": Data("map".utf8), "地図 2.pdf": Data("second map".utf8),
+        ])
+    }
+
+    @Test(arguments: [2, 3])
+    func toolsAndZIPResultFitNarrowPanels(columns: Int) async throws {
+        try select([0, 2])
+        view.columns = columns
+        func resize() {
+            window.setContentSize(NSSize(width: ShelfController.width(for: columns),
+                                         height: ShelfController.size.height + view.extraHeight))
+            view.view.layoutSubtreeIfNeeded()
+        }
+        resize()
+        for title in ["選択順", "選択解除", "ZIP にまとめる", "Markdown にまとめる"] {
+            let button = try #require(view.button(title))
+            #expect(view.view.bounds.contains(button.convert(button.bounds, to: view.view)))
+            #expect(button.frame.width >= button.fittingSize.width)
+        }
+        await (try start()).value
+        try view.press("中身")
+        resize()
+        for control in [try #require(view.resultOrigin(named: "Shelf.zip")) as NSView,
+                        try #require(view.button("中身")), try #require(view.button("戻る"))] {
+            #expect(view.view.bounds.contains(control.convert(control.bounds, to: view.view)))
+            #expect(control.frame.width >= control.fittingSize.width)
+        }
+    }
+
     @Test func refreshedSelectionIsFrozenAtPressAndEachDragKeepsItsOwnPromise() async throws {
         try select([1, 0])
         let original = shelf.items[1]
@@ -169,6 +215,7 @@ final class ZIPSelectionTests {
     @Test(arguments: Change.allCases)
     func cancelledWorkCannotPublishEvenWhenTheSameSelectionReturns(_ change: Change) async throws {
         try select([0, 1])
+        if change == .reorder { try view.press("選択順") }
         let (started, signal) = AsyncStream.makeStream(of: Void.self)
         let resume = DispatchSemaphore(value: 0)
         view.makeArchive = { _ in
@@ -176,7 +223,7 @@ final class ZIPSelectionTests {
             signal.finish()
             try #require(resume.wait(timeout: .now() + 5) == .success)
             #expect(Task.isCancelled)
-            return Data([1])
+            return ZIPArchive(data: Data([1]), names: ["cancelled.txt"])
         }
         let task = try start()
         for await _ in started { break }

@@ -23,7 +23,8 @@ struct ZIPArchiveTests {
             .file(FileReference(url: second)), .file(FileReference(url: other)), .file(FileReference(url: first)),
             .generated(text, .text), .generated(web, .webURL), .generated(empty, .promise),
         ])
-        let archive = try storage.write(zip, named: "Shelf.zip")
+        #expect(zip.names == ["資料.pdf", "資料 2.PDF", "資料 3.pdf", "メモ.txt", "出典.webloc", "空.png"])
+        let archive = try storage.write(zip.data, named: "Shelf.zip")
         let expected = [
             "資料.pdf": Data("別の資料".utf8), "資料 2.PDF": Data("先着".utf8), "資料 3.pdf": binary,
             "メモ.txt": Data("本文\r\n".utf8), "出典.webloc": link, "空.png": Data(),

@@ -87,6 +87,7 @@ final class InboundReaderTests {
             return
         }
         let url = file.url
+        #expect(file.cardPreview == "example.com")
         #expect(url.lastPathComponent == "Example- Page.webloc")
         let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: String]
         #expect(plist == ["URL": "https://example.com/page"])
@@ -134,6 +135,7 @@ final class InboundReaderTests {
             return
         }
         let url = file.url
+        #expect(file.cardPreview == "Meeting notes  \nsecond line")
         #expect(url.lastPathComponent == "Meeting notes.txt")
         #expect(try String(contentsOf: url, encoding: .utf8) == "\n  Meeting notes  \nsecond line")
     }

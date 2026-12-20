@@ -12,7 +12,7 @@ final class FilePromiseTests {
     init() {
         controller = ShelfController(storage: files.storage)
         let frame = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        controller.show(near: CGPoint(x: frame.midX, y: frame.midY))
+        controller.show(near: CGPoint(x: frame.minX, y: frame.midY))
     }
 
     isolated deinit {
@@ -30,7 +30,10 @@ final class FilePromiseTests {
     }
 
     private func messages() throws -> [String] {
-        try dropView().subviews.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }.map(\.stringValue)
+        let drop = try dropView()
+        let labels = drop.subviews.compactMap { $0 as? NSTextField }
+        let hint = drop.descendants.compactMap { $0 as? NSTextField }.filter { $0.stringValue == "ここにドロップ" }
+        return (labels + hint).filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.stringValue)
     }
 
     @Test func aLateFileKeepsTheSelectionPreviewAndStatusVisible() async throws {
@@ -72,10 +75,15 @@ final class FilePromiseTests {
         let view = try #require(controller.viewController)
         let panel = try #require(view.view.window)
         let screen = try #require(panel.screen?.visibleFrame)
-        controller.show(near: CGPoint(x: screen.midX, y: screen.minY))
-        let grid = try #require(try view.cell(0).view.enclosingScrollView)
+        controller.show(near: CGPoint(x: screen.minX, y: screen.minY))
+        let cards = try #require(view.view.descendants.compactMap { $0 as? NSCollectionView }.first)
+        let grid = try #require(cards.enclosingScrollView)
+        view.view.layoutSubtreeIfNeeded()
         let size = grid.frame.size
-        for (index, id) in ids.enumerated() { try view.cell(index).onSelect?(id, true) }
+        for (index, id) in ids.enumerated() {
+            cards.scrollToItems(at: [IndexPath(item: index, section: 0)], scrollPosition: .centeredHorizontally)
+            try view.cell(index).onSelect?(id, true)
+        }
         try view.press("Markdown にまとめる")
         let copy = try #require(view.button("1件のみコピー"))
         let textView = try #require(view.textPreview)
@@ -166,7 +174,7 @@ final class FilePromiseTests {
         await second.deliver(to: reader)
         #expect(try messages() == ["受信待ち 1件・失敗 1件"])
         #expect(!dragAll.isHidden)
-        #expect(count.stringValue == "1")
+        #expect(count.stringValue == "渡せる1件")
         #expect(dragAll.accessibilityLabel() == "すべての項目をドラッグ（1件）")
         let center = NSPoint(x: dragAll.frame.midX, y: dragAll.frame.midY)
         #expect(view.hitTest(view.convert(center, to: view.superview)) === dragAll)
@@ -177,7 +185,7 @@ final class FilePromiseTests {
         #expect(!controller.isVisible)
         controller.show(near: .zero)
         #expect(try messages() == ["受信完了・失敗 1件"])
-        #expect(count.stringValue == "2")
+        #expect(count.stringValue == "渡せる2件")
         #expect(dragAll.accessibilityLabel() == "すべての項目をドラッグ（2件）")
     }
 

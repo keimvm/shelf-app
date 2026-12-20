@@ -42,7 +42,7 @@ final class ShelfViewControllerTests {
     }
 
     private var messages: [String] {
-        controller.view.descendants.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }.map(\.stringValue)
+        controller.view.descendants.compactMap { $0 as? NSTextField }.filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.stringValue)
     }
 
     @Test(arguments: [
@@ -161,12 +161,14 @@ final class ShelfViewControllerTests {
         try controller.cell(0).onSelect?(file.id, false)
         try controller.press("本文を確認")
         try controller.press("コピー")
+        #expect(messages.contains("コピーしました"))
         #expect(clipboard.board.string(forType: .string) == body)
         #expect(clipboard.metadataReads == 0)
 
         try controller.press("ペースト")
         #expect(clipboard.metadataReads == 2)
         try #require(shelf.items.count == 2)
+        #expect(messages.contains("1件追加しました"))
         let pasted = shelf.items[1]
         #expect(pasted.url.pathExtension == "txt")
         #expect(try Data(contentsOf: pasted.url) == Data(body.utf8))
@@ -347,6 +349,8 @@ final class ShelfViewControllerTests {
     }
 
     @Test func onlyReleasingInsideTheSameItemBelowTheDragThresholdSelectsIt() throws {
+        window.setContentSize(CGSize(width: ShelfController.size.width, height: 400))
+        controller.view.layoutSubtreeIfNeeded()
         let origin = try itemView(named: "first.txt")
         origin.mouseUp(with: try event(.leftMouseUp, in: origin))
         origin.mouseDown(with: try event(.leftMouseDown, in: origin, x: 1))
@@ -384,7 +388,7 @@ final class ShelfViewControllerTests {
         #expect(cell.selectionNumber == 2)
         #expect(try controller.cell(1).selectionNumber == 1)
         cell.isHovered = true
-        let badge = try #require(cell.view.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == "2" })
+        let badge = try #require(cell.view.subviews.compactMap { $0 as? NSButton }.first { $0.title == "2" })
         #expect(!badge.isHidden)
         #expect(try !badge.frame.intersects(removeButton(in: itemView(named: "first.txt")).frame))
         try click(1, .command)

@@ -50,7 +50,7 @@ final class ShelfControllerTests {
     init() {
         controller = ShelfController(storage: files.storage, transfers: transfers)
         let frame = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        point = CGPoint(x: frame.midX, y: frame.midY)
+        point = CGPoint(x: frame.minX + frame.width * 0.15, y: frame.midY)
     }
 
     isolated deinit {
@@ -78,12 +78,13 @@ final class ShelfControllerTests {
         #expect(!controller.contains(beside(point)))
     }
 
-    @Test func showingAgainBringsTheShelfOver() {
+    @Test func showingAgainBringsTheShelfOver() throws {
         controller.show(near: point)
-        let elsewhere = CGPoint(x: point.x - ShelfController.size.width * 2, y: point.y)
+        let elsewhere = CGPoint(x: try #require(NSScreen.main).visibleFrame.minX, y: point.y)
+        #expect(!controller.contains(beside(elsewhere)))
         controller.show(near: elsewhere)
         #expect(controller.contains(beside(elsewhere)))
-        #expect(!controller.contains(beside(point)))
+        #expect(controller.contains(point))
     }
 
     @Test func hidingKeepsTheItems() throws {
@@ -98,7 +99,7 @@ final class ShelfControllerTests {
         let view = try #require(controller.viewController)
         let panel = try #require(view.view.window as? ShelfPanel)
         let screen = try #require(panel.screen?.visibleFrame)
-        let bottom = CGPoint(x: screen.midX, y: screen.minY)
+        let bottom = CGPoint(x: screen.minX, y: screen.minY)
         controller.show(near: bottom)
         let cell = try view.cell(0)
         let grid = try #require(cell.view.enclosingScrollView)
@@ -139,6 +140,48 @@ final class ShelfControllerTests {
         #expect(grid.frame.size == original)
     }
 
+    @Test func addedCardsAreRevealedAndTheCornerButtonsToggleSelectionAcrossPages() throws {
+        controller.show(near: point)
+        let view = try #require(controller.viewController)
+        let items = try (0...view.columns).map { index in
+            try clipboard.dropText("資料 \(index)", into: controller.shelf, using: controller.reader)
+        }
+        let last = try view.cell(view.columns)
+        #expect(last.view.visibleRect.contains(last.view.bounds))
+
+        func toggle(_ cell: ShelfItemView) throws {
+            let button = try #require(cell.view.subviews.compactMap { $0 as? NSButton }.first {
+                $0.toolTip == (cell.showsSelection ? "選択から外す" : "選択に追加")
+            })
+            let point = cell.view.convert(NSPoint(x: button.frame.midX, y: button.frame.midY), to: cell.view.superview)
+            #expect(cell.view.hitTest(point) === button)
+            #expect(button.acceptsFirstMouse(for: nil))
+            button.performClick(nil)
+            view.view.layoutSubtreeIfNeeded()
+        }
+        func page(_ name: String) throws {
+            let button = try #require(view.view.descendants.compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == name })
+            #expect(button.isEnabled)
+            button.performClick(nil)
+            view.view.layoutSubtreeIfNeeded()
+        }
+        try toggle(last)
+        try page("前のカード")
+        let first = try view.cell(0)
+        #expect(first.view.visibleRect.contains(first.view.bounds))
+        try toggle(first)
+        #expect(view.selectedIDs == [items[view.columns].id, items[0].id])
+        #expect(first.selectionNumber == 2)
+        try view.press("選択順")
+        #expect(view.view.descendants.contains { $0 is SelectionList })
+        try view.press("選択順")
+        #expect(!view.view.descendants.contains { $0 is SelectionList })
+        try page("次のカード")
+        try toggle(view.cell(view.columns))
+        #expect(view.selectedIDs == [items[0].id])
+        #expect(controller.shelf.items == items)
+    }
+
     @Test func reorderingAcrossScrollAndRemovalKeepsShelfOrder() throws {
         let items = try (1...15).map { index in
             let text = "文章 \(index)"
@@ -160,6 +203,8 @@ final class ShelfControllerTests {
             try view.cell(index).onSelect?(items[index].id, true)
         }
         view.view.layoutSubtreeIfNeeded()
+        #expect(!view.view.descendants.contains { $0 is SelectionList })
+        try view.press("選択順")
         let last = try #require(view.view.descendants.compactMap { $0 as? NSButton }.first { $0.title == "↑" && $0.tag == 14 })
         let list = try #require(last.enclosingScrollView)
         let document = try #require(list.documentView)
