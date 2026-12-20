@@ -94,6 +94,18 @@ final class SettingsWindowTests {
         #expect(labels.contains("Okineko"))
     }
 
+    @Test func finderAndDisplayShortcutsHaveSeparateActions() throws {
+        var actions: [String] = []
+        settings.changeFinderShortcut = { actions.append("追加") }
+        settings.changeShortcut = { actions.append("表示") }
+        settings.showWindow(nil)
+        try press("システム設定…")
+        #expect(actions == ["追加"])
+        #expect(Preferences(defaults: defaults.defaults).shelfHotKey == .shelfDefault)
+        try press("表示のショートカット")
+        #expect(actions == ["追加", "表示"])
+    }
+
     @Test func openingSystemSettingsLowersThePanelEvenWithoutAnAppSwitch() throws {
         settings.showWindow(nil)
         let panel = try #require(settings.window)
@@ -103,6 +115,21 @@ final class SettingsWindowTests {
         settings.showWindow(nil)
         #expect(panel.isKeyWindow)
         #expect(panel.level == .floating)
+    }
+
+    @Test func generalSettingsFitWithTheFinderShortcutInstructions() throws {
+        settings.showWindow(nil)
+        let root = try #require(settings.window?.contentView)
+        root.layoutSubtreeIfNeeded()
+        let labels = views.compactMap { $0 as? NSTextField }
+        let hint = try #require(labels.first { $0.stringValue.contains("初期値 ⌃⇧N") })
+        #expect(hint.stringValue.contains("ファイルとフォルダ"))
+        #expect(hint.stringValue.contains("Okinekoに置く"))
+        #expect(hint.bounds.width >= hint.intrinsicContentSize.width)
+        let appearance = try #require(views.compactMap { $0 as? NSSegmentedControl }.first {
+            $0.accessibilityLabel() == "表示モード"
+        })
+        #expect(root.bounds.contains(appearance.convert(appearance.bounds, to: root)))
     }
 
     @Test func settingsComeInFrontOfTheShelfEachTimeAndYieldWhenFocusChanges() throws {
