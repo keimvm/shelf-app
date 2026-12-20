@@ -94,6 +94,80 @@ final class SettingsWindowTests {
         #expect(labels.contains("Okineko"))
     }
 
+    @Test func finderAndDisplayShortcutsHaveSeparateActions() throws {
+        var actions: [String] = []
+        settings.changeFinderShortcut = { actions.append("追加") }
+        settings.changeShortcut = { actions.append("表示") }
+        settings.showWindow(nil)
+        try press("システム設定…")
+        #expect(actions == ["追加"])
+        #expect(Preferences(defaults: defaults.defaults).shelfHotKey == .shelfDefault)
+        try press("表示のショートカット")
+        #expect(actions == ["追加", "表示"])
+    }
+
+    @Test func openingSystemSettingsLowersThePanelEvenWithoutAnAppSwitch() throws {
+        settings.showWindow(nil)
+        let panel = try #require(settings.window)
+        try #require(panel.isKeyWindow)
+        settings.yieldToSystemSettings()
+        #expect(panel.level == .normal)
+        settings.showWindow(nil)
+        #expect(panel.isKeyWindow)
+        #expect(panel.level == .floating)
+    }
+
+    @Test func generalSettingsFitWithTheFinderShortcutInstructions() throws {
+        settings.showWindow(nil)
+        let root = try #require(settings.window?.contentView)
+        root.layoutSubtreeIfNeeded()
+        let labels = views.compactMap { $0 as? NSTextField }
+        let hint = try #require(labels.first { $0.stringValue.contains("初期値 ⌃⇧N") })
+        #expect(hint.stringValue.contains("ファイルとフォルダ"))
+        #expect(hint.stringValue.contains("Okinekoに置く"))
+        #expect(hint.bounds.width >= hint.intrinsicContentSize.width)
+        let appearance = try #require(views.compactMap { $0 as? NSSegmentedControl }.first {
+            $0.accessibilityLabel() == "表示モード"
+        })
+        #expect(root.bounds.contains(appearance.convert(appearance.bounds, to: root)))
+    }
+
+    @Test func settingsComeInFrontOfTheShelfEachTimeAndYieldWhenFocusChanges() throws {
+        shelf.show(near: .zero)
+        let shelfPanel = try #require(shelf.viewController?.view.window)
+        let panel = try #require(settings.window)
+        for _ in 0..<2 {
+            settings.showWindow(nil)
+            try #require(panel.isKeyWindow)
+            let windows = try #require(NSWindow.windowNumbers(options: []))
+            let settingsIndex = try #require(windows.firstIndex(of: NSNumber(value: panel.windowNumber)))
+            let shelfIndex = try #require(windows.firstIndex(of: NSNumber(value: shelfPanel.windowNumber)))
+            #expect(settingsIndex < shelfIndex)
+            shelfPanel.makeKey()
+            #expect(!panel.isKeyWindow)
+            #expect(panel.level == .normal)
+        }
+    }
+
+    @Test func showingMinimizedSettingsRestoresThePanel() async throws {
+        settings.showWindow(nil)
+        let panel = try #require(settings.window)
+        func waitForMiniaturization(_ minimized: Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while panel.isMiniaturized != minimized, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try #require(panel.isMiniaturized == minimized)
+        }
+        panel.miniaturize(nil)
+        try await waitForMiniaturization(true)
+        settings.showWindow(nil)
+        try await waitForMiniaturization(false)
+        #expect(panel.isVisible)
+        #expect(panel.isKeyWindow)
+        #expect(panel.level == .floating)
+    }
+
     @Test func settingsReopenAndControlAnExistingSelection() throws {
         let file = try files.storage.write(Data("テキスト".utf8), named: "Note.txt")
         shelf.shelf.append([.generated(file, .text)])

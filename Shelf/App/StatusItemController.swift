@@ -60,6 +60,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let shortcuts = NSMenu()
         let shortcutItem = NSMenuItem(title: "表示のショートカット…", action: #selector(changeShortcut), keyEquivalent: "")
         add(shortcutItem, symbol: "keyboard", to: shortcuts)
+        let finderShortcut = NSMenuItem(title: "Finder から追加するショートカット…",
+                                        action: #selector(changeFinderShortcut), keyEquivalent: "")
+        finderShortcut.toolTip = SettingsWindow.finderShortcutInstructions
+        add(finderShortcut, symbol: "folder.badge.plus", to: shortcuts)
         add(loginItem, symbol: "power", to: shortcuts)
         shortcuts.addItem(.separator())
         add(shakeItem, symbol: "cursorarrow.motionlines", to: shortcuts)
@@ -120,6 +124,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 shelfHotKey.hotKey
             })
             window.changeShortcut = { [unowned self] in changeShortcut() }
+            window.changeFinderShortcut = { [unowned self] in changeFinderShortcut() }
             window.toggleShake = { [unowned self] in toggleShake() }
             window.toggleLogin = { [unowned self] in toggleOpenAtLogin() }
             settings = window
@@ -147,6 +152,19 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
         shortcutRecorder = recorder
         recorder.show()
+    }
+
+    @objc private func changeFinderShortcut() {
+        let services = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension?Services")!
+        if NSWorkspace.shared.open(services) {
+            settings?.yieldToSystemSettings()
+            return
+        }
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = "サービスの設定を開けませんでした"
+        alert.informativeText = SettingsWindow.finderShortcutInstructions
+        alert.runModal()
     }
 
     @objc private func toggleShake() {
@@ -179,6 +197,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         // Registered but turned off in System Settings: only the user can allow it there.
         if service.status == .requiresApproval {
             SMAppService.openSystemSettingsLoginItems()
+            settings?.yieldToSystemSettings()
         }
     }
 }
