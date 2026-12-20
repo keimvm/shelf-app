@@ -92,6 +92,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private var clipboard: any ShelfClipboard { suppliedClipboard ?? NSPasteboard.general }
     private let log = Logger(subsystem: "dev.keimvm.Shelf", category: "shelf")
     private let handle = ShelfHandleView()
+    private var foreground: [NSView] = []
     private lazy var strip = CardStrip(cardSize: shelfLayout.cardSize.size)
     private var collectionView: NSCollectionView { strip.cards }
     var shelfLayout = ShelfLayout() {
@@ -245,7 +246,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             dragAll.addSubview(subview)
         }
 
-        for subview in [dropView, handle, hideButton, pasteButton, dragAll] {
+        foreground = [dropView, handle, hideButton, pasteButton, dragAll]
+        for subview in foreground {
             subview.translatesAutoresizingMaskIntoConstraints = false
             background.addSubview(subview)
         }
@@ -318,6 +320,15 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
         updatePromiseStatus()
         reload()
+    }
+
+    func applyCatPunch(_ pose: CatPunch.Frame) {
+        // AppKit still accepts drops across the full view during a layer transform (verification.md §30).
+        view.layer?.setAffineTransform(pose.transform(aboutTopCenterOf: view.bounds.size))
+        view.layer?.opacity = Float(pose.opacity)
+        for subview in foreground {
+            subview.layer?.opacity = Float(pose.content * (subview === handle ? pose.grip : 1))
+        }
     }
 
     override func mouseEntered(with event: NSEvent) {

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="-32 -32 64 64">
+  <defs>
+    <linearGradient id="softPaw" x1="1" y1="0" x2=".6" y2="1"><stop stop-color="#2a2a40"/><stop offset="1" stop-color="#131321"/></linearGradient>
+  </defs>
+  <g stroke-linejoin="round">
+    <path fill="url(#softPaw)" stroke="#181825" stroke-width="2" d="M-19-11C-31-5-31 10-24 14C-23 23-15 28-9 25C-3 32 6 32 11 25C20 28 28 20 26 12C34 7 30-8 19-11Q12-18 12-25H-13Q-12-16-19-11Z"/>
+    <g fill="#fda4ac">
+      <path d="M-12 0Q-16-9-7-8Q0-5 6-8Q14-10 13-2Q12 2 8 3Q0 14-7 4Q-11 3-12 0Z"/>
+      <ellipse cx="-20" cy="6" rx="4" ry="5.4" transform="rotate(16 -20 6)"/>
+      <ellipse cx="20" cy="6" rx="4" ry="5.4" transform="rotate(-19 20 6)"/>
+      <ellipse cx="-9.5" cy="16" rx="4.6" ry="6.1" transform="rotate(18 -9.5 16)"/>
+      <ellipse cx="7.7" cy="17" rx="4.8" ry="6.2" transform="rotate(-12 7.7 17)"/>
+    </g>
+  </g>
+</svg>
