@@ -18,15 +18,27 @@ struct FileReference: Equatable, Sendable {
     private let fileReferenceURL: NSURL?
 
     init(url: URL) {
+        var url = url
+        url.removeAllCachedResourceValues()
         self.url = url
         identity = FileIdentity(url)
         fileReferenceURL = CFURLCreateFileReferenceURL(nil, url as CFURL, nil)?.takeRetainedValue() as NSURL?
-        availability = fileReferenceURL == nil ? .missing : .available
+        availability = fileReferenceURL == nil ? .missing : Self.availability(at: url)
         bookmark = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
     }
 
     var isAtKnownLocation: Bool {
         !isMissing && fileReferenceURL?.filePathURL == url && Self.availability(at: url) == .available
+    }
+
+    enum Location: Hashable {
+        case current(URL), lastKnown(URL)
+    }
+
+    var location: Location {
+        let path = url.standardizedFileURL
+        if availability == .missing, fileReferenceURL?.filePathURL == nil { return .lastKnown(path) }
+        return .current(path)
     }
 
     /// The caller stops any access it starts here.

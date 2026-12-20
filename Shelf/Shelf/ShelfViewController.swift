@@ -171,9 +171,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         dragAll.setAccessibilityRole(.group)
         dragAll.onDragOut = { [weak self, dragAll] event in
             guard let self else { return }
-            shelf.refreshFiles()
             let center = NSPoint(x: dragAll.bounds.midX, y: dragAll.bounds.midY)
-            beginDragOut(shelf.items, from: dragAll.convert(Self.iconFrame(centeredAt: center), to: view), event: event)
+            beginDragOut(shelf.refreshFiles(), from: dragAll.convert(Self.iconFrame(centeredAt: center), to: view), event: event)
         }
         for subview in [dragAllIcon, dragAllCount] {
             subview.translatesAutoresizingMaskIntoConstraints = false

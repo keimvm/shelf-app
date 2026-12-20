@@ -11,21 +11,28 @@ final class Shelf {
     private var accessedURLs: [ShelfItem.ID: URL] = [:]
 
     func append(_ newItems: [ShelfItem]) {
-        let previousCount = items.count
-        let checkDuplicates = previousCount + newItems.count > 1
-        lazy var originals = Set(items.compactMap(\.standardizedOriginalURL))
-        for item in newItems {
-            if checkDuplicates, let url = item.standardizedOriginalURL, !originals.insert(url).inserted { continue }
-            items.append(item)
-        }
-        guard items.count != previousCount else { return }
-        if previousCount > 0 {
-            let addedURLs = Set(items[previousCount...].map(\.url))
-            for index in 0..<previousCount where addedURLs.contains(items[index].url) {
-                items[index] = refreshed(items[index])
+        guard !newItems.isEmpty else { return }
+        let checkDuplicates = items.count + newItems.count > 1
+        lazy var addingOriginals = newItems.contains { $0.original != nil }
+        lazy var incomingURLs = Set(newItems.map(\.url))
+        var originals = Set<FileReference.Location>()
+        var changed = false
+        for index in items.indices {
+            let item = items[index]
+            guard (item.original != nil && addingOriginals) || incomingURLs.contains(item.url) else { continue }
+            let current = refreshed(item)
+            if current != item {
+                items[index] = current
+                changed = true
             }
+            if let original = current.original { originals.insert(original.location) }
         }
-        onChange?()
+        for item in newItems {
+            if checkDuplicates, let original = item.original, !originals.insert(original.location).inserted { continue }
+            items.append(item)
+            changed = true
+        }
+        if changed { onChange?() }
     }
 
     @discardableResult
@@ -56,16 +63,19 @@ final class Shelf {
     }
 
     func refreshedItem(id: ShelfItem.ID) -> ShelfItem? {
-        refreshFiles()
-        return items.first { $0.id == id }
+        refreshFiles().first { $0.id == id }
     }
 
     /// Follows moved or renamed originals and marks deleted ones missing (F10).
-    func refreshFiles() {
-        let refreshed = items.map(refreshed(_:))
-        guard refreshed != items else { return }
-        items = refreshed
-        onChange?()
+    @discardableResult
+    func refreshFiles() -> [ShelfItem] {
+        let forDisplay = items.map(refreshed(_:))
+        guard forDisplay != items else { return items }
+        items = forDisplay
+        guard let onChange else { return items }
+        onChange()
+        let afterReload = items.map(refreshed(_:))
+        return afterReload
     }
 
     private func refreshed(_ item: ShelfItem) -> ShelfItem {
@@ -91,8 +101,7 @@ final class Shelf {
 }
 
 private extension ShelfItem {
-    var standardizedOriginalURL: URL? {
-        guard case .file(let reference) = self else { return nil }
-        return reference.url.standardizedFileURL
+    var original: FileReference? {
+        if case .file(let reference) = self { reference } else { nil }
     }
 }
