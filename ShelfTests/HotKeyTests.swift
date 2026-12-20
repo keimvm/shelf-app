@@ -3,6 +3,7 @@ import Carbon.HIToolbox
 import Testing
 @testable import Shelf
 
+@MainActor
 struct HotKeyTests {
     private let settings = TestDefaults()
 
@@ -17,7 +18,6 @@ struct HotKeyTests {
         #expect(HotKey(keyCode: 0, modifiers: [.shift, .command, .capsLock]).carbonModifiers == UInt32(shiftKey | cmdKey))
     }
 
-    @MainActor
     @Test func eventNeedsControlOptionOrCommand() {
         #expect(HotKey(event: keyDown(kVK_ANSI_N, [.control, .option, .command])) == .shelfDefault)
         #expect(HotKey(event: keyDown(kVK_ANSI_N, [.option])) != nil)
@@ -28,7 +28,6 @@ struct HotKeyTests {
         #expect(HotKey(event: keyDown(kVK_JIS_Kana, [.command])) == nil)
     }
 
-    @MainActor
     @Test func menuStrings() throws {
         let key = try #require(HotKey.shelfDefault.keyEquivalent)
         #expect(HotKey.shelfDefault.displayName == "⌃⌥⌘" + key.uppercased())
@@ -56,6 +55,26 @@ struct HotKeyTests {
         let defaults = settings.defaults
         defaults.set(["keyCode": kVK_F6, "modifiers": 0], forKey: "newShelfHotKey")
         #expect(Preferences(defaults: defaults).shelfHotKey == HotKey(keyCode: UInt16(kVK_F6), modifiers: []))
+    }
+
+    @Test(arguments: [
+        (65_536, 0), (-1, 0), (kVK_F6, -1),
+        (kVK_F6, Int(NSEvent.ModifierFlags.capsLock.rawValue)),
+        (kVK_ANSI_N, 0), (kVK_ANSI_N, Int(NSEvent.ModifierFlags.shift.rawValue)),
+        (kVK_JIS_Kana, Int(NSEvent.ModifierFlags.command.rawValue)),
+    ])
+    func invalidStoredShortcutIsIgnored(keyCode: Int, modifiers: Int) {
+        let defaults = settings.defaults
+        defaults.set(["keyCode": keyCode, "modifiers": modifiers], forKey: "newShelfHotKey")
+        #expect(Preferences(defaults: defaults).shelfHotKey == nil)
+    }
+
+    @Test func storedBooleansAreNotKeyCodesOrModifiers() {
+        let defaults = settings.defaults
+        defaults.set(["keyCode": true, "modifiers": NSEvent.ModifierFlags.command.rawValue], forKey: "newShelfHotKey")
+        #expect(Preferences(defaults: defaults).shelfHotKey == nil)
+        defaults.set(["keyCode": kVK_F6, "modifiers": false], forKey: "newShelfHotKey")
+        #expect(Preferences(defaults: defaults).shelfHotKey == nil)
     }
 
     @Test func retiredSettingsAreRemoved() {

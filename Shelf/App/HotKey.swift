@@ -13,16 +13,16 @@ struct HotKey: Equatable, Sendable {
         self.modifiers = modifiers.intersection([.control, .option, .shift, .command])
     }
 
-    /// The combination of a key-down event, or nil when it cannot be a global shortcut. It needs ⌃, ⌥ or ⌘
-    /// (function keys may go without), so that typing is never taken over, and a key the menu can show.
     @MainActor
     init?(event: NSEvent) {
-        let hotKey = HotKey(keyCode: event.keyCode, modifiers: event.modifierFlags)
-        guard hotKey.keyEquivalent != nil,
-              Self.functionKeyCodes.contains(Int(event.keyCode))
-                || !hotKey.modifiers.isDisjoint(with: [.control, .option, .command])
-        else { return nil }
-        self = hotKey
+        self.init(keyCode: event.keyCode, modifiers: event.modifierFlags)
+        guard isValid else { return nil }
+    }
+
+    @MainActor
+    var isValid: Bool {
+        keyEquivalent != nil && (Self.functionKeyCodes.contains(Int(keyCode))
+            || !modifiers.isDisjoint(with: [.control, .option, .command]))
     }
 
     /// Modifiers in the form `RegisterEventHotKey` takes.

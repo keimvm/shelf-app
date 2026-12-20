@@ -35,15 +35,23 @@ final class Preferences {
 
     /// The global shortcut that shows and hides the shelf (F12). Stored as an empty dictionary when the user
     /// chose none, so that the registered default does not come back.
+    @MainActor
     var shelfHotKey: HotKey? {
         get {
             guard let dictionary = defaults.dictionary(forKey: Key.shelfHotKey),
-                  let keyCode = dictionary["keyCode"] as? Int,
-                  let modifiers = dictionary["modifiers"] as? Int
+                  let keyCode = Self.number(dictionary["keyCode"]).flatMap(UInt16.init(exactly:)),
+                  let modifiers = Self.number(dictionary["modifiers"]).flatMap(UInt.init(exactly:))
             else { return nil }
-            return HotKey(keyCode: UInt16(keyCode), modifiers: NSEvent.ModifierFlags(rawValue: UInt(modifiers)))
+            let hotKey = HotKey(keyCode: keyCode, modifiers: NSEvent.ModifierFlags(rawValue: modifiers))
+            guard hotKey.modifiers.rawValue == modifiers, hotKey.isValid else { return nil }
+            return hotKey
         }
         set { defaults.set(newValue.map(Self.dictionary(for:)) ?? [:], forKey: Key.shelfHotKey) }
+    }
+
+    private static func number(_ value: Any?) -> NSNumber? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        return number
     }
 
     private static func dictionary(for hotKey: HotKey) -> [String: Int] {

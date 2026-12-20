@@ -22,6 +22,7 @@ final class ShelfViewControllerTests {
 
     isolated deinit {
         window.close()
+        shelf.releaseAccess()
     }
 
     /// The view of the item named `name`.
@@ -355,6 +356,82 @@ final class ShelfViewControllerTests {
         // Elsewhere on the item a press still starts a drag.
         let label = itemView.convert(NSPoint(x: itemView.bounds.midX, y: 10), to: itemView.superview)
         #expect(itemView.hitTest(label) === itemView)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func dragFollowsTheOriginalIfItMovesAgainDuringReload(bulk: Bool, delete: Bool) throws {
+        startEmpty()
+        let original = FileReference(url: try files.makeFile("a.txt", contents: "ORIGINAL"))
+        let other = FileReference(url: try files.makeFile("kept.txt", contents: "KEPT"))
+        shelf.append([.file(original), .file(other)])
+        let origin = if bulk { try #require(controller.dragAllOrigin) } else { try itemView(named: "a.txt") }
+        let second = files.storage.root.appendingPathComponent("b.txt")
+        let third = files.storage.root.appendingPathComponent("c.txt")
+        try FileManager.default.moveItem(at: original.url, to: second)
+        let reload = shelf.onChange
+        shelf.onChange = { [weak shelf] in
+            shelf?.onChange = reload
+            reload?()
+            do {
+                if delete {
+                    try FileManager.default.removeItem(at: second)
+                } else {
+                    try FileManager.default.moveItem(at: second, to: third)
+                }
+                try Data("OTHER".utf8).write(to: second)
+            } catch {
+                Issue.record(error)
+            }
+        }
+
+        var taken: [ShelfItem.ID] = []
+        controller.onTakeOut = { taken = $0 }
+        if delete && !bulk {
+            controller.startDragging = { _, _, _, _ in Issue.record("The original was deleted") }
+            origin.mouseDown(with: try event(.leftMouseDown, in: origin))
+            origin.mouseDragged(with: try event(.leftMouseDragged, in: origin, x: 24))
+        } else {
+            let drag = try controller.drag(origin)
+            let urls = try #require(drag.writers as? [URL])
+            let contents = try urls.map { try String(contentsOf: $0, encoding: .utf8) }
+            #expect(contents == (delete ? [] : ["ORIGINAL"]) + (bulk ? ["KEPT"] : []))
+            drag.end(.copy)
+        }
+        #expect(taken == (delete ? [] : [original.id]) + (bulk ? [other.id] : []))
+        #expect(try String(contentsOf: second, encoding: .utf8) == "OTHER")
+    }
+
+    @Test(arguments: [false, true])
+    func dropCountsOnlyAvailableOriginalsUntilRestored(inTrash: Bool) throws {
+        startEmpty()
+        let other = try files.makeFile("other.txt")
+        let file = try files.makeFile("original.txt", contents: "ORIGINAL")
+        let trash = files.storage.root.appendingPathComponent(".Trash", isDirectory: true)
+        let dropped = inTrash ? trash.appendingPathComponent("original.txt") : file
+        if inTrash {
+            try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: false)
+            try FileManager.default.moveItem(at: file, to: dropped)
+        } else {
+            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        }
+        try #require(clipboard.board.writeObjects([other as NSURL, dropped as NSURL]))
+        let accepted = reader.read(clipboard.board) { [shelf] in shelf.append($0) }
+        try #require(accepted)
+        let all = try #require(controller.dragAllOrigin)
+        #expect(all.accessibilityLabel() == "すべての項目をドラッグ（1件）")
+        #expect(messages.contains("見つかりません"))
+
+        if inTrash {
+            try FileManager.default.moveItem(at: dropped, to: file)
+        } else {
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        }
+        shelf.refreshFiles()
+        #expect(!messages.contains("見つかりません"))
+        #expect(all.accessibilityLabel() == "すべての項目をドラッグ（2件）")
+        let drag = try controller.drag(all)
+        #expect(drag.writers as? [URL] == [other, file])
+        drag.end([])
     }
 
     @Test func finderIsDisabledWhenAnotherFileReplacesTheOriginal() throws {
