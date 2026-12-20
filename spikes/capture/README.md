@@ -1,25 +1,32 @@
-# Capture スパイク
+# 1 つのサービスでファイル、文章、URL を受け取る
 
-[docs/verification.md](../../docs/verification.md) §6 の、サービス「Shelf に置く」（F13）の前提を検証するための使い捨てコード。製品コードには含めない。
+廃止した F13 の[検証記録 §6](../../docs/verification.md#6-1-つのサービスでファイルテキストurl-を受け取る2026-10-24)を再現する。検証アプリ `CaptureSpike` は `NSSendFileTypes` と `NSSendTypes` の両方を宣言する。現在の Shelf はこのサービスを登録しない。
 
-| ディレクトリ | 内容 |
-|---|---|
-| `CaptureSpike/` | Sandbox 有効・LSUIElement のアプリ。ファイル（`NSSendFileTypes`）とテキスト・URL（`NSSendTypes`）の両方を宣言した 1 つのサービス（`put`）を提供し、受け取った内容をログに出す |
-| `Driver/` | `NSPerformService` でサービスを呼ぶ（合成のキー入力は使わない）。`NSApplication.shared` を初期化しないと、受け取り側のペーストボードが空になる |
+## 3 種類の入力を送る
 
-## 実行
+リポジトリのルートから実行する。検証用のサービスが macOS に登録される。`build.sh` はこの実験の `build/` を作り直す。
 
 ```sh
+cd spikes/capture
 KEY='^~@p' ./build.sh
-mkdir -p work/src && echo alpha > work/src/a.txt && echo control > work/control.txt
-open -n --env SPIKE_CONTROL_PATH=$PWD/work/control.txt build/CaptureSpike.app
-build/driver "CaptureSpike: Put" file $PWD/work/src/a.txt
+work=$(mktemp -d "$PWD/build/trial.XXXXXXXX")
+echo alpha > "$work/a.txt"
+echo control > "$work/control.txt"
+open -n --env SPIKE_CONTROL_PATH="$work/control.txt" build/CaptureSpike.app
+```
+
+起動後に同じターミナルで実行する。ドライバは `NSApplication.shared` を初期化してから `NSPerformService` を呼ぶ。キー入力は合成しない。
+
+```sh
+build/driver "CaptureSpike: Put" file "$work/a.txt"
 build/driver "CaptureSpike: Put" text "hello shelf"
 build/driver "CaptureSpike: Put" url https://example.com/page
 /usr/bin/log show --last 5m --info --style compact --predicate 'subsystem == "dev.keimvm.CaptureSpike"'
 ```
 
-終わったら登録を外す：
+`performed=true` でも受信側が空だった例がある。各 `put` 行の `files`、`textLength`、`urls` で内容を確認する。`a.txt` は受信後に読めるか、`control.txt` は渡さずに読めていないかを比べる。
+
+## 検証後にサービス登録を外す
 
 ```sh
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u build/CaptureSpike.app

@@ -1,21 +1,24 @@
-# Service shortcut スパイク
+# サービスのショートカット設定を検証する
 
-[docs/verification.md](../../docs/verification.md) §7 の、サービス「Shelf に置く」（F13）のショートカットをアプリから変えられるかを検証するための使い捨てコード。製品コードには含めない。
+旧 F13 を廃止した判断の根拠は[検証記録 §7](../../docs/verification.md#7-サービスのショートカットをアプリから変える2026-10-24)にある。検証アプリ `PrefsSpike` は製品と同じ 3 権限を使い、サービス設定を管理する `pbs` ドメインの同期を試す。
 
-| ディレクトリ | 内容 |
-|---|---|
-| `PrefsSpike/` | Sandbox 有効（Entitlements は N2 の 3 つ）・LSUIElement のアプリ。サービスのショートカットを保持する `pbs` ドメインを読み、無害なキー（`PrefsSpikeProbe`）を書いて消す。`NSServicesStatus` そのものには書かない。システム設定のキーボードを開く URL を扱うアプリも調べる |
+## 読み書きの結果を比べる
 
-## 実行
+`PrefsSpike` は検証用のキー `PrefsSpikeProbe` に値を書いて削除する。利用者のショートカットを含む `NSServicesStatus` は読み取りだけに使う。リポジトリのルートで実行する。`build.sh` はこの実験の `build/` を作り直す。
 
 ```sh
+cd spikes/service-shortcut
 ./build.sh
 open -W -n build/PrefsSpike.app
 /usr/bin/log show --last 1m --info --style compact --predicate 'subsystem == "dev.keimvm.PrefsSpike"'
-defaults read pbs PrefsSpikeProbe   # 書き込みが届いていなければ「見つからない」
+defaults read pbs PrefsSpikeProbe
 ```
 
-終わったら登録を外す：
+`write probe` の `synchronize` と `readBack` を分けて確認する。同じプロセスで値を読み返せても、検証時には同期が失敗した。最後の `defaults read` は削除後に値が残っていないことを調べる。「見つからない」場合は終了コードが 0 以外になる。これだけでは同期の成否は判定できない。
+
+`handler` 行はキーボード設定の URL を扱うアプリを示す。設定画面のどこまで開くかはこの実験では確認しない。
+
+## 登録を外す
 
 ```sh
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u build/PrefsSpike.app
