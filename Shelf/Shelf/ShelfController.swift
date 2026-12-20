@@ -15,13 +15,17 @@ final class ShelfController {
     let shelf = Shelf()
     let reader: InboundReader
     private let transfers: ResultTransfers
+    var toolSettings = ToolSettings() {
+        didSet { viewController?.toolSettings = toolSettings }
+    }
+    var hidesWhenEmpty = true
     /// Called after the items change or the shelf is shown or hidden.
     var onChange: (() -> Void)?
 
     private var panel: ShelfPanel?
     private(set) var viewController: ShelfViewController?
     /// The shelf was emptied while promised files were still arriving; hide it if they leave it empty.
-    private var hidesWhenReceivingFinishes = false
+    private var emptiedWhileReceiving = false
 
     init(storage: TemporaryStorage, transfers: ResultTransfers = ResultTransfers()) {
         reader = InboundReader(storage: storage)
@@ -34,7 +38,7 @@ final class ShelfController {
         reader.onPendingFilesChanged = { [weak self] in
             guard let self else { return }
             if viewController?.isViewLoaded == true { viewController?.updatePromiseStatus() }
-            if hidesWhenReceivingFinishes { hideIfEmpty() }
+            if emptiedWhileReceiving { hideIfEmpty() }
         }
     }
 
@@ -84,7 +88,6 @@ final class ShelfController {
         hideIfEmpty()
     }
 
-    /// Removes every item and hides the shelf.
     func clear() {
         remove(shelf.items.map(\.id), keepingFilesFor: 0)
     }
@@ -98,17 +101,14 @@ final class ShelfController {
 
     /// Hides an empty shelf, waiting for promised files that are still arriving (F7).
     private func hideIfEmpty() {
-        guard shelf.items.isEmpty else {
-            hidesWhenReceivingFinishes = false
-            return
-        }
-        hidesWhenReceivingFinishes = reader.pendingFileCount > 0
-        if !hidesWhenReceivingFinishes { hide() }
+        emptiedWhileReceiving = shelf.items.isEmpty && reader.pendingFileCount > 0
+        if hidesWhenEmpty && shelf.items.isEmpty && !emptiedWhileReceiving { hide() }
     }
 
     private func makePanel() -> ShelfPanel {
         let panel = ShelfPanel(contentRect: CGRect(origin: .zero, size: Self.size))
         let controller = ShelfViewController(shelf: shelf, reader: reader, transfers: transfers)
+        controller.toolSettings = toolSettings
         controller.onHide = { [weak self] in self?.hide() }
         controller.onTakeOut = { [weak self] ids in self?.remove(ids, keepingFilesFor: Self.temporaryFilesGrace) }
         controller.onRemove = { [weak self] ids in self?.remove(ids, keepingFilesFor: 0) }

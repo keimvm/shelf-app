@@ -227,6 +227,21 @@ final class ShelfControllerTests {
         #expect(!controller.isVisible)
     }
 
+    @Test func disablingAutoHideKeepsAnEmptiedShelfOpenUntilTheNextEnabledRemoval() throws {
+        controller.hidesWhenEmpty = false
+        let item = try putText("first")
+        controller.remove([item.id], keepingFilesFor: ShelfController.temporaryFilesGrace)
+        #expect(controller.isVisible)
+        _ = try putText("second")
+        controller.clear()
+        #expect(controller.isVisible)
+        controller.hidesWhenEmpty = true
+        #expect(controller.isVisible)
+        _ = try putText("last")
+        controller.clear()
+        #expect(!controller.isVisible)
+    }
+
     @Test func takenOutFileOutlivesItsItemForAWhile() throws {
         let item = try putText("hello")
         controller.remove([item.id], keepingFilesFor: ShelfController.temporaryFilesGrace)
@@ -280,6 +295,58 @@ final class ShelfControllerTests {
 }
 
 extension ShelfControllerTests {
+    @Test func settingsApplyBeforeFirstShowAndUpdateTheSelectionWithoutClosingAPreview() throws {
+        controller.toolSettings.move(.html, to: 0, for: .text)
+        let item = try putText("note")
+        let view = try #require(controller.viewController)
+        try view.cell(0).onSelect?(item.id, false)
+        view.view.layoutSubtreeIfNeeded()
+        let html = try #require(view.button("HTML ファイルにする"))
+        let text = try #require(view.button("本文を確認"))
+        #expect(html.convert(html.bounds, to: view.view).maxX < text.convert(text.bounds, to: view.view).minX)
+        controller.toolSettings.setVisible(false, tool: .html, for: .text)
+        #expect(view.button("HTML ファイルにする") == nil)
+        html.performClick(nil)
+        #expect(view.htmlOrigin == nil)
+        try view.press("本文を確認")
+        let preview = try #require(view.textPreview)
+        controller.toolSettings.setVisible(false, tool: .text, for: .text)
+        #expect(view.textPreview === preview)
+        try view.press("キャンセル")
+        #expect(view.selectedIDs == [item.id])
+        #expect(view.button("本文を確認") == nil)
+        #expect(view.button("HTML ファイルにする") == nil)
+        controller.toolSettings.reset(.text)
+        #expect(view.button("本文を確認") != nil)
+    }
+
+    @Test func htmlFilenameStaysWithTheResultAndItsPendingProvider() throws {
+        let item = try putText("<p>page</p>")
+        let view = try #require(controller.viewController)
+        try view.cell(0).onSelect?(item.id, false)
+        controller.toolSettings.htmlFilename = .page
+        try view.press("HTML ファイルにする")
+        controller.toolSettings.htmlFilename = .preview
+        controller.toolSettings.setVisible(false, tool: .html, for: .text)
+        let old = try view.dragHTML(named: "page.html")
+        old.end(.copy)
+        try view.press("戻る")
+        #expect(view.button("HTML ファイルにする") == nil)
+        controller.toolSettings.reset(.text)
+        try view.press("HTML ファイルにする")
+        let new = try view.dragHTML(named: "preview.html")
+        new.end(.copy)
+        let recipients = TestFiles()
+        for (provider, name) in [(new.provider, "preview.html"), (old.provider, "page.html")] {
+            let delegate = try #require(provider.delegate)
+            let offered = delegate.filePromiseProvider(provider, fileNameForType: provider.fileType)
+            #expect(offered == name)
+            let destination = try recipients.storage.directory().appendingPathComponent(offered)
+            try provider.write(to: destination)
+            #expect(try Data(contentsOf: destination) == Data("<p>page</p>".utf8))
+        }
+    }
+
     @Test func htmlControlsFitThePanelAndLetTheUserReturnOrClearSelection() throws {
         let input = try putText("page")
         let view = try #require(controller.viewController)

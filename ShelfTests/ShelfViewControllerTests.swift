@@ -45,6 +45,102 @@ final class ShelfViewControllerTests {
         controller.view.descendants.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }.map(\.stringValue)
     }
 
+    @Test(arguments: [
+        ("A.PNG", ToolInput.png), ("A.JpG", .jpeg), ("A.JPEG", .jpeg), ("A.HEIC", .heic),
+        ("A.TXT", .txt), ("A.htm", .html), ("A.HTML", .html), ("A.pdf", .other), (".env", .other),
+    ])
+    func fileNameRequiresOptInForTheMatchingFormat(name: String, input: ToolInput) throws {
+        startEmpty()
+        let file = FileReference(url: try files.makeFile(name))
+        shelf.append([.file(file)])
+        let count = clipboard.board.changeCount
+        try controller.cell(0).onSelect?(file.id, false)
+        #expect(controller.button("ファイル名をコピー") == nil)
+        controller.toolSettings.setVisible(true, tool: .copyName, for: input)
+        controller.view.layoutSubtreeIfNeeded()
+        let button = try #require(controller.button("ファイル名をコピー"))
+        #expect(button.frame.width >= button.fittingSize.width)
+        #expect(controller.view.bounds.contains(button.convert(button.bounds, to: controller.view)))
+        controller.toolSettings.reset(input)
+        button.performClick(nil)
+        #expect(clipboard.board.changeCount == count)
+        controller.toolSettings.setVisible(true, tool: .copyName, for: input)
+        try controller.press("ファイル名をコピー")
+        #expect(clipboard.board.string(forType: .string) == name)
+        #expect(controller.selectedIDs == [file.id])
+        #expect(clipboard.metadataReads == 0)
+    }
+
+    @Test func copyingTheLatestNameDropsOnlyTheLastExtensionAndRejectsReplacements() throws {
+        startEmpty()
+        controller.toolSettings.setVisible(true, tool: .copyName, for: .txt)
+        controller.toolSettings.includesExtension = false
+        let original = FileReference(url: try files.makeFile("old.txt"))
+        shelf.append([.file(original)])
+        try controller.cell(0).onSelect?(original.id, false)
+        let moved = files.storage.root.appendingPathComponent("new.name.txt")
+        try FileManager.default.moveItem(at: original.url, to: moved)
+        _ = try files.makeFile("old.txt")
+        try controller.press("ファイル名をコピー")
+        #expect(clipboard.board.string(forType: .string) == "new.name")
+        let count = clipboard.board.changeCount
+        try FileManager.default.removeItem(at: moved)
+        _ = try files.makeFile("new.name.txt")
+        try controller.press("ファイル名をコピー")
+        #expect(clipboard.board.changeCount == count)
+        #expect(controller.button("ファイル名をコピー") == nil)
+        #expect(messages.contains("ファイルを確認できません"))
+        #expect(controller.selectedIDs == [original.id])
+    }
+
+    @Test func foldersPromisesAndFinderLinksDoNotBecomeGeneratedLinks() throws {
+        startEmpty()
+        controller.toolSettings.setVisible(true, tool: .copyName, for: .other)
+        controller.toolSettings.setVisible(true, tool: .copyLink, for: .web)
+        let folder = FileReference(url: try files.storage.makeFolder())
+        let promise = try files.storage.write(Data(), named: "promised.webloc")
+        let file = FileReference(url: try files.makeFile("finder.webloc"))
+        shelf.append([.file(folder), .generated(promise, .promise), .file(file)])
+        for (index, item) in shelf.items.enumerated() {
+            try controller.cell(index).onSelect?(item.id, false)
+            #expect(controller.button("リンクをコピー") == nil)
+            #expect((controller.button("ファイル名をコピー") != nil) == (item.id == file.id))
+        }
+    }
+
+    @Test func onlyAnExplicitCopyWritesTheVerifiedWebURL() throws {
+        startEmpty()
+        let link = "https://example.org/path?q=%20#section"
+        clipboard.board.setString(link, forType: .URL)
+        try controller.press("ペースト")
+        let item = try #require(shelf.items.first)
+        let count = clipboard.board.changeCount
+        let reads = clipboard.metadataReads
+        try controller.cell(0).onSelect?(item.id, false)
+        #expect(controller.button("リンクをコピー") == nil)
+        controller.toolSettings.setVisible(true, tool: .copyLink, for: .web)
+        #expect(clipboard.board.changeCount == count)
+        clipboard.refusesWrites = true
+        try controller.press("リンクをコピー")
+        #expect(messages.contains("コピーできませんでした"))
+        clipboard.refusesWrites = false
+        try controller.press("リンクをコピー")
+        #expect(clipboard.board.string(forType: .string) == link)
+        #expect(!messages.contains("コピーできませんでした"))
+        let copied = clipboard.board.changeCount
+        let bytes = try Data(contentsOf: item.url)
+        let invalid = try PropertyListSerialization.data(fromPropertyList: ["URL": "file:///tmp"], format: .xml, options: 0)
+        try invalid.write(to: item.url)
+        try controller.press("リンクをコピー")
+        #expect(messages.contains("リンクを読み込めません"))
+        try bytes.write(to: item.url, options: .atomic)
+        try controller.press("リンクをコピー")
+        #expect(controller.button("リンクをコピー") == nil)
+        #expect(clipboard.board.changeCount == copied)
+        #expect(clipboard.metadataReads == reads)
+        #expect(controller.selectedIDs == [item.id])
+    }
+
     @Test func onlyPasteReadsTheClipboardAndTheResultCanBeDraggedOut() throws {
         startEmpty()
         let button = try #require(controller.button("ペースト"))
@@ -527,8 +623,12 @@ extension ShelfViewController {
     }
 
     var htmlOrigin: ShelfDragOriginView? {
+        htmlOrigin(named: "index.html")
+    }
+
+    private func htmlOrigin(named name: String) -> ShelfDragOriginView? {
         view.descendants.compactMap { $0 as? ShelfDragOriginView }.first {
-            $0.accessibilityLabel() == "index.html をドラッグしてコピー"
+            $0.accessibilityLabel() == "\(name) をドラッグしてコピー"
         }
     }
 
@@ -549,13 +649,13 @@ extension ShelfViewController {
         return (items.map(\.item), source.end)
     }
 
-    func dragHTML() throws -> (provider: NSFilePromiseProvider, end: (NSDragOperation) -> Void) {
-        let origin = try #require(htmlOrigin)
+    func dragHTML(named name: String = "index.html") throws -> (provider: NSFilePromiseProvider, end: (NSDragOperation) -> Void) {
+        let origin = try #require(htmlOrigin(named: name))
         let (writers, end) = try drag(origin)
         try #require(writers.count == 1)
         let provider = try #require(writers.first as? NSFilePromiseProvider)
         let delegate = try #require(provider.delegate)
-        #expect(delegate.filePromiseProvider(provider, fileNameForType: provider.fileType) == "index.html")
+        #expect(delegate.filePromiseProvider(provider, fileNameForType: provider.fileType) == name)
         return (provider, end)
     }
 

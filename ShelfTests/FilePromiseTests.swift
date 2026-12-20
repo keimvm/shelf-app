@@ -284,6 +284,19 @@ final class FilePromiseTests {
         #expect(try messages() == ["受信完了・失敗 2件"])
     }
 
+    @Test(arguments: [true, false])
+    func deferredHideUsesTheCurrentSettingWhenTheLastDeliveryFails(enabled: Bool) async throws {
+        controller.hidesWhenEmpty = !enabled
+        shelf.append([.file(FileReference(url: try files.makeFile("item.txt")))])
+        let receiver = try reader.receive(["pending.txt"], into: shelf)
+        controller.clear()
+        #expect(controller.isVisible)
+        controller.hidesWhenEmpty = enabled
+        await receiver.deliver(to: reader, error: CocoaError(.userCancelled))
+        #expect(shelf.items.isEmpty)
+        #expect(controller.isVisible == !enabled)
+    }
+
     @Test func unverifiedDeliveryCountsAsAFailure() async throws {
         let receiver = try reader.receive(["missing.png"], into: shelf)
         await receiver.deliver(to: reader)

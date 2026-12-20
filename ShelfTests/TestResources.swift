@@ -38,6 +38,7 @@ final class TestDefaults {
 final class TestClipboard: ShelfClipboard {
     let board = NSPasteboard.withUniqueName()
     var unavailable = false
+    var refusesWrites = false
     var reportedTypes: [NSPasteboard.PasteboardType]?
     private(set) var metadataReads = 0
 
@@ -67,7 +68,7 @@ final class TestClipboard: ShelfClipboard {
 
     func clearContents() -> Int { board.clearContents() }
     func setString(_ string: String, forType type: NSPasteboard.PasteboardType) -> Bool {
-        board.setString(string, forType: type)
+        !refusesWrites && board.setString(string, forType: type)
     }
 }
 

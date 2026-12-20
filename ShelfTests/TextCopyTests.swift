@@ -220,6 +220,24 @@ extension TextCopyTests {
         controller.view.layoutSubtreeIfNeeded()
     }
 
+    @Test func hidingMarkdownKeepsThePreviewAndDoesNotSuggestTheSelectionIsUnsupported() throws {
+        _ = try add("first")
+        _ = try add("second")
+        try select([1, 0])
+        let order = controller.selectedIDs
+        try controller.press("Markdown にまとめる")
+        let text = try #require(preview)
+        controller.toolSettings.setVisible(false, tool: .markdown, for: .multiple)
+        #expect(preview === text)
+        try controller.press("コピー")
+        #expect(pasteboard.string(forType: .string) == text.string)
+        #expect(controller.selectedIDs == order)
+        #expect(controller.button("Markdown にまとめる") == nil)
+        #expect(!labels.contains { $0.contains("対象は") })
+        controller.toolSettings.reset(.multiple)
+        #expect(controller.button("Markdown にまとめる") != nil)
+    }
+
     @Test func markdownFollowsTheCorrectedOrderAndCopiesExactlyThePreview() throws {
         let html = try files.storage.write(Data("<p>例</p>".utf8), named: "Report.HTM")
         let plist = try PropertyListSerialization.data(fromPropertyList: ["URL": "https://example.org/"], format: .xml, options: 0)

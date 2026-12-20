@@ -66,23 +66,32 @@ extension ShelfItem {
             reference.identity?.isDirectory == false && ["html", "htm"].contains(url.pathExtension.lowercased())
         }
     }
+
+    func webLinkForCopy() -> String? {
+        var remaining = Self.sourceLimit
+        guard case .generated(let file, .webURL) = self, file.isAvailable,
+              let data = try? read(file.identity, remaining: &remaining) else { return nil }
+        return Self.webLink(data)
+    }
 }
 
 private extension ShelfItem {
-    func markdown(remaining: inout Int) -> Result<String, MarkdownPreview.Reason> {
-        func read(_ identity: FileIdentity?) throws -> Data {
-            guard let identity, !identity.isDirectory else { throw MarkdownPreview.Reason.unsupported }
-            return try identity.withVerifiedFile(at: url) { handle, size in
-                guard size <= min(1024 * 1024, remaining) else { throw MarkdownPreview.Reason.tooLarge }
-                remaining -= size
-                let data = try handle.read(upToCount: size) ?? Data()
-                guard data.count == size, try handle.seekToEnd() == size else {
-                    throw MarkdownPreview.Reason.unreadable
-                }
-                return data
-            }
-        }
+    static let sourceLimit = 1024 * 1024
 
+    func read(_ identity: FileIdentity?, remaining: inout Int) throws -> Data {
+        guard let identity, !identity.isDirectory else { throw MarkdownPreview.Reason.unsupported }
+        return try identity.withVerifiedFile(at: url) { handle, size in
+            guard size <= min(Self.sourceLimit, remaining) else { throw MarkdownPreview.Reason.tooLarge }
+            remaining -= size
+            let data = try handle.read(upToCount: size) ?? Data()
+            guard data.count == size, try handle.seekToEnd() == size else {
+                throw MarkdownPreview.Reason.unreadable
+            }
+            return data
+        }
+    }
+
+    func markdown(remaining: inout Int) -> Result<String, MarkdownPreview.Reason> {
         if case .file(let reference) = self, reference.availability == .unreadable { return .failure(.unreadable) }
         guard isAvailable else { return .failure(.missing) }
         do {
@@ -90,15 +99,15 @@ private extension ShelfItem {
             case .generated(_, .promise):
                 return .failure(.unsupported)
             case .generated(let file, .text):
-                let block = try Self.codeBlock(read(file.identity), language: "text")
+                let block = try Self.codeBlock(read(file.identity, remaining: &remaining), language: "text")
                 return .success("引用\n\n\(block)")
             case .generated(let file, .webURL):
-                let data = try read(file.identity)
+                let data = try read(file.identity, remaining: &remaining)
                 guard let link = Self.webLink(data) else { return .failure(.invalidLink) }
                 return .success("出典：<\(link)>")
             case .file(let reference):
                 guard supportsMarkdown else { return .failure(.unsupported) }
-                let block = try Self.codeBlock(read(reference.identity), language: "html")
+                let block = try Self.codeBlock(read(reference.identity, remaining: &remaining), language: "html")
                 let line = name.components(separatedBy: .newlines).joined(separator: " ")
                 let ticks = Self.delimiter(for: line, minimum: 1)
                 return .success("ファイル名：\(ticks) \(line) \(ticks)\n\n\(block)")
