@@ -9,6 +9,26 @@ final class Shelf {
 
     /// Security-scoped URLs resolved from bookmarks whose access is held while their item is on the shelf.
     private var accessedURLs: [ShelfItem.ID: URL] = [:]
+    private var openedDocuments: [ShelfItem.ID: OpenedDocument] = [:]
+
+    deinit {
+        releaseAccess()
+    }
+
+    @MainActor func observeSaves(of reference: FileReference) {
+        guard openedDocuments[reference.id]?.presentedItemURL != reference.url,
+              items.contains(.file(reference)), reference.verifiedCreationDate != nil else { return }
+        stopObserving(reference.id)
+        let document = OpenedDocument(reference, on: self)
+        openedDocuments[reference.id] = document
+        NSFileCoordinator.addFilePresenter(document)
+    }
+
+    private func stopObserving(_ id: ShelfItem.ID) {
+        if let document = openedDocuments.removeValue(forKey: id) {
+            NSFileCoordinator.removeFilePresenter(document)
+        }
+    }
 
     func append(_ newItems: [ShelfItem]) {
         guard !newItems.isEmpty else { return }
@@ -55,6 +75,7 @@ final class Shelf {
             releaseAccess()
         } else {
             for item in removed {
+                stopObserving(item.id)
                 accessedURLs.removeValue(forKey: item.id)?.stopAccessingSecurityScopedResource()
             }
         }
@@ -93,10 +114,71 @@ final class Shelf {
         }
     }
 
-    /// Gives up all security-scoped access taken by `refreshFiles()`.
     func releaseAccess() {
+        openedDocuments.values.forEach { NSFileCoordinator.removeFilePresenter($0) }
+        openedDocuments.removeAll()
         accessedURLs.values.forEach { $0.stopAccessingSecurityScopedResource() }
         accessedURLs.removeAll()
+    }
+}
+
+private extension Shelf {
+    @MainActor final class OpenedDocument: NSObject, NSFilePresenter {
+        nonisolated let presentedItemURL: URL?
+        nonisolated var presentedItemOperationQueue: OperationQueue { .main }
+        private weak var shelf: Shelf?
+        private let id: ShelfItem.ID
+
+        init(_ reference: FileReference, on shelf: Shelf) {
+            presentedItemURL = reference.url
+            id = reference.id
+            self.shelf = shelf
+        }
+
+        nonisolated func relinquishPresentedItem(toWriter writer: @escaping @Sendable ((@Sendable () -> Void)?) -> Void) {
+            MainActor.assumeIsolated {
+                guard let original = shelf?.items.first(where: { $0.id == id })?.original,
+                      original.url == presentedItemURL, let date = original.verifiedCreationDate else {
+                    stop()
+                    return writer(nil)
+                }
+                writer { [weak self] in
+                    MainActor.assumeIsolated { self?.reacquire(original, createdAt: date) }
+                }
+            }
+        }
+
+        private func reacquire(_ original: FileReference, createdAt date: Date) {
+            guard let shelf, shelf.openedDocuments[id] === self,
+                  let index = shelf.items.firstIndex(where: { $0.id == id }),
+                  shelf.items[index].identity == original.identity else { return }
+            guard let saved = original.afterCoordinatedWrite(createdAt: date) else {
+                stop()
+                return
+            }
+            shelf.items[index] = .file(saved)
+            shelf.onChange?()
+        }
+
+        nonisolated func presentedItemDidMove(to newURL: URL) {
+            MainActor.assumeIsolated { stop() }
+        }
+
+        nonisolated func accommodatePresentedItemDeletion(completionHandler: @escaping @Sendable (Error?) -> Void) {
+            MainActor.assumeIsolated { stop() }
+            completionHandler(nil)
+        }
+
+        @available(macOS 14.4, *)
+        nonisolated func accommodatePresentedItemEviction(completionHandler: @escaping @Sendable (Error?) -> Void) {
+            MainActor.assumeIsolated { stop() }
+            completionHandler(nil)
+        }
+
+        private func stop() {
+            guard let shelf, shelf.openedDocuments[id] === self else { return }
+            shelf.stopObserving(id)
+        }
     }
 }
 

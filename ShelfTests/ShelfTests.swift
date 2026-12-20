@@ -235,4 +235,132 @@ final class ShelfModelTests {
         #expect(restored.isAvailable)
         #expect(try String(contentsOf: restored.url, encoding: .utf8) == "ORIGINAL")
     }
+
+    @MainActor @Test func consecutiveSavesKeepTheOpenedCardAndRefreshItsContents() async throws {
+        let original = FileReference(url: try files.makeFile("report.html"))
+        shelf.append([.file(original)])
+        shelf.observeSaves(of: original)
+        var changes = 0
+        shelf.onChange = { changes += 1 }
+
+        for (index, contents) in ["FIRST", "SECOND"].enumerated() {
+            let replacement = try files.makeFile("new.html", contents: contents)
+            let previous = shelf.items.first?.identity
+            try await coordinatedWrite(to: original.url) { url in
+                _ = try FileManager.default.replaceItemAt(url, withItemAt: replacement)
+            }
+            try await waitUntil { changes > index }
+            #expect(changes == index + 1)
+            #expect(shelf.items.map(\.id) == [original.id])
+            let item = try #require(shelf.refreshedItem(id: original.id))
+            try #require(item.isAvailable)
+            #expect(item.identity != previous)
+            #expect(item.identity == FileIdentity(original.url))
+            #expect(try String(contentsOf: item.url, encoding: .utf8) == contents)
+            #expect(shelf.markdown(for: [original.id]).body.contains(contents))
+        }
+        let moved = files.storage.root.appendingPathComponent("moved.html")
+        try FileManager.default.moveItem(at: original.url, to: moved)
+        try Data("OTHER".utf8).write(to: original.url)
+        let latest = try #require(shelf.refreshedItem(id: original.id))
+        #expect(latest.name == "moved.html")
+        #expect(try String(contentsOf: latest.url, encoding: .utf8) == "SECOND")
+    }
+
+    @MainActor @Test func aLaterWriteCannotAdoptAnUncoordinatedReplacement() async throws {
+        let original = FileReference(url: try files.makeFile("report.txt"))
+        shelf.append([.file(original)])
+        shelf.observeSaves(of: original)
+        try FileManager.default.removeItem(at: original.url)
+        try Data("OTHER".utf8).write(to: original.url)
+        try await coordinatedWrite(to: original.url) { url in
+            try Data("STILL OTHER".utf8).write(to: url)
+        }
+        #expect(shelf.refreshedItem(id: original.id)?.isAvailable == false)
+    }
+
+    @MainActor @Test(arguments: [false, true])
+    func coordinatedSwapCannotReplaceAMovedOrDeletedOriginal(move: Bool) async throws {
+        let original = FileReference(url: try files.makeFile("report.txt", contents: "ORIGINAL"))
+        let moved = files.storage.root.appendingPathComponent("moved.txt")
+        shelf.append([.file(original)])
+        shelf.observeSaves(of: original)
+        try await coordinatedWrite(to: original.url) { url in
+            if move {
+                try FileManager.default.moveItem(at: url, to: moved)
+                try FileManager.default.copyItem(at: moved, to: url)
+                let created = try #require(moved.resourceValues(forKeys: [.creationDateKey]).creationDate)
+                try #require(url.resourceValues(forKeys: [.creationDateKey]).creationDate == created)
+            } else {
+                try FileManager.default.removeItem(at: url)
+            }
+            try Data("OTHER".utf8).write(to: url)
+        }
+        try await waitUntil { presenterCount(at: original.url) == 0 }
+        let item = try #require(shelf.refreshedItem(id: original.id))
+        #expect(item.identity == original.identity)
+        #expect(item.isAvailable == move)
+        if move { #expect(try String(contentsOf: item.url, encoding: .utf8) == "ORIGINAL") }
+    }
+
+    @MainActor @Test func deletionNoticeRejectsEvenAReplacementWithTheSameCreationDate() async throws {
+        let original = FileReference(url: try files.makeFile("report.txt"))
+        let replacement = try files.makeFile("other.txt", contents: "OTHER")
+        shelf.append([.file(original)])
+        shelf.observeSaves(of: original)
+        try await coordinatedWrite(to: original.url, options: .forReplacing) { url in
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: replacement)
+        }
+        #expect(presenterCount(at: original.url) == 0)
+        #expect(shelf.refreshedItem(id: original.id)?.isAvailable == false)
+    }
+
+    @MainActor @Test func observesOnlyOpenedRegularFilesUntilRemoval() throws {
+        let first = FileReference(url: try files.makeFile("first.txt"))
+        let last = FileReference(url: try files.makeFile("last.txt"))
+        let folder = FileReference(url: files.storage.root)
+        shelf.append([.file(first), .file(last), .file(folder)])
+        shelf.observeSaves(of: first)
+        shelf.observeSaves(of: first)
+        shelf.observeSaves(of: folder)
+        #expect(presenterCount(at: first.url) == 1)
+        #expect(presenterCount(at: last.url) == 0)
+        #expect(presenterCount(at: folder.url) == 0)
+
+        shelf.observeSaves(of: last)
+        shelf.remove([first.id])
+        shelf.observeSaves(of: first)
+        #expect(presenterCount(at: first.url) == 0)
+        #expect(presenterCount(at: last.url) == 1)
+        shelf.remove(shelf.items.map(\.id))
+        #expect(presenterCount(at: last.url) == 0)
+    }
+}
+
+private func presenterCount(at url: URL) -> Int {
+    NSFileCoordinator.filePresenters.count { $0.presentedItemURL == url }
+}
+
+@MainActor private func waitUntil(_ ready: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(3)
+    while !ready(), ContinuousClock.now < deadline {
+        await withCheckedContinuation { continuation in
+            OperationQueue.main.addOperation { continuation.resume() }
+        }
+    }
+    try #require(ready())
+}
+
+private func coordinatedWrite(
+    to url: URL, options: NSFileCoordinator.WritingOptions = [], write: @escaping @Sendable (URL) throws -> Void
+) async throws {
+    try await Task.detached {
+        var error: NSError?
+        var result: Result<Void, Error>?
+        NSFileCoordinator().coordinate(writingItemAt: url, options: options, error: &error) { target in
+            result = Result { try write(target) }
+        }
+        if let error { throw error }
+        try #require(result).get()
+    }.value
 }
