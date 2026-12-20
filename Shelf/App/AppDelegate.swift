@@ -5,6 +5,7 @@ import os
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let storage = TemporaryStorage()
     private let resultTermination = ResultTermination()
+    private let updater = AppUpdater()
     private weak var shelf: ShelfController?
     private var statusItemController: StatusItemController?
     /// The unit tests run inside this app. The app then leaves the user's shortcut and the
@@ -34,16 +35,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dragMonitor.isOverShelf = { point in shelf.contains(point) }
         if preferences.isShakeEnabled { dragMonitor.start() }
 
-        let statusItemController = StatusItemController(preferences: preferences, shelfHotKey: shelfHotKey, shelf: shelf)
+        let statusItemController = StatusItemController(
+            preferences: preferences, shelfHotKey: shelfHotKey, shelf: shelf, updater: updater)
         statusItemController.onShakeChanged = { enabled in
             enabled ? dragMonitor.start() : dragMonitor.stop()
         }
         shelf.onChange = { [weak statusItemController] in statusItemController?.update() }
         self.statusItemController = statusItemController
+        updater.controller.startUpdater()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if isHostingTests { return .terminateNow }
+        if let shelf, !updater.allowsQuit(with: shelf) {
+            return .terminateCancel
+        }
         shelf?.viewController?.cancelZIPCreation()
         return resultTermination.requestQuit()
     }

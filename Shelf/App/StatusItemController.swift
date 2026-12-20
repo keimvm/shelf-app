@@ -1,5 +1,6 @@
 import AppKit
 import ServiceManagement
+import Sparkle
 
 /// Menu bar item (F1). Its icon shows whether the shelf holds anything and how many items, so hidden
 /// items are not forgotten. The menu shows or hides the shelf, empties it, and holds the settings.
@@ -8,6 +9,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     /// Called with the new value when shaking is turned on or off.
     var onShakeChanged: ((Bool) -> Void)?
 
+    private let updater: AppUpdater
     private let preferences: Preferences
     private let shelfHotKey: GlobalHotKey
     private let shelf: ShelfController
@@ -17,10 +19,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private let shakeItem = NSMenuItem(title: "シェイクで開く", action: #selector(toggleShake), keyEquivalent: "")
     private var sensitivityItems: [NSMenuItem] = []
     private let loginItem = NSMenuItem(title: "ログイン時に開く", action: #selector(toggleOpenAtLogin), keyEquivalent: "")
+    private let checkItem = NSMenuItem(
+        title: "アップデートを確認…", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: "")
+    private let automaticItem = NSMenuItem(title: "毎日アップデートを確認", action: #selector(toggleAutomaticChecks), keyEquivalent: "")
     private var shortcutRecorder: HotKeyRecorder?
     private var settings: SettingsWindow?
 
-    init(preferences: Preferences, shelfHotKey: GlobalHotKey, shelf: ShelfController) {
+    init(preferences: Preferences, shelfHotKey: GlobalHotKey, shelf: ShelfController, updater: AppUpdater) {
+        self.updater = updater
         self.preferences = preferences
         self.shelfHotKey = shelfHotKey
         self.shelf = shelf
@@ -28,6 +34,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
         statusItem.button?.imagePosition = .imageLeading
         statusItem.menu = makeMenu()
+        updater.onChange = { [weak self] in self?.update() }
         update()
     }
 
@@ -36,8 +43,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let count = shelf.shelf.items.count
         let isEmpty = count == 0
         statusItem.button?.image = NSImage(resource: isEmpty ? .statusCatSleeping : .statusCatAwake)
-        statusItem.button?.title = isEmpty ? "" : "\(count)"
-        statusItem.button?.setAccessibilityLabel(isEmpty ? "Okineko" : "Okineko（\(count) 項目）")
+        let version = updater.availableVersion
+        let title = isEmpty ? "" : "\(count)"
+        let label = isEmpty ? "Okineko" : "Okineko（\(count) 項目）"
+        statusItem.button?.title = title + (version == nil ? "" : "↑")
+        statusItem.button?.setAccessibilityLabel(label + (version == nil ? "" : "、アップデートあり"))
+        checkItem.badge = version.map { NSMenuItemBadge(string: $0) }
     }
 
     private func makeMenu() -> NSMenu {
@@ -78,6 +89,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         add(settingsItem, symbol: "gearshape", to: menu)
         menu.addItem(.separator())
 
+        add(checkItem, symbol: "arrow.down.circle", to: menu)
+        checkItem.target = updater.controller
+        add(automaticItem, symbol: "calendar", to: menu)
+        menu.addItem(.separator())
+
         let quit = NSMenuItem(title: "Okineko を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         add(quit, symbol: "power", to: menu)
         quit.target = NSApp
@@ -94,6 +110,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         toggleItem.keyEquivalent = hotKey?.keyEquivalent ?? ""
         toggleItem.keyEquivalentModifierMask = hotKey?.modifiers ?? []
         shakeItem.state = preferences.isShakeEnabled ? .on : .off
+        automaticItem.state = updater.checksAutomatically ? .on : .off
         let current = preferences.shakeSensitivity.rawValue
         for item in sensitivityItems {
             item.state = (item.representedObject as? String) == current ? .on : .off
@@ -153,6 +170,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         preferences.isShakeEnabled.toggle()
         onShakeChanged?(preferences.isShakeEnabled)
         settings?.refreshGeneral()
+    }
+
+    @objc private func toggleAutomaticChecks() {
+        updater.checksAutomatically.toggle()
     }
 
     @objc private func selectSensitivity(_ sender: NSMenuItem) {

@@ -31,7 +31,7 @@ sed "s/__RUN__/$(uuidgen)/" "$src/Info.plist" > "$app/Contents/Info.plist"
         "$root"/Shelf/Items/*.swift "$root"/Shelf/Shelf/*.swift \
         "$root/Shelf/App/ResultTermination.swift" "$root/$src"/*.swift
 )
-codesign --sign - --entitlements Shelf/Resources/Shelf.entitlements "$app"
+codesign --sign - --entitlements tests/Local.entitlements "$app"
 codesign --verify --strict "$app"
 echo "$bin"
 case "$1" in

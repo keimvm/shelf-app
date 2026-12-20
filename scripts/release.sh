@@ -1,5 +1,5 @@
 #!/bin/sh
-# Publishes Okineko.dmg as GitHub Release v<MARKETING_VERSION>, notarized by default.
+# Publishes Okineko.dmg and its signed Sparkle feed, notarized by default.
 # --dry-run builds an ad hoc copy locally. --publish-ad-hoc publishes an ad hoc build.
 set -eu
 cd "$(dirname "$0")/.."
@@ -36,9 +36,25 @@ if [ "$mode" != local ]; then
 fi
 
 app=$(scripts/build.sh)
-version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")
+info="$app/Contents/Info.plist"
+version=$(plutil -extract CFBundleShortVersionString raw "$info")
 tag="v$version"
 if [ "$mode" != local ]; then
+    repo=keimvm/shelf-app
+    releases="https://github.com/$repo/releases"
+    tools=build/DerivedData.noindex/SourcePackages/artifacts/sparkle/Sparkle/bin
+    account=dev.keimvm.Shelf
+    if [ "$(gh repo view --json nameWithOwner --jq .nameWithOwner)" != "$repo" ] ||
+       [ "$(plutil -extract SUFeedURL raw "$info")" != "$releases/latest/download/appcast.xml" ] ||
+       [ "$(plutil -extract CFBundleIdentifier raw "$info")" != "$account" ]; then
+        echo "公開先、更新情報の URL、Bundle ID を確認してください。" >&2
+        exit 1
+    fi
+    public_key=$("$tools/generate_keys" --account "$account" -p)
+    if [ -z "$public_key" ] || [ "$public_key" != "$(plutil -extract SUPublicEDKey raw "$info")" ]; then
+        echo "キーチェーンの更新用署名鍵とアプリの公開鍵が一致しません。" >&2
+        exit 1
+    fi
     if gh release view "$tag" >/dev/null 2>&1; then
         echo "$tag は公開済みです。MARKETING_VERSION を上げてから実行してください。" >&2
         exit 1
@@ -51,7 +67,7 @@ if [ "$mode" != local ]; then
 
 $(cat docs/install-ad-hoc.md)"
     fi
-    notes="**[Okineko をダウンロード（${label}）](https://github.com/keimvm/shelf-app/releases/download/$tag/Okineko.dmg)**
+    notes="**[Okineko をダウンロード（${label}）]($releases/download/$tag/Okineko.dmg)**
 
 $install"
 fi
@@ -60,16 +76,42 @@ work=$(mktemp -d "$PWD/build/release.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 payload="$work/Okineko"
-dmg="$work/Okineko.dmg"
-mkdir -p "$payload/.background"
+updates="$work/updates"
+dmg="$updates/Okineko.dmg"
+mkdir -p "$payload/.background" "$updates"
+if [ "$mode" != local ]; then
+    latest=$(gh release view --json tagName --jq .tagName)
+    # Shelf v0.2.0 predates Sparkle. All subsequent releases carry a signed build number.
+    previous=1
+    if [ "$latest" != v0.2.0 ]; then
+        gh release download "$latest" --pattern appcast.xml --dir "$work"
+        "$tools/sign_update" --account "$account" --verify "$work/appcast.xml"
+        previous=$(xmllint --nonet --xpath 'string(/rss/channel/item[1]/*[local-name()="version"])' "$work/appcast.xml")
+    fi
+    build=$(plutil -extract CFBundleVersion raw "$info")
+    if ! [ "$build" -gt "$previous" ]; then
+        echo "CURRENT_PROJECT_VERSION を公開済みの $previous より大きい整数にしてください。" >&2
+        exit 1
+    fi
+fi
 ditto "$app" "$payload/Okineko.app"
 ln -s /Applications "$payload/Applications"
 cp scripts/dmg/FinderLayout "$payload/.DS_Store"
 swift scripts/dmg/background.swift "$payload/.background/install.png"
 
 if [ "$mode" = notarized ]; then
+    # Sign inside out. Xcode's ordinary build does not re-sign Sparkle's nested helpers.
+    framework="$payload/Okineko.app/Contents/Frameworks/Sparkle.framework"
+    for helper in XPCServices/Installer.xpc XPCServices/Downloader.xpc Autoupdate Updater.app; do
+        codesign --force --sign "$SHELF_SIGN_IDENTITY" --options runtime --timestamp \
+            --preserve-metadata=entitlements "$framework/Versions/Current/$helper"
+    done
+    codesign --force --sign "$SHELF_SIGN_IDENTITY" --options runtime --timestamp "$framework"
+    # Keep Xcode's expanded Mach service names. Developer ID allows full library validation.
+    codesign -d --entitlements - --xml "$app" > "$work/app.plist"
+    /usr/libexec/PlistBuddy -c 'Delete :com.apple.security.cs.disable-library-validation' "$work/app.plist"
     codesign --force --sign "$SHELF_SIGN_IDENTITY" --options runtime --timestamp \
-        --entitlements Shelf/Resources/Shelf.entitlements "$payload/Okineko.app"
+        --entitlements "$work/app.plist" "$payload/Okineko.app"
 fi
 codesign --verify --deep --strict "$payload/Okineko.app"
 hdiutil create -quiet -volname Okineko -fs HFS+ -srcfolder "$payload" -format UDZO "$dmg"
@@ -95,5 +137,11 @@ if [ "$mode" = notarized ]; then
     xcrun stapler validate "$dmg"
 fi
 
-gh release create "$tag" "$dmg" --target "$commit" --title "Okineko $version" \
+# Sign the final bytes (including any stapled ticket). Pin each enclosure to its tag.
+feed="$updates/appcast.xml"
+"$tools/generate_appcast" --account "$account" --download-url-prefix "$releases/download/$tag/" "$updates"
+"$tools/sign_update" --account "$account" --verify "$feed"
+signature=$(xmllint --nonet --xpath 'string(/rss/channel/item/enclosure/@*[local-name()="edSignature"])' "$feed")
+"$tools/sign_update" --account "$account" --verify "$dmg" "$signature"
+gh release create "$tag" "$dmg" "$feed" --latest --target "$commit" --title "Okineko $version" \
     --notes "$notes" --generate-notes

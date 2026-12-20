@@ -69,6 +69,7 @@ Shelf はドロップするまでドラッグの内容を読みません。ア�
 [配布版 v0.2.0](https://github.com/keimvm/shelf-app/releases/tag/v0.2.0) には、開発版の **ペースト**、**Markdown にまとめる**、**HTML ファイルにする**、**ZIP にまとめる** は含まれません。
 
 - [Okineko で資料を ZIP や Markdown にまとめる・HTML を作る](docs/tools.md)
+- [開発版でアプリの更新を確認する](docs/tools.md#アプリを更新する)
 - [次回配布用の DMG を作って確認する](docs/development.md#配布用-dmg-を確認する)
 - [ソースからビルドする・テストする・配布する](docs/development.md)
 - [製品仕様と設計判断](docs/PRD.md) · [macOS での検証記録](docs/verification.md) · [MIT ライセンス](LICENSE)

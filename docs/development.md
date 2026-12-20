@@ -1,6 +1,6 @@
 # Okineko をビルドして検証する
 
-macOS に Xcode をインストールします。Okineko は Swift と AppKit を使います。外部ライブラリのセットアップは不要です。
+macOS に Xcode をインストールします。Okineko は Swift と AppKit を使います。初回ビルド時に Xcode がアプリ更新用の [Sparkle](https://sparkle-project.org/) 2.11.0 を取得するため、ネット接続が必要です。[ライセンス](../Shelf/Resources/Sparkle-LICENSE.txt)はアプリに同梱します。
 
 初めて取得する場合は次を実行します。以降のコマンドはリポジトリのルートで実行してください。
 
@@ -46,6 +46,7 @@ scripts/test.sh
 | テキストのコピーと Markdown | `scripts/test.sh TextCopyTests MarkdownTests` |
 | シェルフの操作と HTML・ZIP の転送 | `scripts/test.sh ShelfViewControllerTests ResultTransfersTests` |
 | ZIP の作成と展開、同名・差し替え・上限・キャンセル・選択変更 | `scripts/test.sh ZIPArchiveTests ZIPSelectionTests` |
+| 更新の署名設定と再起動の確認 | `scripts/test.sh AppUpdaterTests` |
 | 受信と削除の順序だけ | `scripts/test.sh promises` |
 
 スイート名やテスト名は空白で区切ります。複数指定しても `xcodebuild` は 1 回です。指定した名前が 1 つでも実行されなければ失敗します。`promises` は単独で使います。
@@ -77,6 +78,15 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 
 初期のドラッグ実験や旧方式との比較は、[過去の試作を再現する手順](verification.md#過去の試作を再現する)を参照してください。
 
+### アプリ内の更新を試す
+
+`/usr/bin/python3 tests/updates/run.py` を実行します。[検証スクリプト](../tests/updates/run.py)は Release 版を `build/` 以下に 2 つコピーします。専用の Bundle ID と使い捨ての鍵で、手元の Mac だけに新版を配信します。GitHub への公開や配布用の秘密鍵は不要です。
+
+1. 起動した検証版の猫に ↑ が付いたら、テスト用のファイルを 1 件置きます。件数と ↑ が並ぶことを確認します。
+2. **アップデートを確認…** から更新を進めます。再起動の確認で **キャンセル** を選び、項目が残ることを確認します。
+3. 再び **アップデートを確認…** を選び、今度は再起動します。起動後に手動で確認し、1.0.2 が最新版と表示されたら検証版を終了します。
+4. ターミナルで Control+C を押します。スクリプトが配信を止め、更新先の署名を検証し、配信した新版と内容を比較します。
+
 ## アイコンを再生成する
 
 [scripts/make-icon.swift](../scripts/make-icon.swift) の描画を変更し、`swift scripts/make-icon.swift` を実行します。[AppIcon.appiconset](../Shelf/Resources/Assets.xcassets/AppIcon.appiconset) の PNG を確認します。
@@ -102,12 +112,27 @@ scripts/dmg/check.sh
 
 当面は Apple Developer Program に加入せず、未公証の DMG を配布します。リリースのダウンロードリンクに **未公証** と表示し、[インストール手順](install.md)に[初回の警告への対処](install-ad-hoc.md)を添えます。
 
-1. Xcode の Shelf ターゲットで **Version**（`MARKETING_VERSION`）が未公開の番号か確認します。公開済みなら番号を上げます。[受け入れ基準](PRD.md#10-受け入れ基準)、テスト、DMG の表示とコピーを確認します。
+### 更新用の署名鍵を確認する
+
+配布用の Mac のキーチェーンに、Sparkle の署名鍵をアカウント `dev.keimvm.Shelf` で保存しています。ビルド後に次のコマンドで公開鍵だけを表示できます。[Info.plist](../Shelf/Resources/Info.plist) の `SUPublicEDKey` と照合してください。
+
+```sh
+tools=build/DerivedData.noindex/SourcePackages/artifacts/sparkle/Sparkle/bin
+"$tools/generate_keys" --account dev.keimvm.Shelf -p
+```
+
+**初回公開前に秘密鍵をバックアップしてください。** [Sparkle の鍵管理](https://sparkle-project.org/documentation/)に従い、同じアカウント指定で `-x` を使い、リポジトリ外の暗号化した保管先に書き出します。別の Mac では `-f` で復元します。秘密鍵を配布物や Git に含めないでください。鍵を紛失すると、配布済みのアプリは新しい鍵で署名した更新を受け取れません。
+
+### 公開の手順
+
+1. Xcode の Shelf ターゲットで **Version**（`MARKETING_VERSION`）を次のリリース番号に、**Build**（`CURRENT_PROJECT_VERSION`）を前回より大きい整数にします。アプリは Build で新旧を比較します。[受け入れ基準](PRD.md#10-受け入れ基準)、`scripts/test.sh`、DMG の表示とコピーを確認します。
 2. 配布内容に合わせて[インストール案内](install.md)と[開発版の操作例](tools.md)を更新し、変更をコミットして `origin` に push します。GitHub CLI（`gh`）で公開先に認証します。
 3. **未公証版を公開するときだけ** `scripts/release.sh --publish-ad-hoc` を実行します。
-4. 公開された `Okineko.dmg` のダウンロードを確認します。[README](../README.md) のリンク、インストール手順、アイコン、更新方法を新しい配布版に合わせます。
+4. 公開された `Okineko.dmg` と[最新の更新情報](https://github.com/keimvm/shelf-app/releases/latest/download/appcast.xml)を確認します。[README](../README.md) のリンク、インストール手順、アイコン、更新方法を新しい配布版に合わせます。
 
-[配布スクリプト](../scripts/release.sh)は、未コミットの変更、未 push の HEAD、公開済みのバージョンを検出すると停止します。公開時は DMG を作り直し、HEAD を対象に `v<MARKETING_VERSION>` のリリースを作成します。手元の `build/Okineko.dmg` はアップロードしません。
+[配布スクリプト](../scripts/release.sh)は、未コミットの変更、未 push の HEAD、使用済みのバージョン、署名鍵の不一致、前回の更新情報の署名エラーを検出すると停止します。DMG を作り直し、その DMG と `appcast.xml` に署名して検証します。両方を HEAD の `v<MARKETING_VERSION>` に添付し、最新リリースに設定します。手元の `build/Okineko.dmg` はアップロードしません。
+
+Shelf v0.2.0 には更新情報がありません。初回公開までは通常ビルドの手動確認が失敗します。初回は DMG で移行し、以降はアプリ内で更新できます。
 
 ### 将来、公証版を公開する場合
 
@@ -118,4 +143,4 @@ export SHELF_SIGN_IDENTITY='Developer ID Application: 氏名 (チームID)'
 export SHELF_NOTARY_PROFILE='Shelf'
 ```
 
-上の手順 3 で **公証版を公開するときだけ** `scripts/release.sh` を引数なしで実行します。アプリのコピーと DMG に署名し、DMG を Apple に送ります。公証の承認、チケットの添付と検証がすべて成功した場合に限り公開します。失敗しても未公証版には切り替えません。
+上の手順 3 で **公証版を公開するときだけ** `scripts/release.sh` を引数なしで実行します。Sparkle の補助プロセスから順に Developer ID で署名し、アプリのライブラリ検証の例外を外します。署名した DMG を Apple に送り、公証チケットの添付と検証後に Sparkle で署名します。失敗しても未公証版には切り替えません。
