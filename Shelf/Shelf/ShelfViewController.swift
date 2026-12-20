@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import os
 import UniformTypeIdentifiers
 
@@ -16,6 +17,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         view.beginDraggingSession(with: items, event: event, source: source)
     }
     var openFile: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    private(set) var quickLookPanel: ShelfQuickLookPanel?
 
     var makeArchive: @Sendable ([ShelfItem]) throws -> ZIPArchive = ZIPArchive.make
 
@@ -80,7 +82,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         if zipTask != nil { selection?.body = .idle }
     }
 
-    isolated deinit { zipTask?.cancel() }
+    isolated deinit {
+        zipTask?.cancel()
+        quickLookPanel?.close()
+    }
 
     private func showSelection(in cell: ShelfItemView) {
         let index = cell.item.flatMap { selectedIDs.firstIndex(of: $0.id) }
@@ -352,6 +357,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     override func viewWillDisappear() {
         super.viewWillDisappear()
+        quickLookPanel?.close()
         showPasteError(nil)
     }
 
@@ -415,6 +421,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     /// Shows the shelf's current items.
     func reload() {
+        if let quickLookPanel, !shelf.items.contains(quickLookPanel.item) {
+            quickLookPanel.close()
+        }
         let oldPagerHeight = pagerHeight.constant
         updatePager()
         if let selection {
@@ -445,8 +454,36 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         } else {
             ids.append(id)
         }
-        guard ids != selectedIDs else { return }
-        selection = Selection(ids, in: shelf.items, showsOrder: selection?.showsOrder == true)
+        if ids != selectedIDs {
+            selection = Selection(ids, in: shelf.items, showsOrder: selection?.showsOrder == true)
+        }
+        if !command, selection?.items.first?.canQuickLook == true {
+            focusForQuickLook()
+        }
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    private func focusForQuickLook() {
+        guard let window = view.window, window.canBecomeKey, window.isVisible, !window.ignoresMouseEvents,
+              window.makeFirstResponder(self) else { return }
+        // makeKey() alone can leave keyboard input in the other app even when isKeyWindow is true.
+        if !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard let window = view.window, window.isKeyWindow, !window.ignoresMouseEvents,
+              event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift, .function]),
+              event.keyCode == kVK_Space || event.keyCode == kVK_Escape else {
+            return super.keyDown(with: event)
+        }
+        guard !event.isARepeat else { return }
+        if let quickLookPanel {
+            quickLookPanel.close()
+        } else if event.keyCode == kVK_Space, selectedIDs.count == 1,
+                  let item = selection?.items.first, item.canQuickLook {
+            toggleQuickLook(item.id)
+        }
     }
 
     private func openOriginal(_ id: ShelfItem.ID) {
@@ -459,6 +496,27 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             return
         }
         shelf.observeSaves(of: reference)
+    }
+
+    private func toggleQuickLook(_ id: ShelfItem.ID) {
+        guard let window = view.window, window.isVisible, !window.ignoresMouseEvents else { return }
+        if let quickLookPanel, quickLookPanel.item.id == id {
+            quickLookPanel.close()
+            return
+        }
+        guard let item = shelf.refreshedItem(id: id), item.canQuickLook,
+              FileIdentity(item.url) == item.identity else { return }
+        if let quickLookPanel {
+            quickLookPanel.show(item)
+        } else {
+            guard let panel = ShelfQuickLookPanel(item: item, near: window) else {
+                handle.confirm("プレビューを表示できませんでした")
+                return
+            }
+            panel.delegate = self
+            quickLookPanel = panel
+        }
+        focusForQuickLook()
     }
 
     @objc private func toggleOrder(_ sender: NSButton) {
@@ -950,6 +1008,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
         reveal.isEnabled = item.isAvailable
         menu.autoenablesItems = false
+        if item.supportsQuickLook {
+            let preview = ActionMenuItem(title: "クイックルック") { [weak self] in self?.toggleQuickLook(id) }
+            preview.isEnabled = item.canQuickLook
+            menu.addItem(preview)
+        }
         menu.addItem(reveal)
         menu.addItem(ActionMenuItem(title: "シェルフから外す") { [weak self] in self?.onRemove?([id]) })
         menu.addItem(.separator())
@@ -993,11 +1056,18 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             showSelection(in: itemView)
             itemView.onSelect = { [weak self] id, command in self?.select(id, command: command) }
             itemView.onOpen = { [weak self] id in self?.openOriginal(id) }
+            itemView.onQuickLook = { [weak self] id in self?.toggleQuickLook(id) }
             itemView.onDragOut = { [weak self] id, event in self?.dragOut(id, event: event) }
             itemView.onMenu = { [weak self] id in self?.menu(for: id) }
             itemView.onRemove = { [weak self] id in self?.onRemove?([id]) }
         }
         return view
+    }
+}
+
+extension ShelfViewController: NSWindowDelegate {
+    func windowWillClose(_ notification: Notification) {
+        if notification.object as? NSWindow === quickLookPanel { quickLookPanel = nil }
     }
 }
 

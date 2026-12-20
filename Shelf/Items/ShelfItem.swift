@@ -46,6 +46,15 @@ enum ShelfItem: Identifiable, Equatable, Sendable {
 
     var name: String { url.lastPathComponent }
 
+    var supportsQuickLook: Bool {
+        switch self {
+        case .file, .generated(_, .promise): true
+        case .generated(_, .text), .generated(_, .webURL): false
+        }
+    }
+
+    var canQuickLook: Bool { supportsQuickLook && isAvailable && identity != nil }
+
     var identity: FileIdentity? {
         switch self {
         case .file(let reference): reference.identity

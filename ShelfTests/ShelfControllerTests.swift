@@ -1,4 +1,6 @@
 import AppKit
+import Carbon.HIToolbox
+import Quartz
 import Testing
 @testable import Shelf
 
@@ -52,8 +54,20 @@ struct ShelfPlacementTests {
         let frame = ShelfController.frame(for: size, beside: CGPoint(x: -1430, y: 870), gap: gap, in: secondary)
         #expect(frame.origin == CGPoint(x: -1398, y: 675))
     }
+
+    @Test func quickLookUsesFreeSpaceOnTheSameScreen() {
+        let secondary = CGRect(x: -1440, y: -220, width: 1440, height: 875)
+        for origin in [CGPoint(x: -1440, y: -220), CGPoint(x: -800, y: 350), CGPoint(x: -1110, y: 60)] {
+            let shelf = CGRect(origin: origin, size: ShelfLayout().size)
+            let preview = ShelfQuickLookPanel.placement(near: shelf, in: secondary)
+            #expect(secondary.contains(preview))
+            #expect(!preview.intersects(shelf))
+        }
+    }
 }
 
+// These tests show real panels that share the key window and the main run loop.
+@Suite(.serialized)
 @MainActor
 final class ShelfControllerTests {
     private let files = TestFiles()
@@ -154,6 +168,91 @@ final class ShelfControllerTests {
         #expect(controller.shelf.items.map(\.name) == ["keep me.txt"])
     }
 
+    @Test func fileClickEnablesSpaceAndEscapeUntilTheShelfLosesFocus() throws {
+        let file = FileReference(url: try files.makeFile("file.txt"))
+        let text = try putText("Note")
+        controller.shelf.append([.file(file)])
+        let view = try #require(controller.viewController)
+        let panel = try #require(view.view.window)
+        func press(_ code: Int, flags: NSEvent.ModifierFlags = [], repeating: Bool = false) throws {
+            let characters = code == kVK_Space ? " " : "\u{1b}"
+            let event = try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                windowNumber: panel.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: repeating, keyCode: UInt16(code)))
+            panel.sendEvent(event)
+        }
+        #expect(!panel.isKeyWindow)
+        try view.cell(0).onSelect?(text.id, false)
+        try view.cell(1).onSelect?(file.id, true)
+        #expect(!panel.isKeyWindow)
+        try view.cell(1).onSelect?(file.id, false)
+        try #require(panel.isKeyWindow)
+        try press(kVK_Space, flags: .shift)
+        #expect(view.quickLookPanel == nil)
+        try press(kVK_Space)
+        let preview = try #require(view.quickLookPanel)
+        #expect(preview.item.id == file.id && panel.isKeyWindow)
+        try press(kVK_Space, repeating: true)
+        #expect(view.quickLookPanel === preview)
+        try press(kVK_Space)
+        #expect(view.quickLookPanel == nil)
+        try press(kVK_Space, repeating: true)
+        #expect(view.quickLookPanel == nil)
+        try press(kVK_Space)
+        try #require(view.quickLookPanel != nil)
+        try press(kVK_Escape)
+        #expect(view.quickLookPanel == nil && controller.isVisible)
+        #expect(view.selectedIDs == [file.id])
+        try view.cell(0).onSelect?(text.id, true)
+        try press(kVK_Space)
+        #expect(view.quickLookPanel == nil)
+        try view.cell(0).onSelect?(text.id, true)
+        controller.hide()
+        controller.show(near: point)
+        #expect(!panel.isKeyWindow)
+        try press(kVK_Space)
+        #expect(view.quickLookPanel == nil)
+        try view.cell(1).onSelect?(file.id, false)
+        try #require(panel.isKeyWindow)
+        try press(kVK_Space)
+        #expect(view.quickLookPanel?.item.id == file.id)
+    }
+
+    @Test func quickLookSwitchesFilesWithoutChangingSelectionAndClosesWithItsItemOrShelf() throws {
+        let original = FileReference(url: try files.makeFile("original.txt"))
+        let received = try files.storage.write(Data("received".utf8), named: "received.txt")
+        controller.shelf.append([.file(original), .generated(received, .promise)])
+        controller.show(near: point)
+        let view = try #require(controller.viewController)
+        let file = try view.cell(0)
+        file.onSelect?(original.id, false)
+        file.isHovered = true
+        let button = try #require(file.view.subviews.compactMap { $0 as? NSButton }.first { $0.toolTip == "クイックルック" })
+        button.performClick(nil)
+        let panel = try #require(view.quickLookPanel)
+        let preview = try #require(panel.contentView as? QLPreviewView)
+        #expect(panel.isVisible && !panel.canBecomeKey && !panel.canBecomeMain)
+        #expect(panel.styleMask.contains(.nonactivatingPanel) && panel.becomesKeyOnlyIfNeeded)
+        #expect(preview.previewItem?.previewItemURL == original.url)
+        let menu = try #require(try view.cell(1).onMenu?(received.id))
+        let action = try #require(menu.item(withTitle: "クイックルック"))
+        menu.performActionForItem(at: menu.index(of: action))
+        #expect(view.quickLookPanel === panel)
+        #expect(preview.previewItem?.previewItemURL == received.url)
+        #expect(view.selectedIDs == [original.id])
+        controller.remove([received.id], keepingFilesFor: 0)
+        #expect(view.quickLookPanel == nil && !panel.isVisible)
+        #expect(!FileManager.default.fileExists(atPath: received.url.path))
+        let origin = try #require(try view.cell(0).view as? ShelfDragOriginView)
+        origin.onQuickLook?()
+        let reopened = try #require(view.quickLookPanel)
+        controller.hide()
+        #expect(view.quickLookPanel == nil && !reopened.isVisible)
+        #expect(view.selectedIDs == [original.id])
+        #expect(controller.shelf.items == [.file(original)])
+    }
+
     @Test func previewKeepsTheGridAndControlsOnScreenAcrossHideAndShow() throws {
         let item = try putText("first\nsecond")
         let view = try #require(controller.viewController)
@@ -242,9 +341,12 @@ final class ShelfControllerTests {
         #expect(controller.shelf.items == items)
     }
 
-    @Test func resizingAtTheEndKeepsTheLastCardAndItsControlsOnScreen() throws {
+    @Test(arguments: [false, true])
+    func resizingAtTheEndKeepsTheLastCardAndItsControlsOnScreen(original: Bool) throws {
         let items = try (0..<7).map { index in
-            ShelfItem.generated(try files.storage.write(Data(), named: "調べもの\(index).webloc"), .webURL)
+            let name = "調べもの\(index).webloc"
+            if original { return ShelfItem.file(FileReference(url: try files.makeFile(name))) }
+            return ShelfItem.generated(try files.storage.write(Data(), named: name), .webURL)
         }
         controller.shelf.append(items)
         controller.show(near: point)
@@ -258,7 +360,13 @@ final class ShelfControllerTests {
             #expect(cell.selectionNumber == 1)
             cell.isHovered = true
             let buttons = cell.view.subviews.compactMap { $0 as? NSButton }
-            try #require(buttons.count == 2)
+            try #require(buttons.count == (original ? 3 : 2))
+            if original {
+                let eye = try #require(buttons.first { $0.toolTip == "クイックルック" })
+                #expect(!eye.frame.intersects(buttons[0].frame))
+                #expect(!eye.frame.intersects(buttons[1].frame))
+                #expect(eye.acceptsFirstMouse(for: nil))
+            }
             for button in buttons {
                 #expect(cell.view.bounds.contains(button.frame))
                 let point = cell.view.convert(NSPoint(x: button.frame.midX, y: button.frame.midY), to: cell.view.superview)

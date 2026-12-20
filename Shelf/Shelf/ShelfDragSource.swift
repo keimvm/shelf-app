@@ -40,6 +40,7 @@ final class ShelfDragOriginView: NSView {
     /// Called once per press when the mouse has moved far enough to start a drag.
     var onDragOut: ((NSEvent) -> Void)?
     var onClick: ((CardAction) -> Void)?
+    var onQuickLook: (() -> Void)?
     /// Makes the menu for a secondary click.
     var onMenu: (() -> NSMenu?)?
     private var press: NSEvent?
@@ -105,5 +106,11 @@ final class ShelfDragOriginView: NSView {
     override func menu(for event: NSEvent) -> NSMenu? {
         cancelPress()
         return onMenu?() ?? super.menu(for: event)
+    }
+
+    override func quickLook(with event: NSEvent) {
+        guard let onQuickLook else { return super.quickLook(with: event) }
+        cancelPress()
+        onQuickLook()
     }
 }

@@ -74,6 +74,7 @@ final class ShelfController {
 
     func hide() {
         guard let panel, isVisible else { return }
+        viewController?.quickLookPanel?.close()
         motion.finish()
         motion.play(.closing, on: panel)
         onChange?()
