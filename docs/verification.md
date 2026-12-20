@@ -1072,7 +1072,7 @@ XCUITest で別アプリから `NSFilePromiseProvider` 2 件をまとめてド�
 
 ## 23. 配布版と開発版での原本の照合（2026-12-20）
 
-[README の注意事項](../README.md#残したいものを保存する)を確かめるため、macOS 27.3、Xcode 27.3 で `v0.2.0`（`a60fdfe`）と `5b0fd09` の [FileReference](../Shelf/Items/FileReference.swift) を比較した。製品とは別の Bundle ID の検証用アプリに各版の実装を組み込み、N2 の権限で署名した。
+[README の移行時の注意事項](../README.md#インストールする)を確かめるため、macOS 27.3、Xcode 27.3 で `v0.2.0`（`a60fdfe`）と `5b0fd09` の [FileReference](../Shelf/Items/FileReference.swift) を比較した。製品とは別の Bundle ID の検証用アプリに各版の実装を組み込み、N2 の権限で署名した。
 
 検証用コンテナに `ORIGINAL` と書いた `report.txt` を作り、参照を取得してから `moved.txt` に改名した。次の条件ごとに新しいディレクトリで試し、`refreshed` が返した URL のファイル名と本文を読み取った。
 
@@ -1226,6 +1226,12 @@ macOS 27.3（26C62）、Apple Silicon、Sparkle 2.11.0 で確認した。アド�
 配布スクリプトの試験では Git と GitHub CLI を代役に置き換え、検証用の鍵で 2 回分の DMG と更新情報を作成した。署名、配布先 URL、Bundle ID を照合した。鍵が一致しない場合、前回と同じビルド番号の場合、前回の更新情報を変更した場合は公開処理の前に停止した。
 
 実際の GitHub Releases 経由の更新、ダウンロードした初回配布物での Gatekeeper の警告、管理者権限が必要な場所への設置、Developer ID での公証、Intel Mac、macOS 14〜26 は未確認。
+
+### 34.1 GitHub Releases での初回配布（2026-12-21）
+
+[Okineko v0.3.0](https://github.com/keimvm/shelf-app/releases/tag/v0.3.0)（ビルド 2、`fbb6e9d`）を公開した。アプリが参照する URL から `appcast.xml` を取得し、記載された URL から DMG をダウンロードした。両ファイルの SHA-256 が GitHub の表示と一致し、アプリの公開鍵で両方の署名を検証できた。
+
+macOS 27.3 の Apple Silicon Mac で、DMG 内のアプリと `scripts/install.sh` でインストールしたアプリの全ファイルが一致した。メニューバーの **アップデートを確認…** で 0.3.0 が最新版と表示された。公開版から次の版へのアプリ内更新は未確認。
 
 ## 35. 極小のカード（2026-12-20）
 

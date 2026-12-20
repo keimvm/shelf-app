@@ -100,7 +100,7 @@ scripts/release.sh --dry-run
 scripts/dmg/check.sh
 ```
 
-この DMG は、無料で配布する版と同じアドホック署名のアプリを含みます。`--dry-run` では Apple に送信せず、GitHub にも公開しません。公開中の v0.2.0 は ZIP です。
+この DMG は、無料で配布する版と同じアドホック署名のアプリを含みます。`--dry-run` では Apple に送信せず、GitHub にも公開しません。
 
 [確認スクリプト](../scripts/dmg/check.sh)は DMG を読み取り専用で開き、配置データ、背景、`/Applications` へのリンクを調べます。アプリを一時フォルダにコピーし、ビルド元との一致、アプリ名、Bundle ID、署名、`arm64` と `x86_64` の両方を含むことを確認します。
 
@@ -132,7 +132,7 @@ tools=build/DerivedData.noindex/SourcePackages/artifacts/sparkle/Sparkle/bin
 
 [配布スクリプト](../scripts/release.sh)は、未コミットの変更、未 push の HEAD、使用済みのバージョン、署名鍵の不一致、前回の更新情報の署名エラーを検出すると停止します。DMG を作り直し、その DMG と `appcast.xml` に署名して検証します。両方を HEAD の `v<MARKETING_VERSION>` に添付し、最新リリースに設定します。手元の `build/Okineko.dmg` はアップロードしません。
 
-Shelf v0.2.0 には更新情報がありません。初回公開までは通常ビルドの手動確認が失敗します。初回は DMG で移行し、以降はアプリ内で更新できます。
+署名付きの更新情報は [Okineko v0.3.0](https://github.com/keimvm/shelf-app/releases/tag/v0.3.0) から配布しています。Shelf v0.2.0 からは DMG で移行し、以降はアプリ内で更新できます。
 
 ### 将来、公証版を公開する場合
 
