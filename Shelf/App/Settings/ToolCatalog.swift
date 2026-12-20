@@ -6,7 +6,7 @@ extension ToolInput {
         case .png: "PNG"
         case .jpeg: "JPEG"
         case .heic: "HEIC"
-        case .text: "文章"
+        case .text: "テキスト"
         case .web: "Web リンク"
         case .txt: "TXT"
         case .html: "HTML"
@@ -164,8 +164,8 @@ extension SettingsWindow: NSSearchFieldDelegate {
 
     private func example(for tool: ShelfTool) -> (String, String) {
         switch tool {
-        case .text: ("選択した文章", "確認してコピー")
-        case .html: ("選択した文章", tools.htmlFilename.rawValue)
+        case .text: ("選択したテキスト", "確認してコピー")
+        case .html: ("選択したテキスト", tools.htmlFilename.rawValue)
         case .markdown: ("引用 ＋ 出典", "Markdown")
         case .zip: ("画像 ＋ PDF", FileResult.zipName)
         case .copyName: ("資料.txt", tools.includesExtension ? "資料.txt" : "資料")

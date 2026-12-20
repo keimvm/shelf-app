@@ -38,7 +38,7 @@ final class SettingsWindowTests {
     }
 
     @Test func settingsReopenAndControlAnExistingSelection() throws {
-        let file = try files.storage.write(Data("文章".utf8), named: "Note.txt")
+        let file = try files.storage.write(Data("テキスト".utf8), named: "Note.txt")
         shelf.shelf.append([.generated(file, .text)])
         shelf.show(near: .zero)
         let view = try #require(shelf.viewController)
@@ -54,7 +54,7 @@ final class SettingsWindowTests {
             settings.close()
         }
         settings.showWindow(nil)
-        try press("文章")
+        try press("テキスト")
         try press("「HTML ファイルにする」を上へ移動")
         try toggle("「本文を確認」を表示")
         #expect(view.button("本文を確認") == nil)

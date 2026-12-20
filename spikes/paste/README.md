@@ -58,7 +58,7 @@ Source の `source sample` 行の `fileType` は書き込み前の試料に `.fi
 
 一般クリップボードでも、複数項目、ファイル URL 型、File Promise 型のいずれかが受信側に見えたら、値を読まずに拒否する。`accepted` が増えたら不合格。`fileType` は File Promise 型の有無を示さないので、**promise** では `result=none` と値の問い合わせがないことも確認する。
 
-たとえば **separate** が次のように文章 1 件として届いた場合は、`result=text` で `accepted` が 1 増えれば合格。[macOS 27.3 での記録](../../docs/verification.md#135-コピー元と受信側で見えるファイル-url-の違い9)では **missing** と **sibling** も同じ条件になった。**missingWeb** で Web URL とラベルだけが 1 項目に残った場合は `result=web` を期待する。
+たとえば **separate** が次のようにテキスト 1 件として届いた場合は、`result=text` で `accepted` が 1 増えれば合格。[macOS 27.3 での記録](../../docs/verification.md#135-コピー元と受信側で見えるファイル-url-の違い9)では **missing** と **sibling** も同じ条件になった。**missingWeb** で Web URL とラベルだけが 1 項目に残った場合は `result=web` を期待する。
 
 ```text
 source readback fileType board=true item=false,true items=2

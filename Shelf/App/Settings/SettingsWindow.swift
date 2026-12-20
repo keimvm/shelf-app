@@ -26,7 +26,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             case .general: "一般"
             case .catalog: "ツール管理"
             case .images: "画像"
-            case .text: "文章"
+            case .text: "テキスト"
             case .web: "Web リンク"
             case .files: "ファイル"
             case .multiple: "複数選択"

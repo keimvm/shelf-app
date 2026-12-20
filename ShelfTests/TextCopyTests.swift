@@ -156,7 +156,7 @@ final class TextCopyTests {
     }
 
     @Test func previewFollowsAvailabilityWithoutLosingTheSelection() throws {
-        let file = try add("戻ってきた文章")
+        let file = try add("戻ってきたテキスト")
         let moved = files.storage.root.appendingPathComponent("moved.txt")
         try controller.cell(0).onSelect?(file.id, false)
         #expect(controller.button("本文を確認") != nil)
@@ -170,7 +170,7 @@ final class TextCopyTests {
         try FileManager.default.moveItem(at: moved, to: file.url)
         shelf.refreshFiles()
         try controller.press("本文を確認")
-        #expect(preview?.string == "戻ってきた文章")
+        #expect(preview?.string == "戻ってきたテキスト")
         try FileManager.default.moveItem(at: file.url, to: moved)
         shelf.refreshFiles()
         #expect(preview == nil)
@@ -262,7 +262,7 @@ extension TextCopyTests {
         let plist = try PropertyListSerialization.data(fromPropertyList: ["URL": "https://example.org/"], format: .xml, options: 0)
         let link = try files.storage.write(plist, named: "Source.webloc")
         shelf.append([.file(FileReference(url: html.url)), .generated(link, .webURL)])
-        let quote = String(repeating: "引用した文章\r\n", count: 30)
+        let quote = String(repeating: "引用したテキスト\r\n", count: 30)
         let note = try add(quote)
         let before = shelf.items
         let count = pasteboard.changeCount
