@@ -14,6 +14,12 @@ struct ShelfPlacementTests {
         #expect(preferred.fitting(width: 723) == ShelfLayout(columns: 2, cardSize: .large))
         #expect(preferred.fitting(width: 491) == ShelfLayout(columns: 2, cardSize: .standard))
         #expect(preferred.fitting(width: 400) == ShelfLayout(columns: 2, cardSize: .small))
+        let minimum = ShelfLayout(columns: 2, cardSize: .tiny)
+        #expect(preferred.fitting(width: 332) == ShelfLayout(columns: 2, cardSize: .small))
+        #expect(preferred.fitting(width: 331) == minimum)
+        #expect(preferred.fitting(width: 252) == minimum)
+        #expect(preferred.fitting(width: 251) == minimum)
+        #expect(minimum.fitting(width: 251) == minimum)
         #expect(preferred.size == CGSize(width: 1420, height: 310))
     }
 
@@ -244,7 +250,7 @@ final class ShelfControllerTests {
         controller.show(near: point)
         let view = try #require(controller.viewController)
         try view.cell(6).onSelect?(items[6].id, false)
-        for size in [ShelfLayout.CardSize.small, .large, .standard] {
+        for size in ShelfLayout.CardSize.allCases {
             controller.layout = ShelfLayout(columns: 2, cardSize: size)
             let cell = try view.cell(6)
             #expect(cell.view.visibleRect.contains(cell.view.bounds))
@@ -262,6 +268,13 @@ final class ShelfControllerTests {
             #expect(buttons[1].frame.maxX == size.size.width - 15)
             #expect(view.view.descendants.contains { ($0 as? NSTextField)?.stringValue == "6〜7 / 7" })
             if size == .small { #expect(cell.textField?.stringValue.hasSuffix("\n.webloc") == true) }
+        }
+        controller.layout = ShelfLayout(columns: 6, cardSize: .tiny)
+        #expect(controller.shelf.items == items)
+        #expect(view.selectedIDs == [items[6].id])
+        for index in 1...6 {
+            let card = try view.cell(index).view
+            #expect(card.visibleRect.contains(card.bounds))
         }
     }
 

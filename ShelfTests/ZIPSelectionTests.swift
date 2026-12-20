@@ -103,6 +103,7 @@ final class ZIPSelectionTests {
         func resize() {
             window.setContentSize(view.panelSize)
             view.view.layoutSubtreeIfNeeded()
+            #expect(view.view.bounds.size == view.panelSize)
         }
         resize()
         for title in ["選択順", "選択解除", "ZIP にまとめる", "Markdown にまとめる"] {
@@ -117,6 +118,31 @@ final class ZIPSelectionTests {
                         try #require(view.button("中身")), try #require(view.button("戻る"))] {
             #expect(view.view.bounds.contains(control.convert(control.bounds, to: view.view)))
             #expect(control.frame.width >= control.fittingSize.width)
+        }
+    }
+
+    @Test func narrowShelfFitsTheToolbarAndPartialMarkdownCopy() throws {
+        try select([0, 2])
+        view.shelfLayout = ShelfLayout(columns: 2, cardSize: .tiny)
+        window.setContentSize(view.panelSize)
+        view.view.layoutSubtreeIfNeeded()
+        let paste = try #require(view.button("ペースト"))
+        let dragAll = try #require(view.dragAllOrigin)
+        #expect(paste.accessibilityLabel() == "ペースト")
+        #expect(paste.frame.maxX < 126 - 18)
+        #expect(dragAll.frame.minX > 126 + 18)
+        try view.press("Markdown にまとめる")
+        window.setContentSize(view.panelSize)
+        view.view.layoutSubtreeIfNeeded()
+        #expect(view.view.bounds.width == 252)
+        let summary = try #require(view.view.descendants.compactMap { $0 as? NSTextField }.first {
+            $0.stringValue.contains("1件除外")
+        })
+        #expect(summary.frame.width >= summary.fittingSize.width)
+        for title in ["キャンセル", "1件のみコピー", "選択解除"] {
+            let button = try #require(view.button(title))
+            #expect(view.view.bounds.contains(button.convert(button.bounds, to: view.view)))
+            #expect(button.frame.width >= button.fittingSize.width)
         }
     }
 

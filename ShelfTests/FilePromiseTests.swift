@@ -162,7 +162,7 @@ final class FilePromiseTests {
         let controllerView = try #require(controller.viewController)
         let view = controllerView.view
         let dragAll = try #require(controllerView.dragAllOrigin)
-        let count = try #require(dragAll.subviews.compactMap { $0 as? NSTextField }.first)
+        let count = try #require(dragAll.descendants.compactMap { $0 as? NSTextField }.first)
         shelf.append([.file(FileReference(url: files.storage.root.appendingPathComponent("missing.txt")))])
         let first = try reader.receive(["a.txt", "b.txt"], into: shelf)
         await first.deliver(to: reader, error: CocoaError(.fileWriteUnknown))
@@ -179,6 +179,12 @@ final class FilePromiseTests {
         let center = NSPoint(x: dragAll.frame.midX, y: dragAll.frame.midY)
         #expect(view.hitTest(view.convert(center, to: view.superview)) === dragAll)
 
+        controller.layout = ShelfLayout(columns: 2, cardSize: .tiny)
+        #expect(count.stringValue == "1件")
+        #expect(!count.isHiddenOrHasHiddenAncestor)
+        #expect(try messages() == ["受信待ち 1件・失敗 1件"])
+        #expect(view.bounds.width == 252)
+        controller.layout = ShelfLayout()
         controller.hide()
         _ = try first.writeNextFile()
         await first.deliver(to: reader)
