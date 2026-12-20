@@ -9,7 +9,7 @@
 リポジトリのルートで次を実行する。一般クリップボードは使わない。
 
 ```sh
-spikes/paste/build.sh
+tests/paste/build.sh
 ```
 
 スクリプトは両アプリをビルドし、署名を検証する。続いて同一プロセスの `Paste test` と、別プロセスの Source と Paste による `exchange` を実行する。どちらも専用ボードを使い、ウインドウは表示しない。
@@ -20,7 +20,7 @@ spikes/paste/build.sh
 
 **Source のサンプルボタンと Paste の「本文をコピー」は一般クリップボードを上書きする。** 以前の内容は保存・復元しない。検証用の環境で行う。確認中にほかのデータをコピーしない。両アプリのログは標準出力に出る。
 
-1. `spikes/paste/build/Source.app/Contents/MacOS/Source` を起動する。別のターミナルで `spikes/paste/build/Paste.app/Contents/MacOS/Paste panel` を起動する。両アプリの `button` 行は主画面左上を原点とするボタン中央の座標を示す。
+1. `tests/paste/build/Source.app/Contents/MacOS/Source` を起動する。別のターミナルで `tests/paste/build/Paste.app/Contents/MacOS/Paste panel` を起動する。両アプリの `button` 行は主画面左上を原点とするボタン中央の座標を示す。
 2. Source の **text** を押し、`written=true` を確認する。英字キーを 1 回押し、`keys` が増えることを確認する。以降は Source を前面に保つ。
 3. ペーストせずにパネル上でマウスを動かす。表示から 60 秒以上経ち、ログに `checkpoint` が出るまで待つ。`moves` が正、`attempts=0 queries=0 outside=0` であることを確認する。問い合わせが 1 回でもあれば不合格。移動を検出できなければ再測定する。
 4. Paste の **例文を選択** をオンにして、**ペースト** を押す。許可表示が出たら、直前のログ、表示内容、選んだ操作を記録する。結果が出たらほかをクリックせず、英字キーを 1 回押す。Paste の `before-paste`、`result`、0.3 秒後の `after-paste` で `front=dev.keimvm.ShelfPaste.Source` と `key=false` を確認し、Source の `keys` が 1 増えることを確かめる。

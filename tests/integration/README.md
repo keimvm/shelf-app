@@ -7,7 +7,7 @@
 macOS と Xcode が必要。リポジトリのルートから次を実行する。
 
 ```sh
-spikes/integration/run.sh
+tests/integration/run.sh
 ```
 
 スクリプトは別の Bundle ID で Release 版をビルドし、シェルフと Finder の検証用フォルダを開く。メニューバーの **検証** が目印。シェイクとショートカットは無効。コピーとペーストは専用ボードを使うため、一般クリップボードの許可画面は確認できない。
@@ -40,6 +40,6 @@ spikes/integration/run.sh
 cmp A.txt A/index.html && cmp B.txt B/index.html && shasum -a 256 -c originals.sha
 ```
 
-両方の `cmp` が無出力で成功し、4 ファイルに `OK` と出たら合格。最後に `./board release` で専用ボードを解放する。試料、保存先、ビルドは `spikes/integration/build/run.XXXXXXXX/` に残る。再実行時には新しいフォルダを使う。
+両方の `cmp` が無出力で成功し、4 ファイルに `OK` と出たら合格。最後に `./board release` で専用ボードを解放する。試料、保存先、ビルドは `tests/integration/build/run.XXXXXXXX/` に残る。再実行時には新しいフォルダを使う。
 
 他アプリを操作せずにビューと転送処理を確かめる場合は、リポジトリのルートで `scripts/test.sh ShelfViewControllerTests ResultTransfersTests` を実行する。

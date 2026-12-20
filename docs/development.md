@@ -66,11 +66,16 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 
 ### macOS や他のアプリとの動作を確かめる
 
-[検証記録](verification.md)で、対象の操作、OS、試作と製品の違いを確認します。画面とボタンはまず Computer Use で確認し、実ドラッグやフォーカス移動の再現には XCUITest を使います。コピーの成否は保存先の内容で判定します。
+[検証記録](verification.md)で、対象の操作、OS、試作と製品の違いを確認します。[tests/](../tests/) には、必要なときに個別に実行する実機検証を置いています。`scripts/test.sh` の実行対象には含まれません。
 
-- [テキストを選び、Markdown をコピーし、HTML を Safari と Finder に渡す](../spikes/integration/README.md)。専用ボードを使うので、一般クリップボードの許可画面は検証できません。
-- [HTML の転送中に再変換や終了を試す](../spikes/result-lifetime/README.md#finder-に渡す)。Finder の 1 つのウインドウに保存先を並べます。
-- [ペーストで受信側に見える形式を調べる](../spikes/paste/README.md)。一般クリップボードの試験は内容を上書きするため、専用の環境で行います。
+画面とボタンはまず Computer Use で確認し、実ドラッグやフォーカス移動の再現には XCUITest を使います。コピーの成否は保存先の内容で判定します。
+
+- [100 件から選んだ資料だけを Markdown の確認時に読み取るか調べる](../tests/markdown/README.md)。終了まで前面アプリを切り替えないでください。
+- [テキストを選び、Markdown をコピーし、HTML を Safari と Finder に渡す](../tests/integration/README.md)。専用ボードを使うので、一般クリップボードの許可画面は検証できません。
+- [HTML の転送中に再変換や終了を試す](../tests/result-lifetime/README.md#finder-に渡す)。Finder の 1 つのウインドウに保存先を並べます。
+- [ペーストで受信側に見える形式を調べる](../tests/paste/README.md)。一般クリップボードの試験は内容を上書きするため、専用の環境で行います。
+
+初期のドラッグ実験や旧方式との比較は、[過去の試作を再現する手順](verification.md#過去の試作を再現する)を参照してください。
 
 ## アイコンを再生成する
 

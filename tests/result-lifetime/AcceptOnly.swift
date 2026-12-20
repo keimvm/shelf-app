@@ -7,6 +7,8 @@ final class AcceptOnly: NSView {
         let app = NSApplication.shared
         let frame = NSRect(x: 0, y: 0, width: 320, height: 100)
         let panel = ShelfPanel(contentRect: frame)
+        panel.backgroundColor = .windowBackgroundColor
+        panel.isOpaque = true
         let view = AcceptOnly(frame: frame)
         view.destination = destination
         let label = NSTextField(labelWithString: destination == nil

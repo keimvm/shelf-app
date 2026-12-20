@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")"
 here=$PWD
-root=$(cd ../../.. && pwd)
+root=$(cd ../.. && pwd)
 src="$root/Shelf"
 mkdir -p build
 work=$(mktemp -d build/run.XXXXXXXX)
