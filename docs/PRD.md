@@ -132,7 +132,7 @@ F22 と F23 は既定で非表示。F22 は PNG、JPEG（`.jpg` と `.jpeg`）�
 
 ### 7.1 パネルを呼び出す
 
-[GlobalDragMonitor](../Shelf/Drag/GlobalDragMonitor.swift) は押下時の感度と `NSPasteboard(name: .drag).changeCount` を記録する。外部ドラッグでもパネル上のイベントはローカルモニタに届くため、グローバルとローカルの座標を画面座標にそろえる。ボタンを離すか監視を止めると判定をリセットする。
+[GlobalDragMonitor](../Shelf/Drag/GlobalDragMonitor.swift) は他アプリでの押下時に感度と `NSPasteboard(name: .drag).changeCount` を記録する。外部ドラッグでもパネル上のイベントはローカルモニタに届くため、グローバルとローカルの座標を画面座標にそろえる。ボタンを離すか監視を止めると判定をリセットする。
 
 [ShakeDetector](../Shelf/Drag/ShakeDetector.swift) は時刻付きの座標を受け取る。同じ向きに進む間は区間の終点を動かし、折り返し点からの移動量を測る。最小距離に達した区間どうしの角度が 120° を超えると反転と数える。照準の微調整でも 2 回の反転が起きるため、全段階で 3 回以上を求める。[感度の実装](../Shelf/Drag/ShakeSensitivity.swift)と[合成軌跡での比較](verification.md#33-閾値の選定)を参照。
 

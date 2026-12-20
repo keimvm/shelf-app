@@ -53,6 +53,28 @@ struct GlobalDragMonitorTests {
         #expect(shakes().count == 2)
     }
 
+    @Test func restartingDuringAPressRequiresANewDragAndShake() {
+        let (monitor, shakes) = makeMonitor()
+        var time: TimeInterval = 0
+        func drag() {
+            for i in 0..<8 {
+                let point = CGPoint(x: i.isMultiple(of: 2) ? 500 : 580, y: 500)
+                time += 0.05
+                monitor.handle(.dragged, at: point, time: time, inThisApp: false)
+            }
+        }
+        monitor.handle(.down, at: .zero, time: 0, inThisApp: false)
+        pasteboard.changeCount += 1
+        drag()
+        #expect(shakes().count == 1)
+        monitor.stop()
+        drag()
+        #expect(shakes().count == 1)
+        pasteboard.changeCount += 1
+        drag()
+        #expect(shakes().count == 2)
+    }
+
     @Test func shakeWithoutDragPasteboardChangeIsIgnored() {
         // e.g. moving a window or selecting a range
         let (monitor, shakes) = makeMonitor()

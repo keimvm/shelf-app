@@ -19,18 +19,15 @@ final class GlobalDragMonitor {
     /// Whether a point is over an existing shelf. Movement there is not counted toward a shake.
     var isOverShelf: ((CGPoint) -> Bool)?
 
-    private struct Press {
-        var changeCountAtDown: Int
-        var beganInThisApp: Bool
-        var isExternalDrag = false
+    private enum Source {
+        case local, waiting(changeCount: Int), external
     }
 
     private let sensitivity: () -> ShakeSensitivity
     private let dragChangeCount: () -> Int
     private let log = Logger(subsystem: "dev.keimvm.Shelf", category: "drag")
     private var monitors: [Any] = []
-    private var press: Press?
-    private var detector = ShakeDetector()
+    private var press: (source: Source, detector: ShakeDetector)?
 
     init(sensitivity: @escaping () -> ShakeSensitivity, dragChangeCount: (() -> Int)? = nil) {
         self.sensitivity = sensitivity
@@ -64,7 +61,6 @@ final class GlobalDragMonitor {
         monitors.forEach(NSEvent.removeMonitor)
         monitors.removeAll()
         press = nil
-        detector.reset()
     }
 
     private func handle(_ event: NSEvent, inThisApp: Bool) {
@@ -90,31 +86,28 @@ final class GlobalDragMonitor {
             if press == nil { begin(inThisApp: inThisApp) }
             drag(to: point, time: time)
         case .up:
-            if press?.isExternalDrag == true { log.debug("External drag ended") }
+            if case .external = press?.source { log.debug("External drag ended") }
             press = nil
-            detector.reset()
         }
     }
 
     private func begin(inThisApp: Bool) {
-        press = Press(
-            changeCountAtDown: dragChangeCount(),
-            beganInThisApp: inThisApp
-        )
-        detector.reset()
-        detector.sensitivity = sensitivity()
+        let source: Source = inThisApp ? .local : .waiting(changeCount: dragChangeCount())
+        press = (source, ShakeDetector(sensitivity: sensitivity()))
     }
 
     private func drag(to point: CGPoint, time: TimeInterval) {
-        guard var press, !press.beganInThisApp else { return }
-        if !press.isExternalDrag {
-            guard dragChangeCount() != press.changeCountAtDown else { return }
-            press.isExternalDrag = true
-            self.press = press
+        switch press?.source {
+        case .local, nil: return
+        case .waiting(let count):
+            guard dragChangeCount() != count else { return }
+            press?.source = .external
             log.debug("External drag began")
+        case .external: break
         }
-        guard isOverShelf?(point) != true, detector.add(point, at: time) else { return }
-        log.notice("Shake at (\(point.x, privacy: .public), \(point.y, privacy: .public)) sensitivity=\(self.detector.sensitivity.rawValue, privacy: .public)")
+        guard isOverShelf?(point) != true, press?.detector.add(point, at: time) == true,
+              let detector = press?.detector else { return }
+        log.notice("Shake at (\(point.x, privacy: .public), \(point.y, privacy: .public)) sensitivity=\(detector.sensitivity.rawValue, privacy: .public)")
         onShake?(point)
     }
 }
