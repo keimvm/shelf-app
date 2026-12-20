@@ -48,7 +48,7 @@ struct MarkdownPreview {
 extension Shelf {
     func markdown(for ids: [ShelfItem.ID]) -> MarkdownPreview {
         refreshFiles()
-        let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let byID = items.byID
         var remaining = 4 * 1024 * 1024
         return MarkdownPreview(entries: ids.map { id in
             let result = byID[id]?.markdown(remaining: &remaining) ?? .failure(.removed)
@@ -108,7 +108,7 @@ private extension ShelfItem {
             case .file(let reference):
                 guard supportsMarkdown else { return .failure(.unsupported) }
                 let block = try Self.codeBlock(read(reference.identity, remaining: &remaining), language: "html")
-                let line = name.components(separatedBy: .newlines).joined(separator: " ")
+                let line = name.singleLineFilename
                 let ticks = Self.delimiter(for: line, minimum: 1)
                 return .success("ファイル名：\(ticks) \(line) \(ticks)\n\n\(block)")
             }

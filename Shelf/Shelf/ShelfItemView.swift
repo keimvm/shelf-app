@@ -3,10 +3,10 @@ import AppKit
 final class ShelfItemView: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("ShelfItemView")
 
-    var onDragOut: ((ShelfItemView, NSEvent) -> Void)?
+    var onDragOut: ((ShelfItem.ID, NSEvent) -> Void)?
     var onSelect: ((ShelfItem.ID, _ command: Bool) -> Void)?
-    var onMenu: ((ShelfItemView) -> NSMenu?)?
-    var onRemove: ((ShelfItemView) -> Void)?
+    var onMenu: ((ShelfItem.ID) -> NSMenu?)?
+    var onRemove: ((ShelfItem.ID) -> Void)?
 
     private let container = ShelfDragOriginView()
     private let preview = ShelfCardPreview()
@@ -76,7 +76,7 @@ final class ShelfItemView: NSCollectionViewItem {
 
     private func caption(_ name: String) -> String {
         captionWidth = container.bounds.width
-        let name = name.components(separatedBy: .newlines).joined(separator: " ")
+        let name = name.singleLineFilename
         let string = NSAttributedString(string: name, attributes: [.font: Self.captionFont])
         let typesetter = CTTypesetterCreateWithAttributedString(string)
         var count = CTTypesetterSuggestClusterBreak(typesetter, 0, max(1, captionWidth - 62))
@@ -134,12 +134,12 @@ final class ShelfItemView: NSCollectionViewItem {
             onSelect?(id, command)
         }
         container.onDragOut = { [weak self] event in
-            guard let self else { return }
-            onDragOut?(self, event)
+            guard let self, let id = item?.id else { return }
+            onDragOut?(id, event)
         }
         container.onMenu = { [weak self] in
-            guard let self else { return nil }
-            return onMenu?(self)
+            guard let self, let id = item?.id else { return nil }
+            return onMenu?(id)
         }
         for subview in [preview, icon, label, status, removeButton, number] {
             container.addSubview(subview)
@@ -168,6 +168,6 @@ final class ShelfItemView: NSCollectionViewItem {
     }
 
     @objc private func remove() {
-        onRemove?(self)
+        if let id = item?.id { onRemove?(id) }
     }
 }

@@ -32,13 +32,14 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         var body: Body = .idle
         var showsOrder = false
 
-        init?(_ ids: [ShelfItem.ID], in source: [ShelfItem]) {
-            let byID = Dictionary(source.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        init?(_ ids: [ShelfItem.ID], in source: [ShelfItem], showsOrder: Bool) {
+            let byID = source.byID
             items = ids.compactMap { byID[$0] }
             guard let first = items.first else { return nil }
             self.ids = items.map(\.id)
             if items.count > 1 {
                 input = .multiple
+                self.showsOrder = showsOrder
             } else {
                 input = first.toolInput
                 if case .generated(_, .text) = first, !first.isAvailable { body = .failed("本文を読み込めません") }
@@ -122,7 +123,6 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
     private let dropView = ShelfDropView()
     private let emptyState = NSStackView()
-    private let hint = NSTextField(labelWithString: "ここにドロップ")
     private let promiseStatus = NSTextField(labelWithString: "")
     private lazy var collapsedStatus = promiseStatus.heightAnchor.constraint(equalToConstant: 0)
     private let pasteStatus = NSTextField(labelWithString: "")
@@ -207,10 +207,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let tray = settingsIcon("tray.and.arrow.down", color: .controlAccentColor, size: 34)
         tray.unregisterDraggedTypes()
         emptyState.addArrangedSubview(tray)
-        hint.font = .systemFont(ofSize: 15, weight: .semibold)
+        let hint = settingsLabel("ここにドロップ", size: 15, weight: .semibold)
+        hint.alignment = .center
         emptyState.addArrangedSubview(hint)
         emptyState.addArrangedSubview(settingsLabel("ファイル、テキスト、Web リンク", size: 12, color: .secondaryLabelColor))
-        hint.alignment = .center
 
         promiseStatus.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         promiseStatus.textColor = .secondaryLabelColor
@@ -402,19 +402,16 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let oldPagerHeight = pagerHeight.constant
         updatePager()
         if let selection {
-            var current = Selection(selection.ids, in: shelf.items)
-            if let count = current?.ids.count, count > 1 { current?.showsOrder = selection.showsOrder }
-            if current?.ids != selection.ids {
-                self.selection = current
-            } else if current?.items != selection.items {
-                if case .markdown = selection.body {
+            var current = Selection(selection.ids, in: shelf.items, showsOrder: selection.showsOrder)
+            if current?.items != selection.items {
+                if current?.ids == selection.ids, case .markdown = selection.body {
                     current?.body = .failed("項目が変わりました。再度確認してください")
                 }
                 self.selection = current
             }
         }
         showPasteError(nil)
-        let available = shelf.items.filter(\.isAvailable).count
+        let available = shelf.items.count(where: \.isAvailable)
         dragAll.isHidden = available == 0
         dragAllCount.stringValue = (available == shelf.items.count ? "全" : "渡せる") + "\(available)件"
         dragAll.setAccessibilityLabel("すべての項目をドラッグ（\(available)件）")
@@ -434,9 +431,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             ids.append(id)
         }
         guard ids != selectedIDs else { return }
-        var updated = Selection(ids, in: shelf.items)
-        updated?.showsOrder = ids.count > 1 && selection?.showsOrder == true
-        selection = updated
+        selection = Selection(ids, in: shelf.items, showsOrder: selection?.showsOrder == true)
     }
 
     @objc private func toggleOrder(_ sender: NSButton) {
@@ -448,9 +443,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         guard sender.tag > 0, sender.isDescendant(of: tools) else { return }
         var ids = selectedIDs
         ids.swapAt(sender.tag, sender.tag - 1)
-        var updated = Selection(ids, in: shelf.items)
-        updated?.showsOrder = true
-        selection = updated
+        selection = Selection(ids, in: shelf.items, showsOrder: true)
         view.layoutSubtreeIfNeeded()
         orderList?.revealMoveUp(to: sender.tag - 1)
         handle.confirm("\(sender.tag)番目に移動しました")
@@ -490,7 +483,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     @objc private func makeZIP(_ sender: NSButton) {
         guard sender.isDescendant(of: tools) else { return }
         let ids = selectedIDs
-        guard var current = Selection(ids, in: shelf.refreshFiles()),
+        guard var current = Selection(ids, in: shelf.refreshFiles(), showsOrder: selection?.showsOrder == true),
               current.ids == ids, selectedIDs == ids else { return }
         let items = current.items
         let task = Task.detached(priority: .userInitiated) { [weak self, makeArchive] in
@@ -511,7 +504,6 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                 if case .zip = body { self?.animateArchive() }
             }
         }
-        current.showsOrder = selection?.showsOrder == true
         current.body = .creatingZIP(task)
         selection = current
     }
@@ -639,7 +631,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             showOrder = false
             if expanded {
                 let entries = archive.names.enumerated().map { index, name in
-                    "\(index + 1). \(name.components(separatedBy: .newlines).joined(separator: " "))"
+                    "\(index + 1). \(name.singleLineFilename)"
                 }
                 left.addRow(preview(of: entries.joined(separator: "\n")))
             }
@@ -675,7 +667,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             }
             if case .failed(let message, let item) = selection.body {
                 if let item {
-                    let name = settingsLabel(item.components(separatedBy: .newlines).joined(separator: " "), size: 12, color: .systemRed)
+                    let name = settingsLabel(item.singleLineFilename, size: 12, color: .systemRed)
                     name.lineBreakMode = .byTruncatingMiddle
                     name.toolTip = item
                     name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -766,12 +758,12 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             detail = toolSettings.htmlFilename.rawValue
         case .markdown:
             action = #selector(previewMarkdown(_:))
-            let used = selection.items.filter { $0.isAvailable && $0.supportsMarkdown }.count
+            let used = selection.items.count { $0.isAvailable && $0.supportsMarkdown }
             let omitted = selection.ids.count - used
             detail = omitted == 0 ? "\(used)件を選択順で確認" : "\(used)件が対象・\(omitted)件を除外"
         case .zip:
             action = #selector(makeZIP(_:))
-            let unavailable = selection.items.filter { !$0.isAvailable || $0.url.hasDirectoryPath }.count
+            let unavailable = selection.items.count { !$0.isAvailable || $0.url.hasDirectoryPath }
             detail = unavailable == 0 ? "\(selection.ids.count)件を1ファイルに" : "\(unavailable)件の問題を確認"
         case .copyLink:
             action = #selector(copySelection(_:))
@@ -870,8 +862,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
     }
 
-    private func dragOut(from itemView: ShelfItemView, event: NSEvent) {
-        guard let id = itemView.item?.id else { return }
+    private func dragOut(_ id: ShelfItem.ID, event: NSEvent) {
         let frame = Self.iconFrame(centeredAt: view.convert(event.locationInWindow, from: nil))
         guard let item = shelf.refreshedItem(id: id) else { return }
         beginDragOut([item], from: frame, event: event)
@@ -905,15 +896,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         startDragging(view, items, event, source)
     }
 
-    /// Takes the item of `itemView` off (F14).
-    private func remove(_ itemView: ShelfItemView) {
-        guard let id = itemView.item?.id else { return }
-        onRemove?([id])
-    }
-
     /// The menu of one item (F14). A missing original cannot be shown in Finder.
-    private func menu(for itemView: ShelfItemView) -> NSMenu? {
-        guard let id = itemView.item?.id, let item = shelf.refreshedItem(id: id) else { return nil }
+    private func menu(for id: ShelfItem.ID) -> NSMenu? {
+        guard let item = shelf.refreshedItem(id: id) else { return nil }
         let menu = NSMenu()
         let reveal = ActionMenuItem(title: "Finder に表示") { [shelf] in
             guard let current = shelf.refreshedItem(id: id), current.isAvailable else { return }
@@ -963,9 +948,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             itemView.item = shelf.items[indexPath.item]
             showSelection(in: itemView)
             itemView.onSelect = { [weak self] id, command in self?.select(id, command: command) }
-            itemView.onDragOut = { [weak self] itemView, event in self?.dragOut(from: itemView, event: event) }
-            itemView.onMenu = { [weak self] itemView in self?.menu(for: itemView) }
-            itemView.onRemove = { [weak self] itemView in self?.remove(itemView) }
+            itemView.onDragOut = { [weak self] id, event in self?.dragOut(id, event: event) }
+            itemView.onMenu = { [weak self] id in self?.menu(for: id) }
+            itemView.onRemove = { [weak self] id in self?.onRemove?([id]) }
         }
         return view
     }

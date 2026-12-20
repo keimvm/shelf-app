@@ -46,6 +46,13 @@ enum ShelfItem: Identifiable, Equatable, Sendable {
 
     var name: String { url.lastPathComponent }
 
+    var identity: FileIdentity? {
+        switch self {
+        case .file(let reference): reference.identity
+        case .generated(let file, _): file.identity
+        }
+    }
+
     static func webURL(_ link: String) -> URL? {
         guard let parts = URLComponents(string: link, encodingInvalidCharacters: false),
               let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https",
@@ -79,4 +86,14 @@ enum ShelfItem: Identifiable, Equatable, Sendable {
         case .generated(_, let kind): "\(kind)"
         }
     }
+}
+
+extension Array where Element == ShelfItem {
+    var byID: [ShelfItem.ID: ShelfItem] {
+        Dictionary(lazy.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+}
+
+extension String {
+    var singleLineFilename: String { components(separatedBy: .newlines).joined(separator: " ") }
 }
