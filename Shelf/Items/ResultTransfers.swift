@@ -2,11 +2,18 @@ import AppKit
 import os
 import UniformTypeIdentifiers
 
+enum HTMLFilename: String, CaseIterable, Sendable {
+    case index = "index.html"
+    case page = "page.html"
+    case preview = "preview.html"
+}
+
 struct HTMLResult: Sendable {
-    let name = "index.html"
+    let name: String
     let data: Data
 
-    init(text: String) {
+    init(text: String, filename: HTMLFilename = .index) {
+        name = filename.rawValue
         data = Data(text.utf8)
     }
 

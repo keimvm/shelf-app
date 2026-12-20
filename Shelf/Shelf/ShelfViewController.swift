@@ -17,14 +17,13 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     private struct Selection {
-        enum Action { case text, markdown }
         enum Body {
             case idle, text(String), html(HTMLResult), markdown(MarkdownPreview), failed(String)
         }
 
         let ids: [ShelfItem.ID]
         let names: [String]
-        let action: Action?
+        let input: ToolInput?
         var body: Body = .idle
 
         init?(_ ids: [ShelfItem.ID], in shelf: Shelf) {
@@ -34,12 +33,21 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             self.ids = items.map(\.id)
             names = items.map(\.name)
             if items.count > 1 {
-                action = items.contains(where: \.supportsMarkdown) ? .markdown : nil
-            } else if case .generated(_, .text) = first {
-                action = first.isAvailable ? .text : nil
-                if !first.isAvailable { body = .failed("本文を読み込めません") }
+                input = items.contains(where: \.supportsMarkdown) ? .multiple : nil
             } else {
-                action = nil
+                input = first.toolInput
+                if case .generated(_, .text) = first, !first.isAvailable { body = .failed("本文を読み込めません") }
+            }
+        }
+    }
+
+    var toolSettings = ToolSettings() {
+        didSet {
+            guard let selection, let input = selection.ids.count > 1 ? .multiple : selection.input,
+                  oldValue.visible(for: input) != toolSettings.visible(for: input) else { return }
+            switch selection.body {
+            case .idle, .failed: updateTools()
+            case .text, .html, .markdown: break
             }
         }
     }
@@ -306,7 +314,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             var current = Selection(selection.ids, in: shelf)
             if current?.ids != selection.ids {
                 self.selection = current
-            } else if current?.action != selection.action || current?.names != selection.names {
+            } else if current?.input != selection.input || current?.names != selection.names {
                 if case .markdown = selection.body {
                     current?.body = .failed("項目が変わりました。再度確認してください")
                 }
@@ -355,7 +363,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     private func readSelectedText(_ sender: NSButton) -> String? {
-        guard selection?.action == .text, let id = selectedIDs.first,
+        guard selection?.input == .text, let id = selectedIDs.first,
               case .generated(let file, .text) = shelf.refreshedItem(id: id),
               sender.isDescendant(of: tools), file.isAvailable else { return nil }
         guard let text = try? file.readText() else {
@@ -372,7 +380,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     @objc private func makeHTML(_ sender: NSButton) {
         guard sender.isDescendant(of: tools), let text = readSelectedText(sender) else { return }
-        selection?.body = .html(HTMLResult(text: text))
+        selection?.body = .html(HTMLResult(text: text, filename: toolSettings.htmlFilename))
     }
 
     @objc private func previewMarkdown(_ sender: NSButton) {
@@ -380,6 +388,28 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let preview = shelf.markdown(for: selectedIDs)
         guard preview.matchesSelection(selectedIDs, in: shelf) else { return }
         selection?.body = .markdown(preview)
+    }
+
+    @objc private func copySelection(_ sender: NSButton) {
+        guard sender.isDescendant(of: tools), let id = selectedIDs.first,
+              let item = shelf.refreshedItem(id: id), selectedIDs == [id] else { return }
+        switch item {
+        case .file(let reference):
+            guard let input = item.toolInput, toolSettings.visible(for: input).contains(.copyName),
+                  FileIdentity(item.url) == reference.identity else {
+                selection?.body = .failed("ファイルを確認できません")
+                return
+            }
+            copyToClipboard(toolSettings.includesExtension ? item.name : item.url.deletingPathExtension().lastPathComponent)
+        case .generated(_, .webURL):
+            guard toolSettings.visible(for: .web).contains(.copyLink), let link = item.webLinkForCopy() else {
+                selection?.body = .failed("リンクを読み込めません")
+                return
+            }
+            copyToClipboard(link)
+        case .generated:
+            return
+        }
     }
 
     @objc private func copyPreview(_ sender: NSButton) {
@@ -404,6 +434,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         case .idle, .failed, .html:
             return
         }
+        copyToClipboard(text)
+    }
+
+    private func copyToClipboard(_ text: String) {
         let pasteboard = clipboard
         pasteboard.clearContents()
         guard pasteboard.setString(text, forType: .string) else {
@@ -429,6 +463,16 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             let button = FirstMouseButton(title: title, target: self, action: action)
             button.controlSize = .small
             return button
+        }
+
+        func toolButton(_ tool: ShelfTool) -> NSButton {
+            let action = switch tool {
+            case .text: #selector(previewText(_:))
+            case .html: #selector(makeHTML(_:))
+            case .markdown: #selector(previewMarkdown(_:))
+            case .copyLink, .copyName: #selector(copySelection(_:))
+            }
+            return button(tool.title, action)
         }
 
         func label(_ text: String, color: NSColor = .labelColor) -> NSTextField {
@@ -472,22 +516,18 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             if case .failed(let message) = selection.body {
                 tools.addArrangedSubview(label(message, color: .systemRed))
             }
+            let candidates = selection.input.map { toolSettings.visible(for: $0) } ?? []
             if count == 1 {
                 row.addArrangedSubview(label("1件選択"))
-                let hintRow = selection.action == .text ? row : tools
+                let hintRow = candidates.isEmpty ? tools : row
                 hintRow.addArrangedSubview(label("⌘クリックで複数選択", color: .secondaryLabelColor))
+                if !candidates.isEmpty {
+                    tools.addArrangedSubview(NSStackView(views: candidates.map(toolButton)))
+                }
             } else {
                 addOrderList("\(count)件選択")
-            }
-            switch selection.action {
-            case .text:
-                tools.addArrangedSubview(NSStackView(views: [
-                    button("本文を確認", #selector(previewText(_:))),
-                    button("HTML ファイルにする", #selector(makeHTML(_:))),
-                ]))
-            case .markdown: row.addArrangedSubview(button("Markdown にまとめる", #selector(previewMarkdown(_:))))
-            case nil:
-                if count > 1 {
+                for tool in candidates { row.addArrangedSubview(toolButton(tool)) }
+                if selection.input == nil, toolSettings.visible(for: .multiple).contains(.markdown) {
                     tools.addArrangedSubview(label("対象は文章、Webリンク、HTMLファイルです"))
                 }
             }

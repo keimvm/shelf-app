@@ -2,9 +2,29 @@ import AppKit
 
 /// User settings backed by `UserDefaults`.
 final class Preferences {
+    enum Appearance: String, CaseIterable {
+        case system, light, dark
+
+        var value: NSAppearance? {
+            switch self {
+            case .system: nil
+            case .light: NSAppearance(named: .aqua)
+            case .dark: NSAppearance(named: .darkAqua)
+            }
+        }
+    }
+
+    var appearance: Appearance {
+        get { defaults.string(forKey: Key.appearance).flatMap(Appearance.init(rawValue:)) ?? .system }
+        set { defaults.set(newValue.rawValue, forKey: Key.appearance) }
+    }
+
     private enum Key {
+        static let appearance = "appearance"
         static let shakeEnabled = "shakeEnabled"
         static let shakeSensitivity = "shakeSensitivity"
+        static let toolSettings = "toolSettings"
+        static let hidesWhenEmpty = "hidesWhenEmpty"
         /// Still the 0.1 name, so a shortcut chosen then carries over.
         static let shelfHotKey = "newShelfHotKey"
         /// Settings of earlier versions that no longer exist; removed so that nothing is left behind.
@@ -33,6 +53,16 @@ final class Preferences {
         set { defaults.set(newValue.rawValue, forKey: Key.shakeSensitivity) }
     }
 
+    var toolSettings: ToolSettings {
+        get { ToolSettings(dictionary: defaults.dictionary(forKey: Key.toolSettings) ?? [:]) }
+        set { defaults.set(newValue.dictionary, forKey: Key.toolSettings) }
+    }
+
+    var hidesWhenEmpty: Bool {
+        get { Self.boolean(defaults.object(forKey: Key.hidesWhenEmpty)) ?? true }
+        set { defaults.set(newValue, forKey: Key.hidesWhenEmpty) }
+    }
+
     /// The global shortcut that shows and hides the shelf (F12). Stored as an empty dictionary when the user
     /// chose none, so that the registered default does not come back.
     @MainActor
@@ -52,6 +82,11 @@ final class Preferences {
     private static func number(_ value: Any?) -> NSNumber? {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
         return number
+    }
+
+    static func boolean(_ value: Any?) -> Bool? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
     }
 
     private static func dictionary(for hotKey: HotKey) -> [String: Int] {
