@@ -94,6 +94,53 @@ final class SettingsWindowTests {
         #expect(labels.contains("Okineko"))
     }
 
+    @Test func openingSystemSettingsLowersThePanelEvenWithoutAnAppSwitch() throws {
+        settings.showWindow(nil)
+        let panel = try #require(settings.window)
+        try #require(panel.isKeyWindow)
+        settings.yieldToSystemSettings()
+        #expect(panel.level == .normal)
+        settings.showWindow(nil)
+        #expect(panel.isKeyWindow)
+        #expect(panel.level == .floating)
+    }
+
+    @Test func settingsComeInFrontOfTheShelfEachTimeAndYieldWhenFocusChanges() throws {
+        shelf.show(near: .zero)
+        let shelfPanel = try #require(shelf.viewController?.view.window)
+        let panel = try #require(settings.window)
+        for _ in 0..<2 {
+            settings.showWindow(nil)
+            try #require(panel.isKeyWindow)
+            let windows = try #require(NSWindow.windowNumbers(options: []))
+            let settingsIndex = try #require(windows.firstIndex(of: NSNumber(value: panel.windowNumber)))
+            let shelfIndex = try #require(windows.firstIndex(of: NSNumber(value: shelfPanel.windowNumber)))
+            #expect(settingsIndex < shelfIndex)
+            shelfPanel.makeKey()
+            #expect(!panel.isKeyWindow)
+            #expect(panel.level == .normal)
+        }
+    }
+
+    @Test func showingMinimizedSettingsRestoresThePanel() async throws {
+        settings.showWindow(nil)
+        let panel = try #require(settings.window)
+        func waitForMiniaturization(_ minimized: Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while panel.isMiniaturized != minimized, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try #require(panel.isMiniaturized == minimized)
+        }
+        panel.miniaturize(nil)
+        try await waitForMiniaturization(true)
+        settings.showWindow(nil)
+        try await waitForMiniaturization(false)
+        #expect(panel.isVisible)
+        #expect(panel.isKeyWindow)
+        #expect(panel.level == .floating)
+    }
+
     @Test func settingsReopenAndControlAnExistingSelection() throws {
         let file = try files.storage.write(Data("テキスト".utf8), named: "Note.txt")
         shelf.shelf.append([.generated(file, .text)])

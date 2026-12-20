@@ -89,6 +89,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         panel.title = "Okineko 設定"
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.isMovableByWindowBackground = true
@@ -133,8 +134,26 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    override func showWindow(_ sender: Any?) {
+        guard let window else { return }
+        if window.isMiniaturized { window.deminiaturize(sender) }
+        window.level = .floating
+        super.showWindow(sender)
+        window.orderFrontRegardless()
+    }
+
     func windowDidBecomeKey(_ notification: Notification) {
         refreshGeneral()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        window?.level = .normal
+    }
+
+    func yieldToSystemSettings() {
+        guard let window, window.isKeyWindow else { return }
+        window.level = .normal
+        window.orderBack(nil)
     }
 
     func refreshGeneral() {

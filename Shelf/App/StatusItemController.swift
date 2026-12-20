@@ -179,6 +179,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         // Registered but turned off in System Settings: only the user can allow it there.
         if service.status == .requiresApproval {
             SMAppService.openSystemSettingsLoginItems()
+            settings?.yieldToSystemSettings()
         }
     }
 }
