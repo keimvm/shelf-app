@@ -17,8 +17,7 @@ final class SelectionList: NSScrollView {
         rows.translatesAutoresizingMaskIntoConstraints = false
         documentView = rows
         for (index, name) in names.enumerated() {
-            let line = name.components(separatedBy: .newlines).joined(separator: " ")
-            let label = NSTextField(labelWithString: "\(index + 1). \(line)")
+            let label = NSTextField(labelWithString: "\(index + 1). \(name.singleLineFilename)")
             label.lineBreakMode = .byTruncatingMiddle
             label.font = .systemFont(ofSize: 12, weight: .medium)
             label.toolTip = name

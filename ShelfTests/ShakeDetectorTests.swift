@@ -15,14 +15,13 @@ struct ShakeDetectorTests {
         strokes: Int,
         amplitude: CGFloat = 80,
         axis: CGVector = CGVector(dx: 1, dy: 0),
-        strokeDuration: TimeInterval = 0.08,
-        startTime: TimeInterval = 100
+        strokeDuration: TimeInterval = 0.08
     ) -> [Sample] {
         let stepsPerStroke = 8
         let start = CGPoint(x: 500, y: 500)
-        var samples = [Sample(point: start, time: startTime)]
+        var time: TimeInterval = 100
+        var samples = [Sample(point: start, time: time)]
         var position: CGFloat = 0
-        var time = startTime
         for stroke in 0..<strokes {
             let sign: CGFloat = stroke.isMultiple(of: 2) ? 1 : -1
             for _ in 0..<stepsPerStroke {
@@ -79,14 +78,6 @@ struct ShakeDetectorTests {
     @Test func firesOnlyOncePerDrag() {
         var detector = ShakeDetector()
         #expect(feed(zigzag(strokes: 12), to: &detector).count == 1)
-    }
-
-    @Test func resetAllowsFiringAgain() {
-        var detector = ShakeDetector()
-        #expect(feed(zigzag(strokes: 5), to: &detector).count == 1)
-        detector.reset()
-        #expect(!detector.hasFired)
-        #expect(feed(zigzag(strokes: 5, startTime: 200), to: &detector).count == 1)
     }
 
     @Test func slowShakeOutsideTimeWindowIsIgnored() {

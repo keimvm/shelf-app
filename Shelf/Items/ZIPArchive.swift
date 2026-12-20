@@ -24,11 +24,7 @@ struct ZIPArchive: Sendable {
         for (index, item) in items.enumerated() {
             try Task.checkCancellation()
             guard item.isAvailable else { throw Failure(index: index, reason: "読み取れません") }
-            let identity = switch item {
-            case .file(let reference): reference.identity
-            case .generated(let file, _): file.identity
-            }
-            guard let identity, !identity.isDirectory else {
+            guard let identity = item.identity, !identity.isDirectory else {
                 throw Failure(index: index, reason: "通常のファイルだけを収録できます")
             }
             let name = try names.take(item.name, index: index)

@@ -30,8 +30,8 @@ final class GeneratedFileTests {
         let window = view.makeTestWindow()
         defer { window.close() }
         view.onRemove = { [controller] in controller.remove($0, keepingFilesFor: 0) }
-        let first = try view.cell(0)
-        let menu = try #require(first.onMenu?(first))
+        let first = try #require(try view.cell(0).view as? ShelfDragOriginView)
+        let menu = try #require(first.onMenu?())
         #expect(menu.item(withTitle: "Finder に表示")?.isEnabled == false)
         menu.performActionForItem(at: menu.indexOfItem(withTitle: "シェルフから外す"))
 

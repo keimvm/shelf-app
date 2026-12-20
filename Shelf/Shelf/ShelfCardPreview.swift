@@ -23,21 +23,17 @@ final class ShelfCardPreview: NSView {
         let ext = item.url.pathExtension.uppercased()
         format = ext.isEmpty || ext.count > 8 ? "ファイル" : ext
         guard item.isAvailable else { cover = .missing; return }
-        let identity: FileIdentity?
         switch item {
         case .generated(let file, .text):
             cover = .text(file.cardPreview ?? item.url.deletingPathExtension().lastPathComponent)
-            return
         case .generated(let file, .webURL):
             cover = .web(file.cardPreview ?? item.url.deletingPathExtension().lastPathComponent)
-            return
-        case .file(let file): identity = file.identity
-        case .generated(let file, .promise): identity = file.identity
-        }
-        task = Task { [weak self] in
-            let result = await CardCover.Loader.shared.load(item.url, identity: identity)
-            guard !Task.isCancelled else { return }
-            self?.cover = result
+        case .file, .generated(_, .promise):
+            task = Task { [weak self] in
+                let result = await CardCover.Loader.shared.load(item.url, identity: item.identity)
+                guard !Task.isCancelled else { return }
+                self?.cover = result
+            }
         }
     }
 

@@ -5,9 +5,7 @@ extension SettingsWindow {
         let layout = preferences.shelfLayout
         heading(page.title, control: resetButton(enabled: layout != ShelfLayout(), action: #selector(resetSize)))
         let sample = ShelfSizeSample(layout: layout)
-        let preview = ShelfPreview(content: sample, size: sample.frame.size, radius: 11)
-        preview.setAccessibilityLabel("シェルフのプレビュー")
-        content.addRow(preview)
+        content.addRow(ShelfPreview(content: sample, size: sample.frame.size, radius: 11))
 
         let dimensions = "基本サイズ  \(Int(layout.size.width)) × \(Int(layout.size.height)) pt"
         section("サイズ", trailing: settingsLabel(dimensions, size: 12, color: .secondaryLabelColor))

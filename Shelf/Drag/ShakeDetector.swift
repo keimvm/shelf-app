@@ -8,11 +8,10 @@ import Foundation
 /// cursor turned. When the direction of a segment turns by more than `reversalAngle` from the
 /// previous one, that is a reversal, in any direction. A shake is reported once `requiredReversals`
 /// reversals fall within `timeWindow`.
-/// It fires at most once until `reset()` (one shake per drag).
 ///
 /// Time is passed in by the caller, so the detector has no clock or UI dependency.
 struct ShakeDetector {
-    var sensitivity: ShakeSensitivity
+    let sensitivity: ShakeSensitivity
 
     private var anchor: CGPoint?
     private var lastDirection: CGVector?
@@ -57,13 +56,5 @@ struct ShakeDetector {
 
         hasFired = true
         return true
-    }
-
-    /// Clears all state. Call when a drag ends.
-    mutating func reset() {
-        anchor = nil
-        lastDirection = nil
-        reversalTimes.removeAll()
-        hasFired = false
     }
 }

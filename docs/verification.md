@@ -29,14 +29,22 @@ Okineko（旧名 Shelf）の設計で判断が分かれた箇所を、実験と�
 
 ### 採用しなかった取り込み方法
 
-§4〜7 は [F13 を廃止した経緯](PRD.md#91-選択項目をサービスで受け取らない理由)を示す。文中の「0.2 のサービス」は v0.2.0 を配布する前の開発途中の機能を指す。
+§4〜7 は F13、[§32](#32-表示と追加に同じキーを割り当てる2026-12-20) は F26 の検証記録。どちらも[廃止した機能](PRD.md#91-選択項目をサービスで受け取らない理由)である。「0.2 のサービス」は `5da9ff5` で導入し、v0.2.0（`a60fdfe`）の配布前に `07e0ec8` で削除した。
 
-| 調査 | 結果 | 実験 |
+| 調査 | 結果 | 試作 |
 |---|---|---|
-| [§4 ファイルを受け取るサービス](#4-services-による新規シェルフに置くの検証2026-10-24) | 同じキーを登録した場合、ホットキーが優先された | [services](../spikes/services/README.md) |
-| [§5 Finder と Apple Events](#5-apple-events-による-finder-の選択項目の取得2026-10-24) | 当時の方式には追加権限が必要だった | [finder-open](../spikes/finder-open/README.md) |
-| [§6 複数形式を扱うサービス](#6-1-つのサービスでファイルテキストurl-を受け取る2026-10-24) | ファイル、テキスト、URL を受け取れた | [capture](../spikes/capture/README.md) |
-| [§7 サービスのキー設定](#7-サービスのショートカットをアプリから変える2026-10-24) | Sandbox から設定の変更を同期できなかった | [service-shortcut](../spikes/service-shortcut/README.md) |
+| [§4 ファイルを受け取るサービス](#4-services-による新規シェルフに置くの検証2026-10-24) | 同じキーを登録した場合、ホットキーが優先された | `services` |
+| [§5 Finder と Apple Events](#5-apple-events-による-finder-の選択項目の取得2026-10-24) | 当時の方式には追加権限が必要だった | `finder-open` |
+| [§6 複数形式を扱うサービス](#6-1-つのサービスでファイルテキストurl-を受け取る2026-10-24) | ファイル、テキスト、URL を受け取れた | `capture` |
+| [§7 サービスのキー設定](#7-サービスのショートカットをアプリから変える2026-10-24) | Sandbox から設定の変更を同期できなかった | `service-shortcut` |
+
+[当時のコードと再現手順](https://github.com/keimvm/shelf-app/tree/ac4ad56c88cd758cc395b71d14f2a89bbdedde13/spikes)は次のコマンドで一時フォルダに展開できる。各試作の `README.md` で、実行前に macOS への登録と解除の手順を確認する。
+
+```sh
+out=$(mktemp -d)
+git archive ac4ad56 spikes/services spikes/finder-open spikes/capture spikes/service-shortcut | tar -xf - -C "$out"
+echo "$out"
+```
 
 ## 1. 検証項目
 
@@ -219,9 +227,8 @@ Okineko（旧名 Shelf）の設計で判断が分かれた箇所を、実験と�
 
 ### 4.1 方法
 
-- コード：[spikes/services](../spikes/services/README.md)。いずれも使い捨て。
-  - `ServiceSpike`：Sandbox 有効（Entitlements は N2 の 3 つ）、`LSUIElement`。`NSServices` に、ファイルを受け取るサービス（`NSSendFileTypes` = `public.item`）と、何も受け取らないサービスを宣言する。受け取った URL の読み取り可否・bookmark の作成可否・`frontmostApplication` をログに出す。
-  - `Driver`：`CGEvent` でキーを押す。
+- `ServiceSpike`：Sandbox 有効（Entitlements は N2 の 3 つ）、`LSUIElement`。`NSServices` に、ファイルを受け取るサービス（`NSSendFileTypes` = `public.item`）と、何も受け取らないサービスを宣言する。受け取った URL の読み取り可否・bookmark の作成可否・`frontmostApplication` をログに出す。
+- `Driver`：`CGEvent` でキーを押す。
 - Finder でフォルダを開いて ⌘A で全選択し、サービスのショートカットを押した。
 - 製品のビルド（Debug）でも同じ操作をし、棚から Finder へ取り出した。
 - 環境：macOS 27.0.1（26A434）。
@@ -260,8 +267,7 @@ Okineko（旧名 Shelf）の設計で判断が分かれた箇所を、実験と�
 
 ### 5.1 方法
 
-- コード：[spikes/finder-open](../spikes/finder-open/README.md)。使い捨て。
-  - `OpenSpike`：Sandbox 有効、`LSUIElement`。開くよう渡されたファイル（`application(_:open:)`）と、渡されていないファイル（対照）について、読み取り・bookmark の作成・解決をログに出す。
+- `OpenSpike`：Sandbox 有効、`LSUIElement`。開くよう渡されたファイル（`application(_:open:)`）と、渡されていないファイル（対照）について、読み取り・bookmark の作成・解決をログに出す。
 - Finder への問い合わせは製品のビルドで確かめた。Driver（spikes/services）で F1（`fn` 付き）を押し、Phase 0 の `ShelfSpike`（Sandbox 有効）を取り出し先にした。
 - 環境：macOS 27.0.1（26A434）。
 
@@ -302,9 +308,8 @@ Okineko（旧名 Shelf）の設計で判断が分かれた箇所を、実験と�
 
 ### 6.1 方法
 
-- コード：[spikes/capture](../spikes/capture/README.md)。使い捨て。
-  - `CaptureSpike`：Sandbox 有効（Entitlements は N2 の 3 つ）、`LSUIElement`。1 つのサービス（`NSSendFileTypes` = `public.item`、`NSSendTypes` = `public.url`・`public.utf8-plain-text`、`NSKeyEquivalent` = `^~@p`）を提供し、受け取った型・ファイルの読み取り可否・bookmark の作成可否・`frontmostApplication` をログに出す。
-  - `Driver`：`NSPerformService` でサービスを呼ぶ。合成のキー入力・マウス操作は使わない（ユーザーの操作と干渉しないため）。
+- `CaptureSpike`：Sandbox 有効（Entitlements は N2 の 3 つ）、`LSUIElement`。1 つのサービス（`NSSendFileTypes` = `public.item`、`NSSendTypes` = `public.url`・`public.utf8-plain-text`、`NSKeyEquivalent` = `^~@p`）を提供し、受け取った型・ファイルの読み取り可否・bookmark の作成可否・`frontmostApplication` をログに出す。
+- `Driver`：`NSPerformService` でサービスを呼ぶ。合成のキー入力・マウス操作は使わない（ユーザーの操作と干渉しないため）。
 - 製品の確認は、Bundle ID を `dev.keimvm.Shelf.verify` に替えた Release ビルドで行った。インストール済みの Shelf 0.1 が起動していたため、同じコンテナ（一時ファイル・設定）を共有しないようにした。
 - 環境：macOS 27.0.1（26A434）、Xcode 27.1。
 
@@ -348,8 +353,7 @@ Okineko（旧名 Shelf）の設計で判断が分かれた箇所を、実験と�
 
 ### 7.1 方法
 
-- コード：[spikes/service-shortcut](../spikes/service-shortcut/README.md)。使い捨て。
-  - `PrefsSpike`：Sandbox 有効（Entitlements は N2 の 3 つ）、`LSUIElement`。ユーザーが変えたサービスのショートカットを保持する `pbs` ドメインを `CFPreferences` で読み、無害なキーを書いて同期し、消す。`NSServicesStatus` には書かない（ユーザーの設定を変えないため）。
+- `PrefsSpike`：Sandbox 有効（Entitlements は N2 の 3 つ）、`LSUIElement`。ユーザーが変えたサービスのショートカットを保持する `pbs` ドメインを `CFPreferences` で読み、無害なキーを書いて同期し、消す。`NSServicesStatus` には書かない（ユーザーの設定を変えないため）。
 - 環境：macOS 27.0.1（26A434）。
 
 ### 7.2 結果
@@ -1156,7 +1160,7 @@ macOS 14〜26、Intel 実機、クラウド上の未ダウンロードファイ�
 
 ## 32. 表示と追加に同じキーを割り当てる（2026-12-20）
 
-macOS 27.3 で [§4 の試作](../spikes/services/README.md)を Finder 限定のバックグラウンドサービスに変更して調べた。ファイルを受け取るサービスに ⌃⌥⌘N を割り当て、別プロセスで同じキーを `RegisterEventHotKey` に登録した。XCUITest で入力直前に Finder が前面にあることと選択件数を確認し、両方の受信ログを照合した。
+macOS 27.3 で [§4 の試作](#4-services-による新規シェルフに置くの検証2026-10-24)を Finder 限定のバックグラウンドサービスに変更して調べた。ファイルを受け取るサービスに ⌃⌥⌘N を割り当て、別プロセスで同じキーを `RegisterEventHotKey` に登録した。XCUITest で入力直前に Finder が前面にあることと選択件数を確認し、両方の受信ログを照合した。
 
 | 登録 | ファイルとフォルダを 1 件ずつ選択 | 未選択 |
 |---|---|---|

@@ -35,12 +35,8 @@ final class ShelfButton: NSButton {
     convenience init(tool: ShelfTool, detail: String, target: AnyObject, action: Selector) {
         self.init(tool.title, radius: 17, target: target, action: action)
         drawsContent = true
-        let name = NSTextField(labelWithString: tool.title)
-        name.font = .systemFont(ofSize: 13, weight: .semibold)
-        let hint = NSTextField(labelWithString: detail)
-        hint.font = .systemFont(ofSize: 11, weight: .medium)
-        hint.textColor = .secondaryLabelColor
-        setAccessibilityLabel(tool.title)
+        let name = settingsLabel(tool.title, weight: .semibold)
+        let hint = settingsLabel(detail, size: 11, color: .secondaryLabelColor)
         setAccessibilityHelp(detail)
         let badge = tool.badge(color: tool == .zip ? .systemOrange : nil)
         badge.contentView?.unregisterDraggedTypes()

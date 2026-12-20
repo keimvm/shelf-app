@@ -275,9 +275,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         return .row([settingsIcon(icon), settingsLabel(label), NSView(), control])
     }
 
-    func toggle(_ label: String, isOn: Bool, action: Selector) -> NSSwitch {
+    func toggle(isOn: Bool, action: Selector) -> NSSwitch {
         let control = NSSwitch()
-        control.setAccessibilityLabel(label)
         control.state = isOn ? .on : .off
         control.target = self
         control.action = action
@@ -292,7 +291,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         if savedKey != registeredShortcut() { keyTitle += "（未登録）" }
         let key = NSButton(title: keyTitle, target: self, action: #selector(record))
         key.widthAnchor.constraint(greaterThanOrEqualToConstant: 96).isActive = true
-        let shake = toggle("シェイクで開く", isOn: preferences.isShakeEnabled, action: #selector(shakeChanged))
+        let shake = toggle(isOn: preferences.isShakeEnabled, action: #selector(shakeChanged))
         let levels = ShakeSensitivity.allCases
         let sensitivity = NSSegmentedControl(labels: levels.map(\.title), trackingMode: .selectOne,
                                              target: self, action: #selector(changeSensitivity))
@@ -305,11 +304,11 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         ])
         note("ドラッグ中にポインタを振ると、手元にシェルフが現れます。")
         section("動作")
-        let hide = toggle("空になったら隠す", isOn: preferences.hidesWhenEmpty, action: #selector(changeHiding))
+        let hide = toggle(isOn: preferences.hidesWhenEmpty, action: #selector(changeHiding))
         let login = SMAppService.mainApp.status
         let loginControl: NSControl = login == .requiresApproval
             ? NSButton(title: "システム設定で許可…", target: self, action: #selector(loginChanged))
-            : toggle("ログイン時に開く", isOn: login == .enabled, action: #selector(loginChanged))
+            : toggle(isOn: login == .enabled, action: #selector(loginChanged))
         group([
             option("空になったら隠す", icon: "tray", control: hide),
             option("ログイン時に開く", icon: "power", control: loginControl),
