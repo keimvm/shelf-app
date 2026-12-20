@@ -179,7 +179,8 @@ final class InboundReader {
 
     private func writeText(_ text: String) -> ShelfItem? {
         do {
-            let file = try storage.write(Data(text.utf8), named: "\(Self.fileName(fromText: text)).txt")
+            var file = try storage.write(Data(text.utf8), named: "\(Self.fileName(fromText: text)).txt")
+            file.cardPreview = String(text.prefix(256)).trimmingCharacters(in: .whitespacesAndNewlines)
             return .generated(file, .text)
         } catch {
             Self.log.error("Could not write text: \(error.localizedDescription, privacy: .public)")
@@ -191,7 +192,9 @@ final class InboundReader {
         let title = Self.sanitized(name ?? "") ?? Self.sanitized(webURL.host() ?? "") ?? "リンク"
         do {
             let data = try PropertyListSerialization.data(fromPropertyList: ["URL": webURL.absoluteString], format: .xml, options: 0)
-            return .generated(try storage.write(data, named: "\(title).webloc"), .webURL)
+            var file = try storage.write(data, named: "\(title).webloc")
+            file.cardPreview = webURL.host()
+            return .generated(file, .webURL)
         } catch {
             Self.log.error("Could not write webloc: \(error.localizedDescription, privacy: .public)")
             return nil

@@ -29,7 +29,7 @@ final class ShelfDragSource: NSObject, NSDraggingSource {
 
 /// A view that can start a drag out of the shelf.
 ///
-/// Clicks on its subviews go to it, except on `passThroughView`. It takes the first click while another app is active
+/// Clicks on its subviews go to it, except on buttons. It takes the first click while another app is active
 /// (verification.md K2), and starts a drag only from a press it received itself: during an external
 /// drag a stray `mouseDragged` can arrive without one (verification.md K3).
 final class ShelfDragOriginView: NSView {
@@ -38,10 +38,17 @@ final class ShelfDragOriginView: NSView {
     var onClick: ((_ command: Bool) -> Void)?
     /// Makes the menu for a secondary click.
     var onMenu: (() -> NSMenu?)?
-    /// A control inside that takes its own clicks while it is shown.
-    var passThroughView: NSView?
-
     private var pressLocation: NSPoint?
+    var drawsPlate = false
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard drawsPlate else { return }
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 16, yRadius: 16)
+        NSColor.shelfPlate.setFill()
+        shape.fill()
+        NSColor.labelColor.withAlphaComponent(0.08).setStroke()
+        shape.stroke()
+    }
 
     func cancelPress() {
         pressLocation = nil
@@ -49,9 +56,7 @@ final class ShelfDragOriginView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard frame.contains(point) else { return nil }
-        if let passThroughView, !passThroughView.isHidden, let hit = passThroughView.hitTest(convert(point, from: superview)) {
-            return hit
-        }
+        if let button = super.hitTest(point) as? NSButton { return button }
         return self
     }
 

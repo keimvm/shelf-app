@@ -5,7 +5,11 @@ import AppKit
 /// Hiding the shelf keeps its items; only taking them out or removing them does away with them.
 @MainActor
 final class ShelfController {
-    static let size = CGSize(width: 260, height: 200)
+    static let size = CGSize(width: width(for: 4), height: 276)
+
+    static func width(for columns: Int) -> CGFloat {
+        CardStrip.inset * 2 + CGFloat(columns) * CardStrip.step - 4
+    }
     /// Space between the cursor and the shelf shown beside it, so the item under the cursor stays in view.
     static let gap: CGFloat = 32
     /// How long a generated file outlives its item after it was dragged out. The destination may still
@@ -45,7 +49,8 @@ final class ShelfController {
     var isVisible: Bool { panel?.isVisible ?? false }
 
     private var panelSize: CGSize {
-        CGSize(width: Self.size.width, height: Self.size.height + (viewController?.toolsHeight ?? 0))
+        let columns = viewController?.columns ?? 4
+        return CGSize(width: Self.width(for: columns), height: Self.size.height + (viewController?.extraHeight ?? 0))
     }
 
     /// Shows the shelf beside `point` (global, bottom-left origin), kept inside that screen. A shelf
@@ -55,6 +60,8 @@ final class ShelfController {
         if panel.isVisible, NSMouseInRect(point, panel.frame, false) { return }
         let screen = NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) } ?? NSScreen.main
         let visibleFrame = screen?.visibleFrame ?? CGRect(origin: .zero, size: Self.size)
+        let room = max(visibleFrame.maxX - point.x, point.x - visibleFrame.minX) - Self.gap
+        viewController?.columns = (2...4).last { Self.width(for: $0) <= room } ?? 2
         panel.setFrame(Self.frame(for: panelSize, beside: point, gap: Self.gap, in: visibleFrame), display: true)
         if !panel.isVisible {
             panel.orderFrontRegardless()
@@ -134,6 +141,7 @@ final class ShelfController {
     }
 
     private nonisolated static func frame(for size: CGSize, at point: CGPoint, in bounds: CGRect) -> CGRect {
+        let size = CGSize(width: min(size.width, bounds.width), height: min(size.height, bounds.height))
         var origin = point
         origin.x = min(max(origin.x, bounds.minX), bounds.maxX - size.width)
         origin.y = min(max(origin.y, bounds.minY), bounds.maxY - size.height)

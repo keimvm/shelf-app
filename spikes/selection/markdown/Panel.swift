@@ -107,7 +107,7 @@ enum Panel {
         let grid = descendants(view).compactMap { $0 as? NSCollectionView }.first!
         for index in [98, 0, 99] {
             let path = IndexPath(item: index, section: 0)
-            grid.scrollToItems(at: [path], scrollPosition: .centeredVertically)
+            grid.scrollToItems(at: [path], scrollPosition: .centeredHorizontally)
             view.layoutSubtreeIfNeeded()
             let cell = grid.item(at: path)!.view
             let location = cell.convert(NSPoint(x: cell.bounds.midX, y: cell.bounds.midY), to: nil)
@@ -120,6 +120,7 @@ enum Panel {
             cell.mouseUp(with: click(.leftMouseUp))
         }
         precondition(panel.selectedIDs == [ids[0], ids[2], ids[1]], "Command-click order")
+        descendants(view).compactMap { $0 as? NSButton }.first { $0.title == "選択順" }!.performClick(nil)
         let buttons = descendants(view).compactMap { $0 as? NSButton }
         buttons.first { $0.title == "↑" && $0.tag == 2 }!.performClick(nil)
         precondition(panel.selectedIDs == ids && reads.isEmpty, "Reordering should not read the files")

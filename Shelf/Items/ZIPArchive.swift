@@ -1,13 +1,16 @@
 import Foundation
 import zlib
 
-enum ZIPArchive {
+struct ZIPArchive: Sendable {
+    let data: Data
+    let names: [String]
+
     struct Failure: Error {
         let index: Int
         let reason: String
     }
 
-    static func make(_ items: [ShelfItem]) throws -> Data {
+    static func make(_ items: [ShelfItem]) throws -> ZIPArchive {
         try Task.checkCancellation()
         guard items.count < UInt16.max else {
             throw Failure(index: 65_534, reason: "65,534 件までまとめられます")
@@ -15,6 +18,7 @@ enum ZIPArchive {
 
         var remaining = 64 * 1024 * 1024
         var names = Names()
+        var entries: [String] = []
         var archive = Data()
         var directory = Data()
         for (index, item) in items.enumerated() {
@@ -28,13 +32,14 @@ enum ZIPArchive {
                 throw Failure(index: index, reason: "通常のファイルだけを収録できます")
             }
             let name = try names.take(item.name, index: index)
+            entries.append(name)
             do {
                 try identity.withVerifiedFile(at: item.url) { handle, size in
                     guard (0...remaining).contains(size) else {
                         throw Failure(index: index, reason: "合計 64 MiB を超えます")
                     }
                     remaining -= size
-                    try append(handle, size: size, name: name, to: &archive, directory: &directory)
+                    try append(handle, size: size, name: Data(name.utf8), to: &archive, directory: &directory)
                 }
             } catch let failure as Failure {
                 throw failure
@@ -53,7 +58,7 @@ enum ZIPArchive {
         archive.zip32(UInt32(offset))
         archive.zip16(0)
         try Task.checkCancellation()
-        return archive
+        return ZIPArchive(data: archive, names: entries)
     }
 
     private static func append(_ handle: FileHandle, size: Int, name: Data,
@@ -117,7 +122,7 @@ enum ZIPArchive {
     private struct Names {
         var next: [String: Int] = [:]
 
-        mutating func take(_ raw: String, index: Int) throws -> Data {
+        mutating func take(_ raw: String, index: Int) throws -> String {
             let name = raw.precomposedStringWithCanonicalMapping
             let invalid = Failure(index: index, reason: "ZIP に使えないファイル名です")
             // macOS extractors can consume ._ files as AppleDouble metadata.
@@ -129,7 +134,7 @@ enum ZIPArchive {
             let key = name.folding(options: .caseInsensitive, locale: nil)
             guard var number = next[key] else {
                 next[key] = 2
-                return Data(name.utf8)
+                return name
             }
             let base = (name as NSString).deletingPathExtension
             let ext = (name as NSString).pathExtension
@@ -148,7 +153,7 @@ enum ZIPArchive {
                 if next[folded] == nil {
                     next[key] = number
                     next[folded] = 2
-                    return Data(candidate.utf8)
+                    return candidate
                 }
             }
         }

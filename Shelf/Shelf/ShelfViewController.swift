@@ -3,7 +3,7 @@ import os
 import UniformTypeIdentifiers
 
 final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
-    static let handleHeight: CGFloat = 28
+    static let handleHeight: CGFloat = 55
 
     /// Called when the hide button is clicked.
     var onHide: (() -> Void)?
@@ -15,12 +15,14 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     var startDragging: (NSView, [NSDraggingItem], NSEvent, ShelfDragSource) -> Void = { view, items, event, source in
         view.beginDraggingSession(with: items, event: event, source: source)
     }
-    var makeArchive: @Sendable ([ShelfItem]) throws -> Data = ZIPArchive.make
+
+    var makeArchive: @Sendable ([ShelfItem]) throws -> ZIPArchive = ZIPArchive.make
 
     private struct Selection {
         enum Body {
             case idle, text(String), markdown(MarkdownPreview)
-            case creatingZIP(Task<Void, Never>), file(FileResult)
+            case creatingZIP(Task<Void, Never>), zip(ZIPArchive, showsContents: Bool = false)
+            case html(FileResult)
             case failed(String, item: String? = nil)
         }
 
@@ -28,6 +30,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let items: [ShelfItem]
         let input: ToolInput?
         var body: Body = .idle
+        var showsOrder = false
 
         init?(_ ids: [ShelfItem.ID], in source: [ShelfItem]) {
             let byID = Dictionary(source.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -45,11 +48,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     var toolSettings = ToolSettings() {
         didSet {
-            guard let selection, let input = selection.input,
-                  oldValue.visible(for: input) != toolSettings.visible(for: input) else { return }
+            guard let selection, toolSettings != oldValue else { return }
             switch selection.body {
             case .idle, .failed: updateTools()
-            case .text, .file, .creatingZIP, .markdown: break
+            case .text, .html, .markdown, .zip, .creatingZIP: break
             }
         }
     }
@@ -89,7 +91,26 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private let suppliedClipboard: (any ShelfClipboard)?
     private var clipboard: any ShelfClipboard { suppliedClipboard ?? NSPasteboard.general }
     private let log = Logger(subsystem: "dev.keimvm.Shelf", category: "shelf")
-    private let collectionView = NSCollectionView()
+    private let handle = ShelfHandleView()
+    private let strip = CardStrip()
+    private var collectionView: NSCollectionView { strip.cards }
+    var columns = 4 {
+        didSet {
+            guard columns != oldValue, isViewLoaded else { return }
+            let orderOrigin = orderList?.documentVisibleRect.origin
+            let previewOrigin = previewScroll?.documentVisibleRect.origin
+            updatePager()
+            updateTools()
+            view.layoutSubtreeIfNeeded()
+            if let orderOrigin { orderList?.documentView?.scroll(orderOrigin) }
+            if let previewOrigin { previewScroll?.documentView?.scroll(previewOrigin) }
+        }
+    }
+    private lazy var pagerHeight = strip.pager.heightAnchor.constraint(equalToConstant: 0)
+    private var statusOverflow: CGFloat = 0
+    var extraHeight: CGFloat { toolsHeight + pagerHeight.constant + statusOverflow }
+    private let dropView = ShelfDropView()
+    private let emptyState = NSStackView()
     private let hint = NSTextField(labelWithString: "ここにドロップ")
     private let promiseStatus = NSTextField(labelWithString: "")
     private lazy var collapsedStatus = promiseStatus.heightAnchor.constraint(equalToConstant: 0)
@@ -99,6 +120,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private let dragAllCount = NSTextField(labelWithString: "")
     private let tools = NSStackView()
     private weak var orderList: SelectionList?
+    private weak var previewScroll: NSScrollView?
+    private weak var fileResult: ShelfDragOriginView?
     var toolsHeight: CGFloat { tools.fittingSize.height }
     /// The drag in progress, kept alive until it ends.
     private var dragSource: ShelfDragSource?
@@ -119,12 +142,23 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     override func loadView() {
-        let background = NSVisualEffectView()
-        background.material = .hudWindow
-        background.blendingMode = .behindWindow
-        background.state = .active
+        let background = NSView(frame: NSRect(origin: .zero, size: ShelfController.size))
+        background.wantsLayer = true
+        background.layer?.cornerRadius = 30
+        background.layer?.cornerCurve = .continuous
+        background.layer?.masksToBounds = true
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView()
+            glass.cornerRadius = 30
+            background.embed(glass)
+        } else {
+            let material = NSVisualEffectView()
+            material.material = .popover
+            material.blendingMode = .behindWindow
+            material.state = .active
+            background.embed(material)
+        }
 
-        let dropView = ShelfDropView()
         dropView.onDrop = { [reader, shelf, log] pasteboard in
             reader.read(pasteboard) { items in
                 log.info("Received \(items.count) item(s): \(items.map(\.kindDescription).joined(separator: ","), privacy: .public)")
@@ -132,42 +166,38 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             }
         }
 
-        let layout = NSCollectionViewFlowLayout()
-        layout.itemSize = ShelfItemView.size
-        layout.minimumInteritemSpacing = 4
-        layout.minimumLineSpacing = 4
-        layout.sectionInset = NSEdgeInsets(top: 4, left: 8, bottom: 8, right: 8)
-        collectionView.collectionViewLayout = layout
-        collectionView.backgroundColors = [.clear]
-        collectionView.register(ShelfItemView.self, forItemWithIdentifier: ShelfItemView.identifier)
         collectionView.dataSource = self
-
-        let scrollView = NSScrollView()
-        scrollView.documentView = collectionView
-        scrollView.drawsBackground = false
-        scrollView.hasVerticalScroller = true
-        scrollView.autohidesScrollers = true
+        strip.onScroll = { [weak self] in self?.updateHover() }
+        let pager = strip.pager
 
         tools.orientation = .vertical
         tools.alignment = .centerX
+        tools.spacing = 12
         tools.setHuggingPriority(.required, for: .vertical)
 
-        let handle = ShelfHandleView()
         // Hiding keeps the items, so the button does not look like closing for good.
         let hideButton = FirstMouseButton(
-            image: NSImage(systemSymbolName: "minus.circle.fill", accessibilityDescription: "隠す")!,
+            image: NSImage(systemSymbolName: "minus.circle", accessibilityDescription: "隠す")!,
             target: self,
             action: #selector(hide(_:))
         )
         hideButton.isBordered = false
-        hideButton.contentTintColor = .secondaryLabelColor
+        hideButton.symbolConfiguration = .init(pointSize: 16, weight: .medium)
+        hideButton.contentTintColor = .labelColor
         hideButton.toolTip = "隠す（項目は残ります）"
 
-        let pasteButton = FirstMouseButton(title: "ペースト", target: self, action: #selector(pasteItem(_:)))
-        pasteButton.controlSize = .small
+        let pasteButton = ShelfButton("ペースト", symbol: "list.clipboard", radius: 16, target: self, action: #selector(pasteItem(_:)))
         pasteButton.toolTip = "文章か Web リンクを1件追加"
 
-        hint.textColor = .secondaryLabelColor
+        emptyState.orientation = .vertical
+        emptyState.alignment = .centerX
+        emptyState.spacing = 6
+        let tray = settingsIcon("tray.and.arrow.down", color: .controlAccentColor, size: 34)
+        tray.unregisterDraggedTypes()
+        emptyState.addArrangedSubview(tray)
+        hint.font = .systemFont(ofSize: 15, weight: .semibold)
+        emptyState.addArrangedSubview(hint)
+        emptyState.addArrangedSubview(settingsLabel("ファイル、文章、Web リンク", size: 12, color: .secondaryLabelColor))
         hint.alignment = .center
 
         promiseStatus.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
@@ -182,20 +212,24 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         pasteStatus.setAccessibilityLabel("ペーストの結果")
 
         let dragAllIcon = NSImageView(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)!)
-        dragAllIcon.contentTintColor = .secondaryLabelColor
+        let grip = settingsIcon("circle.grid.3x3.fill", color: .labelColor, size: 11)
+        grip.unregisterDraggedTypes()
+        dragAllIcon.unregisterDraggedTypes()
+        dragAll.drawsPlate = true
+        dragAllIcon.contentTintColor = .labelColor
         dragAllIcon.setAccessibilityElement(false)
-        dragAllCount.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
-        dragAllCount.textColor = .secondaryLabelColor
+        dragAllCount.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        dragAllCount.textColor = .labelColor
         dragAllCount.setAccessibilityElement(false)
-        dragAll.toolTip = "すべての項目をドラッグ"
+        dragAll.toolTip = "選択に関係なく、渡せるすべての項目をドラッグ"
         dragAll.setAccessibilityElement(true)
         dragAll.setAccessibilityRole(.group)
-        dragAll.onDragOut = { [weak self, dragAll] event in
-            guard let self else { return }
+        dragAll.onDragOut = { [weak self, weak dragAll] event in
+            guard let self, let dragAll else { return }
             let center = NSPoint(x: dragAll.bounds.midX, y: dragAll.bounds.midY)
             beginDragOut(shelf.refreshFiles(), from: dragAll.convert(Self.iconFrame(centeredAt: center), to: view), event: event)
         }
-        for subview in [dragAllIcon, dragAllCount] {
+        for subview in [dragAllIcon, dragAllCount, grip] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             dragAll.addSubview(subview)
         }
@@ -204,7 +238,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             subview.translatesAutoresizingMaskIntoConstraints = false
             background.addSubview(subview)
         }
-        for subview in [promiseStatus, pasteStatus, scrollView, hint, tools] {
+        for subview in [promiseStatus, pasteStatus, strip, emptyState, pager, tools] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             dropView.addSubview(subview)
         }
@@ -218,21 +252,27 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             handle.leadingAnchor.constraint(equalTo: background.leadingAnchor),
             handle.trailingAnchor.constraint(equalTo: background.trailingAnchor),
             handle.heightAnchor.constraint(equalToConstant: Self.handleHeight),
+            handle.message.leadingAnchor.constraint(greaterThanOrEqualTo: pasteButton.trailingAnchor, constant: 6),
+            handle.message.trailingAnchor.constraint(lessThanOrEqualTo: dragAll.leadingAnchor, constant: -6),
 
-            hideButton.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 8),
+            hideButton.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 17),
+            hideButton.widthAnchor.constraint(equalToConstant: 30),
+            hideButton.heightAnchor.constraint(equalToConstant: 30),
             hideButton.centerYAnchor.constraint(equalTo: handle.centerYAnchor),
 
             pasteButton.leadingAnchor.constraint(equalTo: hideButton.trailingAnchor, constant: 6),
             pasteButton.centerYAnchor.constraint(equalTo: handle.centerYAnchor),
 
-            dragAll.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -6),
-            dragAll.topAnchor.constraint(equalTo: handle.topAnchor, constant: 4),
-            dragAll.bottomAnchor.constraint(equalTo: handle.bottomAnchor, constant: -4),
-            dragAllIcon.leadingAnchor.constraint(equalTo: dragAll.leadingAnchor, constant: 4),
+            dragAll.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -17),
+            dragAll.centerYAnchor.constraint(equalTo: handle.centerYAnchor),
+            dragAll.heightAnchor.constraint(equalToConstant: 32),
+            dragAllIcon.leadingAnchor.constraint(equalTo: dragAll.leadingAnchor, constant: 14),
             dragAllIcon.centerYAnchor.constraint(equalTo: dragAll.centerYAnchor),
-            dragAllCount.leadingAnchor.constraint(equalTo: dragAllIcon.trailingAnchor, constant: 2),
-            dragAllCount.trailingAnchor.constraint(equalTo: dragAll.trailingAnchor, constant: -4),
+            dragAllCount.leadingAnchor.constraint(equalTo: dragAllIcon.trailingAnchor, constant: 6),
             dragAllCount.centerYAnchor.constraint(equalTo: dragAll.centerYAnchor),
+            grip.leadingAnchor.constraint(equalTo: dragAllCount.trailingAnchor, constant: 7),
+            grip.trailingAnchor.constraint(equalTo: dragAll.trailingAnchor, constant: -13),
+            grip.centerYAnchor.constraint(equalTo: dragAll.centerYAnchor),
 
             promiseStatus.topAnchor.constraint(equalTo: handle.bottomAnchor),
             promiseStatus.leadingAnchor.constraint(equalTo: dropView.leadingAnchor, constant: 8),
@@ -242,17 +282,20 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             pasteStatus.leadingAnchor.constraint(equalTo: promiseStatus.leadingAnchor),
             pasteStatus.trailingAnchor.constraint(equalTo: promiseStatus.trailingAnchor),
 
-            scrollView.topAnchor.constraint(equalTo: pasteStatus.bottomAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: tools.topAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: dropView.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: dropView.trailingAnchor),
+            strip.topAnchor.constraint(equalTo: pasteStatus.bottomAnchor),
+            strip.bottomAnchor.constraint(equalTo: pager.topAnchor),
+            pager.centerXAnchor.constraint(equalTo: dropView.centerXAnchor),
+            pager.bottomAnchor.constraint(equalTo: tools.topAnchor),
+            pagerHeight,
+            strip.leadingAnchor.constraint(equalTo: dropView.leadingAnchor),
+            strip.trailingAnchor.constraint(equalTo: dropView.trailingAnchor),
 
             tools.leadingAnchor.constraint(equalTo: dropView.leadingAnchor),
             tools.trailingAnchor.constraint(equalTo: dropView.trailingAnchor),
             tools.bottomAnchor.constraint(equalTo: dropView.bottomAnchor),
 
-            hint.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
-            hint.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
+            emptyState.centerXAnchor.constraint(equalTo: strip.centerXAnchor),
+            emptyState.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
         ])
         // Secondary clicks outside the items come up to here.
         background.menu = makeShelfMenu()
@@ -318,13 +361,27 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     private func updateHint() {
-        hint.isHidden = !shelf.items.isEmpty || !promiseStatus.isHidden || !pasteStatus.isHidden
+        dropView.showsHint = shelf.items.isEmpty && promiseStatus.isHidden && pasteStatus.isHidden
+        emptyState.isHidden = !dropView.showsHint
+        let overflow = promiseStatus.isHidden || pasteStatus.isHidden ? 0 : pasteStatus.intrinsicContentSize.height
+        if statusOverflow != overflow {
+            statusOverflow = overflow
+            onToolsHeightChange?()
+        }
+    }
+
+    private func updatePager() {
+        strip.pager.isHidden = shelf.items.count <= columns
+        pagerHeight.constant = strip.pager.isHidden ? 0 : 34
     }
 
     /// Shows the shelf's current items.
     func reload() {
+        let oldPagerHeight = pagerHeight.constant
+        updatePager()
         if let selection {
             var current = Selection(selection.ids, in: shelf.items)
+            if let count = current?.ids.count, count > 1 { current?.showsOrder = selection.showsOrder }
             if current?.ids != selection.ids {
                 self.selection = current
             } else if current?.items != selection.items {
@@ -337,12 +394,13 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         showPasteError(nil)
         let available = shelf.items.filter(\.isAvailable).count
         dragAll.isHidden = available == 0
-        dragAllCount.stringValue = "\(available)"
+        dragAllCount.stringValue = (available == shelf.items.count ? "全" : "渡せる") + "\(available)件"
         dragAll.setAccessibilityLabel("すべての項目をドラッグ（\(available)件）")
-        collectionView.reloadData()
-        // The pointer may now be over another item, as after clicking a × (the next item takes its place).
-        collectionView.layoutSubtreeIfNeeded()
-        updateHover()
+        if oldPagerHeight != pagerHeight.constant { onToolsHeightChange?() }
+        view.layoutSubtreeIfNeeded()
+        let added = shelf.items.count - strip.count
+        strip.reload(count: shelf.items.count)
+        if added > 0, view.window != nil { handle.confirm("\(added)件追加しました") }
     }
 
     private func select(_ id: ShelfItem.ID, command: Bool) {
@@ -353,16 +411,27 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         } else {
             ids.append(id)
         }
-        if ids != selectedIDs { selection = Selection(ids, in: shelf.items) }
+        guard ids != selectedIDs else { return }
+        var updated = Selection(ids, in: shelf.items)
+        updated?.showsOrder = ids.count > 1 && selection?.showsOrder == true
+        selection = updated
+    }
+
+    @objc private func toggleOrder(_ sender: NSButton) {
+        guard sender.isDescendant(of: tools) else { return }
+        selection?.showsOrder.toggle()
     }
 
     @objc private func moveSelectionUp(_ sender: NSButton) {
         guard sender.tag > 0, sender.isDescendant(of: tools) else { return }
         var ids = selectedIDs
         ids.swapAt(sender.tag, sender.tag - 1)
-        selection = Selection(ids, in: shelf.items)
+        var updated = Selection(ids, in: shelf.items)
+        updated?.showsOrder = true
+        selection = updated
         view.layoutSubtreeIfNeeded()
-        orderList?.reveal(sender.tag - 1)
+        orderList?.revealMoveUp(to: sender.tag - 1)
+        handle.confirm("\(sender.tag)番目に移動しました")
     }
 
     @objc private func clearSelection(_ sender: NSButton) {
@@ -393,7 +462,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     @objc private func makeHTML(_ sender: NSButton) {
         guard sender.isDescendant(of: tools), let text = readSelectedText(sender) else { return }
-        selection?.body = .file(.html(text, filename: toolSettings.htmlFilename))
+        selection?.body = .html(.html(text, filename: toolSettings.htmlFilename))
     }
 
     @objc private func makeZIP(_ sender: NSButton) {
@@ -406,7 +475,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             let body: Selection.Body
             do {
                 try Task.checkCancellation()
-                body = .file(.zip(try makeArchive(items)))
+                body = .zip(try makeArchive(items))
             } catch is CancellationError {
                 body = .idle
             } catch let failure as ZIPArchive.Failure {
@@ -417,10 +486,17 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             await MainActor.run {
                 guard !Task.isCancelled else { return }
                 self?.selection?.body = body
+                if case .zip = body { self?.animateArchive() }
             }
         }
+        current.showsOrder = selection?.showsOrder == true
         current.body = .creatingZIP(task)
         selection = current
+    }
+
+    @objc private func toggleContents(_ sender: NSButton) {
+        guard sender.isDescendant(of: tools), case .zip(let archive, let expanded) = selection?.body else { return }
+        selection?.body = .zip(archive, showsContents: !expanded)
     }
 
     @objc private func previewMarkdown(_ sender: NSButton) {
@@ -471,7 +547,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                 return
             }
             text = preview.body
-        case .idle, .failed, .file, .creatingZIP:
+        case .idle, .failed, .html, .zip, .creatingZIP:
             return
         }
         copyToClipboard(text)
@@ -485,6 +561,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             return
         }
         selection?.body = .idle
+        handle.confirm("コピーしました")
     }
 
     private func updateTools() {
@@ -493,135 +570,201 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             if toolsHeight != oldHeight { onToolsHeightChange?() }
         }
         tools.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        guard let selection else {
-            tools.edgeInsets = NSEdgeInsets()
-            return
-        }
-        tools.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+        orderList = nil
+        previewScroll = nil
+        tools.edgeInsets.bottom = selection == nil ? 0 : 16
+        guard let selection else { return }
 
-        func button(_ title: String, _ action: Selector) -> NSButton {
+        func link(_ title: String, _ action: Selector) -> NSButton {
             let button = FirstMouseButton(title: title, target: self, action: action)
-            button.controlSize = .small
+            button.isBordered = false
+            button.font = .systemFont(ofSize: 12, weight: .semibold)
+            button.contentTintColor = .linkColor
+            button.heightAnchor.constraint(equalToConstant: 30).isActive = true
             return button
         }
 
-        func toolButton(_ tool: ShelfTool) -> NSButton {
-            let action = switch tool {
-            case .text: #selector(previewText(_:))
-            case .html: #selector(makeHTML(_:))
-            case .markdown: #selector(previewMarkdown(_:))
-            case .zip: #selector(makeZIP(_:))
-            case .copyLink, .copyName: #selector(copySelection(_:))
-            }
-            return button(tool.title, action)
-        }
-
-        func label(_ text: String, color: NSColor = .labelColor) -> NSTextField {
-            let label = NSTextField(labelWithString: text)
-            label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-            label.textColor = color
-            return label
-        }
-
-        func addOrderList(_ summary: String, preview: MarkdownPreview? = nil) {
-            tools.addArrangedSubview(label(summary))
-            let list = SelectionList(names: selection.items.map(\.name), preview: preview, target: self, action: #selector(moveSelectionUp(_:)))
-            tools.addArrangedSubview(list)
-            list.widthAnchor.constraint(equalTo: tools.widthAnchor, constant: -16).isActive = true
-            orderList = list
-        }
-
-        let row = NSStackView()
         let count = selection.ids.count
+        let summary = settingsLabel("\(count)件選択中", size: 14, weight: .semibold)
+        let header = NSStackView.row([summary], spacing: 8)
+        let left = NSStackView.column([header], spacing: 6)
+        let right = NSStackView.column([], spacing: 8, alignment: .trailing)
+        header.widthAnchor.constraint(equalTo: left.widthAnchor).isActive = true
+        let actions = NSStackView.row([NSView()], spacing: 8)
+        var showOrder = selection.showsOrder
+        var markdown: MarkdownPreview?
+
         switch selection.body {
         case .text(let text):
-            addPreview(text)
-            row.addArrangedSubview(button("キャンセル", #selector(cancelPreview(_:))))
-            row.addArrangedSubview(button("コピー", #selector(copyPreview(_:))))
+            right.addRow(preview(of: text))
+            actions.addArrangedSubview(ShelfButton("キャンセル", target: self, action: #selector(cancelPreview(_:))))
+            actions.addArrangedSubview(copyButton("コピー"))
         case .creatingZIP:
-            addOrderList("\(count)件を ZIP にまとめています…")
-            row.addArrangedSubview(button("キャンセル", #selector(cancelPreview(_:))))
-        case .file(let result):
-            tools.addArrangedSubview(fileDragOrigin(for: result, count: count))
-            row.addArrangedSubview(button("戻る", #selector(cancelPreview(_:))))
+            summary.stringValue = "\(count)件を ZIP にまとめています…"
+            actions.addArrangedSubview(ShelfButton("キャンセル", target: self, action: #selector(cancelPreview(_:))))
+        case .zip(let archive, let expanded):
+            showOrder = false
+            if expanded {
+                let entries = archive.names.enumerated().map { index, name in
+                    "\(index + 1). \(name.components(separatedBy: .newlines).joined(separator: " "))"
+                }
+                left.addRow(preview(of: entries.joined(separator: "\n")))
+            }
+            let contents = ShelfButton("中身", target: self, action: #selector(toggleContents(_:)))
+            contents.state = expanded ? .on : .off
+            contents.setAccessibilityExpanded(expanded)
+            actions.addArrangedSubview(fileDragOrigin(for: .zip(archive.data), count: count))
+            actions.addArrangedSubview(contents)
+            actions.addArrangedSubview(link("戻る", #selector(cancelPreview(_:))))
+        case .html(let html):
+            actions.addArrangedSubview(fileDragOrigin(for: html, count: count))
+            actions.addArrangedSubview(link("戻る", #selector(cancelPreview(_:))))
         case .markdown(let preview):
+            markdown = preview
+            showOrder = true
             let omitted = preview.omissions.count
             let included = count - omitted
-            var summary = "\(count)件選択・\(included)件コピー可"
-            if omitted > 0 { summary += "・\(omitted)件除外" }
-            addOrderList(summary, preview: preview)
-            row.addArrangedSubview(button("キャンセル", #selector(cancelPreview(_:))))
+            summary.font = .systemFont(ofSize: 12, weight: .semibold)
+            summary.stringValue = "\(count)件選択・\(included)件コピー可"
+            if omitted > 0 { summary.stringValue += "・\(omitted)件除外" }
+            actions.addArrangedSubview(ShelfButton("キャンセル", target: self, action: #selector(cancelPreview(_:))))
             if included > 0 {
-                addPreview(preview.body)
-                let title = included == count ? "コピー" : "\(included)件のみコピー"
-                row.addArrangedSubview(button(title, #selector(copyPreview(_:))))
+                right.addRow(self.preview(of: preview.body))
+                actions.addArrangedSubview(copyButton(included == count ? "コピー" : "\(included)件のみコピー"))
             }
         case .idle, .failed:
+            if count > 1 {
+                let toggle = ShelfButton("選択順", symbol: "list.number",
+                                         target: self, action: #selector(toggleOrder(_:)))
+                toggle.state = showOrder ? .on : .off
+                toggle.setAccessibilityExpanded(showOrder)
+                header.addArrangedSubview(toggle)
+            }
             if case .failed(let message, let item) = selection.body {
                 if let item {
-                    let name = label(item.components(separatedBy: .newlines).joined(separator: " "), color: .systemRed)
+                    let name = settingsLabel(item.components(separatedBy: .newlines).joined(separator: " "), size: 12, color: .systemRed)
                     name.lineBreakMode = .byTruncatingMiddle
                     name.toolTip = item
-                    name.alignment = .center
-                    tools.addArrangedSubview(name)
-                    name.widthAnchor.constraint(equalTo: tools.widthAnchor, constant: -16).isActive = true
+                    name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                    right.addRow(name)
                 }
-                let reason = label(message, color: .systemRed)
-                reason.lineBreakMode = .byWordWrapping
-                reason.maximumNumberOfLines = 0
-                reason.preferredMaxLayoutWidth = ShelfController.size.width - 16
-                reason.alignment = .center
-                tools.addArrangedSubview(reason)
+                let reason = NSTextField(wrappingLabelWithString: message)
+                reason.font = .systemFont(ofSize: 12, weight: .medium)
+                reason.textColor = .systemRed
+                reason.preferredMaxLayoutWidth = columns == 4 ? 456 : ShelfController.width(for: columns) - 36
+                right.addRow(reason)
             }
             let visible = selection.input.map { toolSettings.visible(for: $0) } ?? []
             let candidates = visible.filter { $0 != .markdown || selection.items.contains(where: \.supportsMarkdown) }
-            if count == 1 {
-                row.addArrangedSubview(label("1件選択"))
-                let hintRow = candidates.isEmpty ? tools : row
-                hintRow.addArrangedSubview(label("⌘クリックで複数選択", color: .secondaryLabelColor))
-            } else {
-                addOrderList("\(count)件選択")
-                if candidates.isEmpty, visible.contains(.markdown) {
-                    tools.addArrangedSubview(label("Markdown の対象は文章・Web リンク・HTML", color: .secondaryLabelColor))
-                }
-            }
-            if !candidates.isEmpty {
-                if count > 1, candidates.count == 1 {
-                    row.addArrangedSubview(toolButton(candidates[0]))
+            if candidates.isEmpty {
+                let message: String
+                if count == 1 {
+                    message = selection.items[0].isAvailable
+                        ? "カードをドラッグして渡せます" : "原本を確認してください"
+                } else if visible.contains(.markdown) {
+                    message = "Markdown の対象は文章、Web リンク、HTML ファイルです"
                 } else {
-                    tools.addArrangedSubview(NSStackView(views: candidates.map(toolButton)))
+                    message = "利用できるツールがありません"
+                }
+                right.addArrangedSubview(settingsLabel(message, size: 12, color: .secondaryLabelColor))
+            } else {
+                let buttons = candidates.map { toolButton($0, for: selection) }
+                if buttons.count == 1 {
+                    buttons[0].widthAnchor.constraint(equalToConstant: 280).isActive = true
+                    right.addArrangedSubview(buttons[0])
+                } else {
+                    let group = NSStackView.row(buttons)
+                    group.distribution = .fillEqually
+                    if columns == 2 { group.orientation = .vertical; group.alignment = .trailing }
+                    right.addRow(group)
+                    if columns == 2 {
+                        for button in buttons { button.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true }
+                    }
                 }
             }
         }
-        row.addArrangedSubview(button("選択解除", #selector(clearSelection(_:))))
-        tools.addArrangedSubview(row)
+        if actions.arrangedSubviews.count > 1 { right.addRow(actions) }
+        header.addArrangedSubview(NSView())
+        header.addArrangedSubview(link("選択解除", #selector(clearSelection(_:))))
+        if showOrder {
+            let list = SelectionList(names: selection.items.map(\.name), preview: markdown, target: self, action: #selector(moveSelectionUp(_:)))
+            left.addRow(list)
+            orderList = list
+        }
+
+        let separator = NSBox()
+        separator.boxType = .separator
+        tools.addRow(separator)
+        let content = NSStackView.row([], spacing: columns == 4 ? 16 : 8)
+        content.edgeInsets = NSEdgeInsets(top: 0, left: 18, bottom: 0, right: 18)
+        tools.addRow(content)
+        if columns == 4 {
+            content.addArrangedSubview(left)
+            content.addArrangedSubview(right)
+            left.widthAnchor.constraint(equalToConstant: 288).isActive = true
+            right.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -340).isActive = true
+        } else {
+            content.orientation = .vertical
+            content.addRow(left)
+            content.addRow(right)
+        }
+    }
+
+    private func copyButton(_ title: String) -> NSButton {
+        let button = ShelfButton(title, target: self, action: #selector(copyPreview(_:)))
+        button.isPrimary = true
+        return button
+    }
+
+    private func toolButton(_ tool: ShelfTool, for selection: Selection) -> NSButton {
+        let action: Selector
+        let detail: String
+        switch tool {
+        case .text:
+            action = #selector(previewText(_:))
+            detail = "確認してコピー"
+        case .html:
+            action = #selector(makeHTML(_:))
+            detail = toolSettings.htmlFilename.rawValue
+        case .markdown:
+            action = #selector(previewMarkdown(_:))
+            let used = selection.items.filter { $0.isAvailable && $0.supportsMarkdown }.count
+            let omitted = selection.ids.count - used
+            detail = omitted == 0 ? "\(used)件を選択順で確認" : "\(used)件が対象・\(omitted)件を除外"
+        case .zip:
+            action = #selector(makeZIP(_:))
+            let unavailable = selection.items.filter { !$0.isAvailable || $0.url.hasDirectoryPath }.count
+            detail = unavailable == 0 ? "\(selection.ids.count)件を1ファイルに" : "\(unavailable)件の問題を確認"
+        case .copyLink:
+            action = #selector(copySelection(_:))
+            detail = "URL のみ"
+        case .copyName:
+            action = #selector(copySelection(_:))
+            detail = toolSettings.includesExtension ? "拡張子を含む" : "拡張子を除く"
+        }
+        return ShelfButton(tool: tool, detail: detail, target: self, action: action)
     }
 
     private func fileDragOrigin(for result: FileResult, count: Int) -> ShelfDragOriginView {
         let origin = ShelfDragOriginView()
+        fileResult = origin
         let image = NSWorkspace.shared.icon(for: result.type)
         let icon = NSImageView(image: image)
         icon.unregisterDraggedTypes()
         icon.imageScaling = .scaleProportionallyUpOrDown
-        let name = NSTextField(labelWithString: result.name)
-        name.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
-        let hint = NSTextField(labelWithString: count > 1 ? "\(count)件収録・ドラッグしてコピー" : "ドラッグしてコピー")
-        hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        hint.textColor = .secondaryLabelColor
-        let labels = NSStackView(views: [name, hint])
-        labels.orientation = .vertical
-        labels.alignment = .leading
-        labels.spacing = 2
-        let content = NSStackView(views: [icon, labels])
-        content.translatesAutoresizingMaskIntoConstraints = false
-        origin.addSubview(content)
+        let name = settingsLabel(result.name, size: 15, weight: .semibold)
+        let action = columns == 2 ? "ドラッグしてコピー" : "何度でもドラッグしてコピー"
+        let hint = settingsLabel(count > 1 ? "\(count)件収録・\(action)" : action, size: 11, color: .secondaryLabelColor)
+        let labels = NSStackView.column([name, hint], spacing: 3)
+        let grip = settingsIcon("circle.grid.3x3.fill", size: 12)
+        grip.unregisterDraggedTypes()
+        let content = NSStackView.row([icon, labels, NSView(), grip])
+        origin.drawsPlate = true
+        origin.embed(content, horizontal: 12, vertical: 9)
         NSLayoutConstraint.activate([
             icon.widthAnchor.constraint(equalToConstant: 40),
             icon.heightAnchor.constraint(equalToConstant: 40),
-            content.leadingAnchor.constraint(equalTo: origin.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: origin.trailingAnchor),
-            content.topAnchor.constraint(equalTo: origin.topAnchor),
-            content.bottomAnchor.constraint(equalTo: origin.bottomAnchor),
+            origin.widthAnchor.constraint(equalToConstant: columns == 2 ? 262 : 350),
         ])
         origin.setAccessibilityElement(true)
         origin.setAccessibilityRole(.group)
@@ -638,18 +781,45 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         return origin
     }
 
-    private func addPreview(_ text: String) {
+    private func animateArchive() {
+        guard let result = fileResult, view.window?.isVisible == true, let layer = view.layer,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        view.layoutSubtreeIfNeeded()
+        let destination = result.convert(NSPoint(x: 32, y: result.bounds.midY), to: view)
+        for case let card as ShelfItemView in collectionView.visibleItems() where card.showsSelection {
+            guard let image = card.imageView?.image else { continue }
+            let icon = CALayer()
+            icon.contents = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            icon.bounds.size = CGSize(width: 36, height: 36)
+            icon.position = card.view.convert(NSPoint(x: card.view.bounds.midX, y: card.view.bounds.midY), to: view)
+            layer.addSublayer(icon)
+            CATransaction.begin()
+            CATransaction.setAnimationDuration(0.32)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
+            CATransaction.setCompletionBlock { icon.removeFromSuperlayer() }
+            icon.position = destination
+            icon.transform = CATransform3DMakeScale(0.45, 0.45, 1)
+            icon.opacity = 0
+            CATransaction.commit()
+        }
+    }
+
+    private func preview(of text: String) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
+        previewScroll = scroll
         let body = scroll.documentView as! NSTextView
         body.isEditable = false
         body.isSelectable = false
         body.isRichText = false
         body.font = .systemFont(ofSize: NSFont.systemFontSize)
-        body.textContainerInset = NSSize(width: 2, height: 6)
+        body.textContainerInset = NSSize(width: 8, height: 10)
         body.string = text
-        tools.addArrangedSubview(scroll)
-        scroll.widthAnchor.constraint(equalTo: tools.widthAnchor, constant: -16).isActive = true
-        scroll.heightAnchor.constraint(equalToConstant: 112).isActive = true
+        scroll.borderType = .noBorder
+        scroll.wantsLayer = true
+        scroll.layer?.cornerRadius = 12
+        scroll.layer?.masksToBounds = true
+        scroll.heightAnchor.constraint(equalToConstant: columns == 4 ? 122 : 90).isActive = true
+        return scroll
     }
 
     /// Marks the item under the pointer as hovered and the others not.
@@ -663,8 +833,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     private func dragOut(from itemView: ShelfItemView, event: NSEvent) {
-        guard let id = itemView.item?.id, let imageView = itemView.imageView else { return }
-        let frame = imageView.convert(imageView.bounds, to: view)
+        guard let id = itemView.item?.id else { return }
+        let frame = Self.iconFrame(centeredAt: view.convert(event.locationInWindow, from: nil))
         guard let item = shelf.refreshedItem(id: id) else { return }
         beginDragOut([item], from: frame, event: event)
     }
@@ -771,6 +941,36 @@ extension ShelfViewController: NSMenuDelegate {
 
 /// Top strip that moves the panel. A grip is drawn in the middle.
 private final class ShelfHandleView: NSView {
+    let message = settingsLabel("", size: 11, weight: .semibold)
+    private var dismissal: Task<Void, Never>?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        message.isHidden = true
+        message.lineBreakMode = .byTruncatingTail
+        message.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(message)
+        let center = message.centerXAnchor.constraint(equalTo: centerXAnchor)
+        center.priority = .defaultLow
+        NSLayoutConstraint.activate([center, message.centerYAnchor.constraint(equalTo: centerYAnchor)])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func confirm(_ text: String) {
+        dismissal?.cancel()
+        message.stringValue = text
+        message.isHidden = false
+        needsDisplay = true
+        dismissal = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.6))
+            guard !Task.isCancelled else { return }
+            self?.message.isHidden = true
+            self?.needsDisplay = true
+        }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
@@ -778,6 +978,7 @@ private final class ShelfHandleView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        guard message.isHidden else { return }
         let grip = NSRect(x: bounds.midX - 18, y: bounds.midY - 2, width: 36, height: 4)
         NSColor.tertiaryLabelColor.setFill()
         NSBezierPath(roundedRect: grip, xRadius: 2, yRadius: 2).fill()

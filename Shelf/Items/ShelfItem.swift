@@ -5,6 +5,7 @@ struct GeneratedFile: Equatable, Sendable {
     let url: URL
     let identity: FileIdentity?
     private(set) var isAvailable: Bool
+    var cardPreview: String?
 
     init(url: URL, identity: FileIdentity? = nil) {
         self.url = url

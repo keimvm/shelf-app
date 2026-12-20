@@ -63,6 +63,25 @@ final class TextCopyTests {
         #expect(try file.readText().utf8.elementsEqual(body.utf8))
     }
 
+    @Test func changingColumnsKeepsTheReadingPosition() throws {
+        let body = (1...80).map { "行 \($0)" }.joined(separator: "\n")
+        let file = try add(body)
+        try controller.cell(0).onSelect?(file.id, false)
+        try controller.press("本文を確認")
+        let text = try #require(preview)
+        text.scroll(NSPoint(x: 0, y: 350))
+        let offset = text.visibleRect.minY
+        #expect(offset > 0)
+        for columns in [2, 4] {
+            controller.columns = columns
+            window.setContentSize(NSSize(width: ShelfController.width(for: columns),
+                                         height: ShelfController.size.height + controller.extraHeight))
+            controller.view.layoutSubtreeIfNeeded()
+            #expect(preview?.string == body)
+            #expect(preview?.visibleRect.minY == offset)
+        }
+    }
+
     @Test func copyPreservesALeadingByteOrderMark() throws {
         let body = "\u{FEFF}本文\n"
         let file = try add(body)
@@ -126,13 +145,13 @@ final class TextCopyTests {
         let moved = files.storage.root.appendingPathComponent("moved.txt")
         try FileManager.default.moveItem(at: file.url, to: moved)
         shelf.refreshFiles()
-        #expect(!labels.contains("index.html"))
+        #expect(controller.htmlOrigin == nil)
         #expect(controller.button("HTML ファイルにする") == nil)
         #expect(controller.selectedIDs == [file.id])
         try FileManager.default.moveItem(at: moved, to: file.url)
         shelf.refreshFiles()
         make.performClick(nil)
-        #expect(!labels.contains("index.html"))
+        #expect(controller.htmlOrigin == nil)
         #expect(controller.button("HTML ファイルにする") != nil)
     }
 
@@ -179,7 +198,7 @@ final class TextCopyTests {
         #expect(shelf.items.map(\.isAvailable) == [false])
         #expect(labels.contains("本文を読み込めません"))
         #expect(preview == nil)
-        #expect(!labels.contains("index.html"))
+        #expect(controller.htmlOrigin == nil)
         #expect(controller.button("コピー") == nil)
         #expect(pasteboard.string(forType: .string) == "keep")
     }
