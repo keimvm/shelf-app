@@ -97,6 +97,50 @@ final class ShelfControllerTests {
         #expect(controller.contains(point))
     }
 
+    @Test func reopeningDuringHideLeavesOneInteractiveShelf() async throws {
+        var visibility: [Bool] = []
+        controller.onChange = { [unowned controller] in visibility.append(controller.isVisible) }
+        controller.show(near: point)
+        let view = try #require(controller.viewController?.view)
+        let panel = try #require(view.window)
+        let frame = panel.frame
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let paw = panel.childWindows?.first
+        func waitForMotion() async throws {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while panel.childWindows?.isEmpty == false, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(panel.childWindows?.isEmpty != false)
+            #expect(paw?.isVisible != true)
+        }
+
+        if reduced {
+            #expect(paw == nil)
+        } else {
+            let overlay = try #require(paw)
+            #expect(overlay.isVisible && overlay.ignoresMouseEvents)
+            #expect(!overlay.canBecomeKey)
+        }
+        controller.hide()
+        #expect(!controller.contains(beside(point)))
+        #expect(panel.isVisible == !reduced)
+        #expect(panel.ignoresMouseEvents == !reduced)
+
+        controller.toggle(near: point)
+        #expect(controller.contains(beside(point)))
+        try await waitForMotion()
+        #expect(panel.isVisible && !panel.ignoresMouseEvents)
+        #expect(panel.frame == frame)
+        #expect(view.layer?.affineTransform().isIdentity == true)
+        #expect(view.layer?.opacity == 1)
+
+        controller.hide()
+        try await waitForMotion()
+        #expect(!panel.isVisible)
+        #expect(visibility == [true, false, true, false])
+    }
+
     @Test func hidingKeepsTheItems() throws {
         _ = try putText("keep me")
         #expect(controller.isVisible)

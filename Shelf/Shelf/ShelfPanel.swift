@@ -23,7 +23,7 @@ final class ShelfPanel: NSPanel {
         isMovableByWindowBackground = false
         isMovable = false
         isReleasedWhenClosed = false
-        animationBehavior = .utilityWindow
+        animationBehavior = .none
     }
 
     // Lets controls in the panel take clicks; the app still does not activate (verification.md K5).

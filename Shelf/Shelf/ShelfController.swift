@@ -17,7 +17,8 @@ final class ShelfController {
     private let transfers: ResultTransfers
     var layout = ShelfLayout() {
         didSet {
-            guard layout != oldValue, let panel, panel.isVisible, let screen = panel.screen else { return }
+            guard layout != oldValue, let panel, isVisible, let screen = panel.screen else { return }
+            motion.finish()
             viewController?.shelfLayout = layout.fitting(width: screen.visibleFrame.width)
         }
     }
@@ -29,6 +30,7 @@ final class ShelfController {
     var onChange: (() -> Void)?
 
     private var panel: ShelfPanel?
+    private lazy var motion = CatPunchPanel()
     private(set) var viewController: ShelfViewController?
     /// The shelf was emptied while promised files were still arriving; hide it if they leave it empty.
     private var emptiedWhileReceiving = false
@@ -48,12 +50,13 @@ final class ShelfController {
         }
     }
 
-    var isVisible: Bool { panel?.isVisible ?? false }
+    var isVisible: Bool { panel?.isVisible == true && !motion.isClosing }
 
     /// Shows the shelf beside `point` (global, bottom-left origin), kept inside that screen. A shelf
     /// already on screen comes over to `point` unless it is under it. The app is not activated (F4).
     func show(near point: CGPoint) {
         if contains(point) { return }
+        motion.finish()
         let screen = NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) } ?? NSScreen.main
         let visibleFrame = screen?.visibleFrame ?? CGRect(origin: .zero, size: Self.size)
         let room = max(visibleFrame.maxX - point.x, point.x - visibleFrame.minX) - Self.gap
@@ -62,15 +65,17 @@ final class ShelfController {
         viewController?.shelfLayout = fitted
         let size = viewController?.panelSize ?? fitted.size
         panel.setFrame(Self.frame(for: size, beside: point, gap: Self.gap, in: visibleFrame), display: true)
+        motion.mirrored = point.x > panel.frame.midX
         if !panel.isVisible {
-            panel.orderFrontRegardless()
+            motion.play(.opening, on: panel)
             onChange?()
         }
     }
 
     func hide() {
-        guard let panel, panel.isVisible else { return }
-        panel.orderOut(nil)
+        guard let panel, isVisible else { return }
+        motion.finish()
+        motion.play(.closing, on: panel)
         onChange?()
     }
 
@@ -101,7 +106,7 @@ final class ShelfController {
     /// Whether `point` (global, bottom-left origin) is over the shelf. Used to keep shakes over it from
     /// moving it (F3).
     func contains(_ point: CGPoint) -> Bool {
-        guard let panel, panel.isVisible else { return false }
+        guard let panel, isVisible else { return false }
         return NSMouseInRect(point, panel.frame, false)
     }
 
