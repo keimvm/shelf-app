@@ -15,6 +15,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     var startDragging: (NSView, [NSDraggingItem], NSEvent, ShelfDragSource) -> Void = { view, items, event, source in
         view.beginDraggingSession(with: items, event: event, source: source)
     }
+    var openFile: (URL) -> Bool = { NSWorkspace.shared.open($0) }
 
     var makeArchive: @Sendable ([ShelfItem]) throws -> ZIPArchive = ZIPArchive.make
 
@@ -446,6 +447,18 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
         guard ids != selectedIDs else { return }
         selection = Selection(ids, in: shelf.items, showsOrder: selection?.showsOrder == true)
+    }
+
+    private func openOriginal(_ id: ShelfItem.ID) {
+        guard selectedIDs == [id], case .file = selection?.items.first,
+              case .file(let reference) = shelf.refreshedItem(id: id), !reference.isMissing,
+              let identity = reference.identity, FileIdentity(reference.url) == identity,
+              selectedIDs == [id] else { return }
+        guard openFile(reference.url) else {
+            handle.confirm("開けませんでした")
+            return
+        }
+        shelf.observeSaves(of: reference)
     }
 
     @objc private func toggleOrder(_ sender: NSButton) {
@@ -979,6 +992,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             itemView.item = shelf.items[indexPath.item]
             showSelection(in: itemView)
             itemView.onSelect = { [weak self] id, command in self?.select(id, command: command) }
+            itemView.onOpen = { [weak self] id in self?.openOriginal(id) }
             itemView.onDragOut = { [weak self] id, event in self?.dragOut(id, event: event) }
             itemView.onMenu = { [weak self] id in self?.menu(for: id) }
             itemView.onRemove = { [weak self] id in self?.onRemove?([id]) }

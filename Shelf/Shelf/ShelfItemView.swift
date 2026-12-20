@@ -5,6 +5,7 @@ final class ShelfItemView: NSCollectionViewItem {
 
     var onDragOut: ((ShelfItem.ID, NSEvent) -> Void)?
     var onSelect: ((ShelfItem.ID, _ command: Bool) -> Void)?
+    var onOpen: ((ShelfItem.ID) -> Void)?
     var onMenu: ((ShelfItem.ID) -> NSMenu?)?
     var onRemove: ((ShelfItem.ID) -> Void)?
 
@@ -25,6 +26,7 @@ final class ShelfItemView: NSCollectionViewItem {
 
     var selectionNumber: Int? {
         didSet {
+            if oldValue != nil, !showsSelection { container.cancelPress() }
             preview.isSelected = showsSelection
             container.setAccessibilitySelected(showsSelection)
             let action = showsSelection ? "選択から外す" : "選択に追加"
@@ -129,9 +131,13 @@ final class ShelfItemView: NSCollectionViewItem {
             button.layer?.shadowOffset = CGSize(width: 0, height: -1)
         }
 
-        container.onClick = { [weak self] command in
+        container.onClick = { [weak self] action in
             guard let self, let id = item?.id else { return }
-            onSelect?(id, command)
+            switch action {
+            case .select: onSelect?(id, false)
+            case .toggle: onSelect?(id, true)
+            case .open: onOpen?(id)
+            }
         }
         container.onDragOut = { [weak self] event in
             guard let self, let id = item?.id else { return }
@@ -164,10 +170,12 @@ final class ShelfItemView: NSCollectionViewItem {
     }
 
     @objc private func toggle() {
-        if let id = item?.id { onSelect?(id, true) }
+        container.cancelPress()
+        container.onClick?(.toggle)
     }
 
     @objc private func remove() {
+        container.cancelPress()
         if let id = item?.id { onRemove?(id) }
     }
 }

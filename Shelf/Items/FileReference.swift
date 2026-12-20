@@ -8,7 +8,7 @@ struct FileReference: Equatable, Sendable {
         case available, missing, unreadable
     }
 
-    let id = UUID()
+    let id: UUID
     let identity: FileIdentity?
     private(set) var url: URL
     private(set) var bookmark: Data?
@@ -18,6 +18,11 @@ struct FileReference: Equatable, Sendable {
     private let fileReferenceURL: NSURL?
 
     init(url: URL) {
+        self.init(url: url, id: UUID())
+    }
+
+    private init(url: URL, id: UUID) {
+        self.id = id
         var url = url
         url.removeAllCachedResourceValues()
         self.url = url
@@ -29,6 +34,21 @@ struct FileReference: Equatable, Sendable {
 
     var isAtKnownLocation: Bool {
         !isMissing && fileReferenceURL?.filePathURL == url && Self.availability(at: url) == .available
+    }
+
+    var verifiedCreationDate: Date? {
+        guard let identity, !identity.isDirectory, isAtKnownLocation,
+              let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              FileIdentity(url) == identity else { return nil }
+        return attributes[.creationDate] as? Date
+    }
+
+    // A safe save can replace the inode while preserving the document's creation date.
+    func afterCoordinatedWrite(createdAt date: Date) -> FileReference? {
+        let saved = FileReference(url: url, id: id)
+        guard saved.verifiedCreationDate == date,
+              saved.identity == identity || fileReferenceURL?.filePathURL == nil else { return nil }
+        return saved
     }
 
     enum Location: Hashable {

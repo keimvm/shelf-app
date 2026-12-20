@@ -33,12 +33,17 @@ final class ShelfDragSource: NSObject, NSDraggingSource {
 /// (verification.md K2), and starts a drag only from a press it received itself: during an external
 /// drag a stray `mouseDragged` can arrive without one (verification.md K3).
 final class ShelfDragOriginView: NSView {
+    enum CardAction {
+        case select, toggle, open
+    }
+
     /// Called once per press when the mouse has moved far enough to start a drag.
     var onDragOut: ((NSEvent) -> Void)?
-    var onClick: ((_ command: Bool) -> Void)?
+    var onClick: ((CardAction) -> Void)?
     /// Makes the menu for a secondary click.
     var onMenu: (() -> NSMenu?)?
-    private var pressLocation: NSPoint?
+    private var press: NSEvent?
+    private var firstClickTime: TimeInterval?
     var drawsPlate = false
 
     override func draw(_ dirtyRect: NSRect) {
@@ -51,7 +56,8 @@ final class ShelfDragOriginView: NSView {
     }
 
     func cancelPress() {
-        pressLocation = nil
+        press = nil
+        firstClickTime = nil
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -63,7 +69,8 @@ final class ShelfDragOriginView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
-        pressLocation = event.locationInWindow
+        if press != nil { cancelPress() }
+        press = event
     }
 
     private func reachedDragThreshold(from start: NSPoint, to event: NSEvent) -> Bool {
@@ -71,17 +78,28 @@ final class ShelfDragOriginView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let start = pressLocation, reachedDragThreshold(from: start, to: event) else { return }
+        guard let press, reachedDragThreshold(from: press.locationInWindow, to: event) else { return }
         cancelPress()
         onDragOut?(event)
     }
 
     override func mouseUp(with event: NSEvent) {
-        defer { cancelPress() }
-        guard let onClick, let start = pressLocation, !reachedDragThreshold(from: start, to: event),
+        let down = press
+        let previous = firstClickTime
+        cancelPress()
+        guard let onClick, let down, !reachedDragThreshold(from: down.locationInWindow, to: event),
               visibleRect.contains(convert(event.locationInWindow, from: nil)),
               let superview, hitTest(superview.convert(event.locationInWindow, from: nil)) === self else { return }
-        onClick(event.modifierFlags.contains(.command))
+        let modifiers = down.modifierFlags.union(event.modifierFlags)
+        if modifiers.isDisjoint(with: [.command, .control, .option, .shift, .function]), down.clickCount == event.clickCount {
+            if event.clickCount == 1 {
+                firstClickTime = event.timestamp
+            } else if event.clickCount == 2, let previous, down.timestamp - previous <= NSEvent.doubleClickInterval {
+                onClick(.open)
+                return
+            }
+        }
+        onClick(event.modifierFlags.contains(.command) ? .toggle : .select)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

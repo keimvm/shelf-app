@@ -10,6 +10,7 @@ final class ShelfViewControllerTests {
     private let reader: InboundReader
     private let controller: ShelfViewController
     private let window: NSWindow
+    private var opened: [URL] = []
     private let first = GeneratedFile(url: URL(fileURLWithPath: "/nonexistent/first.txt"))
     private let second = GeneratedFile(url: URL(fileURLWithPath: "/nonexistent/second.txt"))
 
@@ -18,6 +19,10 @@ final class ShelfViewControllerTests {
         reader = InboundReader(storage: files.storage)
         controller = ShelfViewController(shelf: shelf, reader: reader, clipboard: clipboard)
         window = controller.makeTestWindow()
+        controller.openFile = { [weak self] url in
+            self?.opened.append(url)
+            return true
+        }
     }
 
     isolated deinit {
@@ -400,13 +405,199 @@ final class ShelfViewControllerTests {
         #expect(try controller.cell(1).showsSelection)
     }
 
+    private func click(_ index: Int, _ flags: NSEvent.ModifierFlags = [], count: Int = 1) throws {
+        let origin = try controller.cell(index).view
+        origin.mouseDown(with: try event(.leftMouseDown, in: origin, flags: flags, count: count))
+        origin.mouseUp(with: try event(.leftMouseUp, in: origin, flags: flags, count: count))
+    }
+
+    @Test func doubleClickOpensTheCurrentOriginalOnceOnReleaseAndKeepsItSelected() throws {
+        startEmpty()
+        let original = FileReference(url: try files.makeFile("old.txt", contents: "ORIGINAL"))
+        shelf.append([.file(original)])
+        controller.onTakeOut = { _ in Issue.record("Opening must not deliver the file") }
+        try click(0)
+        #expect(controller.selectedIDs == [original.id])
+        let origin = try controller.cell(0).view
+        origin.mouseDown(with: try event(.leftMouseDown, in: origin, count: 2))
+        #expect(opened.isEmpty)
+        let moved = files.storage.root.appendingPathComponent("new.txt")
+        try FileManager.default.moveItem(at: original.url, to: moved)
+        _ = try files.makeFile("old.txt", contents: "REPLACEMENT")
+        origin.mouseUp(with: try event(.leftMouseUp, in: origin, count: 2))
+        #expect(opened == [moved])
+        try click(0, count: 3)
+        #expect(opened == [moved])
+        #expect(shelf.items.map(\.id) == [original.id])
+        #expect(controller.selectedIDs == [original.id])
+        #expect(try String(contentsOf: moved, encoding: .utf8) == "ORIGINAL")
+    }
+
+    @Test func failedFolderOpenShowsFeedbackAndLeavesTheCardOnTheShelf() throws {
+        startEmpty()
+        let folder = FileReference(url: try files.storage.makeFolder())
+        shelf.append([.file(folder)])
+        controller.openFile = { url in
+            #expect(url == folder.url)
+            return false
+        }
+        try click(0)
+        try click(0, count: 2)
+        #expect(messages.contains("開けませんでした"))
+        #expect(controller.selectedIDs == [folder.id])
+        #expect(shelf.items.map(\.id) == [folder.id])
+    }
+
+    @Test func draggingAfterEditingOpensAndDeliversTheSameOriginal() throws {
+        startEmpty()
+        let url = try files.makeFile("edit.txt", contents: "Before")
+        let file = FileReference(url: url)
+        shelf.append([.file(file)])
+        try click(0, .capsLock)
+        try click(0, .capsLock, count: 2)
+        let openedURL = try #require(opened.first)
+        #expect(openedURL == url)
+        try Data("After".utf8).write(to: openedURL)
+        let drag = try controller.drag(itemView(named: "edit.txt"))
+        let source = try #require(drag.writers.first as? URL)
+        #expect(try Data(contentsOf: source) == Data("After".utf8))
+        drag.end([])
+        #expect(shelf.items.map(\.id) == [file.id])
+    }
+
+    @Test func doubleClickOnlySelectsGeneratedItems() throws {
+        startEmpty()
+        window.setContentSize(CGSize(width: ShelfController.size.width, height: 400))
+        shelf.append([
+            .generated(try files.storage.write(Data(), named: "a.txt"), .text),
+            .generated(try files.storage.write(Data(), named: "b.webloc"), .webURL),
+            .generated(try files.storage.write(Data(), named: "c.txt"), .promise),
+        ])
+        for (index, item) in shelf.items.enumerated() {
+            try click(index)
+            try click(index, count: 2)
+            #expect(controller.selectedIDs == [item.id])
+        }
+        #expect(opened.isEmpty)
+    }
+
+    @Test(arguments: [true, false])
+    func doubleClickSkipsDeletedAndTrashedOriginalsEvenWithAReplacement(trashed: Bool) throws {
+        startEmpty()
+        let file = FileReference(url: try files.makeFile("old.txt"))
+        shelf.append([.file(file)])
+        try click(0)
+        if trashed {
+            let trash = files.storage.root.appendingPathComponent(".Trash", isDirectory: true)
+            try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: false)
+            try FileManager.default.moveItem(at: file.url, to: trash.appendingPathComponent("old.txt"))
+        } else {
+            try FileManager.default.removeItem(at: file.url)
+        }
+        _ = try files.makeFile("old.txt")
+        try click(0, count: 2)
+        #expect(opened.isEmpty)
+        #expect(messages.contains("見つかりません"))
+        #expect(controller.selectedIDs == [file.id])
+    }
+
+    @Test func openingStopsIfRefreshingTheFileChangesTheSelection() throws {
+        startEmpty()
+        let original = FileReference(url: try files.makeFile("old.txt"))
+        let other = FileReference(url: try files.makeFile("other.txt"))
+        shelf.append([.file(original), .file(other)])
+        try click(0)
+        try FileManager.default.moveItem(at: original.url, to: files.storage.root.appendingPathComponent("new.txt"))
+        let reload = shelf.onChange
+        shelf.onChange = { [weak controller] in
+            reload?()
+            do {
+                try controller?.cell(1).onSelect?(other.id, false)
+            } catch {
+                Issue.record(error)
+            }
+        }
+        try click(0, count: 2)
+        #expect(controller.selectedIDs == [other.id])
+        #expect(opened.isEmpty)
+    }
+
+    @Test func openingRequiresTwoPlainClicksOnTheSameCard() throws {
+        startEmpty()
+        window.setContentSize(CGSize(width: ShelfController.size.width, height: 400))
+        let a = FileReference(url: try files.makeFile("a.txt"))
+        let b = FileReference(url: try files.makeFile("b.txt"))
+        shelf.append([.file(a), .file(b)])
+        try click(0)
+        try click(1, count: 2)
+        #expect(controller.selectedIDs == [b.id])
+        try click(1, count: 2)
+        try click(1)
+        try click(0, count: 2)
+        #expect(controller.selectedIDs == [a.id])
+        try click(1)
+        for flag: NSEvent.ModifierFlags in [.shift, .option, .control, .command] {
+            try click(1, flag)
+            try click(1, count: 2)
+            try click(1)
+            try click(1, flag, count: 2)
+        }
+        #expect(controller.selectedIDs.isEmpty)
+        #expect(opened.isEmpty)
+        try click(1)
+        try click(1, count: 2)
+        #expect(opened == [b.url])
+    }
+
+    @Test func interruptedClicksCannotOpenEvenAnAlreadySelectedCard() throws {
+        startEmpty()
+        let file = FileReference(url: try files.makeFile("a.txt"))
+        shelf.append([.file(file)])
+        let cell = try controller.cell(0)
+        let origin = try itemView(named: "a.txt")
+        try click(0)
+        _ = origin.menu(for: try event(.rightMouseDown, in: origin))
+        try click(0, count: 2)
+        try click(0)
+        cell.prepareForReuse()
+        try click(0, count: 2)
+        try click(0)
+        cell.item = .generated(first, .text)
+        cell.item = .file(file)
+        try click(0, count: 2)
+        try click(0)
+        try removeButton(in: origin).performClick(nil)
+        try click(0, count: 2)
+        try click(0)
+        origin.mouseDown(with: try event(.leftMouseDown, in: origin, count: 2))
+        origin.mouseUp(with: try event(.leftMouseUp, in: origin, x: 23, count: 2))
+        #expect(opened.isEmpty)
+        #expect(controller.selectedIDs == [file.id])
+        try click(0)
+        try click(0, count: 2)
+        #expect(opened == [file.url])
+    }
+
+    @Test func draggingOnTheSecondPressOnlyDeliversACopy() throws {
+        startEmpty()
+        let file = FileReference(url: try files.makeFile("a.txt"))
+        shelf.append([.file(file)])
+        var taken: [ShelfItem.ID] = []
+        controller.onTakeOut = { taken = $0 }
+        try click(0)
+        let origin = try itemView(named: "a.txt")
+        let drag = try controller.drag(origin, count: 2)
+        #expect(drag.writers as? [URL] == [file.url])
+        #expect(taken.isEmpty)
+        drag.end(.copy)
+        origin.mouseUp(with: try event(.leftMouseUp, in: origin, count: 2))
+        #expect(taken == [file.id])
+        #expect(opened.isEmpty)
+        #expect(controller.selectedIDs == [file.id])
+    }
+
     @Test func commandClickTogglesInClickOrderAndPlainClickReplacesIt() throws {
         window.setContentSize(CGSize(width: ShelfController.size.width, height: 400))
-        func click(_ index: Int, _ flags: NSEvent.ModifierFlags = []) throws {
-            let origin = try controller.cell(index).view
-            origin.mouseDown(with: try event(.leftMouseDown, in: origin, flags: flags))
-            origin.mouseUp(with: try event(.leftMouseUp, in: origin, flags: flags))
-        }
         try click(1)
         try click(0, .command)
         controller.reload()
@@ -656,13 +847,14 @@ final class ShelfViewControllerTests {
 
 @MainActor
 private func event(
-    _ type: NSEvent.EventType, in view: NSView, x: CGFloat = 20, y: CGFloat = 20, flags: NSEvent.ModifierFlags = []
+    _ type: NSEvent.EventType, in view: NSView, x: CGFloat = 20, y: CGFloat = 20, flags: NSEvent.ModifierFlags = [],
+    count: Int = 1
 ) throws -> NSEvent {
     let window = try #require(view.window)
     let point = view.convert(NSPoint(x: x, y: y), to: nil)
     return try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: 0,
                                            windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-                                           clickCount: 1, pressure: 1))
+                                           clickCount: count, pressure: 1))
 }
 
 extension NSView {
@@ -699,7 +891,7 @@ extension ShelfViewController {
         }
     }
 
-    func drag(_ origin: ShelfDragOriginView) throws -> (writers: [Any], end: (NSDragOperation) -> Void) {
+    func drag(_ origin: ShelfDragOriginView, count: Int = 1) throws -> (writers: [Any], end: (NSDragOperation) -> Void) {
         var started: ([NSDraggingItem], ShelfDragSource)?
         let start = startDragging
         defer { startDragging = start }
@@ -708,8 +900,8 @@ extension ShelfViewController {
             started = (items, source)
         }
         let center = NSPoint(x: origin.bounds.midX, y: origin.bounds.midY)
-        origin.mouseDown(with: try event(.leftMouseDown, in: origin, x: center.x, y: center.y))
-        origin.mouseDragged(with: try event(.leftMouseDragged, in: origin, x: center.x + 4, y: center.y))
+        origin.mouseDown(with: try event(.leftMouseDown, in: origin, x: center.x, y: center.y, count: count))
+        origin.mouseDragged(with: try event(.leftMouseDragged, in: origin, x: center.x + 4, y: center.y, count: count))
         let (items, source) = try #require(started)
         #expect(source.operationMask(for: .outsideApplication) == .copy)
         #expect(source.operationMask(for: .withinApplication).isEmpty)
