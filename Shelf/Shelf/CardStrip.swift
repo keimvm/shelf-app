@@ -113,7 +113,7 @@ final class CardStrip: NSScrollView {
         guard let frame = cards.layoutAttributesForItem(at: path)?.frame else { return }
         let padded = frame.insetBy(dx: -ShelfLayout.inset, dy: 0)
         let x = alignRight ? padded.maxX - contentSize.width : padded.minX
-        let end = cards.bounds.width - contentSize.width
+        let end = flow.collectionViewContentSize.width - contentSize.width
         contentView.scroll(to: NSPoint(x: max(0, min(x, end)), y: 0))
         reflectScrolledClipView(contentView)
     }
