@@ -50,6 +50,119 @@ final class ShelfViewControllerTests {
         controller.view.descendants.compactMap { $0 as? NSTextField }.filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.stringValue)
     }
 
+    private func dropFiles(_ urls: [URL]) throws {
+        let drop = try #require(controller.view.subviews.compactMap { $0 as? ShelfDropView }.first)
+        clipboard.board.clearContents()
+        try #require(clipboard.board.writeObjects(urls as [NSURL]))
+        try #require(drop.onDrop?(clipboard.board) == true)
+        controller.view.layoutSubtreeIfNeeded()
+    }
+
+    private func startWithFiles(_ urls: [URL], layout: ShelfLayout = ShelfLayout()) throws {
+        startEmpty()
+        controller.onSizeChange = { [unowned self] in window.setContentSize(controller.panelSize) }
+        controller.shelfLayout = layout
+        try dropFiles(urls)
+    }
+
+    private func duplicateBadge() throws -> NSTextField {
+        let badges = controller.view.descendants.compactMap { $0 as? NSTextField }.filter {
+            $0.stringValue == "追加済み" && !$0.isHiddenOrHasHiddenAncestor
+        }
+        try #require(badges.count == 1)
+        return badges[0]
+    }
+
+    @Test func duplicateDropRevealsTheOriginalAndKeepsThePreviewAndOrder() throws {
+        let urls = try (1...6).map { try files.makeFile("\($0).html", contents: "Page \($0)") }
+        try startWithFiles(urls)
+        let before = shelf.items
+        try controller.cell(5).onSelect?(before[5].id, true)
+        try controller.cell(4).onSelect?(before[4].id, true)
+        try controller.press("Markdown にまとめる")
+        let body = try #require(controller.textPreview?.string)
+
+        try dropFiles([urls[0], urls[5]])
+        #expect(shelf.items == before)
+        let first = try controller.cell(0).view
+        #expect(first.visibleRect.contains(first.bounds))
+        let badge = try duplicateBadge()
+        #expect(first.bounds.contains(badge.convert(badge.bounds, to: first)))
+        #expect(!messages.contains("6件追加しました"))
+        #expect(controller.selectedIDs == [before[5].id, before[4].id])
+        #expect(controller.textPreview?.string == body)
+
+        let sameName = try files.storage.makeFolder().appendingPathComponent("1.html")
+        try Data("Other page".utf8).write(to: sameName)
+        try dropFiles([urls[0], sameName, urls[2]])
+        #expect(shelf.items.map(\.url) == urls + [sameName])
+        #expect(messages.contains("1件追加しました"))
+        #expect(!messages.contains("追加済み"))
+        let last = try controller.cell(6).view
+        #expect(last.visibleRect.contains(last.bounds))
+        #expect(controller.selectedIDs == [before[5].id, before[4].id])
+        #expect(controller.textPreview?.string == body)
+    }
+
+    @Test func duplicateBadgeFollowsTheCardWithoutInterceptingClicks() throws {
+        let urls = try (1...4).map { try files.makeFile("\($0).txt") }
+        try startWithFiles(urls, layout: ShelfLayout(columns: 2, cardSize: .tiny))
+        try dropFiles([urls[1]])
+        try dropFiles([urls[2]])
+        let strip = try #require(controller.view.descendants.compactMap { $0 as? CardStrip }.first)
+        let cell = try controller.cell(2)
+        cell.isHovered = true
+        let badge = try duplicateBadge()
+        let rect = badge.convert(badge.bounds, to: cell.view)
+        let center = cell.view.convert(NSPoint(x: rect.midX, y: rect.midY), to: strip.superview)
+        #expect(cell.view.bounds.contains(rect))
+        #expect(strip.hitTest(center) === cell.view)
+        for button in cell.view.subviews.compactMap({ $0 as? NSButton }) {
+            #expect(!button.frame.intersects(rect))
+        }
+    }
+
+    @Test(arguments: ShelfLayout.CardSize.allCases)
+    func adjacentCardsMatchTheArrowsAtBothEndsAndInTheMiddle(size: ShelfLayout.CardSize) throws {
+        let urls = try (1...4).map { try files.makeFile("\($0).txt") }
+        try startWithFiles(urls, layout: ShelfLayout(columns: 2, cardSize: size))
+        let strip = try #require(controller.view.descendants.compactMap { $0 as? CardStrip }.first)
+        let arrows = strip.pager.arrangedSubviews.compactMap { $0 as? NSButton }
+        let previous = try #require(arrows.first)
+        let next = try #require(arrows.last)
+        func check(_ first: Int) throws {
+            controller.view.layoutSubtreeIfNeeded()
+            #expect(messages.contains("\(first + 1)〜\(first + 2) / 4"))
+            #expect(previous.isEnabled == (first > 0))
+            #expect(next.isEnabled == (first < 2))
+            for index in first...(first + 1) {
+                let card = try controller.cell(index).view
+                #expect(card.visibleRect.contains(card.bounds))
+            }
+            for index in [first - 1, first + 2] where shelf.items.indices.contains(index) {
+                let card = try controller.cell(index).view
+                let visible = card.visibleRect.intersection(card.bounds)
+                #expect(visible.width > 5)
+                #expect(visible.width < card.bounds.width)
+                let point = card.convert(NSPoint(x: visible.midX, y: visible.midY), to: strip.superview)
+                #expect(strip.hitTest(point) === strip)
+            }
+        }
+        try check(2)
+        previous.performClick(nil)
+        try check(1)
+        strip.contentView.scroll(to: .zero)
+        try check(0)
+        next.performClick(nil)
+        try check(1)
+        controller.shelfLayout = ShelfLayout(columns: 4, cardSize: size)
+        #expect(strip.pager.isHidden)
+        for index in shelf.items.indices {
+            let card = try controller.cell(index).view
+            #expect(card.visibleRect.contains(card.bounds))
+        }
+    }
+
     @Test(arguments: [
         ("A.PNG", ToolInput.png), ("A.JpG", .jpeg), ("A.JPEG", .jpeg), ("A.HEIC", .heic),
         ("A.TXT", .txt), ("A.htm", .html), ("A.HTML", .html), ("A.pdf", .other), (".env", .other),

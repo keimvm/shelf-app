@@ -183,10 +183,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             background.embed(material)
         }
 
-        dropView.onDrop = { [reader, shelf, log] pasteboard in
-            reader.read(pasteboard) { items in
+        dropView.onDrop = { [weak self, reader, shelf, log] pasteboard in
+            reader.read(pasteboard) { [weak self] items in
                 log.info("Received \(items.count) item(s): \(items.map(\.kindDescription).joined(separator: ","), privacy: .public)")
-                shelf.append(items)
+                let result = shelf.append(items)
+                self?.confirm(result)
             }
         }
 
@@ -299,8 +300,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             dragAll.heightAnchor.constraint(equalToConstant: 32),
 
             promiseStatus.topAnchor.constraint(equalTo: handle.bottomAnchor),
-            promiseStatus.leadingAnchor.constraint(equalTo: strip.leadingAnchor, constant: 8),
-            promiseStatus.trailingAnchor.constraint(equalTo: strip.trailingAnchor, constant: -8),
+            promiseStatus.leadingAnchor.constraint(equalTo: dropView.leadingAnchor, constant: ShelfLayout.inset + 8),
+            promiseStatus.trailingAnchor.constraint(equalTo: dropView.trailingAnchor, constant: -ShelfLayout.inset - 8),
 
             pasteStatus.topAnchor.constraint(equalTo: promiseStatus.bottomAnchor),
             pasteStatus.leadingAnchor.constraint(equalTo: dropView.leadingAnchor, constant: 8),
@@ -311,8 +312,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             pager.centerXAnchor.constraint(equalTo: dropView.centerXAnchor),
             pager.bottomAnchor.constraint(equalTo: tools.topAnchor),
             pagerHeight,
-            strip.leadingAnchor.constraint(equalTo: dropView.leadingAnchor, constant: ShelfLayout.inset),
-            strip.trailingAnchor.constraint(equalTo: dropView.trailingAnchor, constant: -ShelfLayout.inset),
+            strip.leadingAnchor.constraint(equalTo: dropView.leadingAnchor),
+            strip.trailingAnchor.constraint(equalTo: dropView.trailingAnchor),
 
             tools.leadingAnchor.constraint(equalTo: dropView.leadingAnchor),
             tools.trailingAnchor.constraint(equalTo: dropView.trailingAnchor),
@@ -363,7 +364,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     @objc private func pasteItem(_ sender: NSButton) {
         switch reader.readPaste(clipboard) {
-        case .success(let item): shelf.append([item])
+        case .success(let item): confirm(shelf.append([item]))
         case .failure(let error): showPasteError(error)
         }
     }
@@ -439,10 +440,17 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         updateToolbar()
         if oldPagerHeight != pagerHeight.constant { onSizeChange?() }
         view.layoutSubtreeIfNeeded()
-        let added = shelf.items.count - strip.count
         strip.reload(count: shelf.items.count)
-        if added > 0, view.window != nil {
+    }
+
+    private func confirm(_ result: Shelf.AppendResult) {
+        let added = result.addedCount
+        if added > 0 {
             handle.confirm(narrow ? "\(added)件追加" : "\(added)件追加しました")
+        } else if let id = result.firstDuplicateID, let index = shelf.items.firstIndex(where: { $0.id == id }) {
+            showPasteError(nil)
+            handle.dismiss()
+            strip.revealDuplicate(at: index)
         }
     }
 
@@ -958,7 +966,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private func updateHover() {
         guard let window = view.window else { return }
         let point = collectionView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        let hovered = collectionView.visibleRect.contains(point) ? collectionView.indexPathForItem(at: point) : nil
+        let hovered = strip.cardArea.contains(point) ? collectionView.indexPathForItem(at: point) : nil
         for indexPath in collectionView.indexPathsForVisibleItems() {
             (collectionView.item(at: indexPath) as? ShelfItemView)?.isHovered = indexPath == hovered
         }
@@ -1105,9 +1113,14 @@ private final class ShelfHandleView: NSView {
         dismissal = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1.6))
             guard !Task.isCancelled else { return }
-            self?.message.isHidden = true
-            self?.needsDisplay = true
+            self?.dismiss()
         }
+    }
+
+    func dismiss() {
+        dismissal?.cancel()
+        message.isHidden = true
+        needsDisplay = true
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }

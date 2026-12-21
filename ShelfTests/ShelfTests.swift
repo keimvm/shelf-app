@@ -33,7 +33,9 @@ final class ShelfModelTests {
         try FileManager.default.moveItem(at: original.url, to: renamed)
         var changes = 0
         shelf.onChange = { changes += 1 }
-        shelf.append([file("b.txt")])
+        let result = shelf.append([file("b.txt")])
+        #expect(result.addedCount == 0)
+        #expect(result.firstDuplicateID == original.id)
         #expect(shelf.items.map(\.name) == ["b.txt"])
         #expect(shelf.items.map(\.id) == [original.id])
         #expect(changes == 1)
@@ -47,7 +49,9 @@ final class ShelfModelTests {
         try Data("OTHER".utf8).write(to: original.url)
         if refreshBeforeDrop { shelf.refreshFiles() }
         let replacement = FileReference(url: original.url)
-        shelf.append([.file(replacement), file("./a.txt")])
+        let result = shelf.append([.file(replacement), file("./a.txt")])
+        #expect(result.addedCount == 1)
+        #expect(result.firstDuplicateID == replacement.id)
         #expect(shelf.items.map(\.id) == [original.id, replacement.id])
         #expect(shelf.items.map(\.isAvailable) == [false, true])
         shelf.refreshFiles()
@@ -71,7 +75,9 @@ final class ShelfModelTests {
         var changes = 0
         shelf.onChange = { changes += 1 }
 
-        shelf.append([text, first, second, file("./one"), anotherText, second])
+        let result = shelf.append([text, first, second, file("./one"), anotherText, second])
+        #expect(result.addedCount == 4)
+        #expect(result.firstDuplicateID == first.id)
         #expect(shelf.items == [text, first, second, anotherText])
         #expect(changes == 1)
 

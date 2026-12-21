@@ -6,17 +6,20 @@ final class CardStrip: NSScrollView {
     private var firstIndex: Int { max(0, Int((contentView.bounds.minX / step).rounded())) }
 
     let cards = NSCollectionView()
+    var cardArea: NSRect { contentView.bounds.insetBy(dx: ShelfLayout.inset, dy: 0) }
     let pager = NSStackView()
     private let range = NSTextField(labelWithString: "")
     private lazy var previous = pageButton(-1, symbol: "chevron.left", label: "前のカード")
     private lazy var next = pageButton(1, symbol: "chevron.right", label: "次のカード")
-    private(set) var count = 0
+    private var count = 0
+    private weak var duplicateBadge: DuplicateBadge?
     var onScroll: (() -> Void)?
 
     init(cardSize: CGSize) {
         super.init(frame: .zero)
         flow.scrollDirection = .horizontal
         flow.itemSize = cardSize
+        flow.sectionInset = NSEdgeInsets(top: 0, left: ShelfLayout.inset, bottom: 0, right: ShelfLayout.inset)
         flow.minimumInteritemSpacing = ShelfLayout.spacing
         flow.minimumLineSpacing = ShelfLayout.spacing
         cards.collectionViewLayout = flow
@@ -35,6 +38,12 @@ final class CardStrip: NSScrollView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    // Scroll over a card edge without activating its partially visible controls.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return cardArea.contains(contentView.convert(point, from: superview)) ? hit : self
+    }
+
     private func pageButton(_ direction: Int, symbol: String, label: String) -> NSButton {
         let button = ShelfButton("", symbol: symbol, radius: 13, target: self, action: #selector(page))
         button.tag = direction
@@ -45,6 +54,7 @@ final class CardStrip: NSScrollView {
 
     /// Keep the same first card, or stay at the end if the strip was scrolled all the way there.
     func resize(to layout: ShelfLayout, updatePanel: () -> Void) {
+        duplicateBadge?.removeFromSuperview()
         let atEnd = contentView.bounds.minX > 0 && contentView.bounds.maxX >= cards.bounds.width - 1
         let first = firstIndex
         flow.itemSize = layout.cardSize.size
@@ -56,6 +66,7 @@ final class CardStrip: NSScrollView {
     }
 
     func reload(count: Int) {
+        duplicateBadge?.removeFromSuperview()
         let added = count > self.count
         self.count = count
         cards.reloadData()
@@ -76,6 +87,22 @@ final class CardStrip: NSScrollView {
         scrolled()
     }
 
+    func revealDuplicate(at index: Int) {
+        let path = IndexPath(item: index, section: 0)
+        guard let frame = cards.layoutAttributesForItem(at: path)?.frame else { return }
+        cards.scrollToVisible(frame.insetBy(dx: -ShelfLayout.inset, dy: 0))
+        cards.layoutSubtreeIfNeeded()
+
+        duplicateBadge?.removeFromSuperview()
+        let badge = DuplicateBadge(over: contentView.convert(frame, from: cards))
+        contentView.addSubview(badge)
+        duplicateBadge = badge
+        Task { [weak badge] in
+            try? await Task.sleep(for: .seconds(1.6))
+            badge?.removeFromSuperview()
+        }
+    }
+
     @objc private func page(_ sender: NSButton) {
         move(to: firstIndex + sender.tag, alignRight: false)
     }
@@ -84,8 +111,10 @@ final class CardStrip: NSScrollView {
         guard count > 0 else { return }
         let path = IndexPath(item: min(max(0, index), count - 1), section: 0)
         guard let frame = cards.layoutAttributesForItem(at: path)?.frame else { return }
-        let x = alignRight ? frame.maxX - contentSize.width : frame.minX
-        contentView.scroll(to: NSPoint(x: max(0, x), y: 0))
+        let padded = frame.insetBy(dx: -ShelfLayout.inset, dy: 0)
+        let x = alignRight ? padded.maxX - contentSize.width : padded.minX
+        let end = cards.bounds.width - contentSize.width
+        contentView.scroll(to: NSPoint(x: max(0, min(x, end)), y: 0))
         reflectScrolledClipView(contentView)
     }
 
@@ -93,9 +122,28 @@ final class CardStrip: NSScrollView {
         onScroll?()
         guard count > 0, !pager.isHidden else { return }
         let first = min(count - 1, firstIndex)
-        let last = min(count, Int((contentView.bounds.maxX / step).rounded()))
+        let last = min(count, first + Int((cardArea.width / step).rounded()))
         range.stringValue = "\(first + 1)〜\(last) / \(count)"
         previous.isEnabled = contentView.bounds.minX > 1
         next.isEnabled = contentView.bounds.maxX < cards.bounds.width - 1
     }
+}
+
+private final class DuplicateBadge: NSView {
+    init(over card: NSRect) {
+        let label = settingsLabel("追加済み", size: 11, weight: .semibold, color: .white)
+        var frame = NSRect(origin: .zero, size: label.fittingSize).insetBy(dx: -6, dy: -4)
+        // Leave room for Quick Look on the smallest cards.
+        frame.origin.x = min(card.midX - frame.width / 2, card.maxX - 44 - frame.width)
+        frame.origin.y = card.midY - frame.height / 2
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = bounds.height / 2
+        layer?.backgroundColor = ShelfCardPreview.blue.cgColor
+        embed(label, horizontal: 6, vertical: 4)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
