@@ -122,7 +122,7 @@ struct TemporaryStorageTests {
         let container = try storage.directory()
         let owner = try TemporaryStorage(temporaryDirectory: container)
         let moved = container.appendingPathComponent("moved")
-        try FileManager.default.moveItem(at: owner.root, to: moved)
+        try FileManager.default.moveItem(at: owner.root.deletingLastPathComponent(), to: moved)
         let replacement = try TemporaryStorage(temporaryDirectory: container)
         let note = try replacement.write(Data("other".utf8), named: "note.txt")
 
