@@ -1,4 +1,3 @@
-"""Prepare and verify the files in a single tests/integration/run.sh session."""
 import plistlib
 import subprocess
 import sys
@@ -78,7 +77,10 @@ def check():
             sys.exit(f"原本 {path} が違います")
     for name, expected in copies.items():
         check_folder(root / name, expected)
-    first = (root / archives[0] / "Okineko.zip").read_bytes()
+    first_path = root / archives[0] / "Okineko.zip"
+    if first_path.is_symlink() or not first_path.is_file():
+        sys.exit(f"{first_path} に ZIP ファイルがありません")
+    first = first_path.read_bytes()
     for name in archives:
         check_folder(root / name, {"Okineko.zip": first})
         with zipfile.ZipFile(root / name / "Okineko.zip") as archive:
