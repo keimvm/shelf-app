@@ -11,7 +11,7 @@ final class CardStrip: NSScrollView {
     private let range = NSTextField(labelWithString: "")
     private lazy var previous = pageButton(-1, symbol: "chevron.left", label: "前のカード")
     private lazy var next = pageButton(1, symbol: "chevron.right", label: "次のカード")
-    private var count = 0
+    private(set) var count = 0
     private weak var duplicateBadge: DuplicateBadge?
     var onScroll: (() -> Void)?
 

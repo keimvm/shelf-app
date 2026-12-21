@@ -29,6 +29,7 @@ final class ShelfItemView: NSCollectionViewItem {
     }
 
     var showsSelection: Bool { selectionNumber != nil }
+    var dragThumbnail: NSImage? { preview.dragThumbnail }
 
     var selectionNumber: Int? {
         didSet {
@@ -110,6 +111,7 @@ final class ShelfItemView: NSCollectionViewItem {
         textField?.textColor = item.isAvailable ? .labelColor : .secondaryLabelColor
         status.isHidden = item.isAvailable
         view.toolTip = "\(item.name)\n\(source.stringValue)" + (item.isAvailable ? "" : "（見つかりません）")
+        container.setAccessibilityLabel(view.toolTip)
         updateQuickLook()
         preview.show(item, icon: icon)
     }
@@ -164,6 +166,8 @@ final class ShelfItemView: NSCollectionViewItem {
 
     override func loadView() {
         container.frame.size = ShelfLayout.CardSize.standard.size
+        container.setAccessibilityElement(true)
+        container.setAccessibilityRole(.group)
         preview.frame = container.bounds
         preview.autoresizingMask = [.width, .height]
         let icon = NSImageView(frame: NSRect(x: 12, y: 9, width: 16, height: 16))
@@ -247,6 +251,8 @@ final class ShelfItemView: NSCollectionViewItem {
         updateQuickLook()
         source.stringValue = ""
         view.toolTip = nil
+        container.setAccessibilityLabel(nil)
+        container.setAccessibilityHelp(nil)
         preview.reset()
         number.layer?.removeAnimation(forKey: "order")
         selectionNumber = nil

@@ -14,6 +14,14 @@ final class ShelfCardPreview: NSView {
     private var icon: NSImage?
     var selectionWidth: CGFloat? { didSet { needsDisplay = true } }
 
+    var dragThumbnail: NSImage? {
+        switch cover {
+        case .image(let image), .video(let image), .pdf(let image):
+            NSImage(cgImage: image, size: .zero)
+        default: nil
+        }
+    }
+
     override var isFlipped: Bool { true }
 
     isolated deinit { task?.cancel() }

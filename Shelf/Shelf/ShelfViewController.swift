@@ -31,6 +31,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
         let ids: [ShelfItem.ID]
         let items: [ShelfItem]
+        let availableCount: Int
         let input: ToolInput?
         var body: Body = .idle
         var showsOrder = false
@@ -40,6 +41,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             items = ids.compactMap { byID[$0] }
             guard let first = items.first else { return nil }
             self.ids = items.map(\.id)
+            availableCount = items.count(where: \.isAvailable)
             if items.count > 1 {
                 input = .multiple
                 self.showsOrder = showsOrder
@@ -65,6 +67,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         didSet {
             showPasteError(nil)
             if oldValue?.ids != selection?.ids {
+                updateToolbar()
                 for case let cell as ShelfItemView in collectionView.visibleItems() {
                     showSelection(in: cell)
                 }
@@ -88,8 +91,19 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     private func showSelection(in cell: ShelfItemView) {
-        let index = cell.item.flatMap { selectedIDs.firstIndex(of: $0.id) }
+        guard let item = cell.item else { return }
+        let index = selectedIDs.firstIndex(of: item.id)
         cell.selectionNumber = index.map { $0 + 1 }
+        let scope: ShelfDragPreview.Scope
+        let count: Int
+        if let selection, index != nil, selection.ids.count > 1 {
+            scope = .selection
+            count = selection.availableCount
+        } else {
+            scope = .single
+            count = item.isAvailable ? 1 : 0
+        }
+        cell.view.setAccessibilityHelp(count == 0 ? "ドラッグできません" : "ドラッグで\(scope.title(count: count))")
     }
 
     private let shelf: Shelf
@@ -139,9 +153,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private lazy var collapsedPasteStatus = pasteStatus.heightAnchor.constraint(equalToConstant: 0)
     private lazy var pasteButton = ShelfButton("ペースト", symbol: "list.clipboard", radius: 16,
                                                target: self, action: #selector(pasteItem(_:)))
-    private let dragAllIcon = NSImageView(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)!)
+    private let dragAllGrip = settingsIcon("circle.grid.3x3.fill", color: .labelColor, size: 11)
     private let dragAll = ShelfDragOriginView()
     private let dragAllCount = NSTextField(labelWithString: "")
+    private let dragAllClick = settingsLabel("", size: 10, color: .secondaryLabelColor)
     private let tools = NSStackView()
     private weak var orderList: SelectionList?
     private weak var previewScroll: NSScrollView?
@@ -236,35 +251,18 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         pasteStatus.setAccessibilityElement(true)
         pasteStatus.setAccessibilityLabel("ペーストの結果")
 
-        let grip = settingsIcon("circle.grid.3x3.fill", color: .labelColor, size: 11)
-        grip.unregisterDraggedTypes()
-        dragAllIcon.unregisterDraggedTypes()
+        dragAllGrip.unregisterDraggedTypes()
         dragAll.drawsPlate = true
-        dragAllIcon.contentTintColor = .labelColor
-        dragAllIcon.setAccessibilityElement(false)
-        dragAllCount.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-        dragAllCount.textColor = .labelColor
         dragAllCount.setAccessibilityElement(false)
-        dragAll.toolTip = "クリックで全選択・全解除。ドラッグで選択に関係なく渡せる全件を取り出す"
+        dragAllClick.setAccessibilityElement(false)
         dragAll.setAccessibilityElement(true)
-        dragAll.setAccessibilityRole(.group)
-        dragAll.setAccessibilityHelp(dragAll.toolTip)
-        dragAll.onClick = { [weak self] _ in
+        dragAll.setAccessibilityRole(.button)
+        dragAll.onDragOut = { [weak self] event in
             guard let self else { return }
-            let ids = shelf.items.filter(\.isAvailable).map(\.id)
-            selection = Set(selectedIDs).isSuperset(of: ids)
-                ? nil
-                : Selection(ids, in: shelf.items, showsOrder: selection?.showsOrder == true)
+            beginDragOut(shelf.items.map(\.id), scope: .all, event: event)
         }
-        dragAll.onDragOut = { [weak self, weak dragAll] event in
-            guard let self, let dragAll else { return }
-            let center = NSPoint(x: dragAll.bounds.midX, y: dragAll.bounds.midY)
-            beginDragOut(shelf.refreshFiles(), from: dragAll.convert(Self.iconFrame(centeredAt: center), to: view), event: event)
-        }
-        let dragContents = NSStackView.row([dragAllIcon, dragAllCount, grip], spacing: 7)
-        dragContents.setCustomSpacing(6, after: dragAllIcon)
-        dragContents.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 13)
-        dragAll.embed(dragContents)
+        let title = NSStackView.row([dragAllCount, dragAllGrip], spacing: 3)
+        dragAll.embed(NSStackView.column([title, dragAllClick], spacing: 0, alignment: .centerX), horizontal: 6, vertical: 5)
 
         foreground = [dropView, handle, hideButton, pasteButton, dragAll]
         for subview in foreground {
@@ -298,7 +296,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
             dragAll.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -17),
             dragAll.centerYAnchor.constraint(equalTo: handle.centerYAnchor),
-            dragAll.heightAnchor.constraint(equalToConstant: 32),
+            dragAll.heightAnchor.constraint(equalToConstant: 40),
 
             promiseStatus.topAnchor.constraint(equalTo: handle.bottomAnchor),
             promiseStatus.leadingAnchor.constraint(equalTo: dropView.leadingAnchor, constant: ShelfLayout.inset + 8),
@@ -413,17 +411,37 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     private func updateToolbar() {
         pasteButton.imagePosition = narrow ? .imageOnly : .imageLeading
-        dragAllIcon.isHidden = narrow
-        let available = shelf.items.count(where: \.isAvailable)
-        dragAll.isHidden = available == 0
-        let prefix = available == shelf.items.count ? "全" : "渡せる"
-        dragAllCount.stringValue = (narrow ? "" : prefix) + "\(available)件"
-        dragAll.setAccessibilityLabel("すべての項目をドラッグ（\(available)件）")
+        dragAllGrip.isHidden = compactTools
+        let ids = shelf.items.compactMap { $0.isAvailable ? $0.id : nil }
+        dragAll.isHidden = ids.isEmpty
+        let clear = Set(selectedIDs).isSuperset(of: ids)
+        let total = "全\(ids.count)件"
+        let count = ids.count == shelf.items.count ? total : "渡せる" + total
+        dragAllCount.font = .monospacedDigitSystemFont(ofSize: narrow ? 10 : 12, weight: .semibold)
+        dragAllCount.stringValue = count + "をドラッグ"
+        dragAllClick.stringValue = clear ? "クリックで全解除" : "クリックで全選択"
+        // Leave the 36 pt handle clear, including the toolbar's 17 pt trailing inset.
+        let room = shelfLayout.size.width / 2 - 18 - 17
+        if compactTools && dragAll.fittingSize.width >= room {
+            dragAllGrip.isHidden = false
+            dragAllCount.stringValue = count
+            if dragAll.fittingSize.width >= room { dragAllCount.stringValue = total }
+        }
+        dragAll.toolTip = "\(dragAllClick.stringValue)。ドラッグで選択に関係なく渡せる\(total)を一覧順にコピー"
+        dragAll.setAccessibilityLabel("\(dragAllClick.stringValue)。ドラッグで渡せる\(total)をコピー")
+        dragAll.setAccessibilityHelp("ドラッグでは選択に関係なく一覧順にコピーします")
+        dragAll.onClick = { [weak self] _ in
+            guard let self else { return }
+            selection = clear ? nil : Selection(ids, in: shelf.items, showsOrder: selection?.showsOrder == true)
+        }
     }
 
     /// Shows the shelf's current items.
     func reload() {
         cardHints = ShelfItemView.duplicateHints(for: shelf.items)
+        let shrinking = shelf.items.count < strip.count
+        // Resizing the panel can request cells at the old indices before the next layout pass.
+        if shrinking { strip.reload(count: shelf.items.count) }
         if let quickLookPanel, !shelf.items.contains(quickLookPanel.item) {
             quickLookPanel.close()
         }
@@ -442,7 +460,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         updateToolbar()
         if oldPagerHeight != pagerHeight.constant { onSizeChange?() }
         view.layoutSubtreeIfNeeded()
-        strip.reload(count: shelf.items.count)
+        if !shrinking { strip.reload(count: shelf.items.count) }
     }
 
     private func confirm(_ result: Shelf.AppendResult) {
@@ -703,7 +721,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         header.widthAnchor.constraint(equalTo: left.widthAnchor).isActive = true
         let spacer = NSView()
         let actions = NSStackView.row([spacer], spacing: 8)
-        func addResult(_ result: FileResult) {
+        func addResult(_ result: FileResult, count: Int = 1) {
             let origin = fileDragOrigin(for: result, count: count)
             // With two small cards the result and the return buttons need separate rows.
             if shelfLayout.size.width < 412 {
@@ -734,7 +752,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             let contents = ShelfButton("中身", target: self, action: #selector(toggleContents(_:)))
             contents.state = expanded ? .on : .off
             contents.setAccessibilityExpanded(expanded)
-            addResult(.zip(archive.data))
+            addResult(.zip(archive.data), count: archive.names.count)
             actions.addArrangedSubview(contents)
             actions.addArrangedSubview(link("戻る", #selector(cancelPreview(_:))))
         case .html(let html):
@@ -911,14 +929,14 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         origin.setAccessibilityElement(true)
         origin.setAccessibilityRole(.group)
         origin.setAccessibilityLabel("\(result.name) をドラッグしてコピー")
-        if count > 1 { origin.setAccessibilityValue("\(count)件収録") }
+        let (format, entries) = result.type == .zip ? ("ZIP", "（\(count)件収録）") : ("HTML", "")
+        origin.setAccessibilityValue("\(format) 1件\(entries)")
         origin.onDragOut = { [weak self, weak origin] event in
             guard let self, let origin, origin.isDescendant(of: tools) else { return }
             let offer = transfers.offer(result)
             let item = NSDraggingItem(pasteboardWriter: offer.provider)
-            let point = view.convert(event.locationInWindow, from: nil)
-            item.setDraggingFrame(Self.iconFrame(centeredAt: point), contents: image)
-            beginDrag([item], event: event, onEnd: offer.end)
+            let preview = ShelfDragPreview(title: "\(format) 1件をコピー", detail: result.name + entries, icon: image)
+            beginDrag([item], preview: preview, event: event, onEnd: offer.end)
         }
         return origin
     }
@@ -975,32 +993,39 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     private func dragOut(_ id: ShelfItem.ID, event: NSEvent) {
-        let frame = Self.iconFrame(centeredAt: view.convert(event.locationInWindow, from: nil))
         let ids = selectedIDs.contains(id) ? selectedIDs : [id]
-        let byID = shelf.refreshFiles().byID
-        beginDragOut(ids.compactMap { byID[$0] }, from: frame, event: event)
+        beginDragOut(ids, scope: ids.count > 1 ? .selection : .single, event: event)
     }
 
-    /// Starts dragging the available `items` out, `.copy` only (F6). Missing originals stay (F10).
-    /// `frame` is where the drag image starts, in the root view.
-    private func beginDragOut(_ items: [ShelfItem], from frame: NSRect, event: NSEvent) {
-        let available = items.filter(\.isAvailable)
-        guard !available.isEmpty else { return }
-        let draggingItems = available.enumerated().map { index, item in
-            let draggingItem = NSDraggingItem(pasteboardWriter: item.url as NSURL)
-            let offset = CGFloat(min(index, 4)) * 4
-            draggingItem.setDraggingFrame(frame.offsetBy(dx: offset, dy: -offset), contents: NSWorkspace.shared.icon(forFile: item.url.path))
-            return draggingItem
+    /// Refreshing files can change the selection or append items. Keep the IDs and order from the gesture.
+    private func beginDragOut(_ requested: [ShelfItem.ID], scope: ShelfDragPreview.Scope, event: NSEvent) {
+        let byID = shelf.refreshFiles().byID
+        let available = requested.compactMap { id -> ShelfItem? in
+            guard let item = byID[id], item.isAvailable else { return nil }
+            return item
         }
+        guard let first = available.first else { return }
+        let card = collectionView.visibleItems().compactMap { $0 as? ShelfItemView }.first { $0.item == first }
+        let icon = card?.dragThumbnail ?? NSWorkspace.shared.icon(forFile: first.url.path)
+        let preview = ShelfDragPreview(title: scope.title(count: available.count), detail: first.name.singleLineFilename, icon: icon)
+        let draggingItems = available.map { NSDraggingItem(pasteboardWriter: $0.url as NSURL) }
         let ids = available.map(\.id)
-        beginDrag(draggingItems, event: event) { [weak self] operation in
+        beginDrag(draggingItems, preview: preview, event: event) { [weak self] operation in
             if !operation.isEmpty { self?.onTakeOut?(ids) }
         }
         log.info("Drag out began with \(available.count) item(s): \(available.map(\.kindDescription).joined(separator: ","), privacy: .public)")
     }
 
-    private func beginDrag(_ items: [NSDraggingItem], event: NSEvent, onEnd: @escaping (NSDragOperation) -> Void) {
-        let source = ShelfDragSource { [weak self] source, operation in
+    private func beginDrag(_ items: [NSDraggingItem], preview: ShelfDragPreview, event: NSEvent,
+                           onEnd: @escaping (NSDragOperation) -> Void) {
+        let image = preview.image()
+        let point = view.convert(event.locationInWindow, from: nil)
+        let offset = image.size.height / 2
+        let frame = NSRect(origin: NSPoint(x: point.x - offset, y: point.y - offset), size: image.size)
+        for (index, item) in items.enumerated() {
+            item.setDraggingFrame(frame, contents: index == 0 ? image : nil)
+        }
+        let source = ShelfDragSource(announcement: preview.announcement) { [weak self] source, operation in
             if self?.dragSource === source { self?.dragSource = nil }
             self?.log.info("Drag out ended with operation \(operation.rawValue)")
             onEnd(operation)
@@ -1044,10 +1069,6 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let item = ActionMenuItem(title: "シェルフを空にする") { [weak self] in self?.onClear?() }
         item.isEnabled = !shelf.items.isEmpty
         return item
-    }
-
-    private static func iconFrame(centeredAt center: NSPoint) -> NSRect {
-        NSRect(x: center.x - 24, y: center.y - 24, width: 48, height: 48)
     }
 
     @objc private func hide(_ sender: NSButton) {

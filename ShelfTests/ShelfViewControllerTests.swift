@@ -364,6 +364,10 @@ final class ShelfViewControllerTests {
         try controller.press("HTML ファイルにする")
         resize()
         let origin = try #require(controller.resultOrigin(named: "preview.html"))
+        #expect(origin.accessibilityValue() as? String == "HTML 1件")
+        let drag = try controller.drag(origin)
+        #expect(drag.image.accessibilityDescription == "HTML 1件をコピー、preview.html")
+        drag.end([])
         #expect(controller.view.bounds.contains(origin.convert(origin.bounds, to: controller.view)))
         for label in origin.descendants.compactMap({ $0 as? NSTextField }) {
             #expect(label.frame.width >= label.fittingSize.width)
@@ -514,6 +518,8 @@ final class ShelfViewControllerTests {
         #expect(try controller.cell(0).view.toolTip == "校正.txt\n原本 · 大阪/朝刊")
         #expect(try controller.cell(0).textField?.stringValue == "校正.txt")
         let origin = try #require(try controller.cell(0).view as? ShelfDragOriginView)
+        #expect(origin.accessibilityLabel() == "校正.txt\n原本 · 大阪/朝刊")
+        #expect(origin.accessibilityHelp() == "ドラッグでこの1件をコピー")
         let drag = try controller.drag(origin)
         #expect(drag.writers as? [URL] == [osaka.url])
         drag.end([])
@@ -885,6 +891,7 @@ final class ShelfViewControllerTests {
         let origin = try itemView(named: a.name)
         let selected = try controller.drag(origin)
         #expect(selected.writers as? [URL] == [c.url, a.url])
+        #expect(selected.image.accessibilityDescription == "選択分2件をコピー、c.txt")
         selected.end([])
         origin.mouseUp(with: try event(.leftMouseUp, in: origin))
         #expect(controller.selectedIDs == [c.id, a.id])
@@ -893,9 +900,11 @@ final class ShelfViewControllerTests {
 
         let all = try controller.drag(#require(controller.dragAllOrigin))
         #expect(all.writers as? [URL] == [a.url, b.url, c.url])
+        #expect(all.image.accessibilityDescription == "全3件をコピー、a.txt")
         all.end([])
         let single = try controller.drag(itemView(named: b.name))
         #expect(single.writers as? [URL] == [b.url])
+        #expect(single.image.accessibilityDescription == "この1件をコピー、b.txt")
         single.end(.copy)
         #expect(shelf.items == [a, c])
         #expect(controller.selectedIDs == [c.id, a.id])
@@ -917,6 +926,7 @@ final class ShelfViewControllerTests {
         let drag = try controller.drag(itemView(named: c.name))
         let urls = try #require(drag.writers as? [URL])
         #expect(urls == [a.url, c.url])
+        #expect(drag.image.accessibilityDescription == "選択分2件をコピー、a.txt")
         #expect(try urls.map { try String(contentsOf: $0, encoding: .utf8) } == ["A", "C"])
         drag.end(.copy)
         #expect(shelf.items == [b])
@@ -943,6 +953,7 @@ final class ShelfViewControllerTests {
         let replacement = ShelfItem.file(FileReference(url: try files.makeFile(a.name, contents: "NEW")))
         let late = try clipboard.dropText("late", into: shelf, using: reader)
         shelf.append([replacement])
+        #expect(drag.image.accessibilityDescription == "選択分2件をコピー、renamed.txt")
         drag.end(.copy)
         #expect(shelf.items == [b, late, replacement])
         #expect(controller.selectedIDs == [b.id])
@@ -966,10 +977,45 @@ final class ShelfViewControllerTests {
         } else {
             let drag = try controller.drag(origin)
             #expect(drag.writers as? [URL] == [c.url])
+            #expect(drag.image.accessibilityDescription == "選択分1件をコピー、c.txt")
             drag.end(.copy)
             #expect(shelf.items.map(\.id) == [a.id, b.id])
             #expect(controller.selectedIDs == [a.id])
         }
+    }
+
+    @Test func dragPreviewSkipsTheMissingLeaderAndStaysFixedWhenMoreItemsArrive() throws {
+        let (a, b, c) = try selectThirdThenFirst()
+        try FileManager.default.removeItem(at: c.url)
+        let selected = try controller.drag(itemView(named: a.name))
+        #expect(selected.writers as? [URL] == [a.url])
+        #expect(selected.image.accessibilityDescription == "選択分1件をコピー、a.txt")
+        #expect(try controller.cell(2).view.accessibilityHelp() == "ドラッグで選択分1件をコピー")
+        selected.end([])
+        let all = try #require(controller.dragAllOrigin)
+        let drag = try controller.drag(all)
+        let late = try clipboard.dropText("late", into: shelf, using: reader)
+        #expect(all.accessibilityLabel() == "クリックで全選択。ドラッグで渡せる全3件をコピー")
+        #expect(drag.writers as? [URL] == [a.url, b.url])
+        #expect(drag.image.accessibilityDescription == "全2件をコピー、a.txt")
+        drag.end(.copy)
+        #expect(shelf.items.map(\.id) == [c.id, late.id])
+    }
+
+    @Test func dragAllExcludesAnArrivalDuringTheFileRefresh() throws {
+        let (a, b, c) = try selectThirdThenFirst()
+        try FileManager.default.removeItem(at: a.url)
+        let late = ShelfItem.file(FileReference(url: try files.makeFile("late.txt")))
+        let reload = shelf.onChange
+        shelf.onChange = { [weak shelf] in
+            shelf?.onChange = reload
+            shelf?.append([late])
+        }
+        let drag = try controller.drag(#require(controller.dragAllOrigin))
+        #expect(drag.writers as? [URL] == [b.url, c.url])
+        #expect(drag.image.accessibilityDescription == "全2件をコピー、b.txt")
+        drag.end(.copy)
+        #expect(shelf.items.map(\.id) == [a.id, late.id])
     }
 
     @Test func draggingOrOpeningAMenuCancelsTheClick() throws {
@@ -1087,7 +1133,7 @@ final class ShelfViewControllerTests {
         let accepted = reader.read(clipboard.board) { [shelf] in shelf.append($0) }
         try #require(accepted)
         let all = try #require(controller.dragAllOrigin)
-        #expect(all.accessibilityLabel() == "すべての項目をドラッグ（1件）")
+        #expect(all.accessibilityLabel() == "クリックで全選択。ドラッグで渡せる全1件をコピー")
         #expect(messages.contains("見つかりません"))
         all.mouseDown(with: try event(.leftMouseDown, in: all))
         all.mouseUp(with: try event(.leftMouseUp, in: all))
@@ -1101,7 +1147,7 @@ final class ShelfViewControllerTests {
         }
         shelf.refreshFiles()
         #expect(!messages.contains("見つかりません"))
-        #expect(all.accessibilityLabel() == "すべての項目をドラッグ（2件）")
+        #expect(all.accessibilityLabel() == "クリックで全選択。ドラッグで渡せる全2件をコピー")
         let drag = try controller.drag(all)
         #expect(drag.writers as? [URL] == [other, file])
         drag.end([])
@@ -1258,7 +1304,7 @@ extension ShelfViewController {
         }
     }
 
-    func drag(_ origin: ShelfDragOriginView, count: Int = 1) throws -> (writers: [Any], end: (NSDragOperation) -> Void) {
+    func drag(_ origin: ShelfDragOriginView, count: Int = 1) throws -> (writers: [Any], image: NSImage, end: (NSDragOperation) -> Void) {
         var started: ([NSDraggingItem], ShelfDragSource)?
         let start = startDragging
         defer { startDragging = start }
@@ -1272,12 +1318,16 @@ extension ShelfViewController {
         let (items, source) = try #require(started)
         #expect(source.operationMask(for: .outsideApplication) == .copy)
         #expect(source.operationMask(for: .withinApplication).isEmpty)
-        return (items.map(\.item), source.end)
+        let image = try #require(items.first?.imageComponents?.first?.contents as? NSImage)
+        #expect(items.dropFirst().flatMap { $0.imageComponents ?? [] }.allSatisfy { $0.contents == nil })
+        #expect(image.accessibilityDescription == source.announcement)
+        #expect(image.tiffRepresentation != nil)
+        return (items.map(\.item), image, source.end)
     }
 
     func dragResult(named name: String = "index.html") throws -> (provider: NSFilePromiseProvider, end: (NSDragOperation) -> Void) {
         let origin = try #require(resultOrigin(named: name))
-        let (writers, end) = try drag(origin)
+        let (writers, _, end) = try drag(origin)
         try #require(writers.count == 1)
         let provider = try #require(writers.first as? NSFilePromiseProvider)
         let delegate = try #require(provider.delegate)
