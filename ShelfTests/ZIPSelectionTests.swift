@@ -146,6 +146,80 @@ final class ZIPSelectionTests {
         }
     }
 
+    @Test(arguments: [ShelfLayout(columns: 2, cardSize: .tiny), ShelfLayout(columns: 2, cardSize: .small), ShelfLayout()])
+    func toolbarExplainsBothGesturesBeforeAndAfterSelectingAll(layout: ShelfLayout) throws {
+        try select([2, 1])
+        view.shelfLayout = layout
+        window.setContentSize(view.panelSize)
+        view.view.layoutSubtreeIfNeeded()
+        let all = try #require(view.dragAllOrigin)
+        let labels = all.descendants.compactMap { $0 as? NSTextField }
+        func check(_ click: String, available: Int = 3) {
+            view.view.layoutSubtreeIfNeeded()
+            let title = available == 3 ? "全3件をドラッグ" : "渡せる全2件"
+            #expect(labels.contains { $0.stringValue.hasPrefix(title) })
+            #expect(labels.map(\.stringValue).contains(click))
+            #expect(all.accessibilityLabel() == "\(click)。ドラッグで渡せる全\(available)件をコピー")
+            for label in labels {
+                #expect(!label.isHiddenOrHasHiddenAncestor)
+                #expect(label.frame.width >= label.intrinsicContentSize.width)
+                #expect(all.bounds.contains(label.convert(label.bounds, to: all)))
+            }
+            #expect(all.frame.minX > layout.size.width / 2 + 18)
+        }
+        check("クリックで全選択")
+        #expect(all.accessibilityPerformPress())
+        #expect(view.selectedIDs == shelf.items.map(\.id))
+        check("クリックで全解除")
+        #expect(all.accessibilityPerformPress())
+        #expect(view.selectedIDs.isEmpty)
+        check("クリックで全選択")
+        try FileManager.default.removeItem(at: shelf.items[0].url)
+        shelf.refreshFiles()
+        check("クリックで全選択", available: 2)
+        #expect(all.accessibilityPerformPress())
+        check("クリックで全解除", available: 2)
+    }
+
+    @Test(arguments: [ShelfLayout(columns: 2, cardSize: .tiny), ShelfLayout()])
+    func dragPreviewsMatchTheFilesAndTheZIP(layout: ShelfLayout) async throws {
+        try select([2, 0])
+        view.shelfLayout = layout
+        window.setContentSize(view.panelSize)
+        view.view.layoutSubtreeIfNeeded()
+        let grid = try #require(view.view.descendants.compactMap { $0 as? NSCollectionView }.first)
+        grid.scrollToItems(at: [IndexPath(item: 2, section: 0)], scrollPosition: .right)
+        let single = try #require(try view.cell(1).view as? ShelfDragOriginView)
+        let selected = try #require(try view.cell(2).view as? ShelfDragOriginView)
+        let all = try #require(view.dragAllOrigin)
+        #expect(single.accessibilityHelp() == "ドラッグでこの1件をコピー")
+        #expect(selected.accessibilityHelp() == "ドラッグで選択分2件をコピー")
+        let urls = shelf.items.map(\.url)
+        for (origin, expected, announcement) in [
+            (single, [urls[1]], "この1件をコピー、地図.pdf"),
+            (selected, [urls[2], urls[0]], "選択分2件をコピー、計画.txt"),
+            (all, urls, "全3件をコピー、湖.png"),
+        ] {
+            let drag = try view.drag(origin)
+            #expect(drag.writers as? [URL] == expected)
+            #expect(drag.image.accessibilityDescription == announcement)
+            drag.end([])
+        }
+        await (try start()).value
+        window.setContentSize(view.panelSize)
+        view.view.layoutSubtreeIfNeeded()
+        let zip = try #require(view.resultOrigin(named: "Okineko.zip"))
+        #expect(zip.accessibilityValue() as? String == "ZIP 1件（2件収録）")
+        let drag = try view.drag(zip)
+        #expect(drag.image.accessibilityDescription == "ZIP 1件をコピー、Okineko.zip（2件収録）")
+        #expect(drag.writers.count == 1)
+        let provider = try #require(drag.writers.first as? NSFilePromiseProvider)
+        drag.end(.copy)
+        let copy = try files.storage.makeFolder().appendingPathComponent("Okineko.zip")
+        try provider.write(to: copy)
+        try files.storage.checkZIP(at: copy, contents: ["計画.txt": Data("行程".utf8), "湖.png": Data("photo".utf8)])
+    }
+
     @Test func refreshedSelectionIsFrozenAtPressAndEachDragKeepsItsOwnPromise() async throws {
         try select([1, 0])
         let original = shelf.items[1]
@@ -274,5 +348,21 @@ final class ZIPSelectionTests {
         #expect(view.resultOrigin(named: "Okineko.zip") == nil)
         #expect(view.button("キャンセル") == nil)
         if view.selectedIDs.count == 2 { #expect(view.button("ZIP にまとめる") != nil) }
+    }
+
+    @Test func takingOutAllFromTinyShelfClearsTheSelectionAndCards() throws {
+        view.shelfLayout = ShelfLayout(columns: 2, cardSize: .tiny)
+        window.setContentSize(view.panelSize)
+        view.view.layoutSubtreeIfNeeded()
+        try select([0, 1])
+        window.setContentSize(view.panelSize)
+        view.view.layoutSubtreeIfNeeded()
+        view.onTakeOut = { [shelf] in shelf.remove($0) }
+        let drag = try view.drag(#require(view.dragAllOrigin))
+        #expect(drag.writers as? [URL] == shelf.items.map(\.url))
+        drag.end(.copy)
+        #expect(shelf.items.isEmpty)
+        #expect(view.selectedIDs.isEmpty)
+        #expect(view.dragAllOrigin?.isHidden == true)
     }
 }

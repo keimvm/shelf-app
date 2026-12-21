@@ -30,29 +30,44 @@ final class Shelf {
         }
     }
 
-    func append(_ newItems: [ShelfItem]) {
-        guard !newItems.isEmpty else { return }
+    struct AppendResult {
+        var addedCount = 0
+        var firstDuplicateID: ShelfItem.ID?
+    }
+
+    @discardableResult
+    func append(_ newItems: [ShelfItem]) -> AppendResult {
+        var result = AppendResult()
+        guard !newItems.isEmpty else { return result }
         let checkDuplicates = items.count + newItems.count > 1
         lazy var addingOriginals = newItems.contains { $0.original != nil }
         lazy var incomingURLs = Set(newItems.map(\.url))
-        var originals = Set<FileReference.Location>()
-        var changed = false
+        var originals: [FileReference.Location: ShelfItem.ID] = [:]
+        var refreshedItems = false
         for index in items.indices {
             let item = items[index]
             guard (item.original != nil && addingOriginals) || incomingURLs.contains(item.url) else { continue }
             let current = refreshed(item)
             if current != item {
                 items[index] = current
-                changed = true
+                refreshedItems = true
             }
-            if let original = current.original { originals.insert(original.location) }
+            if let original = current.original { originals[original.location] = original.id }
         }
         for item in newItems {
-            if checkDuplicates, let original = item.original, !originals.insert(original.location).inserted { continue }
+            if checkDuplicates, let original = item.original {
+                let location = original.location
+                if let id = originals[location] {
+                    result.firstDuplicateID = result.firstDuplicateID ?? id
+                    continue
+                }
+                originals[location] = original.id
+            }
             items.append(item)
-            changed = true
+            result.addedCount += 1
         }
-        if changed { onChange?() }
+        if refreshedItems || result.addedCount > 0 { onChange?() }
+        return result
     }
 
     @discardableResult

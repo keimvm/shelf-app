@@ -3,11 +3,20 @@ import AppKit
 /// Source of one drag out of a shelf (F6). Only `.copy` is offered, so no destination can move an
 /// original (N1, verification.md U3). Drops inside this app are not offered at all.
 final class ShelfDragSource: NSObject, NSDraggingSource {
+    let announcement: String
     /// Called when the session ends with the operation the destination performed (empty if none).
     private let onEnd: (ShelfDragSource, NSDragOperation) -> Void
 
-    init(onEnd: @escaping (ShelfDragSource, NSDragOperation) -> Void) {
+    init(announcement: String, onEnd: @escaping (ShelfDragSource, NSDragOperation) -> Void) {
+        self.announcement = announcement
         self.onEnd = onEnd
+    }
+
+    func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
+        session.draggingLeaderIndex = 0
+        NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
+            .announcement: announcement, .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        ])
     }
 
     func operationMask(for context: NSDraggingContext) -> NSDragOperation {
@@ -68,6 +77,13 @@ final class ShelfDragOriginView: NSView {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard !isHiddenOrHasHiddenAncestor, let onClick else { return false }
+        cancelPress()
+        onClick(.select)
+        return true
+    }
 
     override func mouseDown(with event: NSEvent) {
         if press != nil { cancelPress() }

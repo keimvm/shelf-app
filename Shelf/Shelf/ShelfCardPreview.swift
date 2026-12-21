@@ -5,14 +5,22 @@ final class ShelfCardPreview: NSView {
     static let blue = NSColor(srgbRed: 0.04, green: 0.37, blue: 0.82, alpha: 1)
     private let ink = NSColor(srgbRed: 0.1, green: 0.18, blue: 0.29, alpha: 1)
     private var face: NSRect {
-        NSRect(x: 5, y: 5, width: bounds.width - 10, height: bounds.height - 52)
+        NSRect(x: 5, y: 5, width: bounds.width - 10, height: bounds.height - 66)
     }
     private var tiny: Bool { bounds.width == ShelfLayout.CardSize.tiny.size.width }
     private var task: Task<Void, Never>?
     private var cover: CardCover = .file { didSet { needsDisplay = true } }
     private var format = ""
     private var icon: NSImage?
-    var isSelected = false { didSet { needsDisplay = true } }
+    var selectionWidth: CGFloat? { didSet { needsDisplay = true } }
+
+    var dragThumbnail: NSImage? {
+        switch cover {
+        case .image(let image), .video(let image), .pdf(let image):
+            NSImage(cgImage: image, size: .zero)
+        default: nil
+        }
+    }
 
     override var isFlipped: Bool { true }
 
@@ -26,7 +34,10 @@ final class ShelfCardPreview: NSView {
         guard item.isAvailable else { cover = .missing; return }
         switch item {
         case .generated(let file, .text):
-            cover = .text(file.cardPreview ?? item.url.deletingPathExtension().lastPathComponent)
+            let text = file.cardPreview ?? item.url.deletingPathExtension().lastPathComponent
+            let preview = Self.textPreview(text)
+            cover = .text(title: preview.title, body: preview.body)
+            setAccessibilityLabel(preview.title)
         case .generated(let file, .webURL):
             cover = .web(file.cardPreview ?? item.url.deletingPathExtension().lastPathComponent)
         case .file, .generated(_, .promise):
@@ -38,10 +49,25 @@ final class ShelfCardPreview: NSView {
         }
     }
 
+    private static func textPreview(_ text: String) -> (title: String, body: String) {
+        if text.first == "<" {
+            let tags = [/<title(?:\s[^>]*)?>(.*?)<\/title\s*>/, /<h1(?:\s[^>]*)?>(.*?)<\/h1\s*>/]
+            let headings = tags.compactMap { tag in
+                text.firstMatch(of: tag.ignoresCase().dotMatchesNewlines())?.1
+                    .replacing(/<[^>]*>/, with: "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            }.filter { !$0.isEmpty }
+            if let title = headings.first { return (title, headings.dropFirst().first ?? "") }
+        }
+        let lines = text.split(maxSplits: 1, whereSeparator: \.isNewline)
+        if lines.count == 2 { return (String(lines[0]), String(lines[1])) }
+        return (String(text.prefix(8)), String(text.dropFirst(8)))
+    }
+
     func reset() {
         task?.cancel()
         task = nil
         icon = nil
+        setAccessibilityLabel(nil)
         cover = .file
     }
 
@@ -60,7 +86,7 @@ final class ShelfCardPreview: NSView {
         paper.setFill()
         outline.fill()
         NSGraphicsContext.restoreGraphicsState()
-        if isSelected {
+        if selectionWidth != nil {
             let ring = NSBezierPath(roundedRect: card.insetBy(dx: -2, dy: -2), xRadius: 20, yRadius: 20)
             ring.lineWidth = 5
             (dark ? NSColor.systemCyan : Self.blue).setStroke()
@@ -76,22 +102,19 @@ final class ShelfCardPreview: NSView {
 
     private func drawCover() {
         switch cover {
-        case .text(let text):
+        case .text(let title, let body):
             gradient(0xe5faf0, 0xcfeee9)
-            let lines = text.split(maxSplits: 1, whereSeparator: \.isNewline)
-            let title = lines.count == 2 ? String(lines[0]) : String(text.prefix(8))
             let size: CGFloat = tiny ? 15 : 18
             let font = NSFont(name: "HiraMinProN-W6", size: size) ?? .systemFont(ofSize: size, weight: .semibold)
             let style = NSMutableParagraphStyle()
-            style.lineBreakMode = .byTruncatingTail
+            style.lineBreakMode = .byTruncatingMiddle
             let top = face.height < 140 ? 46.0 : 53.0
             title.draw(in: NSRect(x: 19, y: top, width: face.width - 28, height: 26),
                        withAttributes: [.font: font, .foregroundColor: color(0x143e40), .paragraphStyle: style])
             if !tiny {
-                let body = lines.count == 2 ? String(lines[1]) : String(text.dropFirst(8))
                 drawBody(body, top: top + 30, fontSize: 12, wrapping: .byCharWrapping)
             }
-            chip("テキスト", symbol: "text.alignleft", tint: color(0x08615e))
+            chip(tiny ? "TXT" : "テキスト", symbol: "text.alignleft", tint: color(0x08615e))
         case .excerpt(let text):
             gradient(0xe5faf0, 0xcfeee9)
             drawBody(text, top: 48, fontSize: 13, wrapping: .byWordWrapping)
@@ -153,21 +176,23 @@ final class ShelfCardPreview: NSView {
     }
 
     private func chip(_ text: String, symbol name: String?, tint: NSColor, dark: Bool = false) {
-        let style = NSMutableParagraphStyle()
-        style.lineBreakMode = .byTruncatingMiddle
         let compact = tiny && name != nil
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = compact ? .byTruncatingTail : .byTruncatingMiddle
         let fontSize: CGFloat = name == nil ? 12 : (compact ? 10 : 11)
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold),
             .foregroundColor: dark ? NSColor.white : ink, .paragraphStyle: style,
         ]
-        let available = compact ? 48 : face.width - (name == nil ? 22 : 56)
+        let x: CGFloat = compact ? 14 : 16
+        let available = name == nil ? face.width - 22 : bounds.width - x - 19 - (selectionWidth ?? 26)
+        guard available > 16 else { return }
         let textWidth = ceil(text.size(withAttributes: attributes).width)
         let showsSymbol = !compact && name != nil && textWidth + 35 <= available
-        let padding: CGFloat = compact ? 4 : 8
+        let padding: CGFloat = compact ? 3 : 8
         let inset: CGFloat = showsSymbol ? 27 : padding
         let width = min(available, textWidth + inset + padding)
-        let rect = NSRect(x: compact ? 14 : 16, y: name == nil ? face.maxY - 34 : 16, width: width, height: 24)
+        let rect = NSRect(x: x, y: name == nil ? max(44, face.maxY - 34) : 16, width: width, height: 24)
         (dark ? ink.withAlphaComponent(0.73) : .white.withAlphaComponent(0.84)).setFill()
         NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
         if showsSymbol, let name { symbol(name, color: tint, in: NSRect(x: 24, y: 21, width: 14, height: 14)) }

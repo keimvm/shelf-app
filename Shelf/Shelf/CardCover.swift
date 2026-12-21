@@ -3,7 +3,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 enum CardCover: Sendable {
-    case text(String), web(String), excerpt(String)
+    case text(title: String, body: String), web(String), excerpt(String)
     case image(CGImage), video(CGImage), pdf(CGImage)
     case html, folder, file, missing
 

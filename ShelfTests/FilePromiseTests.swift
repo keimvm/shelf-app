@@ -118,7 +118,7 @@ final class FilePromiseTests {
         #expect(grid.frame.size == size)
         #expect(screen.contains(panel.frame))
         let dragAll = try #require(view.dragAllOrigin)
-        #expect(dragAll.accessibilityLabel() == "すべての項目をドラッグ（7件）")
+        #expect(dragAll.accessibilityLabel() == "クリックで全選択。ドラッグで渡せる全7件をコピー")
         #expect(textView.string.contains("chosen"))
     }
 
@@ -162,7 +162,6 @@ final class FilePromiseTests {
         let controllerView = try #require(controller.viewController)
         let view = controllerView.view
         let dragAll = try #require(controllerView.dragAllOrigin)
-        let count = try #require(dragAll.descendants.compactMap { $0 as? NSTextField }.first)
         shelf.append([.file(FileReference(url: files.storage.root.appendingPathComponent("missing.txt")))])
         let first = try reader.receive(["a.txt", "b.txt"], into: shelf)
         await first.deliver(to: reader, error: CocoaError(.fileWriteUnknown))
@@ -174,13 +173,14 @@ final class FilePromiseTests {
         await second.deliver(to: reader)
         #expect(try messages() == ["受信待ち 1件・失敗 1件"])
         #expect(!dragAll.isHidden)
-        #expect(count.stringValue == "渡せる1件")
-        #expect(dragAll.accessibilityLabel() == "すべての項目をドラッグ（1件）")
+        let count = try #require(dragAll.descendants.compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("渡せる") })
+        #expect(count.stringValue == "渡せる全1件をドラッグ")
+        #expect(dragAll.accessibilityLabel() == "クリックで全選択。ドラッグで渡せる全1件をコピー")
         let center = NSPoint(x: dragAll.frame.midX, y: dragAll.frame.midY)
         #expect(view.hitTest(view.convert(center, to: view.superview)) === dragAll)
 
         controller.layout = ShelfLayout(columns: 2, cardSize: .tiny)
-        #expect(count.stringValue == "1件")
+        #expect(count.stringValue == "渡せる全1件")
         #expect(!count.isHiddenOrHasHiddenAncestor)
         #expect(try messages() == ["受信待ち 1件・失敗 1件"])
         #expect(view.bounds.width == 252)
@@ -191,8 +191,8 @@ final class FilePromiseTests {
         #expect(!controller.isVisible)
         controller.show(near: .zero)
         #expect(try messages() == ["受信完了・失敗 1件"])
-        #expect(count.stringValue == "渡せる2件")
-        #expect(dragAll.accessibilityLabel() == "すべての項目をドラッグ（2件）")
+        #expect(count.stringValue == "渡せる全2件をドラッグ")
+        #expect(dragAll.accessibilityLabel() == "クリックで全選択。ドラッグで渡せる全2件をコピー")
     }
 
     @Test func lastItemDoesNotHideShelfWhileAFileIsStillArriving() async throws {

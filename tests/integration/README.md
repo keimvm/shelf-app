@@ -1,4 +1,6 @@
-# Markdown のコピーと HTML の受け渡しを通して確認する
+# シェルフからのコピーと受け渡しを確認する
+
+リリース候補で Finder、メール、Safari への受け渡しを調べるときは、[準備](#準備)の後、[3 件から選んだ 2 件を渡す](#3-件から選んだ-2-件を渡す)から始める。
 
 [検証記録 §21](../../docs/verification.md#21-資料のコピーから-html-の再利用まで172026-12-20)の 2 つの操作を、同じ起動中に A、B の順で試す。合格条件は、コピーした Markdown が期待した順序と全文に一致し、Safari と Finder に HTML を渡しても素材と選択が残ること。保存先の HTML と原本は最後にバイト単位で照合する。
 
@@ -51,30 +53,52 @@ tests/integration/run.sh
 
 ## 3 件から選んだ 2 件を渡す
 
-A、B とは独立して試せる。準備で開いた検証用フォルダで次を実行する。
+A、B とは別の起動で試す。準備で開いた検証用フォルダで次を実行する。作業中の変更があれば、コミットと一緒に記録する。
 
 ```sh
-mkdir Selected Attachments
-printf 'PICK_FIRST\n' > One.txt
-printf 'SKIP_SECOND\n' > Two.txt
-printf 'PICK_THIRD\n' > Three.txt
+git rev-parse HEAD
+/usr/bin/python3 ../../transfers.py prepare
+open Transfers
 ```
 
-1. 空のシェルフに `One.txt`、`Two.txt`、`Three.txt` を 1 件ずつ置き、左からこの順に並んでいることを確認する。
-2. 1 枚目と 3 枚目の **＋** を押す。**1** が付いたカードの本体を Finder の **Selected** へドラッグする。シェルフには `Two.txt` だけが残る。
-3. `Two.txt` を **×** で外し、再び手順 1 の順に置く。同じ 2 件を選び、宛先を空にしたメールの新規メッセージの本文へドラッグする。添付は `One.txt` と `Three.txt` の 2 件だけで、シェルフには `Two.txt` だけが残る。
-4. 添付を **Attachments** に保存し、メールは送信せずに閉じる。以下の照合で、各フォルダの一覧に選んだ 2 件だけが出て、すべての `cmp` が成功することを確認する。
+Finder のリスト表示で **Left** と **Right** だけを展開する。保存先のフォルダは同じウインドウに閉じたまま並べる。棚が隠れたら **検証** メニューから **シェルフを表示** を選ぶ。
+
+1. 空の棚に `Left/One.txt`、`Right/Two.txt`、`Right/Three.txt` をこの順に置く。
+2. 1 枚目と 3 枚目の **＋** を押す。番号が **1** と **2** になり、下部の **2件選択中** と右上の **全3件をドラッグ** が同時に見えることを確認する。
+3. 番号 **1** のカード本体をドラッグし、シェルフ内で離して中止する。3 件と選択順が残ることを確認する。
+4. 下表の各行を手順 1、2 の状態から試す。各回の後に残りを確認して棚を空にする。Finder では表にあるフォルダ名にドロップする。
+
+| ドラッグ元 | 渡す先 | 届くファイル | 棚に残るファイル |
+|---|---|---|---|
+| 未選択の 2 枚目 | Single | Two.txt | One.txt、Three.txt の順に選択中 |
+| 番号 1 のカード | Selected | One.txt、Three.txt | Two.txt |
+| 右上の全件 | All | One.txt、Two.txt、Three.txt | なし |
+| 番号 1 のカード | メールの新規メッセージの本文 | One.txt、Three.txt | Two.txt |
+
+メールは宛先を空にする。添付が 2 件だけであることを確認し、本文の添付をすべて選んで **Attachments** へまとめてドラッグする。2 ファイルまたは 1 つのテキストクリッピングを保存できる。メールは送信せず、下書きも保存せずに閉じる。
+
+### 同じ HTML と ZIP をもう一度渡す
+
+1. 検証用フォルダで `./board A` を実行し、空のシェルフで **ペースト** を押す。カードを選んで **HTML ファイルにする** を押す。
+2. 下部の `index.html` をシェルフ内で離して中止する。`open -a Safari Transfers/Photo.html` で開いた検証用タブに同じ結果をドラッグする。**回答 A** が表示され、再読み込みで **Loaded** の値が変わることを確認してタブを閉じる。
+3. 同じ結果を Finder の **HTML** に渡す。元の 1 件と選択、HTML の結果が残ることを確認する。
+4. `./board url` を実行して **ペースト** を押す。`open -a Safari Transfers/Photo.html` で開いた画像をシェルフへドラッグし、受信の完了を待つ。テキスト、リンク、受信ファイルの順に並ぶ。リンク先は開かない。
+5. 右上をクリックして 3 件を全選択し、**ZIP にまとめる** を押す。`Okineko.zip` をシェルフ内で離して中止し、同じ結果を **Zip1** と **Zip2** に 1 回ずつ渡す。各操作の後、3 件と選択順、ZIP の結果が残ることを確認する。
+6. 番号付きカードをシェルフ内で離して中止し、同じ状態が残ることを確認する。そのカードを **Generated** に渡すと棚が空になる。
+7. 検証用タブを閉じ、**検証** メニューから **Okineko を終了** を選ぶ。検証用フォルダで次を実行する。
 
 ```sh
-for folder in Selected Attachments; do
-    ls -1 "$folder"
-    cmp One.txt "$folder/One.txt" && cmp Three.txt "$folder/Three.txt" || break
-done
+/usr/bin/python3 ../../transfers.py check
+./board release
 ```
+
+`check` は原本と各保存先のファイル名、件数、内容を照合する。ZIP は 2 個のバイト列、収録順と展開後の各ファイルも調べる。メールのクリッピングは [Attachments.swift](Attachments.swift) で添付名と内容を読み取る。失敗時は検証用フォルダを残し、新しい起動でやり直す。
+
+`prepare` が出力する OS、Xcode、各アプリの版とビルド、対象のコミット、各操作後の棚、Safari の再読み込み、`check` の結果を記録する。Swift テストと実ドラッグの結果は分ける。
 
 ## 終了後に照合する
 
-**検証** メニューから **Okineko を終了** を選び、検証用フォルダで次を実行する。
+A、B の操作を終えたら **検証** メニューから **Okineko を終了** を選ぶ。検証用フォルダで次を実行する。
 
 ```sh
 cmp A.txt A/index.html && cmp B.txt B/index.html && shasum -a 256 -c originals.sha

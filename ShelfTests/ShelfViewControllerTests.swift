@@ -50,6 +50,119 @@ final class ShelfViewControllerTests {
         controller.view.descendants.compactMap { $0 as? NSTextField }.filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.stringValue)
     }
 
+    private func dropFiles(_ urls: [URL]) throws {
+        let drop = try #require(controller.view.subviews.compactMap { $0 as? ShelfDropView }.first)
+        clipboard.board.clearContents()
+        try #require(clipboard.board.writeObjects(urls as [NSURL]))
+        try #require(drop.onDrop?(clipboard.board) == true)
+        controller.view.layoutSubtreeIfNeeded()
+    }
+
+    private func startWithFiles(_ urls: [URL], layout: ShelfLayout = ShelfLayout()) throws {
+        startEmpty()
+        controller.onSizeChange = { [unowned self] in window.setContentSize(controller.panelSize) }
+        controller.shelfLayout = layout
+        try dropFiles(urls)
+    }
+
+    private func duplicateBadge() throws -> NSTextField {
+        let badges = controller.view.descendants.compactMap { $0 as? NSTextField }.filter {
+            $0.stringValue == "追加済み" && !$0.isHiddenOrHasHiddenAncestor
+        }
+        try #require(badges.count == 1)
+        return badges[0]
+    }
+
+    @Test func duplicateDropRevealsTheOriginalAndKeepsThePreviewAndOrder() throws {
+        let urls = try (1...6).map { try files.makeFile("\($0).html", contents: "Page \($0)") }
+        try startWithFiles(urls)
+        let before = shelf.items
+        try controller.cell(5).onSelect?(before[5].id, true)
+        try controller.cell(4).onSelect?(before[4].id, true)
+        try controller.press("Markdown にまとめる")
+        let body = try #require(controller.textPreview?.string)
+
+        try dropFiles([urls[0], urls[5]])
+        #expect(shelf.items == before)
+        let first = try controller.cell(0).view
+        #expect(first.visibleRect.contains(first.bounds))
+        let badge = try duplicateBadge()
+        #expect(first.bounds.contains(badge.convert(badge.bounds, to: first)))
+        #expect(!messages.contains("6件追加しました"))
+        #expect(controller.selectedIDs == [before[5].id, before[4].id])
+        #expect(controller.textPreview?.string == body)
+
+        let sameName = try files.storage.makeFolder().appendingPathComponent("1.html")
+        try Data("Other page".utf8).write(to: sameName)
+        try dropFiles([urls[0], sameName, urls[2]])
+        #expect(shelf.items.map(\.url) == urls + [sameName])
+        #expect(messages.contains("1件追加しました"))
+        #expect(!messages.contains("追加済み"))
+        let last = try controller.cell(6).view
+        #expect(last.visibleRect.contains(last.bounds))
+        #expect(controller.selectedIDs == [before[5].id, before[4].id])
+        #expect(controller.textPreview?.string == body)
+    }
+
+    @Test func duplicateBadgeFollowsTheCardWithoutInterceptingClicks() throws {
+        let urls = try (1...4).map { try files.makeFile("\($0).txt") }
+        try startWithFiles(urls, layout: ShelfLayout(columns: 2, cardSize: .tiny))
+        try dropFiles([urls[1]])
+        try dropFiles([urls[2]])
+        let strip = try #require(controller.view.descendants.compactMap { $0 as? CardStrip }.first)
+        let cell = try controller.cell(2)
+        cell.isHovered = true
+        let badge = try duplicateBadge()
+        let rect = badge.convert(badge.bounds, to: cell.view)
+        let center = cell.view.convert(NSPoint(x: rect.midX, y: rect.midY), to: strip.superview)
+        #expect(cell.view.bounds.contains(rect))
+        #expect(strip.hitTest(center) === cell.view)
+        for button in cell.view.subviews.compactMap({ $0 as? NSButton }) {
+            #expect(!button.frame.intersects(rect))
+        }
+    }
+
+    @Test(arguments: ShelfLayout.CardSize.allCases)
+    func adjacentCardsMatchTheArrowsAtBothEndsAndInTheMiddle(size: ShelfLayout.CardSize) throws {
+        let urls = try (1...4).map { try files.makeFile("\($0).txt") }
+        try startWithFiles(urls, layout: ShelfLayout(columns: 2, cardSize: size))
+        let strip = try #require(controller.view.descendants.compactMap { $0 as? CardStrip }.first)
+        let arrows = strip.pager.arrangedSubviews.compactMap { $0 as? NSButton }
+        let previous = try #require(arrows.first)
+        let next = try #require(arrows.last)
+        func check(_ first: Int) throws {
+            controller.view.layoutSubtreeIfNeeded()
+            #expect(messages.contains("\(first + 1)〜\(first + 2) / 4"))
+            #expect(previous.isEnabled == (first > 0))
+            #expect(next.isEnabled == (first < 2))
+            for index in first...(first + 1) {
+                let card = try controller.cell(index).view
+                #expect(card.visibleRect.contains(card.bounds))
+            }
+            for index in [first - 1, first + 2] where shelf.items.indices.contains(index) {
+                let card = try controller.cell(index).view
+                let visible = card.visibleRect.intersection(card.bounds)
+                #expect(visible.width > 5)
+                #expect(visible.width < card.bounds.width)
+                let point = card.convert(NSPoint(x: visible.midX, y: visible.midY), to: strip.superview)
+                #expect(strip.hitTest(point) === strip)
+            }
+        }
+        try check(2)
+        previous.performClick(nil)
+        try check(1)
+        strip.contentView.scroll(to: .zero)
+        try check(0)
+        next.performClick(nil)
+        try check(1)
+        controller.shelfLayout = ShelfLayout(columns: 4, cardSize: size)
+        #expect(strip.pager.isHidden)
+        for index in shelf.items.indices {
+            let card = try controller.cell(index).view
+            #expect(card.visibleRect.contains(card.bounds))
+        }
+    }
+
     @Test(arguments: [
         ("A.PNG", ToolInput.png), ("A.JpG", .jpeg), ("A.JPEG", .jpeg), ("A.HEIC", .heic),
         ("A.TXT", .txt), ("A.htm", .html), ("A.HTML", .html), ("A.pdf", .other), (".env", .other),
@@ -251,6 +364,10 @@ final class ShelfViewControllerTests {
         try controller.press("HTML ファイルにする")
         resize()
         let origin = try #require(controller.resultOrigin(named: "preview.html"))
+        #expect(origin.accessibilityValue() as? String == "HTML 1件")
+        let drag = try controller.drag(origin)
+        #expect(drag.image.accessibilityDescription == "HTML 1件をコピー、preview.html")
+        drag.end([])
         #expect(controller.view.bounds.contains(origin.convert(origin.bounds, to: controller.view)))
         for label in origin.descendants.compactMap({ $0 as? NSTextField }) {
             #expect(label.frame.width >= label.fittingSize.width)
@@ -378,6 +495,110 @@ final class ShelfViewControllerTests {
         #expect(icon.isDescendant(of: dropView))
         #expect(dropView.registeredDraggedTypes.contains(.fileURL))
         #expect(icon.registeredDraggedTypes.isEmpty)
+    }
+
+    @Test func sameNamesShowOnlyTheFoldersNeededToTellOriginalsApart() throws {
+        startEmpty()
+        func original(_ folder: String) throws -> ShelfItem {
+            let directory = files.storage.root.appendingPathComponent(folder)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let file = directory.appendingPathComponent("校正.txt")
+            try Data(folder.utf8).write(to: file)
+            return .file(FileReference(url: file))
+        }
+        let osaka = try original("大阪/朝刊")
+        let tokyo = try original("東京/朝刊")
+        let evening = try original("東京/夕刊")
+        shelf.append([osaka])
+        #expect(try controller.cell(0).view.toolTip == "校正.txt\n原本")
+        shelf.append([tokyo, evening])
+        #expect(messages.contains("原本 · 大阪/朝刊"))
+        #expect(messages.contains("原本 · 東京/朝刊"))
+        #expect(messages.contains("原本 · 夕刊"))
+        #expect(try controller.cell(0).view.toolTip == "校正.txt\n原本 · 大阪/朝刊")
+        #expect(try controller.cell(0).textField?.stringValue == "校正.txt")
+        let origin = try #require(try controller.cell(0).view as? ShelfDragOriginView)
+        #expect(origin.accessibilityLabel() == "校正.txt\n原本 · 大阪/朝刊")
+        #expect(origin.accessibilityHelp() == "ドラッグでこの1件をコピー")
+        let drag = try controller.drag(origin)
+        #expect(drag.writers as? [URL] == [osaka.url])
+        drag.end([])
+        let renamed = tokyo.url.deletingLastPathComponent().appendingPathComponent("別名.txt")
+        try FileManager.default.moveItem(at: tokyo.url, to: renamed)
+        shelf.refreshFiles()
+        #expect(try controller.cell(0).view.toolTip == "校正.txt\n原本 · 朝刊")
+        #expect(try controller.cell(1).view.toolTip == "別名.txt\n原本")
+        shelf.remove([evening.id])
+        #expect(try controller.cell(0).view.toolTip == "校正.txt\n原本")
+    }
+
+    @Test func temporaryItemsShowTheirSourcesAndNeverTheirStorageFolders() throws {
+        startEmpty()
+        let first = TestFiles(), second = TestFiles()
+        let received = try [first, second].map {
+            ShelfItem.generated(GeneratedFile(url: try $0.makeFile("同名.txt")), .promise)
+        }
+        shelf.append([.file(FileReference(url: try files.makeFile("同名.txt")))] + received)
+        #expect(try controller.cell(0).view.toolTip == "同名.txt\n原本")
+        #expect(try controller.cell(1).view.toolTip == "同名.txt\n受信 1・一時")
+        #expect(try controller.cell(2).view.toolTip == "同名.txt\n受信 2・一時")
+        shelf.remove([received[0].id])
+        #expect(try controller.cell(1).view.toolTip == "同名.txt\n受信・一時")
+        try paste("メモ", as: .string)
+        try paste("https://example.invalid/one", as: .URL)
+        #expect(messages.contains("一時テキスト"))
+        #expect(messages.contains("一時リンク"))
+        #expect(opened.isEmpty)
+    }
+
+    @Test func pastedHTMLHeadingsOnlyChangeThePreview() throws {
+        startEmpty()
+        let html = [
+            "<!DOCTYPE html>\n<html><head><TITLE lang='ja'>朝刊\n 特集</title></head>",
+            "<!DOCTYPE html>\n<html><body><h1 id='news'>夕刊の<strong>記事</strong></h1>",
+            "<!DOCTYPE html>\n" + String(repeating: "x", count: 256) + "<title>範囲外</title>",
+        ]
+        for text in html { try paste(text, as: .string) }
+        #expect(shelf.items.map(\.name) == ["<!DOCTYPE html>.txt", "<!DOCTYPE html> 2.txt", "<!DOCTYPE html> 3.txt"])
+        for (index, title) in ["朝刊 特集", "夕刊の記事", "<!DOCTYPE html>"].enumerated() {
+            let cell = try controller.cell(index)
+            let preview = try #require(cell.view.subviews.first { $0 is ShelfCardPreview })
+            #expect(preview.accessibilityLabel() == title)
+            let item = shelf.items[index]
+            #expect(try Data(contentsOf: item.url) == Data(html[index].utf8))
+        }
+    }
+
+    @Test func longCaptionsKeepTheSerialWithTheExtensionAndClearTheControls() throws {
+        startEmpty()
+        let names = [
+            ("調べもの6.webloc", "6.webloc"),
+            ("長い日本語のファイル名と連番の折り返し_0029.txt", "0029.txt"),
+            ("123456789.webloc", "9.webloc"),
+        ]
+        shelf.append(try names.map { .file(FileReference(url: try files.makeFile($0.0))) })
+        for size in ShelfLayout.CardSize.allCases {
+            controller.shelfLayout = ShelfLayout(columns: 3, cardSize: size)
+            window.setContentSize(controller.panelSize)
+            for (index, (name, suffix)) in names.enumerated() {
+                let cell = try controller.cell(index)
+                cell.selectionNumber = 123
+                cell.isHovered = true
+                cell.view.layoutSubtreeIfNeeded()
+                let label = try #require(cell.textField)
+                #expect(label.stringValue.replacingOccurrences(of: "\n", with: "") == name)
+                #expect(label.stringValue.hasSuffix(suffix))
+                let fields = cell.view.subviews.compactMap { $0 as? NSTextField }
+                let source = try #require(fields.first { $0.stringValue == "原本" })
+                #expect(!label.frame.intersects(source.frame))
+                let card = cell.view.bounds.insetBy(dx: 5, dy: 5)
+                let buttons = cell.view.subviews.compactMap { $0 as? NSButton }
+                for field in [source, label] {
+                    #expect(card.contains(field.frame))
+                    #expect(buttons.allSatisfy { !$0.frame.intersects(field.frame) })
+                }
+            }
+        }
     }
 
     @Test func onlyReleasingInsideTheSameItemBelowTheDragThresholdSelectsIt() throws {
@@ -562,8 +783,8 @@ final class ShelfViewControllerTests {
         cell.prepareForReuse()
         try click(0, count: 2)
         try click(0)
-        cell.item = .generated(first, .text)
-        cell.item = .file(file)
+        cell.show(.generated(first, .text))
+        cell.show(.file(file))
         try click(0, count: 2)
         try click(0)
         try removeButton(in: origin).performClick(nil)
@@ -670,6 +891,7 @@ final class ShelfViewControllerTests {
         let origin = try itemView(named: a.name)
         let selected = try controller.drag(origin)
         #expect(selected.writers as? [URL] == [c.url, a.url])
+        #expect(selected.image.accessibilityDescription == "選択分2件をコピー、c.txt")
         selected.end([])
         origin.mouseUp(with: try event(.leftMouseUp, in: origin))
         #expect(controller.selectedIDs == [c.id, a.id])
@@ -678,9 +900,11 @@ final class ShelfViewControllerTests {
 
         let all = try controller.drag(#require(controller.dragAllOrigin))
         #expect(all.writers as? [URL] == [a.url, b.url, c.url])
+        #expect(all.image.accessibilityDescription == "全3件をコピー、a.txt")
         all.end([])
         let single = try controller.drag(itemView(named: b.name))
         #expect(single.writers as? [URL] == [b.url])
+        #expect(single.image.accessibilityDescription == "この1件をコピー、b.txt")
         single.end(.copy)
         #expect(shelf.items == [a, c])
         #expect(controller.selectedIDs == [c.id, a.id])
@@ -702,6 +926,7 @@ final class ShelfViewControllerTests {
         let drag = try controller.drag(itemView(named: c.name))
         let urls = try #require(drag.writers as? [URL])
         #expect(urls == [a.url, c.url])
+        #expect(drag.image.accessibilityDescription == "選択分2件をコピー、a.txt")
         #expect(try urls.map { try String(contentsOf: $0, encoding: .utf8) } == ["A", "C"])
         drag.end(.copy)
         #expect(shelf.items == [b])
@@ -728,6 +953,7 @@ final class ShelfViewControllerTests {
         let replacement = ShelfItem.file(FileReference(url: try files.makeFile(a.name, contents: "NEW")))
         let late = try clipboard.dropText("late", into: shelf, using: reader)
         shelf.append([replacement])
+        #expect(drag.image.accessibilityDescription == "選択分2件をコピー、renamed.txt")
         drag.end(.copy)
         #expect(shelf.items == [b, late, replacement])
         #expect(controller.selectedIDs == [b.id])
@@ -751,10 +977,45 @@ final class ShelfViewControllerTests {
         } else {
             let drag = try controller.drag(origin)
             #expect(drag.writers as? [URL] == [c.url])
+            #expect(drag.image.accessibilityDescription == "選択分1件をコピー、c.txt")
             drag.end(.copy)
             #expect(shelf.items.map(\.id) == [a.id, b.id])
             #expect(controller.selectedIDs == [a.id])
         }
+    }
+
+    @Test func dragPreviewSkipsTheMissingLeaderAndStaysFixedWhenMoreItemsArrive() throws {
+        let (a, b, c) = try selectThirdThenFirst()
+        try FileManager.default.removeItem(at: c.url)
+        let selected = try controller.drag(itemView(named: a.name))
+        #expect(selected.writers as? [URL] == [a.url])
+        #expect(selected.image.accessibilityDescription == "選択分1件をコピー、a.txt")
+        #expect(try controller.cell(2).view.accessibilityHelp() == "ドラッグで選択分1件をコピー")
+        selected.end([])
+        let all = try #require(controller.dragAllOrigin)
+        let drag = try controller.drag(all)
+        let late = try clipboard.dropText("late", into: shelf, using: reader)
+        #expect(all.accessibilityLabel() == "クリックで全選択。ドラッグで渡せる全3件をコピー")
+        #expect(drag.writers as? [URL] == [a.url, b.url])
+        #expect(drag.image.accessibilityDescription == "全2件をコピー、a.txt")
+        drag.end(.copy)
+        #expect(shelf.items.map(\.id) == [c.id, late.id])
+    }
+
+    @Test func dragAllExcludesAnArrivalDuringTheFileRefresh() throws {
+        let (a, b, c) = try selectThirdThenFirst()
+        try FileManager.default.removeItem(at: a.url)
+        let late = ShelfItem.file(FileReference(url: try files.makeFile("late.txt")))
+        let reload = shelf.onChange
+        shelf.onChange = { [weak shelf] in
+            shelf?.onChange = reload
+            shelf?.append([late])
+        }
+        let drag = try controller.drag(#require(controller.dragAllOrigin))
+        #expect(drag.writers as? [URL] == [b.url, c.url])
+        #expect(drag.image.accessibilityDescription == "全2件をコピー、b.txt")
+        drag.end(.copy)
+        #expect(shelf.items.map(\.id) == [a.id, late.id])
     }
 
     @Test func draggingOrOpeningAMenuCancelsTheClick() throws {
@@ -782,11 +1043,11 @@ final class ShelfViewControllerTests {
         var drags = 0
         cell.onDragOut = { _, _ in drags += 1 }
         origin.mouseDown(with: try event(.leftMouseDown, in: origin))
-        if reuse { cell.prepareForReuse() } else { cell.item = .generated(second, .text) }
+        if reuse { cell.prepareForReuse() } else { cell.show(.generated(second, .text)) }
         origin.mouseDragged(with: try event(.leftMouseDragged, in: origin, x: 24))
         #expect(drags == 0)
         origin.mouseDown(with: try event(.leftMouseDown, in: origin))
-        if reuse { cell.prepareForReuse() } else { cell.item = .generated(first, .text) }
+        if reuse { cell.prepareForReuse() } else { cell.show(.generated(first, .text)) }
         origin.mouseUp(with: try event(.leftMouseUp, in: origin))
         #expect(controller.selectedIDs.isEmpty)
     }
@@ -872,7 +1133,7 @@ final class ShelfViewControllerTests {
         let accepted = reader.read(clipboard.board) { [shelf] in shelf.append($0) }
         try #require(accepted)
         let all = try #require(controller.dragAllOrigin)
-        #expect(all.accessibilityLabel() == "すべての項目をドラッグ（1件）")
+        #expect(all.accessibilityLabel() == "クリックで全選択。ドラッグで渡せる全1件をコピー")
         #expect(messages.contains("見つかりません"))
         all.mouseDown(with: try event(.leftMouseDown, in: all))
         all.mouseUp(with: try event(.leftMouseUp, in: all))
@@ -886,7 +1147,7 @@ final class ShelfViewControllerTests {
         }
         shelf.refreshFiles()
         #expect(!messages.contains("見つかりません"))
-        #expect(all.accessibilityLabel() == "すべての項目をドラッグ（2件）")
+        #expect(all.accessibilityLabel() == "クリックで全選択。ドラッグで渡せる全2件をコピー")
         let drag = try controller.drag(all)
         #expect(drag.writers as? [URL] == [other, file])
         drag.end([])
@@ -933,7 +1194,7 @@ final class ShelfViewControllerTests {
         #expect(controller.selectedIDs.isEmpty)
         cell.prepareForReuse()
         #expect(origin.onQuickLook == nil)
-        cell.item = .generated(first, .text)
+        cell.show(.generated(first, .text))
         #expect(origin.onQuickLook == nil)
         #expect(!origin.subviews.contains { $0.toolTip == "クイックルック" })
     }
@@ -1043,7 +1304,7 @@ extension ShelfViewController {
         }
     }
 
-    func drag(_ origin: ShelfDragOriginView, count: Int = 1) throws -> (writers: [Any], end: (NSDragOperation) -> Void) {
+    func drag(_ origin: ShelfDragOriginView, count: Int = 1) throws -> (writers: [Any], image: NSImage, end: (NSDragOperation) -> Void) {
         var started: ([NSDraggingItem], ShelfDragSource)?
         let start = startDragging
         defer { startDragging = start }
@@ -1057,12 +1318,16 @@ extension ShelfViewController {
         let (items, source) = try #require(started)
         #expect(source.operationMask(for: .outsideApplication) == .copy)
         #expect(source.operationMask(for: .withinApplication).isEmpty)
-        return (items.map(\.item), source.end)
+        let image = try #require(items.first?.imageComponents?.first?.contents as? NSImage)
+        #expect(items.dropFirst().flatMap { $0.imageComponents ?? [] }.allSatisfy { $0.contents == nil })
+        #expect(image.accessibilityDescription == source.announcement)
+        #expect(image.tiffRepresentation != nil)
+        return (items.map(\.item), image, source.end)
     }
 
     func dragResult(named name: String = "index.html") throws -> (provider: NSFilePromiseProvider, end: (NSDragOperation) -> Void) {
         let origin = try #require(resultOrigin(named: name))
-        let (writers, end) = try drag(origin)
+        let (writers, _, end) = try drag(origin)
         try #require(writers.count == 1)
         let provider = try #require(writers.first as? NSFilePromiseProvider)
         let delegate = try #require(provider.delegate)
