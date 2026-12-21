@@ -3,6 +3,10 @@ import AppKit
 final class ShelfItemView: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("ShelfItemView")
 
+    private static let controlInset: CGFloat = 15
+    private static let controlSize: CGFloat = 26
+    static let cornerControlExtent = controlInset + controlSize
+
     var onDragOut: ((ShelfItem.ID, NSEvent) -> Void)?
     var onSelect: ((ShelfItem.ID, _ command: Bool) -> Void)?
     var onOpen: ((ShelfItem.ID) -> Void)?
@@ -45,9 +49,11 @@ final class ShelfItemView: NSCollectionViewItem {
             number.attributedTitle = NSAttributedString(string: selectionNumber.map(String.init) ?? "", attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white,
             ])
-            let width = max(26, ceil(number.attributedTitle.size().width) + 10)
+            let width = max(Self.controlSize, ceil(number.attributedTitle.size().width) + 10)
             preview.selectionWidth = showsSelection ? width : nil
-            number.frame = NSRect(x: container.bounds.maxX - 15 - width, y: container.bounds.maxY - 41, width: width, height: 26)
+            number.frame = NSRect(x: container.bounds.maxX - Self.controlInset - width,
+                                  y: container.bounds.maxY - Self.cornerControlExtent,
+                                  width: width, height: Self.controlSize)
             number.imagePosition = showsSelection ? .noImage : .imageOnly
             guard selectionNumber != oldValue, showsSelection, container.window?.isVisible == true,
                   !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
@@ -127,7 +133,8 @@ final class ShelfItemView: NSCollectionViewItem {
         if quickLookButton == nil {
             let button = FirstMouseButton(image: NSImage(systemSymbolName: "eye", accessibilityDescription: nil)!,
                                           target: self, action: #selector(previewFile(_:)))
-            button.frame = NSRect(x: view.bounds.maxX - 41, y: 64, width: 26, height: 26)
+            button.frame = NSRect(x: view.bounds.maxX - Self.cornerControlExtent, y: 64,
+                                  width: Self.controlSize, height: Self.controlSize)
             button.autoresizingMask = .minXMargin
             button.toolTip = "クイックルック"
             button.isHidden = !isHovered
@@ -195,7 +202,7 @@ final class ShelfItemView: NSCollectionViewItem {
         removeButton.autoresizingMask = .minYMargin
         removeButton.toolTip = "シェルフから外す"
         removeButton.isHidden = true
-        number.frame.size = NSSize(width: 26, height: 26)
+        number.frame.size = NSSize(width: Self.controlSize, height: Self.controlSize)
         number.autoresizingMask = [.minXMargin, .minYMargin]
         style(removeButton)
         style(number)

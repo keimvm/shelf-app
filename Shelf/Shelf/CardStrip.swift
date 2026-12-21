@@ -6,7 +6,7 @@ final class CardStrip: NSScrollView {
     private var firstIndex: Int { max(0, Int((contentView.bounds.minX / step).rounded())) }
 
     let cards = NSCollectionView()
-    var cardArea: NSRect { contentView.bounds.insetBy(dx: ShelfLayout.inset, dy: 0) }
+    var interactiveCardArea: NSRect { contentView.bounds.insetBy(dx: ShelfLayout.inset, dy: 0) }
     let pager = NSStackView()
     private let range = NSTextField(labelWithString: "")
     private lazy var previous = pageButton(-1, symbol: "chevron.left", label: "前のカード")
@@ -38,10 +38,9 @@ final class CardStrip: NSScrollView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    // Scroll over a card edge without activating its partially visible controls.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
-        return cardArea.contains(contentView.convert(point, from: superview)) ? hit : self
+        return interactiveCardArea.contains(contentView.convert(point, from: superview)) ? hit : self
     }
 
     private func pageButton(_ direction: Int, symbol: String, label: String) -> NSButton {
@@ -122,7 +121,7 @@ final class CardStrip: NSScrollView {
         onScroll?()
         guard count > 0, !pager.isHidden else { return }
         let first = min(count - 1, firstIndex)
-        let last = min(count, first + Int((cardArea.width / step).rounded()))
+        let last = min(count, first + Int((interactiveCardArea.width / step).rounded()))
         range.stringValue = "\(first + 1)〜\(last) / \(count)"
         previous.isEnabled = contentView.bounds.minX > 1
         next.isEnabled = contentView.bounds.maxX < cards.bounds.width - 1
@@ -133,8 +132,8 @@ private final class DuplicateBadge: NSView {
     init(over card: NSRect) {
         let label = settingsLabel("追加済み", size: 11, weight: .semibold, color: .white)
         var frame = NSRect(origin: .zero, size: label.fittingSize).insetBy(dx: -6, dy: -4)
-        // Leave room for Quick Look on the smallest cards.
-        frame.origin.x = min(card.midX - frame.width / 2, card.maxX - 44 - frame.width)
+        let quickLookMinX = card.maxX - ShelfItemView.cornerControlExtent
+        frame.origin.x = min(card.midX - frame.width / 2, quickLookMinX - 3 - frame.width)
         frame.origin.y = card.midY - frame.height / 2
         super.init(frame: frame)
         wantsLayer = true

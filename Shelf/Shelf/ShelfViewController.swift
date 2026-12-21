@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     static let handleHeight: CGFloat = 55
+    private static let toolbarInset: CGFloat = 17
 
     /// Called when the hide button is clicked.
     var onHide: (() -> Void)?
@@ -286,7 +287,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             handle.message.leadingAnchor.constraint(greaterThanOrEqualTo: pasteButton.trailingAnchor, constant: 6),
             handle.message.trailingAnchor.constraint(lessThanOrEqualTo: dragAll.leadingAnchor, constant: -6),
 
-            hideButton.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 17),
+            hideButton.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: Self.toolbarInset),
             hideButton.widthAnchor.constraint(equalToConstant: 30),
             hideButton.heightAnchor.constraint(equalToConstant: 30),
             hideButton.centerYAnchor.constraint(equalTo: handle.centerYAnchor),
@@ -294,7 +295,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             pasteButton.leadingAnchor.constraint(equalTo: hideButton.trailingAnchor, constant: 6),
             pasteButton.centerYAnchor.constraint(equalTo: handle.centerYAnchor),
 
-            dragAll.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -17),
+            dragAll.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -Self.toolbarInset),
             dragAll.centerYAnchor.constraint(equalTo: handle.centerYAnchor),
             dragAll.heightAnchor.constraint(equalToConstant: 40),
 
@@ -420,8 +421,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         dragAllCount.font = .monospacedDigitSystemFont(ofSize: narrow ? 10 : 12, weight: .semibold)
         dragAllCount.stringValue = count + "をドラッグ"
         dragAllClick.stringValue = clear ? "クリックで全解除" : "クリックで全選択"
-        // Leave the 36 pt handle clear, including the toolbar's 17 pt trailing inset.
-        let room = shelfLayout.size.width / 2 - 18 - 17
+        let room = (shelfLayout.size.width - ShelfHandleView.gripWidth) / 2 - Self.toolbarInset
         if compactTools && dragAll.fittingSize.width >= room {
             dragAllGrip.isHidden = false
             dragAllCount.stringValue = count
@@ -986,7 +986,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private func updateHover() {
         guard let window = view.window else { return }
         let point = collectionView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        let hovered = strip.cardArea.contains(point) ? collectionView.indexPathForItem(at: point) : nil
+        let hovered = strip.interactiveCardArea.contains(point) ? collectionView.indexPathForItem(at: point) : nil
         for indexPath in collectionView.indexPathsForVisibleItems() {
             (collectionView.item(at: indexPath) as? ShelfItemView)?.isHovered = indexPath == hovered
         }
@@ -997,10 +997,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         beginDragOut(ids, scope: ids.count > 1 ? .selection : .single, event: event)
     }
 
-    /// Refreshing files can change the selection or append items. Keep the IDs and order from the gesture.
-    private func beginDragOut(_ requested: [ShelfItem.ID], scope: ShelfDragPreview.Scope, event: NSEvent) {
+    private func beginDragOut(_ idsAtDragStart: [ShelfItem.ID], scope: ShelfDragPreview.Scope, event: NSEvent) {
         let byID = shelf.refreshFiles().byID
-        let available = requested.compactMap { id -> ShelfItem? in
+        let available = idsAtDragStart.compactMap { id -> ShelfItem? in
             guard let item = byID[id], item.isAvailable else { return nil }
             return item
         }
@@ -1112,6 +1111,7 @@ extension ShelfViewController: NSMenuDelegate {
 
 /// Top strip that moves the panel. A grip is drawn in the middle.
 private final class ShelfHandleView: NSView {
+    static let gripWidth: CGFloat = 36
     let message = settingsLabel("", size: 11, weight: .semibold)
     private var dismissal: Task<Void, Never>?
 
@@ -1156,7 +1156,7 @@ private final class ShelfHandleView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard message.isHidden else { return }
-        let grip = NSRect(x: bounds.midX - 18, y: bounds.midY - 2, width: 36, height: 4)
+        let grip = NSRect(x: bounds.midX - Self.gripWidth / 2, y: bounds.midY - 2, width: Self.gripWidth, height: 4)
         NSColor.tertiaryLabelColor.setFill()
         NSBezierPath(roundedRect: grip, xRadius: 2, yRadius: 2).fill()
     }
