@@ -493,6 +493,108 @@ final class ShelfViewControllerTests {
         #expect(icon.registeredDraggedTypes.isEmpty)
     }
 
+    @Test func sameNamesShowOnlyTheFoldersNeededToTellOriginalsApart() throws {
+        startEmpty()
+        func original(_ folder: String) throws -> ShelfItem {
+            let directory = files.storage.root.appendingPathComponent(folder)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let file = directory.appendingPathComponent("校正.txt")
+            try Data(folder.utf8).write(to: file)
+            return .file(FileReference(url: file))
+        }
+        let osaka = try original("大阪/朝刊")
+        let tokyo = try original("東京/朝刊")
+        let evening = try original("東京/夕刊")
+        shelf.append([osaka])
+        #expect(try controller.cell(0).view.toolTip == "校正.txt\n原本")
+        shelf.append([tokyo, evening])
+        #expect(messages.contains("原本 · 大阪/朝刊"))
+        #expect(messages.contains("原本 · 東京/朝刊"))
+        #expect(messages.contains("原本 · 夕刊"))
+        #expect(try controller.cell(0).view.toolTip == "校正.txt\n原本 · 大阪/朝刊")
+        #expect(try controller.cell(0).textField?.stringValue == "校正.txt")
+        let origin = try #require(try controller.cell(0).view as? ShelfDragOriginView)
+        let drag = try controller.drag(origin)
+        #expect(drag.writers as? [URL] == [osaka.url])
+        drag.end([])
+        let renamed = tokyo.url.deletingLastPathComponent().appendingPathComponent("別名.txt")
+        try FileManager.default.moveItem(at: tokyo.url, to: renamed)
+        shelf.refreshFiles()
+        #expect(try controller.cell(0).view.toolTip == "校正.txt\n原本 · 朝刊")
+        #expect(try controller.cell(1).view.toolTip == "別名.txt\n原本")
+        shelf.remove([evening.id])
+        #expect(try controller.cell(0).view.toolTip == "校正.txt\n原本")
+    }
+
+    @Test func temporaryItemsShowTheirSourcesAndNeverTheirStorageFolders() throws {
+        startEmpty()
+        let first = TestFiles(), second = TestFiles()
+        let received = try [first, second].map {
+            ShelfItem.generated(GeneratedFile(url: try $0.makeFile("同名.txt")), .promise)
+        }
+        shelf.append([.file(FileReference(url: try files.makeFile("同名.txt")))] + received)
+        #expect(try controller.cell(0).view.toolTip == "同名.txt\n原本")
+        #expect(try controller.cell(1).view.toolTip == "同名.txt\n受信 1・一時")
+        #expect(try controller.cell(2).view.toolTip == "同名.txt\n受信 2・一時")
+        shelf.remove([received[0].id])
+        #expect(try controller.cell(1).view.toolTip == "同名.txt\n受信・一時")
+        try paste("メモ", as: .string)
+        try paste("https://example.invalid/one", as: .URL)
+        #expect(messages.contains("一時テキスト"))
+        #expect(messages.contains("一時リンク"))
+        #expect(opened.isEmpty)
+    }
+
+    @Test func pastedHTMLHeadingsOnlyChangeThePreview() throws {
+        startEmpty()
+        let html = [
+            "<!DOCTYPE html>\n<html><head><TITLE lang='ja'>朝刊\n 特集</title></head>",
+            "<!DOCTYPE html>\n<html><body><h1 id='news'>夕刊の<strong>記事</strong></h1>",
+            "<!DOCTYPE html>\n" + String(repeating: "x", count: 256) + "<title>範囲外</title>",
+        ]
+        for text in html { try paste(text, as: .string) }
+        #expect(shelf.items.map(\.name) == ["<!DOCTYPE html>.txt", "<!DOCTYPE html> 2.txt", "<!DOCTYPE html> 3.txt"])
+        for (index, title) in ["朝刊 特集", "夕刊の記事", "<!DOCTYPE html>"].enumerated() {
+            let cell = try controller.cell(index)
+            let preview = try #require(cell.view.subviews.first { $0 is ShelfCardPreview })
+            #expect(preview.accessibilityLabel() == title)
+            let item = shelf.items[index]
+            #expect(try Data(contentsOf: item.url) == Data(html[index].utf8))
+        }
+    }
+
+    @Test func longCaptionsKeepTheSerialWithTheExtensionAndClearTheControls() throws {
+        startEmpty()
+        let names = [
+            ("調べもの6.webloc", "6.webloc"),
+            ("長い日本語のファイル名と連番の折り返し_0029.txt", "0029.txt"),
+            ("123456789.webloc", "9.webloc"),
+        ]
+        shelf.append(try names.map { .file(FileReference(url: try files.makeFile($0.0))) })
+        for size in ShelfLayout.CardSize.allCases {
+            controller.shelfLayout = ShelfLayout(columns: 3, cardSize: size)
+            window.setContentSize(controller.panelSize)
+            for (index, (name, suffix)) in names.enumerated() {
+                let cell = try controller.cell(index)
+                cell.selectionNumber = 123
+                cell.isHovered = true
+                cell.view.layoutSubtreeIfNeeded()
+                let label = try #require(cell.textField)
+                #expect(label.stringValue.replacingOccurrences(of: "\n", with: "") == name)
+                #expect(label.stringValue.hasSuffix(suffix))
+                let fields = cell.view.subviews.compactMap { $0 as? NSTextField }
+                let source = try #require(fields.first { $0.stringValue == "原本" })
+                #expect(!label.frame.intersects(source.frame))
+                let card = cell.view.bounds.insetBy(dx: 5, dy: 5)
+                let buttons = cell.view.subviews.compactMap { $0 as? NSButton }
+                for field in [source, label] {
+                    #expect(card.contains(field.frame))
+                    #expect(buttons.allSatisfy { !$0.frame.intersects(field.frame) })
+                }
+            }
+        }
+    }
+
     @Test func onlyReleasingInsideTheSameItemBelowTheDragThresholdSelectsIt() throws {
         window.setContentSize(CGSize(width: ShelfController.size.width, height: 400))
         controller.view.layoutSubtreeIfNeeded()
@@ -675,8 +777,8 @@ final class ShelfViewControllerTests {
         cell.prepareForReuse()
         try click(0, count: 2)
         try click(0)
-        cell.item = .generated(first, .text)
-        cell.item = .file(file)
+        cell.show(.generated(first, .text))
+        cell.show(.file(file))
         try click(0, count: 2)
         try click(0)
         try removeButton(in: origin).performClick(nil)
@@ -895,11 +997,11 @@ final class ShelfViewControllerTests {
         var drags = 0
         cell.onDragOut = { _, _ in drags += 1 }
         origin.mouseDown(with: try event(.leftMouseDown, in: origin))
-        if reuse { cell.prepareForReuse() } else { cell.item = .generated(second, .text) }
+        if reuse { cell.prepareForReuse() } else { cell.show(.generated(second, .text)) }
         origin.mouseDragged(with: try event(.leftMouseDragged, in: origin, x: 24))
         #expect(drags == 0)
         origin.mouseDown(with: try event(.leftMouseDown, in: origin))
-        if reuse { cell.prepareForReuse() } else { cell.item = .generated(first, .text) }
+        if reuse { cell.prepareForReuse() } else { cell.show(.generated(first, .text)) }
         origin.mouseUp(with: try event(.leftMouseUp, in: origin))
         #expect(controller.selectedIDs.isEmpty)
     }
@@ -1046,7 +1148,7 @@ final class ShelfViewControllerTests {
         #expect(controller.selectedIDs.isEmpty)
         cell.prepareForReuse()
         #expect(origin.onQuickLook == nil)
-        cell.item = .generated(first, .text)
+        cell.show(.generated(first, .text))
         #expect(origin.onQuickLook == nil)
         #expect(!origin.subviews.contains { $0.toolTip == "クイックルック" })
     }

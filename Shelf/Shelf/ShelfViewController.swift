@@ -101,6 +101,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private let handle = ShelfHandleView()
     private var foreground: [NSView] = []
     private lazy var strip = CardStrip(cardSize: shelfLayout.cardSize.size)
+    private var cardHints: [ShelfItem.ID: String] = [:]
     private var collectionView: NSCollectionView { strip.cards }
     var shelfLayout = ShelfLayout() {
         didSet {
@@ -422,6 +423,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     /// Shows the shelf's current items.
     func reload() {
+        cardHints = ShelfItemView.duplicateHints(for: shelf.items)
         if let quickLookPanel, !shelf.items.contains(quickLookPanel.item) {
             quickLookPanel.close()
         }
@@ -1061,7 +1063,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         let view = collectionView.makeItem(withIdentifier: ShelfItemView.identifier, for: indexPath)
         if let itemView = view as? ShelfItemView {
-            itemView.item = shelf.items[indexPath.item]
+            let item = shelf.items[indexPath.item]
+            itemView.show(item, hint: cardHints[item.id])
             showSelection(in: itemView)
             itemView.onSelect = { [weak self] id, command in self?.select(id, command: command) }
             itemView.onOpen = { [weak self] id in self?.openOriginal(id) }

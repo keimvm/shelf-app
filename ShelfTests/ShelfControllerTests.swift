@@ -375,7 +375,9 @@ final class ShelfControllerTests {
             #expect(buttons[0].frame.maxY == size.size.height)
             #expect(buttons[1].frame.maxX == size.size.width - 15)
             #expect(view.view.descendants.contains { ($0 as? NSTextField)?.stringValue == "6〜7 / 7" })
-            if size == .small { #expect(cell.textField?.stringValue.hasSuffix("\n.webloc") == true) }
+            let caption = try #require(cell.textField?.stringValue)
+            #expect(caption.replacingOccurrences(of: "\n", with: "") == "調べもの6.webloc")
+            #expect(caption.hasSuffix("6.webloc"))
         }
         controller.layout = ShelfLayout(columns: 6, cardSize: .tiny)
         #expect(controller.shelf.items == items)
