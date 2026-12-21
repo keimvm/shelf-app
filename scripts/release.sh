@@ -39,6 +39,10 @@ app=$(scripts/build.sh)
 info="$app/Contents/Info.plist"
 version=$(plutil -extract CFBundleShortVersionString raw "$info")
 tag="v$version"
+if [ "$mode" = ad-hoc ] && [ "${version%%.*}" != 0 ]; then
+    echo "未公証で公開できるのは試用版（0.x）だけです。正式版には Developer ID 署名と公証が必要です。" >&2
+    exit 1
+fi
 if [ "$mode" != local ]; then
     repo=keimvm/shelf-app
     releases="https://github.com/$repo/releases"
@@ -59,10 +63,10 @@ if [ "$mode" != local ]; then
         echo "$tag は公開済みです。MARKETING_VERSION を上げてから実行してください。" >&2
         exit 1
     fi
-    label=DMG
+    label="DMG・公証済み"
     install=$(cat docs/install.md)
     if [ "$mode" = ad-hoc ]; then
-        label="DMG・未公証"
+        label="試用版 DMG・未公証"
         install="$install
 
 $(cat docs/install-ad-hoc.md)"
@@ -81,13 +85,9 @@ dmg="$updates/Okineko.dmg"
 mkdir -p "$payload/.background" "$updates"
 if [ "$mode" != local ]; then
     latest=$(gh release view --json tagName --jq .tagName)
-    # Shelf v0.2.0 predates Sparkle. All subsequent releases carry a signed build number.
-    previous=1
-    if [ "$latest" != v0.2.0 ]; then
-        gh release download "$latest" --pattern appcast.xml --dir "$work"
-        "$tools/sign_update" --account "$account" --verify "$work/appcast.xml"
-        previous=$(xmllint --nonet --xpath 'string(/rss/channel/item[1]/*[local-name()="version"])' "$work/appcast.xml")
-    fi
+    gh release download "$latest" --pattern appcast.xml --dir "$work"
+    "$tools/sign_update" --account "$account" --verify "$work/appcast.xml"
+    previous=$(xmllint --nonet --xpath 'string(/rss/channel/item[1]/*[local-name()="version"])' "$work/appcast.xml")
     build=$(plutil -extract CFBundleVersion raw "$info")
     if ! [ "$build" -gt "$previous" ]; then
         echo "CURRENT_PROJECT_VERSION を公開済みの $previous より大きい整数にしてください。" >&2

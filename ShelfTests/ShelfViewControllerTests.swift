@@ -651,6 +651,112 @@ final class ShelfViewControllerTests {
         #expect(controller.selectedIDs.isEmpty)
     }
 
+    private func selectThirdThenFirst() throws -> (ShelfItem, ShelfItem, ShelfItem) {
+        startEmpty()
+        window.setContentSize(CGSize(width: ShelfController.size.width, height: 400))
+        let a = ShelfItem.file(FileReference(url: try files.makeFile("a.txt", contents: "A")))
+        let b = ShelfItem.file(FileReference(url: try files.makeFile("b.txt", contents: "B")))
+        let c = ShelfItem.file(FileReference(url: try files.makeFile("c.txt", contents: "C")))
+        shelf.append([a, b, c])
+        controller.onTakeOut = { [shelf] in shelf.remove($0) }
+        try click(2)
+        try click(0, .command)
+        try #require(controller.selectedIDs == [c.id, a.id])
+        return (a, b, c)
+    }
+
+    @Test func dragUsesTheSelectionOnlyWhenStartingOnASelectedCard() throws {
+        let (a, b, c) = try selectThirdThenFirst()
+        let origin = try itemView(named: a.name)
+        let selected = try controller.drag(origin)
+        #expect(selected.writers as? [URL] == [c.url, a.url])
+        selected.end([])
+        origin.mouseUp(with: try event(.leftMouseUp, in: origin))
+        #expect(controller.selectedIDs == [c.id, a.id])
+        #expect(shelf.items == [a, b, c])
+        #expect(opened.isEmpty)
+
+        let all = try controller.drag(#require(controller.dragAllOrigin))
+        #expect(all.writers as? [URL] == [a.url, b.url, c.url])
+        all.end([])
+        let single = try controller.drag(itemView(named: b.name))
+        #expect(single.writers as? [URL] == [b.url])
+        single.end(.copy)
+        #expect(shelf.items == [a, c])
+        #expect(controller.selectedIDs == [c.id, a.id])
+
+        try click(0)
+        #expect(controller.selectedIDs == [a.id])
+        #expect(opened.isEmpty)
+        try click(0, count: 2)
+        #expect(opened == [a.url])
+        #expect(shelf.items == [a, c])
+    }
+
+    @Test func draggingAfterReorderingTakesOutJustTheTwoSelectedFiles() throws {
+        let (a, b, c) = try selectThirdThenFirst()
+        try controller.press("選択順")
+        let up = try #require(controller.view.descendants.compactMap { $0 as? NSButton }.first { $0.title == "↑" && $0.tag == 1 })
+        up.performClick(nil)
+
+        let drag = try controller.drag(itemView(named: c.name))
+        let urls = try #require(drag.writers as? [URL])
+        #expect(urls == [a.url, c.url])
+        #expect(try urls.map { try String(contentsOf: $0, encoding: .utf8) } == ["A", "C"])
+        drag.end(.copy)
+        #expect(shelf.items == [b])
+        #expect(controller.selectedIDs.isEmpty)
+    }
+
+    @Test func selectedDragKeepsItsIDsAcrossRefreshAndCompletion() throws {
+        let (a, b, c) = try selectThirdThenFirst()
+        let renamed = files.storage.root.appendingPathComponent("renamed.txt")
+        try FileManager.default.moveItem(at: c.url, to: renamed)
+        let reload = shelf.onChange
+        let select = try #require(try controller.cell(1).onSelect)
+        shelf.onChange = { [weak shelf] in
+            shelf?.onChange = reload
+            reload?()
+            select(b.id, false)
+        }
+
+        let drag = try controller.drag(itemView(named: a.name))
+        #expect(drag.writers as? [URL] == [renamed, a.url])
+        #expect(controller.selectedIDs == [b.id])
+        shelf.remove([a.id])
+        try FileManager.default.removeItem(at: a.url)
+        let replacement = ShelfItem.file(FileReference(url: try files.makeFile(a.name, contents: "NEW")))
+        let late = try clipboard.dropText("late", into: shelf, using: reader)
+        shelf.append([replacement])
+        drag.end(.copy)
+        #expect(shelf.items == [b, late, replacement])
+        #expect(controller.selectedIDs == [b.id])
+        #expect(try String(contentsOf: a.url, encoding: .utf8) == "NEW")
+        #expect(try String(contentsOf: renamed, encoding: .utf8) == "C")
+    }
+
+    @Test(arguments: [false, true])
+    func draggingAMissingSelectedCardOnlyOffersAvailableSelection(allMissing: Bool) throws {
+        let (a, b, c) = try selectThirdThenFirst()
+        try FileManager.default.removeItem(at: a.url)
+        _ = try files.makeFile(a.name, contents: "NEW")
+        let origin = try itemView(named: a.name)
+        if allMissing {
+            try FileManager.default.removeItem(at: c.url)
+            controller.startDragging = { _, _, _, _ in Issue.record("No selected file is available") }
+            origin.mouseDown(with: try event(.leftMouseDown, in: origin))
+            origin.mouseDragged(with: try event(.leftMouseDragged, in: origin, x: 24))
+            #expect(shelf.items.map(\.id) == [a.id, b.id, c.id])
+            #expect(controller.selectedIDs == [c.id, a.id])
+        } else {
+            let drag = try controller.drag(origin)
+            #expect(drag.writers as? [URL] == [c.url])
+            drag.end(.copy)
+            #expect(shelf.items.map(\.id) == [a.id, b.id])
+            #expect(controller.selectedIDs == [a.id])
+        }
+    }
+
     @Test func draggingOrOpeningAMenuCancelsTheClick() throws {
         let origin = try itemView(named: "first.txt")
         var drags = 0

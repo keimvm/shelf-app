@@ -3,7 +3,7 @@ import os
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let storage = TemporaryStorage()
+    private var storage: TemporaryStorage?
     private let resultTermination = ResultTermination()
     private let updater = AppUpdater()
     private weak var shelf: ShelfController?
@@ -14,10 +14,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !isHostingTests else { return }
-        Logger(subsystem: "dev.keimvm.Shelf", category: "app").info("Launched")
-
-        // Files left by a previous run that did not quit normally (F9).
+        let logger = Logger(subsystem: "dev.keimvm.Shelf", category: "app")
+        let storage: TemporaryStorage
+        do {
+            storage = try TemporaryStorage()
+        } catch {
+            logger.error("Could not claim the shelf directory: \(error.localizedDescription)")
+            NSApp.terminate(nil)
+            return
+        }
+        self.storage = storage
         storage.removeAll()
+        logger.info("Launched")
 
         let preferences = Preferences()
         NSApp.appearance = preferences.appearance.value
@@ -55,6 +63,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        if !isHostingTests { storage.removeAll() }
+        storage?.removeAll()
     }
 }

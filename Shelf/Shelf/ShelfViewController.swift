@@ -966,8 +966,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     private func dragOut(_ id: ShelfItem.ID, event: NSEvent) {
         let frame = Self.iconFrame(centeredAt: view.convert(event.locationInWindow, from: nil))
-        guard let item = shelf.refreshedItem(id: id) else { return }
-        beginDragOut([item], from: frame, event: event)
+        let ids = selectedIDs.contains(id) ? selectedIDs : [id]
+        let byID = shelf.refreshFiles().byID
+        beginDragOut(ids.compactMap { byID[$0] }, from: frame, event: event)
     }
 
     /// Starts dragging the available `items` out, `.copy` only (F6). Missing originals stay (F10).

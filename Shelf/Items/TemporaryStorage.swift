@@ -58,13 +58,34 @@ extension GeneratedFile {
 @MainActor
 final class TemporaryStorage {
     nonisolated let root: URL
+    private nonisolated let lock: FileHandle?
     private var receivingFolders: Set<String> = []
 
-    nonisolated init(root: URL = FileManager.default.temporaryDirectory.appendingPathComponent("Shelves", isDirectory: true)) {
+    // Old versions clear Shelves without locking. Lock the parent so removing the
+    // empty data directory and its ownership attributes never releases the lock.
+    init(temporaryDirectory: URL = FileManager.default.temporaryDirectory) throws {
+        let parent = temporaryDirectory.appendingPathComponent("Okineko", isDirectory: true)
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        let fd = open(parent.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_EXLOCK | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        lock = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        root = parent.appendingPathComponent("Items", isDirectory: true)
+    }
+
+    nonisolated init(root: URL) {
         self.root = root
+        lock = nil
+    }
+
+    private nonisolated var ownsParent: Bool {
+        guard let lock else { return true }
+        var info = stat()
+        guard fstat(lock.fileDescriptor, &info) == 0, let identity = FileIdentity(info) else { return false }
+        return FileIdentity(root.deletingLastPathComponent()) == identity
     }
 
     nonisolated func directory() throws -> URL {
+        guard ownsParent else { throw CocoaError(.fileWriteNoPermission) }
         if let identity = FileIdentity(root) {
             guard identity.isDirectory else { throw CocoaError(.fileWriteNoPermission) }
         } else {
@@ -125,7 +146,7 @@ final class TemporaryStorage {
     }
 
     private func managedPath(_ url: URL) -> String? {
-        guard let base = FileIdentity(root), base.isDirectory else { return nil }
+        guard ownsParent, let base = FileIdentity(root), base.isDirectory else { return nil }
         let folder = url.deletingLastPathComponent()
         guard let identity = FileIdentity(folder), identity.isDirectory else { return nil }
         if identity == base { return url.lastPathComponent }
@@ -186,7 +207,7 @@ final class TemporaryStorage {
     }
 
     func removeAll() {
-        guard let base = FileIdentity(root), base.isDirectory,
+        guard ownsParent, let base = FileIdentity(root), base.isDirectory,
               let contents = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return }
         for url in contents {
             discardTree(GeneratedFile(url: url), path: url.lastPathComponent)

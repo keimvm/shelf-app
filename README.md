@@ -8,8 +8,10 @@
   Okineko（オキネコ）は、Mac のメニューバーに常駐する一時置き場です。
 </p>
 
+> **Shelf v0.2.0 をお使いの方へ**　原本を移動・改名した後、元の場所に同名の別ファイルがあると、その別ファイルを渡すことがあります。取り出す前に古い項目を **×** で外し、Finder から原本を置き直してください。[修正版への手動更新](#インストールする)が必要です。
+
 <p align="center">
-  <a href="https://github.com/keimvm/shelf-app/releases/download/v0.3.0/Okineko.dmg"><strong>v0.3.0 を入手（DMG・未公証）</strong></a><br>
+  <a href="https://github.com/keimvm/shelf-app/releases/download/v0.3.0/Okineko.dmg"><strong>v0.3.0 を入手（試用版 DMG・未公証）</strong></a><br>
   macOS 14 以降 · Apple Silicon / Intel
 </p>
 
@@ -27,11 +29,9 @@
 <details>
 <summary><strong>旧版の Shelf から移行する方へ</strong>（同時起動は避けてください）</summary>
 
-v0.3.0 で Shelf は Okineko に名前が変わりました。旧版の `Shelf.app` は残り、両方のアプリが同じ一時フォルダを使います。
+Okineko v0.3.0 で[原本の取り違えを修正しました](docs/verification.md#23-配布版と開発版での原本の照合2026-12-20)。Shelf v0.2.0 にはアプリ内更新がありません。必要なものを確認して取り出し、メニューバーのトレイで **Shelf を終了** を選んでから、下の手順でインストールしてください。
 
-Shelf v0.2.0 で原本を移動・改名した後、元の場所に同名のファイルを置くと、[別のファイルを取り出すことがあります](docs/verification.md#23-配布版と開発版での原本の照合2026-12-20)。その場合は、古い項目を **×** で外し、Finder から原本を置き直してください。
-
-必要なものを取り出してから、メニューバーのトレイで **Shelf を終了** を選びます。その後、下の手順で Okineko をインストールしてください。
+名前が変わったため、旧版の `Shelf.app` は残ります。Shelf と Okineko v0.3.0 は同じ一時フォルダを使います。移行後は **Okineko** だけを開いてください。
 
 </details>
 
@@ -41,7 +41,7 @@ Shelf v0.2.0 で原本を移動・改名した後、元の場所に同名のフ�
 
 メニューバーに眠った猫が現れたら準備完了です。Dock には表示されません。
 
-配布版はアドホック署名で、Developer ID による署名と Apple の公証を受けていません。[初回に開けないとき](docs/install-ad-hoc.md)
+v0.3.0 は、入手元を自分で確認できる方に向けた試用版です。Developer ID による署名と Apple の公証を受けていないため、初回に macOS が起動を止める場合があります。[警告が出たときの確認事項](docs/install-ad-hoc.md)
 
 ## メールにまとめて添付する
 

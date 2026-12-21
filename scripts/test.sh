@@ -23,31 +23,45 @@ for selector do
 done
 
 run_tests() {
+    group=$1
+    filter=$2
+    shift 2
     for selector do
         shift
-        set -- "$@" "-only-testing:ShelfTests/$selector"
+        set -- "$@" "-$filter-testing:ShelfTests/$selector"
     done
+    if [ "$group" = MainRunLoop ]; then set -- "$@" -parallel-testing-enabled NO; fi
     if [ "$repeat" != 1 ]; then set -- "$@" -test-iterations "$repeat"; fi
+    result="$work/$group.xcresult"
     xcodebuild test -project Shelf.xcodeproj -scheme Shelf \
         -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build/DerivedData.noindex \
-        -resultBundlePath "$result" -quiet "$@"
+        -resultBundlePath "$result" -quiet "$@" &&
+        xcrun xcresulttool get test-results tests --path "$result" > "$work/$group.json"
 }
 
 mkdir -p build
 work=$(mktemp -d build/tests.XXXXXXXX)
-result="$work/Shelf.xcresult"
+status=0
+promises_pid=
 if [ "$#" -eq 0 ]; then
     "$promises" &
     promises_pid=$!
+    # Other suites can occupy the main thread past these tests' deadlines.
+    set -- 'SettingsWindowTests/showingMinimizedSettingsRestoresThePanel()' \
+        'ShelfControllerTests/reopeningDuringHideLeavesOneInteractiveShelf()' \
+        'GeneratedFileTests/delayedCleanupLeavesANewFileAtTheOldPath()'
+    run_tests Shelf skip "$@" || status=$?
+    run_tests MainRunLoop only "$@" || status=$?
+else
+    run_tests Shelf only "$@" || status=$?
 fi
 
 # xcodebuild can succeed even when some -only-testing selectors matched nothing.
-status=0
-run_tests "$@" &&
-    xcrun xcresulttool get test-results tests --path "$result" > "$work/tests.json" &&
-    /usr/bin/python3 - "$work/tests.json" "$repeat" "$@" <<'PY' || status=$?
+if [ "$status" -eq 0 ]; then
+    /usr/bin/python3 - "$work" "$repeat" "$@" <<'PY' || status=$?
 import json
 import sys
+from pathlib import Path
 
 def cases(nodes):
     for node in nodes:
@@ -63,10 +77,17 @@ repeat = int(sys.argv[2])
 expected = list(range(1, repeat + 1))
 passed = set()
 runs = 0
-with open(sys.argv[1]) as file:
-    tests = json.load(file)["testNodes"]
-for test in cases(tests):
+tests = []
+for path in Path(sys.argv[1]).glob("*.json"):
+    with path.open() as file:
+        group = list(cases(json.load(file)["testNodes"]))
+    if not group:
+        sys.exit(f"{path.stem} に実行されたテストがありません。")
+    tests.extend(group)
+for test in tests:
     name = test["nodeIdentifier"]
+    if name in passed:
+        sys.exit(f"{name} が重複して実行されました。")
     if test["result"] != "Passed":
         sys.exit(f"{name} が成功しませんでした。")
     passed.add(name)
@@ -85,11 +106,12 @@ if missing:
     sys.exit("実行されなかったテスト " + ", ".join(sorted(missing)))
 print(f"ShelfTests {len(passed)} 件成功" + (f"（各 {repeat} 回、計 {runs} 回実行）" if repeat > 1 else ""))
 PY
+fi
 
 if [ "$status" -ne 0 ]; then
     echo "ShelfTests の検証に失敗しました（終了コード ${status}）。" >&2
 fi
-if [ "$#" -eq 0 ]; then
+if [ -n "$promises_pid" ]; then
     wait "$promises_pid" || {
         promises_status=$?
         echo "File Promise の検証に失敗しました（終了コード ${promises_status}）。" >&2
