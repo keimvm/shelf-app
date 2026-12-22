@@ -276,10 +276,10 @@ def timing(options):
             limits = LIMITS.get((operation, key), (None, None))
             rows.append([operation, unit, f"{median(first):.1f}", f"{worst[0]:.1f}", limits[0] or "",
                          f"{median(repeated):.1f}", f"{worst[1]:.1f}", limits[1] or ""])
-            for label, value, limit in zip(["初回の最悪値", "反復の 95 パーセンタイル"], worst, limits):
+            for label, value, limit in zip(["初回の最悪値", "反復の下位 5%" if low else "反復の上位 5%"], worst, limits):
                 if limit and (value < limit if low else value > limit):
                     failures.append(f"{operation}: {label} {value:.1f} {unit}（基準 {limit} {unit}）")
-    table(["操作", "単位", "初回の中央値", "初回の最悪", "基準", "反復の中央値", "反復の 95%", "基準"], rows)
+    table(["操作", "単位", "初回の中央値", "初回の最悪", "基準", "反復の中央値", "反復の遅い側 5% 境界", "基準"], rows)
 
     if options.against:
         rows = []

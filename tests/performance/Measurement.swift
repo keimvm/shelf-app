@@ -85,8 +85,11 @@ final class Measurement {
             emit(name, run.merging(values) { $1 }.merging(memory()) { $1 })
         }
 
-        record("show", showByShaking())
-        record("open frames", frames(for: CatPunch.opening.duration) { })
+        // record() waits 100 ms. Keep the first display link running through the opening animation.
+        let opening = showByShaking()
+        let frames = opening.log.measure(for: CatPunch.opening.duration)
+        record("show", opening.timing)
+        record("open frames", frames)
         wait(seconds: 0.3)
 
         record("add 1", drop("files1"))
@@ -130,13 +133,13 @@ final class Measurement {
         precondition(shelf.items.isEmpty)
 
         controller.hide()
-        record("close frames", frames(for: CatPunch.closing.duration) { })
+        record("close frames", FrameLog(window).measure(for: CatPunch.closing.duration))
         wait(seconds: 0.3)
         precondition(!controller.isVisible && !window.isVisible)
     }
 
     /// From the sample that completes the shake until the first animated frame is due on the display.
-    private func showByShaking() -> [String: Double] {
+    private func showByShaking() -> (timing: [String: Double], log: FrameLog) {
         var changes = 0
         let monitor = GlobalDragMonitor(sensitivity: { .standard }, dragChangeCount: { changes })
         monitor.isOverShelf = { [controller] in controller.contains($0) }
@@ -155,8 +158,7 @@ final class Measurement {
         precondition(controller.isVisible && window.isVisible)
         let log = FrameLog(window)
         wait { !log.frames.isEmpty }
-        log.stop()
-        return ["ms": (log.frames[0].target - start) * 1000, "call": (returned - start) * 1000]
+        return (["ms": (log.frames[0].target - start) * 1000, "call": (returned - start) * 1000], log)
     }
 
     private func show() {
@@ -296,26 +298,16 @@ final class Measurement {
         commit()
         wait(seconds: 0.3)
         let start = CACurrentMediaTime()
-        let result = frames(for: 3) { [strip] in
+        let log = FrameLog(window) { [strip] in
             clip.scroll(to: NSPoint(x: min(end, (CACurrentMediaTime() - start) * 4000), y: 0))
             strip.reflectScrolledClipView(clip)
         }
+        let result = log.measure(for: 3)
         clip.scroll(to: .zero)
         strip.reflectScrolledClipView(clip)
         commit()
         wait(seconds: 0.3)
         return result
-    }
-
-    /// The display link skips a callback when the main thread is late. A gap over 1/60 second drops below 60 fps.
-    private func frames(for duration: TimeInterval, step: @escaping () -> Void) -> [String: Double] {
-        let log = FrameLog(window, step: step)
-        wait(seconds: duration)
-        log.stop()
-        let gaps = zip(log.frames.dropFirst(), log.frames).map { ($0.target - $1.target) * 1000 }
-        let total = gaps.reduce(0, +)
-        return ["fps": Double(gaps.count) / total * 1000, "ms": gaps.max()!, "frames": Double(gaps.count),
-                "late": Double(gaps.count { $0 > 1000 / 60 * 1.1 }), "work": log.frames.map(\.work).max()! * 1000]
     }
 
     // MARK: Soak
@@ -327,7 +319,7 @@ final class Measurement {
             var milliseconds = 0.0
             autoreleasepool {
                 let start = CACurrentMediaTime()
-                _ = showByShaking()
+                showByShaking().log.stop()
                 wait(seconds: 0.5)
                 drop("files10")
                 scrollToEnds()
@@ -476,6 +468,17 @@ private final class FrameLog: NSObject {
     }
 
     func stop() { link?.invalidate() }
+
+    func measure(for duration: TimeInterval) -> [String: Double] {
+        let end = Date(timeIntervalSinceNow: duration)
+        autoreleasepool { RunLoop.main.run(until: end) }
+        stop()
+        precondition(frames.count >= 2, "Too few display updates to measure the frame rate")
+        let gaps = zip(frames.dropFirst(), frames).map { ($0.target - $1.target) * 1000 }
+        let total = gaps.reduce(0, +)
+        return ["fps": Double(gaps.count) / total * 1000, "ms": gaps.max()!, "frames": Double(gaps.count),
+                "late": Double(gaps.count { $0 > 1000 / 60 * 1.1 }), "work": frames.map(\.work).max()! * 1000]
+    }
 
     @objc private func tick(_ link: CADisplayLink) {
         let start = CACurrentMediaTime()
