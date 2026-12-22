@@ -596,7 +596,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     @objc private func makeZIP(_ sender: NSButton) {
         guard sender.isDescendant(of: tools) else { return }
         let ids = selectedIDs
-        guard var current = Selection(ids, in: shelf.refreshFiles(), showsOrder: selection?.showsOrder == true),
+        guard var current = Selection(ids, in: shelf.refreshedItems(), showsOrder: selection?.showsOrder == true),
               current.ids == ids, selectedIDs == ids else { return }
         let items = current.items
         let task = Task.detached(priority: .userInitiated) { [weak self, makeArchive] in
@@ -998,7 +998,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     private func beginDragOut(_ idsAtDragStart: [ShelfItem.ID], scope: ShelfDragPreview.Scope, event: NSEvent) {
-        let byID = shelf.refreshFiles().byID
+        let byID = shelf.refreshedItems().byID
         let available = idsAtDragStart.compactMap { id -> ShelfItem? in
             guard let item = byID[id], item.isAvailable else { return nil }
             return item

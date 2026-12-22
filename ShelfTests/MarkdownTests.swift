@@ -127,14 +127,19 @@ final class MarkdownTests {
         #expect(try Data(contentsOf: file.url) == Data("OTHER".utf8))
     }
 
-    @Test func aReplacementBetweenRefreshAndOpenCannotSupplyCode() throws {
+    @Test(arguments: [false, true])
+    func followsTheOriginalIfItMovesAgainDuringRefresh(delete: Bool) throws {
         let page = try original("page.html", Data("ORIGINAL".utf8))
         let moved = files.storage.root.appendingPathComponent("second.html")
         let final = files.storage.root.appendingPathComponent("final.html")
         try manager.moveItem(at: page.url, to: moved)
         shelf.onChange = { [manager] in
             do {
-                try manager.moveItem(at: moved, to: final)
+                if delete {
+                    try manager.removeItem(at: moved)
+                } else {
+                    try manager.moveItem(at: moved, to: final)
+                }
                 try Data("OTHER".utf8).write(to: moved)
             } catch {
                 Issue.record(error)
@@ -142,9 +147,18 @@ final class MarkdownTests {
         }
         let result = shelf.markdown(for: [page.id])
         shelf.onChange = nil
-        #expect(result.body.isEmpty)
-        #expect(result.omissions == [.init(id: page.id, reason: .missing)])
-        #expect(shelf.markdown(for: [page.id]).body.contains("ORIGINAL"))
+        #expect(result.body == (delete ? "" : "ファイル名：` final.html `\n\n```html\nORIGINAL\n```"))
+        #expect(result.omissions == (delete ? [.init(id: page.id, reason: .missing)] : []))
+        #expect(shelf.markdown(for: [page.id]).hasSameResults(as: result))
+    }
+
+    @Test func aReplacementAfterTheRefreshCannotSupplyTheSource() throws {
+        let link = try generated(webloc("https://example.org/original"), kind: .webURL)
+        let refreshed = try #require(shelf.refreshedItem(id: link.id))
+        #expect(refreshed.webLinkForCopy() == "https://example.org/original")
+        try webloc("https://example.org/other").write(to: link.url, options: .atomic)
+        #expect(refreshed.isAvailable)
+        #expect(refreshed.webLinkForCopy() == nil)
     }
 
     @Test func reportsAReadFailureWithoutSubstitutingAnotherFile() throws {
