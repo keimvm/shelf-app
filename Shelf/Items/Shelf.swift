@@ -43,14 +43,14 @@ final class Shelf {
         lazy var addingOriginals = newItems.contains { $0.original != nil }
         lazy var incomingURLs = Set(newItems.map(\.url))
         var originals: [FileReference.Location: ShelfItem.ID] = [:]
-        var refreshedItems = false
+        var itemsChanged = false
         for index in items.indices {
             let item = items[index]
             guard (item.original != nil && addingOriginals) || incomingURLs.contains(item.url) else { continue }
             let current = refreshed(item)
             if current != item {
                 items[index] = current
-                refreshedItems = true
+                itemsChanged = true
             }
             if let original = current.original { originals[original.location] = original.id }
         }
@@ -66,7 +66,7 @@ final class Shelf {
             items.append(item)
             result.addedCount += 1
         }
-        if refreshedItems || result.addedCount > 0 { onChange?() }
+        if itemsChanged || result.addedCount > 0 { onChange?() }
         return result
     }
 
@@ -98,20 +98,28 @@ final class Shelf {
         return removed
     }
 
-    func refreshedItem(id: ShelfItem.ID) -> ShelfItem? {
-        refreshFiles().first { $0.id == id }
+    /// Follows moved or renamed originals and marks deleted ones missing (F10), for display only.
+    func refreshFiles() {
+        _ = refreshedItems()
     }
 
-    /// Follows moved or renamed originals and marks deleted ones missing (F10).
-    @discardableResult
-    func refreshFiles() -> [ShelfItem] {
-        let forDisplay = items.map(refreshed(_:))
-        guard forDisplay != items else { return items }
-        items = forDisplay
-        guard let onChange else { return items }
-        onChange()
-        let afterReload = items.map(refreshed(_:))
-        return afterReload
+    func refreshedItem(id: ShelfItem.ID) -> ShelfItem? {
+        refreshedItems().first { $0.id == id }
+    }
+
+    /// Refreshes the files and returns the items to read or hand out right away.
+    ///
+    /// An original can move again while `onChange` runs, so `items` catches up once more. The result follows
+    /// even an original that keeps moving; `items` then catches up at the next refresh.
+    func refreshedItems() -> [ShelfItem] {
+        for _ in 0..<2 {
+            let current = items.map(refreshed(_:))
+            guard current != items else { return items }
+            items = current
+            guard let onChange else { return items }
+            onChange()
+        }
+        return items.map(refreshed(_:))
     }
 
     private func refreshed(_ item: ShelfItem) -> ShelfItem {

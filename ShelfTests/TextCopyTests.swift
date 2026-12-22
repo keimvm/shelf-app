@@ -183,6 +183,34 @@ final class TextCopyTests {
         #expect(controller.selectedIDs == [file.id])
     }
 
+    @Test(arguments: ["本文を確認", "HTML ファイルにする", "コピー", "Markdown をコピー"])
+    func aSelectionMadeDuringTheRefreshKeepsItsOwnState(action: String) throws {
+        let (first, second, third) = (try add("first"), try add("second"), try add("third"))
+        let original = FileReference(url: try files.makeFile("page.html"))
+        shelf.append([.file(original)])
+        try controller.cell(0).onSelect?(first.id, false)
+        if action == "コピー" { try controller.press("本文を確認") }
+        if action == "Markdown をコピー" {
+            try controller.cell(1).onSelect?(second.id, true)
+            try controller.press("Markdown にまとめる")
+        }
+        try FileManager.default.moveItem(at: original.url, to: files.storage.root.appendingPathComponent("renamed.html"))
+        let reload = shelf.onChange
+        let select = try #require(try controller.cell(2).onSelect)
+        shelf.onChange = { [weak shelf] in
+            shelf?.onChange = reload
+            reload?()
+            select(third.id, false)
+        }
+        try controller.press(action == "Markdown をコピー" ? "コピー" : action)
+        #expect(controller.selectedIDs == [third.id])
+        #expect(preview == nil)
+        #expect(controller.htmlOrigin == nil)
+        #expect(!labels.contains("項目が変わりました。再度確認してください"))
+        #expect(controller.button("本文を確認") != nil)
+        #expect(pasteboard.string(forType: .string) == "keep")
+    }
+
     @Test(arguments: ["本文を確認", "コピー", "HTML ファイルにする"])
     func replacementAtTheSamePathFailsBeforeReadingText(action: String) throws {
         let old = try add("first")
@@ -408,6 +436,33 @@ extension TextCopyTests {
         #expect(labels.contains { $0.contains("再度確認") })
         #expect(controller.selectedIDs == [note.id, reference.id])
         #expect(pasteboard.string(forType: .string) == "keep")
+    }
+
+    @Test func markdownOfAnOriginalThatMovesAgainDuringTheRefreshCanBeCopied() throws {
+        _ = try add("note")
+        let reference = FileReference(url: try files.makeFile("page.html", contents: "HTML"))
+        defer { shelf.releaseAccess() }
+        shelf.append([.file(reference)])
+        try select([0, 1])
+        let second = files.storage.root.appendingPathComponent("second.html")
+        let final = files.storage.root.appendingPathComponent("final.html")
+        try FileManager.default.moveItem(at: reference.url, to: second)
+        let reload = shelf.onChange
+        shelf.onChange = { [weak shelf] in
+            shelf?.onChange = reload
+            reload?()
+            do {
+                try FileManager.default.moveItem(at: second, to: final)
+            } catch {
+                Issue.record(error)
+            }
+        }
+        try controller.press("Markdown にまとめる")
+        #expect(labels.contains("2. final.html"))
+        let body = try #require(preview?.string)
+        #expect(body.contains("` final.html `"))
+        try controller.press("コピー")
+        #expect(pasteboard.string(forType: .string) == body)
     }
 
     @Test func selectionChangesDuringCopyRefreshCannotWriteTheOldResult() throws {

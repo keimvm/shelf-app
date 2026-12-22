@@ -6,7 +6,7 @@
 tests/markdown/run.sh
 ```
 
-[検証用パネル](Panel.swift)が 100 件から 3 件を選び、順序を変えて Markdown の本文を照合する。原本の改名後に旧パスへ別ファイルを置く場合も含む。以下の両方を確認する。
+[検証用パネル](Panel.swift)が 100 件から 3 件を選び、順序を変えて Markdown の本文を照合する。原本の改名後に旧パスへ別ファイルを置く場合も含む。以下の両方が出ると成功する。途中で終わった場合は失敗する。
 
 - `PASS selection and reorder reads=0, preview reads=3 in selection order`。選択と順序変更では読まず、確認時だけ選択順に本文を読んだ。
 - `PASS originals unchanged, non-key panel, same frontmost app`。原本と旧パスの別ファイルが残り、前面アプリも変わらなかった。

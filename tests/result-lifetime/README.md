@@ -12,7 +12,7 @@
 
 [検証記録 §14.7](../../docs/verification.md#147-変換結果の転送と終了確認132026-12-20)に製品の転送と終了、[§14.8](../../docs/verification.md#148-finder-の一覧から保存先を選ぶ2026-12-20)に Finder の保存先を使った結果がある。
 
-`tests/result-lifetime/run.sh build` でビルドと署名だけを確認できる。ビルドの入力が同じなら `build/` の実行ファイルをコピーし、毎回別の Bundle ID で署名して専用コンテナを使う。製品アプリは起動しない。
+`tests/result-lifetime/run.sh build` でビルドと署名だけを確認できる。`scripts/test.sh` の全件実行にも含まれる。ビルドの入力が同じなら `build/` の実行ファイルをコピーし、毎回別の Bundle ID で署名して専用コンテナを使う。製品アプリは起動しない。
 
 ## 製品の転送処理と終了確認を試す
 

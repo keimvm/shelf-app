@@ -264,15 +264,15 @@ final class ShelfViewControllerTests {
         let button = try #require(controller.button("ペースト"))
         #expect(button.acceptsFirstMouse(for: nil))
         #expect(!button.needsPanelToBecomeKey)
-        #expect(button.frame.maxX < ShelfController.size.width / 2 - 18)
+        #expect(button.frame.maxX < ShelfLayout.defaultSize.width / 2 - 18)
         #expect(button.frame.width >= button.fittingSize.width)
-        #expect(controller.view.bounds.size == ShelfController.size)
+        #expect(controller.view.bounds.size == ShelfLayout.defaultSize)
         #expect(controller.toolsHeight == 0)
 
         let body = "<h1>原文</h1>\r\n"
         let file = try files.storage.write(Data(body.utf8), named: "original.txt")
         shelf.append([.generated(file, .text)])
-        window.setContentSize(CGSize(width: ShelfController.size.width, height: 400))
+        window.setContentSize(CGSize(width: ShelfLayout.defaultSize.width, height: 400))
         let move = try event(.mouseMoved, in: controller.view)
         controller.mouseEntered(with: move)
         controller.mouseMoved(with: move)
@@ -300,7 +300,7 @@ final class ShelfViewControllerTests {
 
     @Test func failedPasteAndRetryKeepThePreviewAndSelectionOrder() throws {
         startEmpty()
-        window.setContentSize(CGSize(width: ShelfController.size.width, height: 500))
+        window.setContentSize(CGSize(width: ShelfLayout.defaultSize.width, height: 500))
         let a = try files.storage.write(Data("first".utf8), named: "a.txt")
         let b = try files.storage.write(Data("second".utf8), named: "b.txt")
         shelf.append([.generated(a, .text), .generated(b, .text)])
@@ -381,7 +381,7 @@ final class ShelfViewControllerTests {
 
     @Test func pastingAnAnswerKeepsTheMarkdownOrderUntilTheAnswerIsSelected() throws {
         startEmpty()
-        window.setContentSize(CGSize(width: ShelfController.size.width, height: 500))
+        window.setContentSize(CGSize(width: ShelfLayout.defaultSize.width, height: 500))
         let originals = TestFiles()
         let page = try originals.storage.write(Data("<p>原本</p>\n".utf8), named: "Page.html")
         try paste("引用文", as: .string)
@@ -429,7 +429,7 @@ final class ShelfViewControllerTests {
 
     @Test func pasteLeavesTheHTMLResultReadyToDrag() throws {
         startEmpty()
-        window.setContentSize(CGSize(width: ShelfController.size.width, height: 400))
+        window.setContentSize(CGSize(width: ShelfLayout.defaultSize.width, height: 400))
         try paste("<h1>Original</h1>", as: .string)
         let original = try #require(shelf.items.first)
         try controller.cell(0).onSelect?(original.id, false)
@@ -602,7 +602,7 @@ final class ShelfViewControllerTests {
     }
 
     @Test func onlyReleasingInsideTheSameItemBelowTheDragThresholdSelectsIt() throws {
-        window.setContentSize(CGSize(width: ShelfController.size.width, height: 400))
+        window.setContentSize(CGSize(width: ShelfLayout.defaultSize.width, height: 400))
         controller.view.layoutSubtreeIfNeeded()
         let origin = try itemView(named: "first.txt")
         origin.mouseUp(with: try event(.leftMouseUp, in: origin))
@@ -688,7 +688,7 @@ final class ShelfViewControllerTests {
 
     @Test func doubleClickOnlySelectsGeneratedItems() throws {
         startEmpty()
-        window.setContentSize(CGSize(width: ShelfController.size.width, height: 400))
+        window.setContentSize(CGSize(width: ShelfLayout.defaultSize.width, height: 400))
         shelf.append([
             .generated(try files.storage.write(Data(), named: "a.txt"), .text),
             .generated(try files.storage.write(Data(), named: "b.webloc"), .webURL),
@@ -745,7 +745,7 @@ final class ShelfViewControllerTests {
 
     @Test func openingRequiresTwoPlainClicksOnTheSameCard() throws {
         startEmpty()
-        window.setContentSize(CGSize(width: ShelfController.size.width, height: 400))
+        window.setContentSize(CGSize(width: ShelfLayout.defaultSize.width, height: 400))
         let a = FileReference(url: try files.makeFile("a.txt"))
         let b = FileReference(url: try files.makeFile("b.txt"))
         shelf.append([.file(a), .file(b)])
@@ -818,7 +818,7 @@ final class ShelfViewControllerTests {
     }
 
     @Test func commandClickTogglesInClickOrderAndPlainClickReplacesIt() throws {
-        window.setContentSize(CGSize(width: ShelfController.size.width, height: 400))
+        window.setContentSize(CGSize(width: ShelfLayout.defaultSize.width, height: 400))
         try click(1)
         try click(0, .command)
         controller.reload()
@@ -843,7 +843,7 @@ final class ShelfViewControllerTests {
     }
 
     @Test func countClickSelectsAvailableItemsInShelfOrderAndClearsAnyOrder() throws {
-        window.setContentSize(CGSize(width: ShelfController.size.width, height: 500))
+        window.setContentSize(CGSize(width: ShelfLayout.defaultSize.width, height: 500))
         let a = try files.storage.write(Data("a".utf8), named: "a.txt")
         let b = try files.storage.write(Data("b".utf8), named: "b.txt")
         shelf.remove([second.id])
@@ -874,7 +874,7 @@ final class ShelfViewControllerTests {
 
     private func selectThirdThenFirst() throws -> (ShelfItem, ShelfItem, ShelfItem) {
         startEmpty()
-        window.setContentSize(CGSize(width: ShelfController.size.width, height: 400))
+        window.setContentSize(CGSize(width: ShelfLayout.defaultSize.width, height: 400))
         let a = ShelfItem.file(FileReference(url: try files.makeFile("a.txt", contents: "A")))
         let b = ShelfItem.file(FileReference(url: try files.makeFile("b.txt", contents: "B")))
         let c = ShelfItem.file(FileReference(url: try files.makeFile("c.txt", contents: "C")))
@@ -1275,8 +1275,8 @@ extension NSView {
 }
 
 extension ShelfViewController {
-    func makeTestWindow(height: CGFloat = ShelfController.size.height) -> NSWindow {
-        let size = NSSize(width: ShelfController.size.width, height: height)
+    func makeTestWindow(height: CGFloat = ShelfLayout.defaultSize.height) -> NSWindow {
+        let size = NSSize(width: ShelfLayout.defaultSize.width, height: height)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless,
                               backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false

@@ -8,6 +8,7 @@ usage() {
 }
 
 promises=.agents/skills/promise-lifetime/scripts/check.sh
+result_lifetime=tests/result-lifetime/run.sh
 repeat=1
 case "$#:${1-}" in
     1:promises) exec "$promises" ;;
@@ -46,6 +47,9 @@ promises_pid=
 if [ "$#" -eq 0 ]; then
     "$promises" &
     promises_pid=$!
+    # Only builds the app; running it needs a drag by hand.
+    "$result_lifetime" build &
+    result_lifetime_pid=$!
     # Other suites can occupy the main thread past these tests' deadlines.
     set -- 'SettingsWindowTests/showingMinimizedSettingsRestoresThePanel()' \
         'ShelfControllerTests/reopeningDuringHideLeavesOneInteractiveShelf()' \
@@ -111,12 +115,16 @@ fi
 if [ "$status" -ne 0 ]; then
     echo "ShelfTests の検証に失敗しました（終了コード ${status}）。" >&2
 fi
-if [ -n "$promises_pid" ]; then
-    wait "$promises_pid" || {
-        promises_status=$?
-        echo "File Promise の検証に失敗しました（終了コード ${promises_status}）。" >&2
-        [ "$status" -ne 0 ] || status=$promises_status
+wait_for() {
+    wait "$1" || {
+        code=$?
+        echo "$2に失敗しました（終了コード ${code}）。" >&2
+        [ "$status" -ne 0 ] || status=$code
     }
+}
+if [ -n "$promises_pid" ]; then
+    wait_for "$promises_pid" "File Promise の検証"
+    wait_for "$result_lifetime_pid" "HTML 転送の検証用アプリのビルド"
 fi
 if [ "$status" -ne 0 ]; then
     echo "テストの記録は $work にあります。" >&2

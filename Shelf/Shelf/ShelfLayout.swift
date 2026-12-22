@@ -27,6 +27,7 @@ struct ShelfLayout: Equatable {
     static let columnRange = 2...6
     static let inset: CGFloat = 16
     static let spacing: CGFloat = 4
+    static let defaultSize = ShelfLayout().size
 
     var columns = 4
     var cardSize = CardSize.standard
@@ -36,6 +37,12 @@ struct ShelfLayout: Equatable {
         CGSize(width: Self.inset * 2 + CGFloat(columns) * step - Self.spacing,
                height: cardSize.size.height + 74)
     }
+
+    // Four small cards can leave less room for tools than three large ones.
+    var wideTools: Bool { size.width >= Self.defaultSize.width }
+    var compactTools: Bool { size.width < 520 }
+    var toolWidth: CGFloat { size.width - (wideTools ? 340 : 36) }
+    var narrowTools: Bool { toolWidth < 280 }
 
     func fitting(width: CGFloat) -> ShelfLayout {
         var result = self

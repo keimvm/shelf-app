@@ -47,8 +47,7 @@ struct MarkdownPreview {
 
 extension Shelf {
     func markdown(for ids: [ShelfItem.ID]) -> MarkdownPreview {
-        refreshFiles()
-        let byID = items.byID
+        let byID = refreshedItems().byID
         var remaining = 4 * 1024 * 1024
         return MarkdownPreview(entries: ids.map { id in
             let result = byID[id]?.markdown(remaining: &remaining) ?? .failure(.removed)
