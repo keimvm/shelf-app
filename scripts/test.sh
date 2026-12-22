@@ -57,6 +57,9 @@ if [ "$#" -eq 0 ]; then
     # Only builds the app; running it needs a drag by hand.
     "$result_lifetime" build &
     result_lifetime_pid=$!
+    # Only compiles the code; measuring needs a quiet Mac.
+    /usr/bin/python3 tests/performance/run.py check &
+    performance_pid=$!
     declared=$(grep -rhE '^[^/"]*@Test' ShelfTests | wc -l)
     # Other suites can occupy the main thread past these tests' deadlines.
     set -- 'SettingsWindowTests/showingMinimizedSettingsRestoresThePanel()' \
@@ -148,6 +151,7 @@ wait_for() {
 if [ -n "$promises_pid" ]; then
     wait_for "$promises_pid" "File Promise の検証"
     wait_for "$result_lifetime_pid" "HTML 転送の検証用アプリのビルド"
+    wait_for "$performance_pid" "性能の計測コードの確認"
 fi
 if [ "$status" -ne 0 ]; then
     echo "テストの記録は $work にあります。" >&2
