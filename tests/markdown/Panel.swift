@@ -22,7 +22,7 @@ extension FileHandle {
 enum Panel {
     static var reads: [ino_t] = []
 
-    static func main() async throws {
+    static func main() throws {
         setlinebuf(stdout) // Keeps the finished checks in the log if a later one traps.
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -91,7 +91,8 @@ enum Panel {
         try Data("REPLACEMENT".utf8).write(to: files[0])
         let expected = check("renamed.html")
         checkSelection(in: panel, ids: ids, expected: expected)
-        try await Task.sleep(for: .milliseconds(300))
+        // An async main would exit with status 0 here if an event stopped the main run loop.
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
         precondition(controller.isVisible && view.window?.isKeyWindow == false)
         precondition(front != nil && NSWorkspace.shared.frontmostApplication?.processIdentifier == front)
         controller.clear()
