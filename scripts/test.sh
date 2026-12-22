@@ -64,7 +64,8 @@ if [ "$#" -eq 0 ]; then
     # Other suites can occupy the main thread past these tests' deadlines.
     set -- 'SettingsWindowTests/showingMinimizedSettingsRestoresThePanel()' \
         'ShelfControllerTests/reopeningDuringHideLeavesOneInteractiveShelf()' \
-        'GeneratedFileTests/delayedCleanupLeavesANewFileAtTheOldPath()'
+        'GeneratedFileTests/delayedCleanupLeavesANewFileAtTheOldPath()' \
+        'ZIPSelectionTests/cancelledWorkCannotPublishEvenWhenTheSameSelectionReturns(_:)'
     run_tests Shelf skip "$@" || status=$?
     run_tests MainRunLoop only "$@" || status=$?
 else
@@ -75,6 +76,7 @@ fi
 /usr/bin/python3 - "$work" "$status" "$declared" "$repeat" "$@" <<'PY' || status=$?
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -94,6 +96,12 @@ def failures(nodes):
             yield node
         yield from failures(node.get("children", []))
 
+def issue_lines(section):
+    output = section.get("testDetails", {}).get("emittedOutput", "")
+    yield from (line for line in output.splitlines() if line.startswith("✘"))
+    for child in section.get("subsections", []):
+        yield from issue_lines(child)
+
 work, status, declared, repeat = Path(sys.argv[1]), *map(int, sys.argv[2:5])
 selectors = set(sys.argv[5:])
 expected = list(range(1, repeat + 1))
@@ -105,6 +113,15 @@ for path in work.glob("*.json"):
         group = list(cases(json.load(file)["testNodes"]))
     if not group and not status:
         sys.exit(f"{path.stem} に実行されたテストがありません。")
+    # Xcode can mark a parameterized test as failed but only log the issue from a detached task.
+    unreported = [t["nodeIdentifier"] for t in group if t["result"] == "Failed" and not any(failures([t]))]
+    if unreported:
+        print("失敗したテスト " + ", ".join(unreported), file=sys.stderr)
+        log = subprocess.run(["xcrun", "xcresulttool", "get", "log", "--type", "action",
+                              "--path", path.with_suffix(".xcresult")], stdout=subprocess.PIPE)
+        if log.returncode == 0:
+            for line in dict.fromkeys(issue_lines(json.loads(log.stdout))):
+                print(line, file=sys.stderr)
     tests.extend(group)
 for test in tests:
     for failure in failures([test]):
