@@ -22,37 +22,6 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     var makeArchive: @Sendable ([ShelfItem]) throws -> ZIPArchive = ZIPArchive.make
 
-    private struct Selection {
-        enum Body {
-            case idle, text(String), markdown(MarkdownPreview)
-            case creatingZIP(Task<Void, Never>), zip(ZIPArchive, showsContents: Bool = false)
-            case html(FileResult)
-            case failed(String, item: String? = nil)
-        }
-
-        let ids: [ShelfItem.ID]
-        let items: [ShelfItem]
-        let availableCount: Int
-        let input: ToolInput?
-        var body: Body = .idle
-        var showsOrder = false
-
-        init?(_ ids: [ShelfItem.ID], in source: [ShelfItem], showsOrder: Bool) {
-            let byID = source.byID
-            items = ids.compactMap { byID[$0] }
-            guard let first = items.first else { return nil }
-            self.ids = items.map(\.id)
-            availableCount = items.count(where: \.isAvailable)
-            if items.count > 1 {
-                input = .multiple
-                self.showsOrder = showsOrder
-            } else {
-                input = first.toolInput
-                if case .generated(_, .text) = first, !first.isAvailable { body = .failed("本文を読み込めません") }
-            }
-        }
-    }
-
     var toolSettings = ToolSettings() {
         didSet {
             guard let selection, toolSettings != oldValue else { return }
@@ -63,7 +32,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
     }
 
-    private var selection: Selection? {
+    private var selection: ShelfSelection? {
         willSet { zipTask?.cancel() }
         didSet {
             showPasteError(nil)
@@ -91,19 +60,17 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         quickLookPanel?.close()
     }
 
+    /// What a drag from the card of `id` takes: the selection in its order, or only a card outside it.
+    private func dragTarget(from id: ShelfItem.ID) -> (ids: [ShelfItem.ID], scope: ShelfDragPreview.Scope) {
+        guard selectedIDs.count > 1, selectedIDs.contains(id) else { return ([id], .single) }
+        return (selectedIDs, .selection)
+    }
+
     private func showSelection(in cell: ShelfItemView) {
         guard let item = cell.item else { return }
-        let index = selectedIDs.firstIndex(of: item.id)
-        cell.selectionNumber = index.map { $0 + 1 }
-        let scope: ShelfDragPreview.Scope
-        let count: Int
-        if let selection, index != nil, selection.ids.count > 1 {
-            scope = .selection
-            count = selection.availableCount
-        } else {
-            scope = .single
-            count = item.isAvailable ? 1 : 0
-        }
+        cell.selectionNumber = selectedIDs.firstIndex(of: item.id).map { $0 + 1 }
+        let scope = dragTarget(from: item.id).scope
+        let count = if scope == .selection, let selection { selection.availableCount } else { item.isAvailable ? 1 : 0 }
         cell.view.setAccessibilityHelp(count == 0 ? "ドラッグできません" : "ドラッグで\(scope.title(count: count))")
     }
 
@@ -432,7 +399,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         dragAll.setAccessibilityHelp("ドラッグでは選択に関係なく一覧順にコピーします")
         dragAll.onClick = { [weak self] _ in
             guard let self else { return }
-            selection = clear ? nil : Selection(ids, in: shelf.items, showsOrder: selection?.showsOrder == true)
+            selection = clear ? nil : ShelfSelection(ids, in: shelf.items, showsOrder: selection?.showsOrder == true)
         }
     }
 
@@ -448,7 +415,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let oldPagerHeight = pagerHeight.constant
         updatePager()
         if let selection {
-            var current = Selection(selection.ids, in: shelf.items, showsOrder: selection.showsOrder)
+            var current = ShelfSelection(selection.ids, in: shelf.items, showsOrder: selection.showsOrder)
             if current?.items != selection.items {
                 if current?.ids == selection.ids, case .markdown = selection.body {
                     current?.body = .failed("項目が変わりました。再度確認してください")
@@ -483,7 +450,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             ids.append(id)
         }
         if ids != selectedIDs {
-            selection = Selection(ids, in: shelf.items, showsOrder: selection?.showsOrder == true)
+            selection = ShelfSelection(ids, in: shelf.items, showsOrder: selection?.showsOrder == true)
         }
         if !command, selection?.items.first?.canQuickLook == true {
             focusForQuickLook()
@@ -556,7 +523,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         guard sender.tag > 0, sender.isDescendant(of: tools) else { return }
         var ids = selectedIDs
         ids.swapAt(sender.tag, sender.tag - 1)
-        selection = Selection(ids, in: shelf.items, showsOrder: true)
+        selection = ShelfSelection(ids, in: shelf.items, showsOrder: true)
         view.layoutSubtreeIfNeeded()
         orderList?.revealMoveUp(to: sender.tag - 1)
         handle.confirm(narrow ? "\(sender.tag)番に移動" : "\(sender.tag)番目に移動しました")
@@ -596,11 +563,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     @objc private func makeZIP(_ sender: NSButton) {
         guard sender.isDescendant(of: tools) else { return }
         let ids = selectedIDs
-        guard var current = Selection(ids, in: shelf.refreshedItems(), showsOrder: selection?.showsOrder == true),
+        guard var current = ShelfSelection(ids, in: shelf.refreshedItems(), showsOrder: selection?.showsOrder == true),
               current.ids == ids, selectedIDs == ids else { return }
         let items = current.items
         let task = Task.detached(priority: .userInitiated) { [weak self, makeArchive] in
-            let body: Selection.Body
+            let body: ShelfSelection.Body
             do {
                 try Task.checkCancellation()
                 body = .zip(try makeArchive(items))
@@ -871,7 +838,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         return button
     }
 
-    private func toolButton(_ tool: ShelfTool, for selection: Selection) -> NSButton {
+    private func toolButton(_ tool: ShelfTool, for selection: ShelfSelection) -> NSButton {
         let action: Selector
         let detail: String
         switch tool {
@@ -993,8 +960,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     private func dragOut(_ id: ShelfItem.ID, event: NSEvent) {
-        let ids = selectedIDs.contains(id) ? selectedIDs : [id]
-        beginDragOut(ids, scope: ids.count > 1 ? .selection : .single, event: event)
+        let (ids, scope) = dragTarget(from: id)
+        beginDragOut(ids, scope: scope, event: event)
     }
 
     private func beginDragOut(_ idsAtDragStart: [ShelfItem.ID], scope: ShelfDragPreview.Scope, event: NSEvent) {
