@@ -43,6 +43,8 @@ final class ShelfViewControllerTests {
 
     private func startEmpty() {
         shelf.onChange = { [weak controller] in controller?.reload() }
+        // Selecting a card opens the tools. In a window left at its old height they would cover the card.
+        controller.onSizeChange = { [unowned self] in window.setContentSize(controller.panelSize) }
         shelf.remove([first.id, second.id])
     }
 
@@ -60,7 +62,6 @@ final class ShelfViewControllerTests {
 
     private func startWithFiles(_ urls: [URL], layout: ShelfLayout = ShelfLayout()) throws {
         startEmpty()
-        controller.onSizeChange = { [unowned self] in window.setContentSize(controller.panelSize) }
         controller.shelfLayout = layout
         try dropFiles(urls)
     }
