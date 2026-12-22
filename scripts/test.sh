@@ -57,7 +57,7 @@ if [ "$#" -eq 0 ]; then
     # Only builds the app; running it needs a drag by hand.
     "$result_lifetime" build &
     result_lifetime_pid=$!
-    # Only compiles the code; measuring needs a quiet Mac.
+    # Check the Swift sources and the reporting rules. Measuring needs a quiet Mac.
     /usr/bin/python3 tests/performance/run.py check &
     performance_pid=$!
     declared=$(grep -rhE '^[^/"]*@Test' ShelfTests | wc -l)

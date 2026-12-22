@@ -35,7 +35,7 @@ Shelf v0.2.0 と Okineko v0.3.0 はこの制限に従わず、互いの一時フ
 scripts/test.sh
 ```
 
-引数なしで Swift の全テスト、[File Promise の受信と削除の検証](../.agents/skills/promise-lifetime/SKILL.md)、[HTML 転送の検証用アプリ](../tests/result-lifetime/README.md)のビルド、[性能の計測コード](../tests/performance/README.md)の型検査を並行して実行します。`ShelfTests` に宣言したテストの件数と、成功した件数が一致することも調べます。すべて成功すると終了コードは 0 です。テストのホストはショートカットを登録せず、利用中の一時ファイルも清掃しません。
+引数なしで Swift の全テスト、[File Promise の受信と削除の検証](../.agents/skills/promise-lifetime/SKILL.md)、[HTML 転送の検証用アプリ](../tests/result-lifetime/README.md)のビルド、[性能の計測コード](../tests/performance/README.md)の型検査と判定テストを並行して実行します。`ShelfTests` に宣言したテストの件数と、成功した件数が一致することも調べます。すべて成功すると終了コードは 0 です。テストのホストはショートカットを登録せず、利用中の一時ファイルも清掃しません。
 
 全件実行では、[最小化・再表示・遅延削除の 3 件](verification.md#39-全件テストとメインスレッドの待ち時間2026-12-21)と [ZIP 作成のキャンセル](verification.md#zip-作成のキャンセル)を、他のテストの後に別プロセスで 1 件ずつ実行します。Xcode から直接実行した場合や、テスト名を指定した場合は分けません。
 
@@ -80,7 +80,7 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 - [リリース候補から Finder、メール、Safari に渡す](../tests/integration/README.md#3-件から選んだ-2-件を渡す)。原本、メールの添付、保存したファイル、展開後の内容を照合します。
 - [HTML の転送中に再変換や終了を試す](../tests/result-lifetime/README.md#finder-に渡す)。Finder の 1 つのウインドウに保存先を並べます。
 - [ペーストで受信側に見える形式を調べる](../tests/paste/README.md)。一般クリップボードの試験は内容を上書きするため、専用の環境で行います。
-- [応答時間、待機負荷、メモリの増加を測る](../tests/performance/README.md)。カードの描画、項目の追加、取り出し、ZIP を変更したら、`--against origin/main` で前後を比べます。合否の基準は[まだ採用していません](verification.md#44-待機負荷応答時間大量ファイルの基準852026-12-22)。
+- [応答時間、待機負荷、メモリの増加を測る](../tests/performance/README.md)。カードの描画、項目の追加、取り出し、ZIP を変更したら、`--against origin/main` で前後を比べます。[基準機での実測と採用した基準](verification.md#44-待機負荷応答時間大量ファイルの基準852026-12-23)を参照してください。
 - [同時起動と異常終了後の清掃を調べる](../tests/storage-lifetime/run.py)には、タグ `v0.2.0` と `v0.3.0` のある作業ツリーで `/usr/bin/python3 tests/storage-lifetime/run.py` を実行します。毎回専用の Bundle ID を発行し、開発版のコピーと両タグの清掃処理を同じ Sandbox コンテナで動かします。
 
 初期のドラッグ実験や旧方式との比較は、[過去の試作を再現する手順](verification.md#過去の試作を再現する)を参照してください。
