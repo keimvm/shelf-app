@@ -126,7 +126,7 @@ final class FilePromiseTests {
         let drop = try dropView()
         let grid = try #require(drop.subviews.compactMap { $0 as? NSScrollView }.first)
         let idleFrame = grid.frame
-        #expect(idleFrame.height == ShelfController.size.height - ShelfViewController.handleHeight)
+        #expect(idleFrame.height == ShelfLayout.defaultSize.height - ShelfViewController.handleHeight)
         #expect(try messages() == ["ここにドロップ"])
 
         let failed = try reader.receive(["a.txt", "b.txt"], into: shelf)
@@ -134,7 +134,7 @@ final class FilePromiseTests {
         await failed.deliver(to: reader, error: CocoaError(.fileWriteUnknown))
         #expect(try messages() == ["受信待ち 1件・失敗 1件"])
         let status = try #require(drop.subviews.compactMap { $0 as? NSTextField }.first { !$0.isHidden })
-        #expect(drop.bounds.size == ShelfController.size)
+        #expect(drop.bounds.size == ShelfLayout.defaultSize)
         #expect(status.isAccessibilityElement())
         #expect(status.accessibilityValue() == "受信待ち 1件・失敗 1件")
         #expect(status.frame.width >= status.intrinsicContentSize.width)

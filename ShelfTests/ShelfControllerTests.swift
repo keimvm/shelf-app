@@ -269,7 +269,7 @@ final class ShelfControllerTests {
         #expect(grid.frame.size == original)
         #expect(screen.contains(panel.frame))
         let selectedSize = panel.frame.size
-        #expect(selectedSize.height > ShelfController.size.height)
+        #expect(selectedSize.height > ShelfLayout.defaultSize.height)
 
         try view.press("本文を確認")
         let previewSize = panel.frame.size
@@ -295,7 +295,7 @@ final class ShelfControllerTests {
         try view.press("キャンセル")
         #expect(panel.frame.size == selectedSize)
         try view.press("選択解除")
-        #expect(panel.frame.size == ShelfController.size)
+        #expect(panel.frame.size == ShelfLayout.defaultSize)
         #expect(grid.frame.size == original)
     }
 

@@ -102,7 +102,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
     }
     // Four small cards can leave less room for tools than three large ones.
-    private var wideTools: Bool { shelfLayout.size.width >= ShelfController.size.width }
+    private var wideTools: Bool { shelfLayout.size.width >= ShelfLayout.defaultSize.width }
     private var compactTools: Bool { shelfLayout.size.width < 520 }
     private var toolWidth: CGFloat { shelfLayout.size.width - (wideTools ? 340 : 36) }
     private var narrow: Bool { toolWidth < 280 }
@@ -1127,11 +1127,6 @@ private final class ShelfHandleView: NSView {
         NSColor.tertiaryLabelColor.setFill()
         NSBezierPath(roundedRect: grip, xRadius: 2, yRadius: 2).fill()
     }
-}
-
-/// The panel is usually not key while another app is active; take the first click anyway (verification.md K2).
-final class FirstMouseButton: NSButton {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 /// A menu item that runs a closure.

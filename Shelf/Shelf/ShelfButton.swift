@@ -7,6 +7,11 @@ extension NSColor {
     }
 }
 
+/// The panel is usually not key while another app is active; take the first click anyway (verification.md K2).
+final class FirstMouseButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 final class ShelfButton: NSButton {
     private let radius: CGFloat
     var isPrimary = false { didSet { contentTintColor = isPrimary ? .white : .labelColor } }

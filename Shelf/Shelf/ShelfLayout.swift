@@ -27,6 +27,7 @@ struct ShelfLayout: Equatable {
     static let columnRange = 2...6
     static let inset: CGFloat = 16
     static let spacing: CGFloat = 4
+    static let defaultSize = ShelfLayout().size
 
     var columns = 4
     var cardSize = CardSize.standard

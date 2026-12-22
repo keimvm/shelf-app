@@ -5,7 +5,6 @@ import AppKit
 /// Hiding the shelf keeps its items; only taking them out or removing them does away with them.
 @MainActor
 final class ShelfController {
-    static let size = ShelfLayout().size
     /// Space between the cursor and the shelf shown beside it, so the item under the cursor stays in view.
     static let gap: CGFloat = 32
     /// How long a generated file outlives its item after it was dragged out. The destination may still
@@ -58,7 +57,7 @@ final class ShelfController {
         if contains(point) { return }
         motion.finish()
         let screen = NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) } ?? NSScreen.main
-        let visibleFrame = screen?.visibleFrame ?? CGRect(origin: .zero, size: Self.size)
+        let visibleFrame = screen?.visibleFrame ?? CGRect(origin: .zero, size: ShelfLayout.defaultSize)
         let room = max(visibleFrame.maxX - point.x, point.x - visibleFrame.minX) - Self.gap
         let fitted = layout.fitting(width: room)
         let panel = panel ?? makePanel(layout: fitted)
