@@ -1,0 +1,507 @@
+import AppKit
+import CryptoKit
+import os
+
+/// Drives the shelf inside the app that run.py builds, and prints one JSON object per line.
+///
+/// Every action goes through the same callbacks and events as the user's, except that the pasteboard is
+/// a private one and a drag stops where AppKit would start its session. Results are checked outside the
+/// measured time.
+@MainActor
+final class Measurement {
+    private struct Sample: Decodable {
+        let name, sha256: String
+    }
+
+    private let controller: ShelfController
+    private let prefix: String
+    private let samples: [String: [Sample]]
+    private let point: CGPoint
+    private let archives = Archives()
+    private var shelf: Shelf { controller.shelf }
+    private var viewController: ShelfViewController { controller.viewController! }
+    private var view: NSView { viewController.view }
+    private var window: NSWindow { view.window! }
+    private var strip: CardStrip { descendants(CardStrip.self)[0] }
+    private var dragAll: ShelfDragOriginView {
+        descendants(ShelfDragOriginView.self).first { $0.accessibilityLabel()?.contains("ドラッグで渡せる") == true }!
+    }
+
+    /// Called by the app once the shelf exists. `mode` is `timing N`, `idle hidden|visible` or `soak SECONDS`.
+    static func start(_ mode: String, _ controller: ShelfController) {
+        setlinebuf(stdout)
+        let measurement = Measurement(controller)
+        // From a timer, nested run loops still serve the main queue. A block on that queue would hold it.
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { _ in
+            MainActor.assumeIsolated { measurement.run(mode.split(separator: " ").map(String.init)) }
+        }
+    }
+
+    private init(_ controller: ShelfController) {
+        self.controller = controller
+        let environment = ProcessInfo.processInfo.environment
+        prefix = environment["OKINEKO_BOARDS"]!
+        samples = try! JSONDecoder().decode([String: [Sample]].self, from: Data(environment["OKINEKO_SAMPLES"]!.utf8))
+        let screen = NSScreen.main!.visibleFrame
+        point = CGPoint(x: screen.minX + 40, y: screen.midY)
+    }
+
+    private func run(_ mode: [String]) {
+        controller.hidesWhenEmpty = false
+        let screen = NSScreen.main!
+        emit("screen", ["hz": Double(screen.maximumFramesPerSecond), "scale": screen.backingScaleFactor,
+                        "width": screen.frame.width, "height": screen.frame.height,
+                        "reduceMotion": NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 0])
+        switch mode[0] {
+        case "timing":
+            for run in 0...Int(mode[1])! {
+                autoreleasepool { measureOnce(run) }
+                emit("hidden", memory().merging(["run": Double(run)]) { $1 })
+            }
+            NSApp.terminate(nil)
+        case "idle":
+            show()
+            drop("files100")
+            wait(seconds: 2)
+            if mode[1] == "hidden" { controller.hide() }
+            wait(seconds: 2)
+            emit("ready", memory())
+        case "soak":
+            soak(until: Date(timeIntervalSinceNow: Double(mode[1])!), pause: Double(mode[2])!)
+            NSApp.terminate(nil)
+        default: fatalError("Unknown mode")
+        }
+    }
+
+    // MARK: Timing
+
+    /// Run 0 is the first time in this process.
+    private func measureOnce(_ run: Int) {
+        let run = ["run": Double(run)]
+        // AppKit empties the autorelease pool after every event. Here all of them happen in one.
+        func record(_ name: String, _ work: @autoclosure () -> [String: Double]) {
+            let values = autoreleasepool(invoking: work)
+            wait(seconds: 0.1)
+            emit(name, run.merging(values) { $1 }.merging(memory()) { $1 })
+        }
+
+        // record() waits 100 ms. Keep the first display link running through the opening animation.
+        let opening = showByShaking()
+        let frames = opening.log.measure(for: CatPunch.opening.duration)
+        record("show", opening.timing)
+        record("open frames", frames)
+        wait(seconds: 0.3)
+
+        record("add 1", drop("files1"))
+        record("add 1 to 1 (duplicate)", ["ms": time { precondition(dropView.onDrop!(board("files1"))); commit() }])
+        precondition(shelf.items.count == 1)
+        clear()
+        record("add 10", drop("files10"))
+        clear()
+        record("add 100", drop("files100"))
+        record("scroll 100", scroll())
+        record("take 1 of 100", take(from: card(0), expecting: 0..<1))
+        record("take 100 of 100", take(from: dragAll, expecting: 0..<100))
+        record("add 1 to 100", drop("files1"))
+        record("remove 101", ["ms": time { controller.clear(); commit() }])
+        precondition(shelf.items.isEmpty)
+
+        record("add long text", drop("text"))
+        toggle(0)
+        record("preview long text", ["ms": time { press("本文を確認"); commit() }])
+        let text = descendants(NSTextView.self)[0].string
+        precondition(hash(Data(text.utf8)) == samples["text"]![0].sha256)
+        press("キャンセル")
+        clear()
+
+        record("cover movie", cover("movie", red: 1, blue: 0))
+        clear()
+        record("cover pdf", cover("pdf", red: 0, blue: 1))
+        clear()
+
+        for (name, board) in [("zip 100", "files100"), ("zip 60 MiB", "large")] {
+            drop(board)
+            dragAll.onClick!(.select)
+            record(name, makeZIP(board))
+            press("戻る")
+            if board == "large" { record("cancel zip", cancelZIP()) }
+            clear()
+        }
+        drop("movie")
+        record("remove while loading", ["ms": time { controller.clear(); commit() }])
+        wait(seconds: 0.2)
+        precondition(shelf.items.isEmpty)
+
+        controller.hide()
+        record("close frames", FrameLog(window).measure(for: CatPunch.closing.duration))
+        wait(seconds: 0.3)
+        precondition(!controller.isVisible && !window.isVisible)
+    }
+
+    /// From the sample that completes the shake until the first animated frame is due on the display.
+    private func showByShaking() -> (timing: [String: Double], log: FrameLog) {
+        var changes = 0
+        let monitor = GlobalDragMonitor(sensitivity: { .standard }, dragChangeCount: { changes })
+        monitor.isOverShelf = { [controller] in controller.contains($0) }
+        monitor.onShake = { [controller] in controller.show(near: $0) }
+        monitor.handle(.down, at: point, time: 0, inThisApp: false)
+        changes += 1
+        for step in 0..<5 {
+            monitor.handle(.dragged, at: CGPoint(x: point.x + CGFloat(step % 2) * 60, y: point.y),
+                           time: Double(step) * 0.05, inThisApp: false)
+        }
+        precondition(!controller.isVisible)
+        let start = CACurrentMediaTime()
+        monitor.handle(.dragged, at: CGPoint(x: point.x + 60, y: point.y), time: 0.25, inThisApp: false)
+        commit()
+        let returned = CACurrentMediaTime()
+        precondition(controller.isVisible && window.isVisible)
+        let log = FrameLog(window)
+        wait { !log.frames.isEmpty }
+        return (["ms": (log.frames[0].target - start) * 1000, "call": (returned - start) * 1000], log)
+    }
+
+    private func show() {
+        controller.show(near: point)
+        wait(seconds: 0.6)
+    }
+
+    private var dropView: ShelfDropView { descendants(ShelfDropView.self)[0] }
+
+    private func board(_ name: String) -> NSPasteboard { NSPasteboard(name: .init(prefix + name)) }
+
+    /// From the drop until the new cards are committed to the display.
+    @discardableResult
+    private func drop(_ name: String) -> [String: Double] {
+        let before = shelf.items.count
+        let ms = autoreleasepool {
+            time {
+                precondition(dropView.onDrop!(board(name)))
+                commit()
+            }
+        }
+        check(Array(shelf.items[before...]), samples[name]!)
+        return ["ms": ms]
+    }
+
+    private func check(_ items: [ShelfItem], _ expected: [Sample]) {
+        precondition(items.count == expected.count)
+        for (item, sample) in zip(items, expected) {
+            if case .file = item { precondition(item.name == sample.name) }
+            autoreleasepool { precondition(hash(try! Data(contentsOf: item.url)) == sample.sha256) }
+        }
+    }
+
+    /// From the pointer entering the shelf until AppKit would start the drag. The drag is then cancelled.
+    private func take(from origin: ShelfDragOriginView, expecting range: Range<Int>) -> [String: Double] {
+        var started: (time: CFTimeInterval, items: [NSDraggingItem], source: ShelfDragSource)?
+        viewController.startDragging = { _, items, _, source in started = (CACurrentMediaTime(), items, source) }
+        let ids = shelf.items.map(\.id)
+        let enter = NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0,
+                                           windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                           trackingNumber: 0, userData: nil)!
+        let center = origin.convert(NSPoint(x: origin.bounds.midX, y: origin.bounds.midY), to: nil)
+        func mouse(_ type: NSEvent.EventType, dx: CGFloat) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: NSPoint(x: center.x + dx, y: center.y), modifierFlags: [], timestamp: 0,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        let down = mouse(.leftMouseDown, dx: 0), dragged = mouse(.leftMouseDragged, dx: 4)
+        let start = CACurrentMediaTime()
+        viewController.mouseEntered(with: enter)
+        origin.mouseDown(with: down)
+        origin.mouseDragged(with: dragged)
+        let drag = started!
+        precondition(drag.items.count == range.count)
+        for (item, sample) in zip(drag.items, samples["files100"]![range]) {
+            let url = item.item as! URL
+            precondition(url.lastPathComponent == sample.name && hash(try! Data(contentsOf: url)) == sample.sha256)
+        }
+        drag.source.end([])
+        precondition(shelf.items.map(\.id) == ids)
+        return ["ms": (drag.time - start) * 1000]
+    }
+
+    /// From the drop until the card shows a frame of the movie or the first page.
+    private func cover(_ name: String, red: CGFloat, blue: CGFloat) -> [String: Double] {
+        let start = CACurrentMediaTime()
+        let ms = drop(name)["ms"]!
+        let cell = strip.cards.item(at: IndexPath(item: 0, section: 0)) as! ShelfItemView
+        let stall = wait { cell.dragThumbnail != nil }
+        commit()
+        let end = CACurrentMediaTime()
+        let image = NSBitmapImageRep(cgImage: cell.dragThumbnail!.cgImage(forProposedRect: nil, context: nil, hints: nil)!)
+        let color = image.colorAt(x: image.pixelsWide / 2, y: image.pixelsHigh / 2)!.usingColorSpace(.sRGB)!
+        precondition(abs(color.redComponent - red) < 0.15 && abs(color.blueComponent - blue) < 0.15 && color.greenComponent < 0.2)
+        return ["ms": (end - start) * 1000, "stall": max(ms, stall)]
+    }
+
+    /// From pressing the button until the result is shown.
+    private func makeZIP(_ name: String) -> [String: Double] {
+        archives.reset()
+        viewController.makeArchive = { [archives] in try archives.make($0) }
+        let start = CACurrentMediaTime()
+        press("ZIP にまとめる")
+        commit()
+        let pressed = (CACurrentMediaTime() - start) * 1000
+        let stall = wait { self.viewController.zipTask == nil }
+        commit()
+        let ms = (CACurrentMediaTime() - start) * 1000
+        precondition(buttons.contains { $0.title == "中身" })
+        guard case .success(let archive)? = archives.result else { fatalError("No archive") }
+        check(archive, samples[name]!)
+        return ["ms": ms, "stall": max(pressed, stall)]
+    }
+
+    private func check(_ archive: ZIPArchive, _ expected: [Sample]) {
+        precondition(archive.names == expected.map(\.name))
+        let folder = FileManager.default.temporaryDirectory.appending(path: "Measurement-" + UUID().uuidString)
+        defer { try! FileManager.default.removeItem(at: folder) }
+        try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try! archive.data.write(to: folder.appending(path: "a.zip"))
+        let ditto = try! Process.run(URL(filePath: "/usr/bin/ditto"),
+                                     arguments: ["-xk", folder.path + "/a.zip", folder.path + "/a"])
+        ditto.waitUntilExit()
+        precondition(ditto.terminationStatus == 0)
+        for sample in expected {
+            precondition(hash(try! Data(contentsOf: folder.appending(path: "a/" + sample.name))) == sample.sha256)
+        }
+    }
+
+    /// `ms` is until the tools are usable again, `stop` until the work behind them ends.
+    private func cancelZIP() -> [String: Double] {
+        archives.reset()
+        // An archive can be finished before the button is pressed, so another one follows until the cancel.
+        viewController.makeArchive = { [archives] in try archives.make($0, untilCancelled: true) }
+        let ids = viewController.selectedIDs
+        press("ZIP にまとめる")
+        commit()
+        wait { self.archives.isRunning }
+        let start = CACurrentMediaTime()
+        press("キャンセル")
+        commit()
+        let ms = (CACurrentMediaTime() - start) * 1000
+        wait { self.archives.result != nil }
+        let stop = (CACurrentMediaTime() - start) * 1000
+        guard case .failure(let error)? = archives.result, error is CancellationError else { fatalError("Not cancelled") }
+        precondition(viewController.selectedIDs == ids && shelf.items.count == ids.count && viewController.zipTask == nil)
+        precondition(buttons.contains { $0.title == "ZIP にまとめる" } && !buttons.contains { $0.title == "中身" })
+        return ["ms": ms, "stop": stop]
+    }
+
+    // MARK: Frames
+
+    /// Moves across the cards at 4,000 pt a second, about twenty new cards each second.
+    private func scroll() -> [String: Double] {
+        let clip = strip.contentView
+        let end = strip.cards.bounds.width - clip.bounds.width
+        clip.scroll(to: .zero)
+        commit()
+        wait(seconds: 0.3)
+        let start = CACurrentMediaTime()
+        let log = FrameLog(window) { [strip] in
+            clip.scroll(to: NSPoint(x: min(end, (CACurrentMediaTime() - start) * 4000), y: 0))
+            strip.reflectScrolledClipView(clip)
+        }
+        let result = log.measure(for: 3)
+        clip.scroll(to: .zero)
+        strip.reflectScrolledClipView(clip)
+        commit()
+        wait(seconds: 0.3)
+        return result
+    }
+
+    // MARK: Soak
+
+    /// Repeats an ordinary session: collect, look, make a ZIP, hand out, empty and hide.
+    private func soak(until end: Date, pause: TimeInterval) {
+        var cycle = 0
+        while Date() < end {
+            var milliseconds = 0.0
+            autoreleasepool {
+                let start = CACurrentMediaTime()
+                showByShaking().log.stop()
+                wait(seconds: 0.5)
+                drop("files10")
+                scrollToEnds()
+                drop("text")
+                toggle(shelf.items.count - 1)
+                press("本文を確認")
+                commit()
+                press("キャンセル")
+                clear()
+                _ = cover("movie", red: 1, blue: 0)
+                clear()
+                _ = cover("pdf", red: 0, blue: 1)
+                drop("files10")
+                dragAll.onClick!(.select)
+                press("ZIP にまとめる")
+                wait { self.viewController.zipTask == nil }
+                commit()
+                press("戻る")
+                var source: ShelfDragSource?
+                viewController.startDragging = { source = $3 }
+                dragAll.onDragOut!(NSEvent.mouseEvent(with: .leftMouseDragged, location: .zero, modifierFlags: [], timestamp: 0,
+                                                     windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                     clickCount: 1, pressure: 1)!)
+                source!.end(.copy)
+                precondition(shelf.items.isEmpty)
+                controller.hide()
+                wait(seconds: 0.5)
+                milliseconds = (CACurrentMediaTime() - start) * 1000
+            }
+            cycle += 1
+            emit("cycle", memory().merging(["cycle": Double(cycle), "ms": milliseconds]) { $1 })
+            wait(seconds: pause)
+        }
+        wait(seconds: 35) // Past the grace for files handed out.
+        emit("end", memory().merging(["cycle": Double(cycle)]) { $1 })
+    }
+
+    private func scrollToEnds() {
+        let clip = strip.contentView
+        for x in [0, strip.cards.bounds.width - clip.bounds.width] {
+            clip.scroll(to: NSPoint(x: x, y: 0))
+            strip.reflectScrolledClipView(clip)
+            commit()
+            wait(seconds: 0.1)
+        }
+    }
+
+    // MARK: Helpers
+
+    private func clear() {
+        autoreleasepool {
+            controller.clear()
+            commit()
+        }
+        wait(seconds: 0.1)
+    }
+
+    private func card(_ index: Int) -> ShelfDragOriginView {
+        strip.cards.item(at: IndexPath(item: index, section: 0))!.view as! ShelfDragOriginView
+    }
+
+    /// Adds to the selection as ⌘-click does. A plain click would take keyboard input from the user's app.
+    private func toggle(_ index: Int) { card(index).onClick!(.toggle) }
+
+    private var buttons: [NSButton] { descendants(NSButton.self) }
+
+    private func press(_ title: String) {
+        let button = buttons.first { $0.title == title }!
+        precondition(button.isEnabled)
+        // performClick(_:) would add the time for which it shows the button pressed.
+        autoreleasepool { precondition(button.sendAction(button.action, to: button.target)) }
+    }
+
+    private func descendants<View: NSView>(_ type: View.Type) -> [View] {
+        func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+        return all(view).compactMap { $0 as? View }
+    }
+
+    private func commit() {
+        window.displayIfNeeded()
+        CATransaction.flush()
+    }
+
+    private func time(_ work: () -> Void) -> Double {
+        let start = CACurrentMediaTime()
+        work()
+        return (CACurrentMediaTime() - start) * 1000
+    }
+
+    private func wait(seconds: TimeInterval) {
+        autoreleasepool { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
+    }
+
+    /// Returns the longest time in milliseconds for which the main thread did not come back to its run loop.
+    @discardableResult
+    private func wait(until condition: () -> Bool) -> Double {
+        let deadline = CACurrentMediaTime() + 30
+        var stall = 0.0
+        while !condition() {
+            precondition(CACurrentMediaTime() < deadline, "Timed out")
+            autoreleasepool {
+                stall = max(stall, time { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.001)) } - 1)
+            }
+        }
+        return stall
+    }
+
+    private func hash(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// In MB. `footprint` is what Activity Monitor shows. It still counts what was freed until the system
+    /// takes it back, so only `heap`, the part in use, tells whether something was kept.
+    private func memory() -> [String: Double] {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        precondition(result == KERN_SUCCESS)
+        var heap = malloc_statistics_t()
+        malloc_zone_statistics(nil, &heap)
+        return ["footprint": Double(info.phys_footprint) / 1_048_576, "heap": Double(heap.size_in_use) / 1_048_576]
+    }
+
+    private func emit(_ name: String, _ values: [String: Double]) {
+        let fields = values.sorted { $0.key < $1.key }.map { "\"\($0.key)\": \($0.value)" }
+        print("{" + (["\"op\": \"\(name)\""] + fields).joined(separator: ", ") + "}")
+    }
+}
+
+/// Records what each callback of the display link was for.
+@MainActor
+private final class FrameLog: NSObject {
+    private(set) var frames: [(target: CFTimeInterval, work: CFTimeInterval)] = []
+    private var link: CADisplayLink?
+    private let step: () -> Void
+
+    init(_ window: NSWindow, step: @escaping () -> Void = {}) {
+        self.step = step
+        super.init()
+        link = window.displayLink(target: self, selector: #selector(tick))
+        link!.add(to: .main, forMode: .common)
+    }
+
+    func stop() { link?.invalidate() }
+
+    func measure(for duration: TimeInterval) -> [String: Double] {
+        let end = Date(timeIntervalSinceNow: duration)
+        autoreleasepool { RunLoop.main.run(until: end) }
+        stop()
+        precondition(frames.count >= 2, "Too few display updates to measure the frame rate")
+        let gaps = zip(frames.dropFirst(), frames).map { ($0.target - $1.target) * 1000 }
+        let total = gaps.reduce(0, +)
+        return ["fps": Double(gaps.count) / total * 1000, "ms": gaps.max()!, "frames": Double(gaps.count),
+                "late": Double(gaps.count { $0 > 1000 / 60 * 1.1 }), "work": frames.map(\.work).max()! * 1000]
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        let start = CACurrentMediaTime()
+        step()
+        frames.append((link.targetTimestamp, CACurrentMediaTime() - start))
+    }
+}
+
+/// Keeps the last archive, or why it was not made, from the background task.
+private final class Archives: Sendable {
+    private let state = OSAllocatedUnfairLock<(running: Bool, result: Result<ZIPArchive, Error>?)>(initialState: (false, nil))
+    var isRunning: Bool { state.withLock { $0.running } }
+    var result: Result<ZIPArchive, Error>? { state.withLock { $0.result } }
+
+    func reset() { state.withLock { $0 = (false, nil) } }
+
+    func make(_ items: [ShelfItem], untilCancelled: Bool = false) throws -> ZIPArchive {
+        state.withLock { $0.running = true }
+        let result = Result {
+            while untilCancelled { _ = try ZIPArchive.make(items) }
+            return try ZIPArchive.make(items)
+        }
+        state.withLock { $0.result = result }
+        return try result.get()
+    }
+}

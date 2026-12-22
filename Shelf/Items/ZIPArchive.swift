@@ -90,12 +90,15 @@ struct ZIPArchive: Sendable {
         var left = size
         while left > 0 {
             try Task.checkCancellation()
-            guard let chunk = try handle.read(upToCount: min(left, 512 * 1024)), !chunk.isEmpty else {
-                throw CocoaError(.fileReadCorruptFile)
+            // Otherwise every chunk stays in memory until the whole archive is made.
+            try autoreleasepool {
+                guard let chunk = try handle.read(upToCount: min(left, 512 * 1024)), !chunk.isEmpty else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                crc = chunk.withUnsafeBytes { crc32(crc, $0.bindMemory(to: Bytef.self).baseAddress, uInt($0.count)) }
+                archive.append(chunk)
+                left -= chunk.count
             }
-            crc = chunk.withUnsafeBytes { crc32(crc, $0.bindMemory(to: Bytef.self).baseAddress, uInt($0.count)) }
-            archive.append(chunk)
-            left -= chunk.count
         }
         let after = try modificationTime()
         guard before.tv_sec == after.tv_sec, before.tv_nsec == after.tv_nsec else {

@@ -35,9 +35,9 @@ Shelf v0.2.0 と Okineko v0.3.0 はこの制限に従わず、互いの一時フ
 scripts/test.sh
 ```
 
-引数なしで Swift の全テスト、[File Promise の受信と削除の検証](../.agents/skills/promise-lifetime/SKILL.md)、[HTML 転送の検証用アプリ](../tests/result-lifetime/README.md)のビルドを並行して実行します。すべて成功すると終了コードは 0 です。テストのホストはショートカットを登録せず、利用中の一時ファイルも清掃しません。
+引数なしで Swift の全テスト、[File Promise の受信と削除の検証](../.agents/skills/promise-lifetime/SKILL.md)、[HTML 転送の検証用アプリ](../tests/result-lifetime/README.md)のビルド、[性能の計測コード](../tests/performance/README.md)の型検査を並行して実行します。`ShelfTests` に宣言したテストの件数と、成功した件数が一致することも調べます。すべて成功すると終了コードは 0 です。テストのホストはショートカットを登録せず、利用中の一時ファイルも清掃しません。
 
-全件実行では、[メインスレッドの処理を待つ 3 件](verification.md#39-全件テストとメインスレッドの待ち時間2026-12-21)を他のテストの後に別プロセスで 1 件ずつ実行します。Xcode から直接実行した場合や、テスト名を指定した場合は分けません。
+全件実行では、[最小化・再表示・遅延削除の 3 件](verification.md#39-全件テストとメインスレッドの待ち時間2026-12-21)と [ZIP 作成のキャンセル](verification.md#zip-作成のキャンセル)を、他のテストの後に別プロセスで 1 件ずつ実行します。Xcode から直接実行した場合や、テスト名を指定した場合は分けません。
 
 設定画面のフォーカスとシェルフの開閉アニメーションのテストは、画面ロック中に失敗することがあります。全件を検証するときは Mac のロックを解除しておきます。
 
@@ -61,7 +61,7 @@ scripts/test.sh
 scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemoved()'
 ```
 
-失敗したら、出力の末尾にある検証用ディレクトリを確認します。全件実行で分けた 3 件の結果は `MainRunLoop.xcresult`、その他の結果は `Shelf.xcresult` を Xcode で開いて確認できます。成功時はスクリプトがこのディレクトリを削除します。
+失敗したら、出力の `ShelfTests/ファイル名:行: テスト名: 内容` で場所を確認します。Xcode のテスト一覧に失敗の詳細がない場合は、テスト名と実行ログの ✘ の行を表示します。詳しい記録は、末尾に表示される検証用ディレクトリにあります。全件実行で分けた 4 件の結果は `MainRunLoop.xcresult`、その他の結果は `Shelf.xcresult` を Xcode で開いて確認できます。成功時はスクリプトがこのディレクトリを削除します。
 
 検証用のコピーを Computer Use で操作するときは、コピー専用の Bundle ID を指定します。アプリ名で指定すると、通常の Debug 版が開くことがあります。テスト用の Debug 版が LaunchServices に残った場合は、次のコマンドでその登録を解除します。
 
@@ -80,6 +80,7 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 - [リリース候補から Finder、メール、Safari に渡す](../tests/integration/README.md#3-件から選んだ-2-件を渡す)。原本、メールの添付、保存したファイル、展開後の内容を照合します。
 - [HTML の転送中に再変換や終了を試す](../tests/result-lifetime/README.md#finder-に渡す)。Finder の 1 つのウインドウに保存先を並べます。
 - [ペーストで受信側に見える形式を調べる](../tests/paste/README.md)。一般クリップボードの試験は内容を上書きするため、専用の環境で行います。
+- [応答時間、待機負荷、メモリの増加を測る](../tests/performance/README.md)。カードの描画、項目の追加、取り出し、ZIP を変更したら、`--against origin/main` で前後を比べます。合否の基準は[まだ採用していません](verification.md#44-待機負荷応答時間大量ファイルの基準852026-12-22)。
 - [同時起動と異常終了後の清掃を調べる](../tests/storage-lifetime/run.py)には、タグ `v0.2.0` と `v0.3.0` のある作業ツリーで `/usr/bin/python3 tests/storage-lifetime/run.py` を実行します。毎回専用の Bundle ID を発行し、開発版のコピーと両タグの清掃処理を同じ Sandbox コンテナで動かします。
 
 初期のドラッグ実験や旧方式との比較は、[過去の試作を再現する手順](verification.md#過去の試作を再現する)を参照してください。
@@ -93,6 +94,33 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 3. 再び **アップデートを確認…** を選び、今度は再起動します。起動後に手動で確認し、1.0.2 が最新版と表示されたら検証版を終了します。
 4. ターミナルで Control+C を押します。スクリプトが配信を止め、更新先の署名を検証し、配信した新版と内容を比較します。
 
+## リリース公開時の自動検査
+
+[CI](../.github/workflows/ci.yml) は、GitHub Release を[公開したとき](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)だけ、対象タグのコミットで次の 2 つを実行します。プレリリースの公開も対象です。プルリクエストの作成・更新・マージ、ブランチやタグへの push だけでは実行しません。
+
+**CI は公開後に動きます。** 公開前には手元で[全件テスト](#テストする)と [DMG の検査](#配布用-dmg-を確認する)を済ませてください。CI で検査する DMG は同じソースから作った確認用で、公開した添付ファイルの署名や公証は別途確認します。
+
+| チェック名 | 内容 | 失敗したとき |
+|---|---|---|
+| **ビルドとテスト** | `scripts/build.sh` と引数なしの `scripts/test.sh` | ログの末尾に失敗したファイル、行、内容が出ます。実行画面の Artifacts から `test-results-…` をダウンロードし、中の `.xcresult` を Xcode で開きます。保存期間は 14 日です |
+| **DMG の検査** | `scripts/release.sh --dry-run`、`scripts/dmg/check.sh`、`tests/dmg/run.sh` | ログに欠けている項目や一致しない項目が出ます |
+
+macOS 27 と Xcode 27.3 のランナー（`xcode-27`）を使います。Xcode のパスは [ci.yml](../.github/workflows/ci.yml) の `DEVELOPER_DIR` に固定しています。版を上げるときは、手元で `scripts/test.sh` が通る版に合わせます。ワークフローの権限はリポジトリの読み取りだけです。署名鍵、証明書、公証の認証情報は登録せず、DMG も公開しません。
+
+ランナーの空きがないと、ジョブは約 15 分後に **cancelled** になり、`The job was not acquired by Runner` と表示されます。検査は実行されていないので、成功とは扱わずに **Re-run failed jobs** で実行し直します。
+
+ランナーにはログイン中の画面があり、ウインドウの表示、フォーカス、開閉を含む `ShelfTests` の全件を実行できます。次の項目は CI の成功に含まれません。配布前に別に確認してください。
+
+| 確認していないこと | 確認方法 |
+|---|---|
+| 開閉のアニメーション。ランナーでは「視差効果を減らす」が有効なため、動きを省いた経路だけを通ります | 手元の `scripts/test.sh` と [性能の計測](../tests/performance/README.md) |
+| 他のアプリとの実ドラッグ、一般クリップボードの許可画面 | [macOS や他のアプリとの動作を確かめる](#macos-や他のアプリとの動作を確かめる)の各手順 |
+| Developer ID の署名と公証、ダウンロードしたアプリの初回起動 | [#90](https://github.com/keimvm/shelf-app/issues/90) |
+| Intel Mac と macOS 14 での起動と操作 | [#88](https://github.com/keimvm/shelf-app/issues/88) |
+| 応答時間とメモリ。仮想マシンの値は実機と比べられません | [性能の計測](../tests/performance/README.md) |
+
+この 2 件を `main` の必須チェックに設定すると、プルリクエストに結果が届かずマージできなくなります。リリース公開時だけ実行する間は必須チェックに含めません。
+
 ## アイコンを再生成する
 
 [scripts/make-icon.swift](../scripts/make-icon.swift) の描画を変更し、`swift scripts/make-icon.swift` を実行します。[AppIcon.appiconset](../Shelf/Resources/Assets.xcassets/AppIcon.appiconset) の PNG を確認します。
@@ -104,11 +132,19 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 ```sh
 scripts/release.sh --dry-run
 scripts/dmg/check.sh
+tests/dmg/run.sh
 ```
 
 この DMG はアドホック署名のアプリを含みます。`--dry-run` では Apple に送信せず、GitHub にも公開しません。正式版の署名と公証は別途確認します。
 
-[確認スクリプト](../scripts/dmg/check.sh)は DMG を読み取り専用で開き、配置データ、背景、`/Applications` へのリンクを調べます。アプリを一時フォルダにコピーし、ビルド元との一致、アプリ名、Bundle ID、署名、`arm64` と `x86_64` の両方を含むことを確認します。
+[確認スクリプト](../scripts/dmg/check.sh)は DMG を読み取り専用で開き、配置データ、背景、`/Applications` へのリンクを調べます。アプリを一時フォルダにコピーし、次の項目を確認します。
+
+- ビルド元とのファイルの一致、アプリ名、Bundle ID
+- 署名と Hardened Runtime。権限は [Entitlements](../Shelf/Resources/Shelf.entitlements) と過不足なく一致すること
+- Sparkle のライセンスと補助プロセス。版は `Package.resolved` と一致すること
+- アプリと Sparkle の実行ファイルが `arm64` と `x86_64` の両方を含むこと
+
+[壊した DMG の試験](../tests/dmg/run.sh)は、リンク、背景、署名、権限、片方のアーキテクチャなどを 1 か所ずつ壊した DMG を作り、確認スクリプトがそれぞれの理由で拒否することを確かめます。所要時間は約 3 分です。
 
 続いて `build/Okineko.dmg` を Finder で開きます。[インストール案内](install.md)どおり、左に Okineko、右に Applications、間に右向きの矢印があることを確認します。確認後はコピーせずにディスクを取り出します。
 
@@ -142,10 +178,11 @@ tools=build/DerivedData.noindex/SourcePackages/artifacts/sparkle/Sparkle/bin
 
 ### 公開の手順
 
-1. Xcode の Shelf ターゲットで **Version**（`MARKETING_VERSION`）を次のリリース番号に、**Build**（`CURRENT_PROJECT_VERSION`）を前回より大きい整数にします。アプリは Build で新旧を比較します。[受け入れ基準](PRD.md#10-受け入れ基準)、`scripts/test.sh`、DMG の表示とコピーを確認します。
+1. Xcode の Shelf ターゲットで **Version**（`MARKETING_VERSION`）を次のリリース番号に、**Build**（`CURRENT_PROJECT_VERSION`）を前回より大きい整数にします。アプリは Build で新旧を比較します。[受け入れ基準](PRD.md#10-受け入れ基準)、`scripts/test.sh`、[DMG の検査と表示・コピー](#配布用-dmg-を確認する)を確認します。
 2. 配布内容に合わせて[インストール案内](install.md)と[開発版の操作例](tools.md)を更新し、変更をコミットして `origin` に push します。GitHub CLI（`gh`）で公開先に認証します。
 3. 正式版は[公証の準備](#正式版の署名と公証を準備する)を済ませ、`scripts/release.sh` を実行します。0.x の試用版を未公証で配布するときだけ `scripts/release.sh --publish-ad-hoc` を使います。
 4. 公開された `Okineko.dmg` と[最新の更新情報](https://github.com/keimvm/shelf-app/releases/latest/download/appcast.xml)を確認します。[README](../README.md) のリンク、インストール手順、アイコン、更新方法を新しい配布版に合わせます。
+5. [GitHub Actions](https://github.com/keimvm/shelf-app/actions/workflows/ci.yml) で公開したタグの[自動検査](#リリース公開時の自動検査)が 2 件とも成功したことを確認します。
 
 [配布スクリプト](../scripts/release.sh)は、未コミットの変更、未 push の HEAD、使用済みのバージョン、署名鍵の不一致、前回の更新情報の署名エラーを検出すると停止します。DMG を作り直し、その DMG と `appcast.xml` に署名して検証します。両方を HEAD の `v<MARKETING_VERSION>` に添付し、最新リリースに設定します。手元の `build/Okineko.dmg` はアップロードしません。
 

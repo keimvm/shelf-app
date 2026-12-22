@@ -255,7 +255,8 @@ final class ShelfItemView: NSCollectionViewItem {
         super.prepareForReuse()
         container.cancelPress()
         item = nil
-        updateQuickLook()
+        // The next item usually needs the button again, and AppKit keeps a little memory for each new one.
+        container.onQuickLook = nil
         source.stringValue = ""
         view.toolTip = nil
         container.setAccessibilityLabel(nil)
