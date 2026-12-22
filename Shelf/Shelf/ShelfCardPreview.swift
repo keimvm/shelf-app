@@ -200,10 +200,27 @@ final class ShelfCardPreview: NSView {
                   withAttributes: attributes)
     }
 
+    private struct Symbol: Hashable {
+        let name: String
+        let color: NSColor
+        let size: NSSize
+    }
+
+    /// Drawing a symbol takes longer than the rest of a card. An image made by a handler keeps its pixels.
+    private static var symbols: [Symbol: NSImage] = [:]
+
     private func symbol(_ name: String, color: NSColor, in rect: NSRect) {
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(paletteColors: [color]))
-        image?.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        let key = Symbol(name: name, color: color, size: rect.size)
+        let image = Self.symbols[key] ?? NSImage(size: rect.size, flipped: false) { [vector = vector(name, color: color)] in
+            vector?.draw(in: $0)
+            return true
+        }
+        Self.symbols[key] = image
+        image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+
+    private func vector(_ name: String, color: NSColor) -> NSImage? {
+        NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(paletteColors: [color]))
     }
 
     /// The map and code illustrations use the original 178 × 150 drawing coordinates.
@@ -284,8 +301,10 @@ final class ShelfCardPreview: NSView {
             color([0xabb8ff, 0xffc3a1, 0x88dbd7][i % 3]).withAlphaComponent(0.25).setStroke()
             line.stroke()
         }
-        symbol("chevron.left.forwardslash.chevron.right", color: color(0xffb177),
-               in: NSRect(x: 43, y: 51, width: 102, height: 64))
+        // AppKit does not keep the pixels of an image that is stretched unevenly.
+        vector("chevron.left.forwardslash.chevron.right", color: color(0xffb177))?
+            .draw(in: NSRect(x: 43, y: 51, width: 102, height: 64), from: .zero, operation: .sourceOver,
+                  fraction: 1, respectFlipped: true, hints: nil)
         NSGraphicsContext.restoreGraphicsState()
     }
 
