@@ -183,7 +183,7 @@ final class ShelfControllerTests {
             panel.sendEvent(event)
         }
         #expect(!panel.isKeyWindow)
-        try view.cell(0).onSelect?(text.id, false)
+        try view.cell(0).onSelect?(text.id, true)
         try view.cell(1).onSelect?(file.id, true)
         #expect(!panel.isKeyWindow)
         try view.cell(1).onSelect?(file.id, false)
@@ -217,6 +217,148 @@ final class ShelfControllerTests {
         try #require(panel.isKeyWindow)
         try press(kVK_Space)
         #expect(view.quickLookPanel?.item.id == file.id)
+    }
+
+    // The characters are what a real key press reports.
+    private func commandV(_ characters: String = "v", _ ignoringModifiers: String = "v",
+                         flags: NSEvent.ModifierFlags = .command, repeating: Bool = false) throws {
+        let event = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+            windowNumber: NSApp.keyWindow?.windowNumber ?? 0, context: nil, characters: characters,
+            charactersIgnoringModifiers: ignoringModifiers, isARepeat: repeating, keyCode: UInt16(kVK_ANSI_V)))
+        NSApp.sendEvent(event)
+    }
+
+    private func click(_ location: NSPoint, in panel: NSWindow) throws {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            panel.sendEvent(try #require(NSEvent.mouseEvent(
+                with: type, location: location, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+    }
+
+    private func pastePanels() -> (ShelfViewController, ShelfPanel, ShelfPanel) {
+        let shelf = controller.shelf
+        let view = ShelfViewController(shelf: shelf, reader: controller.reader, clipboard: clipboard)
+        let panel = ShelfPanel(contentRect: view.view.frame)
+        panel.contentViewController = view
+        view.onSizeChange = { [weak panel, weak view] in
+            if let view { panel?.setContentSize(view.panelSize) }
+        }
+        shelf.onChange = { [weak view] in view?.reload() }
+        panel.setFrameOrigin(point)
+        panel.orderFrontRegardless()
+        let other = ShelfPanel(contentRect: NSRect(origin: point, size: CGSize(width: 50, height: 50)))
+        return (view, panel, other)
+    }
+
+    @Test func pressingTheBackgroundLetsCommandVPasteOnce() throws {
+        let shelf = controller.shelf
+        let (view, panel, other) = pastePanels()
+        defer {
+            other.close()
+            panel.close()
+        }
+        clipboard.board.clearContents()
+        try #require(clipboard.board.setString("Note", forType: .string))
+        let button = try #require(view.button("ペースト"))
+
+        /// Moves the keyboard to another window, then clicks the shelf.
+        func takesKeyboard(at location: NSPoint) throws -> Bool {
+            other.makeKeyAndOrderFront(nil)
+            try #require(!panel.isKeyWindow)
+            let hit = try #require(view.view.hitTest(location))
+            #expect(hit.acceptsFirstMouse(for: nil))
+            try click(location, in: panel)
+            return panel.isKeyWindow
+        }
+
+        other.makeKeyAndOrderFront(nil)
+        try commandV()
+        #expect(shelf.items.isEmpty && clipboard.metadataReads == 0)
+
+        let bounds = view.view.bounds
+        let center = NSPoint(x: bounds.midX, y: (bounds.height - ShelfViewController.handleHeight) / 2)
+        #expect(try takesKeyboard(at: center))
+        #expect(try takesKeyboard(at: NSPoint(x: 5, y: center.y)))
+        #expect(clipboard.metadataReads == 0)
+        try commandV("v", "V", flags: [.command, .shift])
+        try commandV("√", flags: [.command, .option])
+        #expect(shelf.items.isEmpty)
+        try commandV()
+        try commandV(repeating: true)
+        #expect(shelf.items.map(\.name) == ["Note.txt"])
+        // A Kana layout, with Caps Lock on.
+        try commandV("v", "ひ", flags: [.command, .capsLock])
+        #expect(shelf.items.map(\.name) == ["Note.txt", "Note 2.txt"])
+        #expect(view.selectedIDs.isEmpty)
+
+        view.view.layoutSubtreeIfNeeded()
+        let first = try view.cell(0).view
+        let last = try view.cell(1).view
+        func location(_ x: CGFloat, in card: NSView) -> NSPoint { card.convert(NSPoint(x: x, y: card.bounds.midY), to: nil) }
+        try click(location(first.bounds.midX, in: first), in: panel)
+        #expect(view.selectedIDs == [shelf.items[0].id])
+        #expect(try takesKeyboard(at: location(first.bounds.maxX + ShelfLayout.spacing / 2, in: first)))
+        #expect(try takesKeyboard(at: location(last.bounds.maxX + 40, in: last)))
+        #expect(view.selectedIDs == [shelf.items[0].id])
+
+        other.makeKeyAndOrderFront(nil)
+        button.performClick(nil)
+        #expect(shelf.items.count == 3 && !panel.isKeyWindow)
+
+        // The closing animation leaves the panel key until it is gone.
+        #expect(try takesKeyboard(at: NSPoint(x: 5, y: center.y)))
+        panel.ignoresMouseEvents = true
+        try commandV()
+        #expect(shelf.items.count == 3)
+    }
+
+    @Test func cardClicksTakeTheKeyboardForPasteButToolPaneClicksDoNot() throws {
+        let shelf = controller.shelf
+        let (view, panel, other) = pastePanels()
+        defer {
+            other.close()
+            panel.close()
+        }
+
+        let text = try clipboard.dropText("Note", into: shelf, using: controller.reader)
+        clipboard.board.clearContents()
+        try #require(clipboard.board.setString("https://example.org/", forType: .URL))
+        let link = try controller.reader.readPaste(clipboard.board).get()
+        let file = ShelfItem.file(FileReference(url: try files.makeFile("file.txt")))
+        shelf.append([link, file])
+        clipboard.board.clearContents()
+        try #require(clipboard.board.setString("Pasted", forType: .string))
+
+        for (index, item) in [text, link, file].enumerated() {
+            other.makeKeyAndOrderFront(nil)
+            try #require(!panel.isKeyWindow)
+            let card = try view.cell(index).view
+            let center = card.convert(NSPoint(x: card.bounds.midX, y: card.bounds.midY), to: nil)
+            let reads = clipboard.metadataReads
+            try click(center, in: panel)
+            #expect(panel.isKeyWindow)
+            #expect(clipboard.metadataReads == reads)
+            #expect(view.selectedIDs == [item.id])
+            try commandV()
+            #expect(shelf.items.count == 4 + index)
+            #expect(view.selectedIDs == [item.id])
+            let pasted = try #require(shelf.items.last)
+            #expect(try Data(contentsOf: pasted.url) == Data("Pasted".utf8))
+        }
+
+        other.makeKeyAndOrderFront(nil)
+        view.view.layoutSubtreeIfNeeded()
+        let tools = try #require(view.view.descendants.compactMap { $0 as? ToolPane }.first)
+        let padding = tools.convert(NSPoint(x: 12, y: 9), to: nil)
+        try #require(view.view.hitTest(padding) === tools)
+        let reads = clipboard.metadataReads
+        try click(padding, in: panel)
+        #expect(other.isKeyWindow)
+        try commandV()
+        #expect(clipboard.metadataReads == reads)
+        #expect(shelf.items.count == 6)
     }
 
     @Test func quickLookSwitchesFilesWithoutChangingSelectionAndClosesWithItsItemOrShelf() throws {
@@ -264,7 +406,7 @@ final class ShelfControllerTests {
         let grid = try #require(cell.view.enclosingScrollView)
         let original = grid.frame.size
         #expect(panel.becomesKeyOnlyIfNeeded)
-        cell.onSelect?(item.id, false)
+        cell.onSelect?(item.id, true)
         view.view.layoutSubtreeIfNeeded()
         #expect(grid.frame.size == original)
         #expect(screen.contains(panel.frame))
@@ -325,6 +467,7 @@ final class ShelfControllerTests {
             view.view.layoutSubtreeIfNeeded()
         }
         try toggle(last)
+        #expect(view.view.window?.isKeyWindow == false)
         try page("前のカード")
         let first = try view.cell(0)
         #expect(first.view.visibleRect.contains(first.view.bounds))

@@ -4,6 +4,8 @@ import AppKit
 final class ShelfDropView: NSView {
     /// Handles a drop. Returns whether anything was accepted.
     var onDrop: ((NSPasteboard) -> Bool)?
+    /// Called once for each ⌘V, which arrives only while the shelf is the key window.
+    var onPaste: (() -> Void)?
 
     var showsHint = false { didSet { needsDisplay = true } }
     private var isTargeted = false {
@@ -17,6 +19,16 @@ final class ShelfDropView: NSView {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not used")
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // Layouts such as Kana and Russian report the Latin letter only in `characters` (verification.md §42).
+        guard event.characters == "v",
+              event.modifierFlags.intersection([.command, .shift, .control, .option]) == .command else {
+            return super.performKeyEquivalent(with: event)
+        }
+        if !event.isARepeat { onPaste?() }
+        return true
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

@@ -65,6 +65,9 @@ final class SettingsWindowTests {
         #expect(try view.cell(0).view.bounds.size == NSSize(width: 108, height: 134))
         try view.cell(0).onSelect?(file.id, false)
         try view.press("本文を確認")
+        #expect(panel.isKeyWindow)
+        settings.showWindow(nil)
+        try #require(settings.window?.isKeyWindow == true)
         try choose("カードのサイズ", "大")
         #expect(try view.cell(0).view.bounds.size == NSSize(width: 228, height: 236))
         #expect(panel.frame.width == 492)
@@ -78,6 +81,7 @@ final class SettingsWindowTests {
         #expect(view.selectedIDs == [file.id])
         #expect(view.textPreview?.string == "本文")
         #expect(!panel.isKeyWindow)
+        #expect(settings.window?.isKeyWindow == true)
     }
 
     @Test func invalidSizeSettingsFallBackIndividually() {
