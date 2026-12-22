@@ -94,9 +94,11 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 3. 再び **アップデートを確認…** を選び、今度は再起動します。起動後に手動で確認し、1.0.2 が最新版と表示されたら検証版を終了します。
 4. ターミナルで Control+C を押します。スクリプトが配信を止め、更新先の署名を検証し、配信した新版と内容を比較します。
 
-## プルリクエストで自動的に検査する
+## リリース公開時の自動検査
 
-[CI](../.github/workflows/ci.yml) は、プルリクエストの更新と `main` への push のたびに次の 2 つを実行します。
+[CI](../.github/workflows/ci.yml) は、GitHub Release を[公開したとき](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)だけ、対象タグのコミットで次の 2 つを実行します。プレリリースの公開も対象です。プルリクエストの作成・更新・マージ、ブランチやタグへの push だけでは実行しません。
+
+**CI は公開後に動きます。** 公開前には手元で[全件テスト](#テストする)と [DMG の検査](#配布用-dmg-を確認する)を済ませてください。CI で検査する DMG は同じソースから作った確認用で、公開した添付ファイルの署名や公証は別途確認します。
 
 | チェック名 | 内容 | 失敗したとき |
 |---|---|---|
@@ -117,16 +119,7 @@ macOS 27 と Xcode 27.3 のランナー（`xcode-27`）を使います。Xcode �
 | Intel Mac と macOS 14 での起動と操作 | [#88](https://github.com/keimvm/shelf-app/issues/88) |
 | 応答時間とメモリ。仮想マシンの値は実機と比べられません | [性能の計測](../tests/performance/README.md) |
 
-### 必須チェックに設定する
-
-**まだ設定していません。** チェックが失敗していてもマージできます。リポジトリの管理者が次の手順で有効にします。
-
-1. GitHub で **Settings → Rules → Rulesets → New branch ruleset** を開き、名前を付けて **Enforcement status** を **Active** にします。
-2. **Target branches** で **Include default branch** を選びます。
-3. **Require status checks to pass** を有効にし、**ビルドとテスト** と **DMG の検査** を追加します。候補に出ない場合は、CI を一度実行してから検索します。
-4. 作成後、チェックの失敗したプルリクエストでマージのボタンが無効になることを確認します。
-
-ジョブの `name` を変えると、設定した名前のチェックが報告されずマージできなくなります。変えるときは ruleset も更新してください。
+この 2 件を `main` の必須チェックに設定すると、プルリクエストに結果が届かずマージできなくなります。リリース公開時だけ実行する間は必須チェックに含めません。
 
 ## アイコンを再生成する
 
@@ -185,10 +178,11 @@ tools=build/DerivedData.noindex/SourcePackages/artifacts/sparkle/Sparkle/bin
 
 ### 公開の手順
 
-1. Xcode の Shelf ターゲットで **Version**（`MARKETING_VERSION`）を次のリリース番号に、**Build**（`CURRENT_PROJECT_VERSION`）を前回より大きい整数にします。アプリは Build で新旧を比較します。[受け入れ基準](PRD.md#10-受け入れ基準)、`scripts/test.sh`、DMG の表示とコピーを確認します。
+1. Xcode の Shelf ターゲットで **Version**（`MARKETING_VERSION`）を次のリリース番号に、**Build**（`CURRENT_PROJECT_VERSION`）を前回より大きい整数にします。アプリは Build で新旧を比較します。[受け入れ基準](PRD.md#10-受け入れ基準)、`scripts/test.sh`、[DMG の検査と表示・コピー](#配布用-dmg-を確認する)を確認します。
 2. 配布内容に合わせて[インストール案内](install.md)と[開発版の操作例](tools.md)を更新し、変更をコミットして `origin` に push します。GitHub CLI（`gh`）で公開先に認証します。
 3. 正式版は[公証の準備](#正式版の署名と公証を準備する)を済ませ、`scripts/release.sh` を実行します。0.x の試用版を未公証で配布するときだけ `scripts/release.sh --publish-ad-hoc` を使います。
 4. 公開された `Okineko.dmg` と[最新の更新情報](https://github.com/keimvm/shelf-app/releases/latest/download/appcast.xml)を確認します。[README](../README.md) のリンク、インストール手順、アイコン、更新方法を新しい配布版に合わせます。
+5. [GitHub Actions](https://github.com/keimvm/shelf-app/actions/workflows/ci.yml) で公開したタグの[自動検査](#リリース公開時の自動検査)が 2 件とも成功したことを確認します。
 
 [配布スクリプト](../scripts/release.sh)は、未コミットの変更、未 push の HEAD、使用済みのバージョン、署名鍵の不一致、前回の更新情報の署名エラーを検出すると停止します。DMG を作り直し、その DMG と `appcast.xml` に署名して検証します。両方を HEAD の `v<MARKETING_VERSION>` に添付し、最新リリースに設定します。手元の `build/Okineko.dmg` はアップロードしません。
 
