@@ -106,7 +106,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         return size
     }
     private let dropView = ShelfDropView()
-    private let emptyState = NSStackView()
+    private let emptyState = EmptyStateView()
     private let promiseStatus = NSTextField(labelWithString: "")
     private lazy var collapsedStatus = promiseStatus.heightAnchor.constraint(equalToConstant: 0)
     private let pasteStatus = NSTextField(labelWithString: "")
@@ -164,7 +164,14 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             }
         }
 
+        dropView.onPaste = { [weak self] in
+            // The panel stays key until the closing animation ends.
+            guard let self, view.window?.ignoresMouseEvents == false else { return }
+            paste()
+        }
+
         collectionView.dataSource = self
+        strip.onBackgroundPress = { [weak self] in self?.takeKeyboard() }
         strip.onScroll = { [weak self] in self?.updateHover() }
         let pager = strip.pager
 
@@ -187,7 +194,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         hideButton.contentTintColor = .labelColor
         hideButton.toolTip = "隠す（項目は残ります）"
 
-        pasteButton.toolTip = "テキストか Web リンクを1件追加"
+        pasteButton.toolTip = "テキストか Web リンクを1件追加（⌘V）"
 
         emptyState.orientation = .vertical
         emptyState.alignment = .centerX
@@ -322,6 +329,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     @objc private func pasteItem(_ sender: NSButton) {
+        paste()
+    }
+
+    private func paste() {
         switch reader.readPaste(clipboard) {
         case .success(let item): confirm(shelf.append([item]))
         case .failure(let error): showPasteError(error)
@@ -332,6 +343,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         pasteStatus.stringValue = switch error {
         case .empty: "ペーストする内容がありません"
         case .unsupported: "テキストか Web リンクを1件コピーしてください"
+        case .concealed: "コピー元が保護した内容は追加できません"
         case .unavailable: "クリップボードを読み取れませんでした"
         case .saveFailed: "ペーストした内容を保存できませんでした"
         case nil: ""
@@ -444,14 +456,13 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         if ids != selectedIDs {
             selection = ShelfSelection(ids, in: shelf.items, showsOrder: selection?.showsOrder == true)
         }
-        if !command, selection?.items.first?.canQuickLook == true {
-            focusForQuickLook()
-        }
+        if !command { takeKeyboard() }
     }
 
     override var acceptsFirstResponder: Bool { true }
 
-    private func focusForQuickLook() {
+    /// Lets the shelf receive Space, Esc and ⌘V without activating the app (P2).
+    private func takeKeyboard() {
         guard let window = view.window, window.canBecomeKey, window.isVisible, !window.ignoresMouseEvents,
               window.makeFirstResponder(self) else { return }
         // makeKey() alone can leave keyboard input in the other app even when isKeyWindow is true.
@@ -503,7 +514,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             panel.delegate = self
             quickLookPanel = panel
         }
-        focusForQuickLook()
+        takeKeyboard()
     }
 
     private func perform(_ action: ToolPane.Action) {
@@ -806,6 +817,11 @@ extension ShelfViewController: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.items.forEach { $0.isEnabled = !shelf.items.isEmpty }
     }
+}
+
+/// Shown on an empty shelf. Clicks go through to the background.
+private final class EmptyStateView: NSStackView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// Top strip that moves the panel. A grip is drawn in the middle.

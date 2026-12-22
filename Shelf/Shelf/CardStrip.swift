@@ -14,6 +14,7 @@ final class CardStrip: NSScrollView {
     private(set) var count = 0
     private weak var duplicateBadge: DuplicateBadge?
     var onScroll: (() -> Void)?
+    var onBackgroundPress: (() -> Void)?
 
     init(cardSize: CGSize) {
         super.init(frame: .zero)
@@ -38,9 +39,18 @@ final class CardStrip: NSScrollView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// Everything but the cards acts as the shelf's background.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
-        return interactiveCardArea.contains(contentView.convert(point, from: superview)) ? hit : self
+        guard hit !== cards, hit !== contentView,
+              interactiveCardArea.contains(contentView.convert(point, from: superview)) else { return self }
+        return hit
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        onBackgroundPress?()
     }
 
     private func pageButton(_ direction: Int, symbol: String, label: String) -> NSButton {

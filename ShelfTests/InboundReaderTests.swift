@@ -161,7 +161,8 @@ final class InboundReaderTests {
         #expect(reader.readPaste(clipboard) == .failure(.unsupported))
         #expect(provider.requests.isEmpty)
 
-        let fileTypes = ["public.file-url", "com.apple.pasteboard.promised-file-url"] + NSFilePromiseReceiver.readableDraggedTypes
+        let fileTypes = ["public.file-url", "public.FILE-URL", "com.apple.pasteboard.promised-file-url",
+                         "COM.APPLE.PASTEBOARD.PROMISED-FILE-URL"] + NSFilePromiseReceiver.readableDraggedTypes
         clipboard.reportedTypes = [.URL, .string]
         for type in fileTypes {
             pasteboard.clearContents()
@@ -171,7 +172,9 @@ final class InboundReaderTests {
         }
         pasteboard.clearContents()
         try #require(pasteboard.writeObjects([provider.item(.URL, .string)]))
-        for type in fileTypes + ["NSFilenamesPboardType", "Apple files promise pasteboard type", "NSPromiseContentsPboardType"] {
+        let legacyTypes = ["NSFilenamesPboardType", "Apple files promise pasteboard type", "NSPromiseContentsPboardType",
+                           NSPasteboard.PasteboardType.fileContents.rawValue, "NSFileContentsPboardType", "NXTypedFileContentsPboardType:txt"]
+        for type in fileTypes + legacyTypes {
             clipboard.reportedTypes = [.URL, .string, .init(type)]
             #expect(reader.readPaste(clipboard) == .failure(.unsupported))
             #expect(provider.requests.isEmpty)
@@ -179,6 +182,18 @@ final class InboundReaderTests {
         clipboard.reportedTypes = nil
         #expect(reader.readPaste(clipboard) == .failure(.unavailable))
         #expect(provider.requests == [.URL])
+    }
+
+    @Test func pasteRejectsFileWrapperWithText() throws {
+        let wrapper = FileWrapper(regularFileWithContents: Data("contents".utf8))
+        wrapper.preferredFilename = "abc.txt"
+        try #require(pasteboard.write(wrapper))
+        pasteboard.addTypes([.string], owner: nil)
+        try #require(pasteboard.setString("abc.txt", forType: .string))
+        try #require(pasteboard.pasteboardItems?.count == 1)
+        try #require(pasteboard.types?.contains(.fileContents) == true)
+        #expect(InboundReader(storage: files.storage).readPaste(pasteboard) == .failure(.unsupported))
+        #expect(!FileManager.default.fileExists(atPath: files.storage.root.path))
     }
 
     @Test(arguments: ["http://example.org", "HTTPS://example.org/a%20b?x=1#abc"])
@@ -222,10 +237,63 @@ final class InboundReaderTests {
         try #require(pasteboard.writeObjects([provider.item(.png)]))
         #expect(reader.readPaste(pasteboard) == .failure(.unsupported))
         #expect(provider.requests == [.string])
-        pasteboard.clearContents()
-        try #require(pasteboard.writeObjects([provider.item(.string, .rtf)]))
-        #expect(reader.readPaste(pasteboard) == .failure(.unsupported))
+    }
+
+    // The types WebKit, Chromium and NSTextView write next to the plain text (verification.md §42).
+    @Test(arguments: [
+        ["public.rtf", "public.utf16-external-plain-text"],
+        ["com.apple.webarchive", "public.rtf", "public.html"],
+        ["public.html", "org.chromium.source-url"],
+        ["org.chromium.source-url"],
+        ["public.html", "public.tiff"],
+    ])
+    func pasteTakesOnlyThePlainTextOfStyledText(types: [String]) throws {
+        let provider = PasteProvider()
+        let text = "見出し\n本文\n"
+        provider.values = [.string: text]
+        let item = NSPasteboardItem()
+        try #require(item.setDataProvider(provider, forTypes: types.map { .init($0) } + [.string]))
+        try #require(pasteboard.writeObjects([item]))
+        let pasted = try InboundReader(storage: files.storage).readPaste(pasteboard).get()
         #expect(provider.requests == [.string])
+        #expect(pasted.name == "見出し.txt")
+        #expect(try Data(contentsOf: pasted.url) == Data(text.utf8))
+    }
+
+    @Test func pasteTakesTheLinkBrowsersWriteWithTheirOwnTypes() throws {
+        let titles = NSPasteboard.PasteboardType("WebURLsWithTitlesPboardType")
+        pasteboard.declareTypes([titles, .URL, InboundReader.urlNameType, .string], owner: nil)
+        pasteboard.setPropertyList([["https://example.org/a"], ["Example"]], forType: titles)
+        pasteboard.setString("https://example.org/a", forType: .URL)
+        pasteboard.setString("label", forType: .string)
+        let item = try InboundReader(storage: files.storage).readPaste(pasteboard).get()
+        #expect(item.name == "example.org.webloc")
+    }
+
+    @Test(arguments: ["org.nspasteboard.ConcealedType", "org.nspasteboard.concealedtype"])
+    func pasteRefusesConfidentialTextWithoutRequestingIt(marker: String) throws {
+        let reader = InboundReader(storage: files.storage)
+        let provider = PasteProvider()
+        let concealed = NSPasteboard.PasteboardType(marker)
+        provider.values = [.string: "secret", .URL: "https://example.org"]
+        try #require(pasteboard.writeObjects([provider.item(.string, .URL, concealed)]))
+        clipboard.reportedTypes = [.string]
+        #expect(reader.readPaste(clipboard) == .failure(.concealed))
+        pasteboard.clearContents()
+        try #require(pasteboard.writeObjects([provider.item(.string)]))
+        clipboard.reportedTypes = [.string, concealed]
+        #expect(reader.readPaste(clipboard) == .failure(.concealed))
+        #expect(provider.requests.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: files.storage.root.path))
+    }
+
+    @Test(arguments: [("\u{FFFC}", false), ("\u{FFFC}\n\u{FFFC}\n", false), ("図 \u{FFFC}", true)])
+    func pasteNeedsMoreThanImagePlaceholders(text: String, accepted: Bool) throws {
+        let provider = PasteProvider()
+        provider.values = [.string: text]
+        try #require(pasteboard.writeObjects([provider.item(.string, .rtf)]))
+        let result = InboundReader(storage: files.storage).readPaste(pasteboard)
+        #expect(accepted ? (try? result.get()) != nil : result == .failure(.unsupported))
     }
 
     @Test(arguments: ["https://example.org/", "見出し\n<p>例</p>\r\n"])

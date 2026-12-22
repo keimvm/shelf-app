@@ -20,13 +20,17 @@ final class InboundReader {
     /// Types a drop target should register for.
     static let readableTypes: [NSPasteboard.PasteboardType] = [.fileURL, .URL, .string] + promiseTypes
 
-    private static let fileTypes = Set(promiseTypes).union([
-        .fileURL, .init(kPasteboardTypeFileURLPromise as String), .init(kPasteboardTypeFilePromiseContent as String),
+    private static let fileTypeNames = Set((promiseTypes + [
+        .fileURL, .fileContents, .init("NSFileContentsPboardType"),
+        .init(kPasteboardTypeFileURLPromise as String), .init(kPasteboardTypeFilePromiseContent as String),
         .init("NSFilenamesPboardType"), .init("Apple files promise pasteboard type"), .init("NSPromiseContentsPboardType"),
-    ])
+    ]).map { $0.rawValue.lowercased() })
+
+    /// Password managers mark confidential text with this type (https://nspasteboard.org).
+    private static let concealedTypeName = "org.nspasteboard.ConcealedType".lowercased()
 
     enum PasteError: Error {
-        case empty, unsupported, unavailable, saveFailed
+        case empty, unsupported, concealed, unavailable, saveFailed
     }
 
     let storage: TemporaryStorage
@@ -69,9 +73,13 @@ final class InboundReader {
         guard items.count == 1 else { return .failure(.unsupported) }
         guard let boardTypes = pasteboard.types else { return .failure(.unavailable) }
         // AppKit can expose legacy file types only on the board. Check both before requesting a value.
-        let types = Set(item.types)
-        guard Self.fileTypes.isDisjoint(with: boardTypes),
-              types.isSubset(of: [.string, .URL, Self.urlNameType]) else { return .failure(.unsupported) }
+        let types = item.types
+        let visibleTypes = types + boardTypes
+        // PasteboardType compares raw strings, but type identifiers are case-insensitive.
+        let names = Set(visibleTypes.map { $0.rawValue.lowercased() })
+        guard !names.contains(Self.concealedTypeName) else { return .failure(.concealed) }
+        guard Self.fileTypeNames.isDisjoint(with: names),
+              !visibleTypes.contains(where: { $0.representedPathExtension != nil }) else { return .failure(.unsupported) }
 
         let saved: ShelfItem?
         if types.contains(.URL) {
@@ -82,8 +90,12 @@ final class InboundReader {
             guard types.contains(.string) else { return .failure(.unsupported) }
             guard let text = item.string(forType: .string) else { return .failure(.unavailable) }
             guard !text.isEmpty else { return .failure(.empty) }
-            let prefix = text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(5)
-            guard prefix.lowercased() != "file:" else { return .failure(.unsupported) }
+            let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard body.prefix(5).lowercased() != "file:" else { return .failure(.unsupported) }
+            // A rich text editor describes a copied image alone as one placeholder character.
+            guard body.isEmpty || !body.allSatisfy({ $0 == "\u{FFFC}" || $0.isWhitespace }) else {
+                return .failure(.unsupported)
+            }
             saved = writeText(text)
         }
         guard let saved else { return .failure(.saveFailed) }
