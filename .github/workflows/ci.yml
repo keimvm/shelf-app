@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+
+jobs:
+  test:
+    name: ビルドとテスト
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 実行環境
+        run: |
+          sw_vers
+          xcodebuild -version
+      - name: Release 版をビルドする
+        run: scripts/build.sh
+      - name: 全件を検証する
+        run: scripts/test.sh
+      - name: 失敗時の記録を保存する
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-${{ github.run_attempt }}
+          path: build/tests.*
+          if-no-files-found: ignore
+          retention-days: 14

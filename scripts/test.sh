@@ -34,15 +34,22 @@ run_tests() {
     if [ "$group" = MainRunLoop ]; then set -- "$@" -parallel-testing-enabled NO; fi
     if [ "$repeat" != 1 ]; then set -- "$@" -test-iterations "$repeat"; fi
     result="$work/$group.xcresult"
+    code=0
     xcodebuild test -project Shelf.xcodeproj -scheme Shelf \
         -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build/DerivedData.noindex \
-        -resultBundlePath "$result" -quiet "$@" &&
-        xcrun xcresulttool get test-results tests --path "$result" > "$work/$group.json"
+        -resultBundlePath "$result" -quiet "$@" || code=$?
+    # A failed build leaves no tests to read.
+    if ! xcrun xcresulttool get test-results tests --path "$result" > "$work/$group.json"; then
+        rm "$work/$group.json"
+        [ "$code" -ne 0 ] || code=1
+    fi
+    return "$code"
 }
 
 mkdir -p build
 work=$(mktemp -d build/tests.XXXXXXXX)
 status=0
+declared=0
 promises_pid=
 if [ "$#" -eq 0 ]; then
     "$promises" &
@@ -50,6 +57,7 @@ if [ "$#" -eq 0 ]; then
     # Only builds the app; running it needs a drag by hand.
     "$result_lifetime" build &
     result_lifetime_pid=$!
+    declared=$(grep -rhE '^[^/"]*@Test' ShelfTests | wc -l)
     # Other suites can occupy the main thread past these tests' deadlines.
     set -- 'SettingsWindowTests/showingMinimizedSettingsRestoresThePanel()' \
         'ShelfControllerTests/reopeningDuringHideLeavesOneInteractiveShelf()' \
@@ -60,10 +68,10 @@ else
     run_tests Shelf only "$@" || status=$?
 fi
 
-# xcodebuild can succeed even when some -only-testing selectors matched nothing.
-if [ "$status" -eq 0 ]; then
-    /usr/bin/python3 - "$work" "$repeat" "$@" <<'PY' || status=$?
+# xcodebuild can succeed even when some -only-testing selectors matched nothing or a test did not run.
+/usr/bin/python3 - "$work" "$status" "$declared" "$repeat" "$@" <<'PY' || status=$?
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -77,17 +85,31 @@ def cases(nodes):
 def children(node, kind):
     return [n for n in node.get("children", []) if n["nodeType"] == kind]
 
-repeat = int(sys.argv[2])
+def failures(nodes):
+    for node in nodes:
+        if node["nodeType"] == "Failure Message":
+            yield node
+        yield from failures(node.get("children", []))
+
+work, status, declared, repeat = Path(sys.argv[1]), *map(int, sys.argv[2:5])
+selectors = set(sys.argv[5:])
 expected = list(range(1, repeat + 1))
 passed = set()
 runs = 0
 tests = []
-for path in Path(sys.argv[1]).glob("*.json"):
+for path in work.glob("*.json"):
     with path.open() as file:
         group = list(cases(json.load(file)["testNodes"]))
-    if not group:
+    if not group and not status:
         sys.exit(f"{path.stem} に実行されたテストがありません。")
     tests.extend(group)
+for test in tests:
+    for failure in failures([test]):
+        at = failure.get("sourceLocation")
+        place = f'{os.path.relpath(at["filePath"])}:{at["lineNumber"]}: ' if at else ""
+        print(f'{place}{test["nodeIdentifier"]}: {failure["name"]}', file=sys.stderr)
+if status:
+    sys.exit(status)
 for test in tests:
     name = test["nodeIdentifier"]
     if name in passed:
@@ -105,12 +127,13 @@ for test in tests:
 
 if not passed:
     sys.exit("成功したテストがありません。テスト名を確認してください。")
-missing = set(sys.argv[3:]) - passed - {name.partition("/")[0] for name in passed}
+missing = selectors - passed - {name.partition("/")[0] for name in passed}
 if missing:
     sys.exit("実行されなかったテスト " + ", ".join(sorted(missing)))
+if declared and len(passed) != declared:
+    sys.exit(f"ShelfTests に宣言した {declared} 件に対し、成功したテストは {len(passed)} 件です。")
 print(f"ShelfTests {len(passed)} 件成功" + (f"（各 {repeat} 回、計 {runs} 回実行）" if repeat > 1 else ""))
 PY
-fi
 
 if [ "$status" -ne 0 ]; then
     echo "ShelfTests の検証に失敗しました（終了コード ${status}）。" >&2
