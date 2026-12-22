@@ -38,6 +38,12 @@ struct ShelfLayout: Equatable {
                height: cardSize.size.height + 74)
     }
 
+    // Four small cards can leave less room for tools than three large ones.
+    var wideTools: Bool { size.width >= Self.defaultSize.width }
+    var compactTools: Bool { size.width < 520 }
+    var toolWidth: CGFloat { size.width - (wideTools ? 340 : 36) }
+    var narrowTools: Bool { toolWidth < 280 }
+
     func fitting(width: CGFloat) -> ShelfLayout {
         var result = self
         while result.columns > Self.columnRange.lowerBound && result.size.width > width {
