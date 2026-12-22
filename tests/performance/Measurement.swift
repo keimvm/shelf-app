@@ -431,7 +431,7 @@ final class Measurement {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// In MB. `footprint` is what Activity Monitor shows. It still counts what was freed until the system
+    /// In MiB. `footprint` is what Activity Monitor shows. It still counts what was freed until the system
     /// takes it back, so only `heap`, the part in use, tells whether something was kept.
     private func memory() -> [String: Double] {
         var info = task_vm_info_data_t()
