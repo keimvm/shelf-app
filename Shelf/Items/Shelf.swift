@@ -109,14 +109,16 @@ final class Shelf {
 
     /// Refreshes the files and returns the items to read or hand out right away.
     ///
-    /// An original can move again while `onChange` runs. The result follows it; `items` catches up at the
-    /// next refresh.
+    /// An original can move again while `onChange` runs, so `items` catches up once more. The result follows
+    /// even an original that keeps moving; `items` then catches up at the next refresh.
     func refreshedItems() -> [ShelfItem] {
-        let forDisplay = items.map(refreshed(_:))
-        guard forDisplay != items else { return items }
-        items = forDisplay
-        guard let onChange else { return items }
-        onChange()
+        for _ in 0..<2 {
+            let current = items.map(refreshed(_:))
+            guard current != items else { return items }
+            items = current
+            guard let onChange else { return items }
+            onChange()
+        }
         return items.map(refreshed(_:))
     }
 

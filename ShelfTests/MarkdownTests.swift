@@ -133,7 +133,8 @@ final class MarkdownTests {
         let moved = files.storage.root.appendingPathComponent("second.html")
         let final = files.storage.root.appendingPathComponent("final.html")
         try manager.moveItem(at: page.url, to: moved)
-        shelf.onChange = { [manager] in
+        shelf.onChange = { [manager, shelf] in
+            shelf.onChange = nil
             do {
                 if delete {
                     try manager.removeItem(at: moved)
@@ -146,7 +147,6 @@ final class MarkdownTests {
             }
         }
         let result = shelf.markdown(for: [page.id])
-        shelf.onChange = nil
         #expect(result.body == (delete ? "" : "ファイル名：` final.html `\n\n```html\nORIGINAL\n```"))
         #expect(result.omissions == (delete ? [.init(id: page.id, reason: .missing)] : []))
         #expect(shelf.markdown(for: [page.id]).hasSameResults(as: result))

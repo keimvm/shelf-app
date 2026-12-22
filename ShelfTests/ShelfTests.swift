@@ -171,6 +171,31 @@ final class ShelfModelTests {
         #expect(item.name == "moved.txt")
     }
 
+    @Test func refreshReturnsTheCurrentPlaceOfAnOriginalThatMovesOnEveryChange() throws {
+        shelf.append([.file(FileReference(url: try files.makeFile("0.txt", contents: "ORIGINAL")))])
+        var moves = 0
+        func move() {
+            do {
+                let old = files.storage.root.appendingPathComponent("\(moves).txt")
+                moves += 1
+                try FileManager.default.moveItem(at: old, to: files.storage.root.appendingPathComponent("\(moves).txt"))
+                try Data("OTHER".utf8).write(to: old)
+            } catch {
+                Issue.record(error)
+            }
+        }
+        move()
+        shelf.onChange = move
+
+        let item = try #require(shelf.refreshedItems().first)
+        #expect(item.name == "3.txt")
+        #expect(try String(contentsOf: item.url, encoding: .utf8) == "ORIGINAL")
+        #expect(moves == 3)
+        shelf.onChange = nil
+        shelf.refreshFiles()
+        #expect(shelf.items.map(\.name) == ["3.txt"])
+    }
+
     @Test(arguments: [false, true])
     func refreshFollowsRenameAndRestorationFromTrash(reuseOldPath: Bool) throws {
         let directory = try files.storage.directory()

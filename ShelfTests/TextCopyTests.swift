@@ -438,6 +438,33 @@ extension TextCopyTests {
         #expect(pasteboard.string(forType: .string) == "keep")
     }
 
+    @Test func markdownOfAnOriginalThatMovesAgainDuringTheRefreshCanBeCopied() throws {
+        _ = try add("note")
+        let reference = FileReference(url: try files.makeFile("page.html", contents: "HTML"))
+        defer { shelf.releaseAccess() }
+        shelf.append([.file(reference)])
+        try select([0, 1])
+        let second = files.storage.root.appendingPathComponent("second.html")
+        let final = files.storage.root.appendingPathComponent("final.html")
+        try FileManager.default.moveItem(at: reference.url, to: second)
+        let reload = shelf.onChange
+        shelf.onChange = { [weak shelf] in
+            shelf?.onChange = reload
+            reload?()
+            do {
+                try FileManager.default.moveItem(at: second, to: final)
+            } catch {
+                Issue.record(error)
+            }
+        }
+        try controller.press("Markdown にまとめる")
+        #expect(labels.contains("2. final.html"))
+        let body = try #require(preview?.string)
+        #expect(body.contains("` final.html `"))
+        try controller.press("コピー")
+        #expect(pasteboard.string(forType: .string) == body)
+    }
+
     @Test func selectionChangesDuringCopyRefreshCannotWriteTheOldResult() throws {
         let first = try add("first")
         _ = try add("second")
