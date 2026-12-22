@@ -23,6 +23,7 @@ enum Panel {
     static var reads: [ino_t] = []
 
     static func main() async throws {
+        setlinebuf(stdout) // Keeps the finished checks in the log if a later one traps.
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let id = Bundle.main.bundleIdentifier!

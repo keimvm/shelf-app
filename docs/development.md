@@ -35,7 +35,7 @@ Shelf v0.2.0 と Okineko v0.3.0 はこの制限に従わず、互いの一時フ
 scripts/test.sh
 ```
 
-引数なしで Swift の全テストと [File Promise の受信と削除の検証](../.agents/skills/promise-lifetime/SKILL.md)を並行して実行します。両方が成功すると終了コードは 0 です。テストのホストはショートカットを登録せず、利用中の一時ファイルも清掃しません。
+引数なしで Swift の全テスト、[File Promise の受信と削除の検証](../.agents/skills/promise-lifetime/SKILL.md)、[HTML 転送の検証用アプリ](../tests/result-lifetime/README.md)のビルドを並行して実行します。すべて成功すると終了コードは 0 です。テストのホストはショートカットを登録せず、利用中の一時ファイルも清掃しません。
 
 全件実行では、[メインスレッドの処理を待つ 3 件](verification.md#39-全件テストとメインスレッドの待ち時間2026-12-21)を他のテストの後に別プロセスで 1 件ずつ実行します。Xcode から直接実行した場合や、テスト名を指定した場合は分けません。
 
@@ -71,7 +71,7 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 
 ### macOS や他のアプリとの動作を確かめる
 
-[検証記録](verification.md)で、対象の操作、OS、試作と製品の違いを確認します。[tests/](../tests/) には、必要なときに個別に実行する実機検証を置いています。`scripts/test.sh` の実行対象には含まれません。
+[検証記録](verification.md)で、対象の操作、OS、試作と製品の違いを確認します。[tests/](../tests/) には、必要なときに個別に実行する実機検証を置いています。`scripts/test.sh` では実行しません。
 
 画面とボタンはまず Computer Use で確認し、実ドラッグやフォーカス移動の再現には XCUITest を使います。コピーの成否は保存先の内容で判定します。
 

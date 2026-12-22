@@ -110,7 +110,7 @@ final class Panel: NSObject, NSApplicationDelegate {
         let item = NSDraggingItem(pasteboardWriter: offer.provider)
         item.setDraggingFrame(origin.bounds, contents: NSWorkspace.shared.icon(for: .html))
         let token = "product#\(generation)"
-        let source = ShelfDragSource { [weak self, end = offer.end] _, operation in
+        let source = ShelfDragSource(announcement: "HTML 1件をコピー、\(output.name)") { [weak self, end = offer.end] _, operation in
             self?.drag = nil
             end(operation)
             self?.record("end=\(token) operation=\(operation.rawValue)")

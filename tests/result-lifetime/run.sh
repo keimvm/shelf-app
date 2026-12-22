@@ -20,6 +20,7 @@ esac
 
 mkdir -p "$src/build"
 out=$(mktemp -d "$src/build/run.XXXXXXXX")
+if [ "$1" = build ]; then trap 'rm -rf "$out"' EXIT; fi
 app="$out/ResultLifetime.app"
 bin="$app/Contents/MacOS/ResultLifetime"
 mkdir -p "$app/Contents/MacOS"
@@ -33,9 +34,12 @@ sed "s/__RUN__/$(uuidgen)/" "$src/Info.plist" > "$app/Contents/Info.plist"
 )
 codesign --sign - --entitlements tests/Local.entitlements "$app"
 codesign --verify --strict "$app"
+if [ "$1" = build ]; then
+    echo "HTML 転送の検証用アプリをビルドできました。"
+    exit
+fi
 echo "$bin"
 case "$1" in
-    build) ;;
     finder)
         targets="$out/Finder-${out##*.}"
         mkdir "$targets"
