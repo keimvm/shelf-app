@@ -1,10 +1,11 @@
 import AppKit
+import os
 
 extension FileHandle {
     private func recordRead() {
         var info = stat()
         precondition(fstat(fileDescriptor, &info) == 0)
-        MainActor.assumeIsolated { Panel.reads.append(info.st_ino) }
+        Panel.log.withLock { [number = info.st_ino] in $0.append(number) }
     }
 
     func tracedRead(upToCount count: Int) throws -> Data? {
@@ -20,7 +21,12 @@ extension FileHandle {
 
 @main @MainActor
 enum Panel {
-    static var reads: [ino_t] = []
+    /// The shelf reads originals off the main thread and waits for them.
+    nonisolated static let log = OSAllocatedUnfairLock(initialState: [ino_t]())
+    static var reads: [ino_t] {
+        get { log.withLock { $0 } }
+        set { log.withLock { $0 = newValue } }
+    }
 
     static func main() throws {
         setlinebuf(stdout) // Keeps the finished checks in the log if a later one traps.

@@ -80,12 +80,11 @@ private extension MarkdownPreview.Reason {
     var message: String {
         switch self {
         case .removed: "棚から削除済み"
-        case .missing: "見つかりません"
         case .unsupported: "対象外の種類"
         case .tooLarge: "サイズ上限超過"
         case .invalidText: "不正なテキスト"
         case .invalidLink: "不正なURL"
-        case .unreadable: "読み取り失敗"
+        case .problem(let problem): problem.title
         }
     }
 }

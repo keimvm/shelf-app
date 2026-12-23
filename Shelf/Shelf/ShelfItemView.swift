@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 final class ShelfItemView: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("ShelfItemView")
@@ -17,7 +18,9 @@ final class ShelfItemView: NSCollectionViewItem {
     private let container = ShelfDragOriginView()
     private let preview = ShelfCardPreview()
     private let source = NSTextField(labelWithString: "")
-    private let status = NSTextField(labelWithString: "見つかりません")
+    private let status = NSTextField(labelWithString: "")
+    /// Names the card for a screen reader. The tooltip adds what to do about a problem.
+    private var label = ""
     private lazy var removeButton = FirstMouseButton(
         image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "シェルフから外す")!,
         target: self, action: #selector(remove)
@@ -41,7 +44,7 @@ final class ShelfItemView: NSCollectionViewItem {
             container.setAccessibilitySelected(showsSelection)
             let action = showsSelection ? "選択から外す" : "選択に追加"
             number.toolTip = action
-            number.setAccessibilityLabel("\(view.toolTip ?? "") を\(action)")
+            number.setAccessibilityLabel("\(label) を\(action)")
             number.setAccessibilityValue(selectionNumber.map { "選択順 \($0)" })
             number.layer?.backgroundColor = showsSelection ? ShelfCardPreview.blue.cgColor : NSColor.white.withAlphaComponent(0.9).cgColor
             number.layer?.borderWidth = showsSelection ? 1.5 : 0
@@ -109,15 +112,17 @@ final class ShelfItemView: NSCollectionViewItem {
         case .generated(_, .webURL): "一時リンク"
         }
         source.lineBreakMode = hint?.contains("/") == true ? .byTruncatingTail : .byTruncatingMiddle
-        let icon = NSWorkspace.shared.icon(forFile: item.url.path)
+        let icon = item.icon
         imageView?.image = icon
         imageView?.alphaValue = item.isAvailable ? 1 : 0.35
         textField?.stringValue = caption(item.name)
         textField?.setAccessibilityValue(item.name)
         textField?.textColor = item.isAvailable ? .labelColor : .secondaryLabelColor
+        status.stringValue = item.problem?.title ?? ""
         status.isHidden = item.isAvailable
-        view.toolTip = "\(item.name)\n\(source.stringValue)" + (item.isAvailable ? "" : "（見つかりません）")
-        container.setAccessibilityLabel(view.toolTip)
+        label = "\(item.name)\n\(source.stringValue)" + (item.problem.map { "（\($0.title)）" } ?? "")
+        view.toolTip = [label, item.problem?.advice].compactMap(\.self).joined(separator: "\n")
+        container.setAccessibilityLabel(label)
         updateQuickLook()
         preview.show(item, icon: icon)
     }
@@ -142,7 +147,7 @@ final class ShelfItemView: NSCollectionViewItem {
             container.addSubview(button)
             quickLookButton = button
         }
-        quickLookButton?.setAccessibilityLabel("\(view.toolTip ?? item.name) をクイックルック")
+        quickLookButton?.setAccessibilityLabel("\(label) をクイックルック")
     }
 
     private var captionWidth: CGFloat = 0
@@ -258,6 +263,7 @@ final class ShelfItemView: NSCollectionViewItem {
         // The next item usually needs the button again, and AppKit keeps a little memory for each new one.
         container.onQuickLook = nil
         source.stringValue = ""
+        label = ""
         view.toolTip = nil
         container.setAccessibilityLabel(nil)
         container.setAccessibilityHelp(nil)
@@ -281,5 +287,17 @@ final class ShelfItemView: NSCollectionViewItem {
         guard sender === quickLookButton else { return }
         container.cancelPress()
         container.onQuickLook?()
+    }
+}
+
+extension ShelfItem {
+    /// A server that stopped answering can hold up a look at the file itself, so only its name is used there.
+    @MainActor var icon: NSImage {
+        if case .file(let reference) = self, !reference.isAvailable || reference.isOnNetwork {
+            let isDirectory = reference.identity?.isDirectory == true
+            let named = UTType(filenameExtension: url.pathExtension, conformingTo: isDirectory ? .directory : .data)
+            return NSWorkspace.shared.icon(for: named ?? (isDirectory ? .folder : .data))
+        }
+        return NSWorkspace.shared.icon(forFile: url.path)
     }
 }

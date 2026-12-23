@@ -23,7 +23,7 @@ struct ZIPArchive: Sendable {
         var directory = Data()
         for (index, item) in items.enumerated() {
             try Task.checkCancellation()
-            guard item.isAvailable else { throw Failure(index: index, reason: "読み取れません") }
+            if let problem = item.problem { throw Failure(index: index, reason: "\(problem.title)：\(problem.advice)") }
             guard let identity = item.identity, !identity.isDirectory else {
                 throw Failure(index: index, reason: "通常のファイルだけを収録できます")
             }
@@ -101,7 +101,7 @@ struct ZIPArchive: Sendable {
             }
         }
         let after = try modificationTime()
-        guard before.tv_sec == after.tv_sec, before.tv_nsec == after.tv_nsec else {
+        guard before.isSame(as: after) else {
             throw CocoaError(.fileReadCorruptFile)
         }
 

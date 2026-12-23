@@ -1,7 +1,7 @@
 import Foundation
 
 /// The items on the shelf, in the order they were put there.
-final class Shelf {
+@MainActor final class Shelf {
     private(set) var items: [ShelfItem] = []
 
     /// Called after `items` changes.
@@ -11,11 +11,17 @@ final class Shelf {
     private var accessedURLs: [ShelfItem.ID: URL] = [:]
     private var openedDocuments: [ShelfItem.ID: OpenedDocument] = [:]
 
-    deinit {
+    private let volumes = VolumeQueues()
+
+    /// How long an answer can hold up the main thread: a look at the whole shelf, and something the user asked for.
+    private static let glance = DispatchTimeInterval.milliseconds(250)
+    static let patience = DispatchTimeInterval.seconds(1)
+
+    isolated deinit {
         releaseAccess()
     }
 
-    @MainActor func observeSaves(of reference: FileReference) {
+    func observeSaves(of reference: FileReference) {
         guard openedDocuments[reference.id]?.presentedItemURL != reference.url,
               items.contains(.file(reference)), reference.verifiedCreationDate != nil else { return }
         stopObserving(reference.id)
@@ -43,18 +49,13 @@ final class Shelf {
         lazy var addingOriginals = newItems.contains { $0.original != nil }
         lazy var incomingURLs = Set(newItems.map(\.url))
         var originals: [FileReference.Location: ShelfItem.ID] = [:]
-        var itemsChanged = false
-        for index in items.indices {
-            let item = items[index]
-            guard (item.original != nil && addingOriginals) || incomingURLs.contains(item.url) else { continue }
-            let current = refreshed(item)
-            if current != item {
-                items[index] = current
-                itemsChanged = true
-            }
-            if let original = current.original { originals[original.location] = original.id }
-        }
-        for item in newItems {
+        let affected = items.filter { ($0.original != nil && addingOriginals) || incomingURLs.contains($0.url) }
+        let looked = glanced(at: affected + newItems.filter { $0.original?.isChecked == false }).byID
+        let current = items.map { looked[$0.id] ?? $0 }
+        let itemsChanged = current != items
+        items = current
+        for case .file(let original) in current { originals[original.location] = original.id }
+        for item in newItems.map({ looked[$0.id] ?? $0 }) {
             if checkDuplicates, let original = item.original {
                 let location = original.location
                 if let id = originals[location] {
@@ -122,15 +123,16 @@ final class Shelf {
 
     /// Puts items back at their old places, before the ones added since. An original that was added again
     /// stays one item and takes its old place. Returns the index of the first item put back.
-    @MainActor @discardableResult
+    @discardableResult
     func restore(_ removal: Removal) -> Int {
         accessedURLs.merge(removal.accessedURLs) { current, _ in current }
         removal.accessedURLs.removeAll()
-        items = items.map(refreshed(_:))
+        let looked = glanced(at: items + removal.items).byID
+        items = items.map { looked[$0.id] ?? $0 }
         let added = Dictionary(items.compactMap { item in item.original.map { ($0.location, item) } },
                                uniquingKeysWith: { first, _ in first })
         let restored = removal.items.map { item -> ShelfItem in
-            let item = refreshed(item)
+            let item = looked[item.id] ?? item
             guard let original = item.original, let again = added[original.location] else { return item }
             accessedURLs.removeValue(forKey: item.id)?.stopAccessingSecurityScopedResource()
             return again
@@ -145,43 +147,135 @@ final class Shelf {
         return items.firstIndex { $0.id == restored.first?.id } ?? 0
     }
 
-    /// Follows moved or renamed originals and marks deleted ones missing (F10), for display only.
+    /// Follows moved or renamed originals and marks those that cannot be used (F10), for display only.
     func refreshFiles() {
-        _ = refreshedItems()
+        _ = refresh(items.map(\.id), glanced(at:))
     }
 
     func refreshedItem(id: ShelfItem.ID) -> ShelfItem? {
-        refreshedItems().first { $0.id == id }
+        refreshedItems([id]).first
     }
 
-    /// Refreshes the files and returns the items to read or hand out right away.
-    ///
+    /// Refreshes the files of `ids` and returns the items, in the order of the shelf, to read or hand out right away.
+    func refreshedItems(_ ids: [ShelfItem.ID]) -> [ShelfItem] {
+        refresh(ids) { refreshed($0, within: Self.patience) }
+    }
+
     /// An original can move again while `onChange` runs, so `items` catches up once more. The result follows
     /// even an original that keeps moving; `items` then catches up at the next refresh.
-    func refreshedItems() -> [ShelfItem] {
+    private func refresh(_ ids: [ShelfItem.ID], _ refreshed: ([ShelfItem]) -> [ShelfItem]) -> [ShelfItem] {
+        let ids = Set(ids)
+        func look() -> [ShelfItem] { refreshed(items.filter { ids.contains($0.id) }) }
         for _ in 0..<2 {
-            let current = items.map(refreshed(_:))
-            guard current != items else { return items }
+            let found = look()
+            let byID = found.byID
+            let current = items.map { byID[$0.id] ?? $0 }
+            guard current != items else { return found }
             items = current
-            guard let onChange else { return items }
+            guard let onChange else { return found }
             onChange()
         }
-        return items.map(refreshed(_:))
+        return look()
     }
 
-    private func refreshed(_ item: ShelfItem) -> ShelfItem {
-        switch item {
-        case .generated(var file, let kind):
-            file.refresh()
-            return .generated(file, kind)
-        case .file(let reference):
-            guard !reference.isAtKnownLocation else { return item }
-            return .file(reference.refreshed { url in
-                if accessedURLs[reference.id] != url, url.startAccessingSecurityScopedResource() {
-                    accessedURLs.updateValue(url, forKey: reference.id)?.stopAccessingSecurityScopedResource()
-                }
-            })
+    /// A server that is only slow would change its cards for a moment each time the pointer comes over the shelf.
+    /// They stay as they were until it takes longer.
+    private func glanced(at current: [ShelfItem]) -> [ShelfItem] {
+        let found = refreshed(current, within: Self.glance)
+        if zip(current, found).contains(where: { $0 != $1 && $1.problem == .unanswered }) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.patience) { [weak self] in self?.markUnanswered() }
         }
+        return zip(current, found).map { $1.problem == .unanswered ? $0 : $1 }
+    }
+
+    private func markUnanswered() {
+        let current = items.map { item in
+            guard let original = item.original, volumes.isLate(volume(of: original)) else { return item }
+            return .file(original.with(.unanswered))
+        }
+        guard current != items else { return }
+        items = current
+        onChange?()
+    }
+
+    private struct Answer: Sendable {
+        let asked: FileReference
+        let found: FileReference
+        /// Access that was started for `found` and is not yet kept in `accessedURLs`.
+        let access: URL?
+    }
+
+    private func refreshed(_ current: [ShelfItem], within patience: DispatchTimeInterval) -> [ShelfItem] {
+        let deadline = DispatchTime.now() + patience
+        let checks = Dictionary(grouping: current.compactMap(\.original), by: volume(of:)).compactMap { volume, asked in
+            volumes.start(on: volume) { [accessedURLs] in
+                asked.map { reference in
+                    guard !reference.isAtKnownLocation else { return Answer(asked: reference, found: reference, access: nil) }
+                    var access: URL?
+                    let found = reference.refreshed { url in
+                        if accessedURLs[reference.id] != url, url.startAccessingSecurityScopedResource() { access = url }
+                    }
+                    return Answer(asked: reference, found: found, access: access)
+                }
+            }
+        }
+        var found: [ShelfItem.ID: FileReference] = [:]
+        for check in checks {
+            for answer in volumes.finish(check, by: deadline, otherwise: { [weak self] in self?.adopt($0) }) ?? [] {
+                keepAccess(of: answer)
+                found[answer.asked.id] = answer.found
+            }
+        }
+        return current.map { item in
+            switch item {
+            case .generated(var file, let kind):
+                file.refresh()
+                return .generated(file, kind)
+            case .file(let reference):
+                return .file(found[reference.id] ?? reference.with(.unanswered))
+            }
+        }
+    }
+
+    private func volume(of reference: FileReference) -> String {
+        reference.mountPoint ?? VolumeQueues.mountPoint(of: reference.url)
+    }
+
+    private func keepAccess(of answer: Answer) {
+        guard let access = answer.access else { return }
+        accessedURLs.updateValue(access, forKey: answer.asked.id)?.stopAccessingSecurityScopedResource()
+    }
+
+    /// Takes answers that came after the wait was over.
+    private func adopt(_ answers: [Answer]) {
+        var current = items
+        for answer in answers {
+            // The item can have been removed or looked at again, or a save can have given it a newer reference.
+            guard let index = current.firstIndex(where: { $0.id == answer.asked.id }),
+                  [answer.asked, answer.asked.with(.unanswered)].contains(current[index].original) else {
+                answer.access?.stopAccessingSecurityScopedResource()
+                continue
+            }
+            keepAccess(of: answer)
+            current[index] = .file(answer.found)
+        }
+        if current != items {
+            items = current
+            onChange?()
+        }
+        // The volume was not asked about these while it did not answer.
+        let waiting = items.filter { $0.problem == .unanswered }.map(\.id)
+        if !waiting.isEmpty { _ = refresh(waiting, glanced(at:)) }
+    }
+
+    /// Reads the file of `item` like `read`, until `deadline` at most.
+    ///
+    /// iCloud Drive can take long to download one file. The others on its disk stay usable.
+    func reading<Output: Sendable>(_ item: ShelfItem, by deadline: DispatchTime,
+                                   _ read: @escaping @Sendable () -> Output) -> Output? {
+        guard let original = item.original else { return read() }
+        guard DispatchTime.now() < deadline, let work = volumes.start(on: original.url.path, read) else { return nil }
+        return volumes.finish(work, by: deadline) { [weak self] _ in self?.adopt([]) }
     }
 
     func releaseAccess() {

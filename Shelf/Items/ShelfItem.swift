@@ -84,11 +84,21 @@ enum ShelfItem: Identifiable, Equatable, Sendable {
         return parts.url
     }
 
-    /// Whether the item can be dragged out. A file whose original is gone cannot (F10).
-    var isAvailable: Bool {
+    /// What keeps the item from being dragged out, opened or read (F10).
+    var problem: ItemProblem? {
         switch self {
-        case .file(let reference): !reference.isMissing
-        case .generated(let file, _): file.isAvailable
+        case .file(let reference): reference.problem
+        case .generated(let file, _): file.isAvailable ? nil : .temporaryMissing
+        }
+    }
+
+    var isAvailable: Bool { problem == nil }
+
+    /// What a drag hands out.
+    var draggingURL: NSURL {
+        switch self {
+        case .file(let reference): reference.draggingURL
+        case .generated(let file, _): file.url as NSURL
         }
     }
 

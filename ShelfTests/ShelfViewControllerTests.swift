@@ -208,7 +208,7 @@ final class ShelfViewControllerTests {
         try controller.press("ファイル名をコピー")
         #expect(clipboard.board.changeCount == count)
         #expect(controller.button("ファイル名をコピー") == nil)
-        #expect(messages.contains("ファイルを確認できません"))
+        #expect(messages.contains(ItemProblem.unverified.advice))
         #expect(controller.selectedIDs == [original.id])
     }
 
@@ -719,7 +719,7 @@ final class ShelfViewControllerTests {
         _ = try files.makeFile("old.txt")
         try click(0, count: 2)
         #expect(opened.isEmpty)
-        #expect(messages.contains("見つかりません"))
+        #expect(messages.contains(trashed ? "ゴミ箱の中" : "置き直しが必要"))
         #expect(controller.selectedIDs == [file.id])
     }
 
@@ -991,7 +991,8 @@ final class ShelfViewControllerTests {
         let selected = try controller.drag(itemView(named: a.name))
         #expect(selected.writers as? [URL] == [a.url])
         #expect(selected.image.accessibilityDescription == "選択分1件をコピー、a.txt")
-        #expect(try controller.cell(2).view.accessibilityHelp() == "ドラッグで選択分1件をコピー")
+        #expect(try controller.cell(2).view.accessibilityHelp()
+                == ItemProblem.missing.advice + " ドラッグで選択分1件をコピー")
         selected.end([])
         let all = try #require(controller.dragAllOrigin)
         let drag = try controller.drag(all)
@@ -1118,6 +1119,66 @@ final class ShelfViewControllerTests {
     }
 
     @Test(arguments: [false, true])
+    func anOriginalReplacedDuringTheDragStaysOnTheShelf(bulk: Bool) throws {
+        startEmpty()
+        let original = FileReference(url: try files.makeFile("a.txt", contents: "ORIGINAL"))
+        let other = FileReference(url: try files.makeFile("kept.txt", contents: "KEPT"))
+        shelf.append([.file(original), .file(other)])
+        let origin = if bulk { try #require(controller.dragAllOrigin) } else { try itemView(named: "a.txt") }
+        let drag = try controller.drag(origin)
+        try #require(clipboard.board.clearContents() != 0 && clipboard.board.writeObjects(drag.writers as! [NSURL]))
+        try FileManager.default.removeItem(at: original.url)
+        _ = try files.makeFile("a.txt", contents: "OTHER")
+
+        let received = try #require(clipboard.board.readObjects(forClasses: [NSURL.self]) as? [NSURL])
+        let contents = try received.compactMap(\.filePathURL).map { try String(contentsOf: $0, encoding: .utf8) }
+        #expect(contents == (bulk ? ["KEPT"] : []))
+        var taken: [[ShelfItem.ID]] = []
+        controller.onTakeOut = { taken.append($0) }
+        drag.end(.copy)
+        #expect(taken == (bulk ? [[other.id]] : []))
+        let message = try #require(controller.view.descendants.compactMap { $0 as? NSTextField }.first {
+            $0.stringValue == "1件は渡せたか未確認です" && !$0.isHiddenOrHasHiddenAncestor
+        })
+        controller.view.layoutSubtreeIfNeeded()
+        #expect(message.frame.width >= message.intrinsicContentSize.width)
+        #expect(shelf.items.map(\.problem) == [.unverified, nil])
+    }
+
+    @Test(arguments: [ItemProblem.trashed, .disconnected, .unanswered, .unverified, .missing, .unreadable, .temporaryMissing])
+    func aProblemFitsTheSmallestCardAndIsReadOutWithItsAdvice(problem: ItemProblem) throws {
+        startEmpty()
+        controller.shelfLayout = ShelfLayout(columns: 2, cardSize: .tiny)
+        let reference = FileReference(url: try files.makeFile("資料.txt"))
+        shelf.append([.file(reference)])
+        let cell = try controller.cell(0)
+        cell.show(.file(reference.with(problem)))
+        cell.selectionNumber = nil
+        let status = try #require(cell.view.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == problem.title })
+        #expect(!status.isHidden)
+        #expect(status.intrinsicContentSize.width <= status.frame.width)
+        #expect(cell.view.accessibilityLabel() == "資料.txt\n原本（\(problem.title)）")
+        #expect(cell.view.toolTip?.hasSuffix(problem.advice) == true)
+        for button in cell.view.subviews.compactMap({ $0 as? NSButton }) where button.accessibilityLabel()?.contains("選択") == true {
+            #expect(button.accessibilityLabel() == "資料.txt\n原本（\(problem.title)） を選択に追加")
+        }
+
+        for layout in [ShelfLayout(columns: 2, cardSize: .tiny), ShelfLayout()] {
+            let item = ShelfItem.file(reference.with(problem))
+            let pane = ToolPane()
+            pane.show(ShelfSelection([item.id], in: [item], showsOrder: false), settings: ToolSettings(), layout: layout)
+            pane.widthAnchor.constraint(equalToConstant: layout.size.width).isActive = true
+            pane.setFrameSize(NSSize(width: layout.size.width, height: pane.fittingSize.height))
+            pane.layoutSubtreeIfNeeded()
+            let advice = try #require(pane.descendants.compactMap { $0 as? NSTextField }.first { $0.stringValue == problem.advice })
+            #expect(pane.bounds.contains(advice.convert(advice.bounds, to: pane)))
+            let needed = advice.attributedStringValue.boundingRect(
+                with: NSSize(width: advice.frame.width, height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin)
+            #expect(advice.frame.height >= floor(needed.height))
+        }
+    }
+
+    @Test(arguments: [false, true])
     func dropCountsOnlyAvailableOriginalsUntilRestored(inTrash: Bool) throws {
         startEmpty()
         let other = try files.makeFile("other.txt")
@@ -1135,7 +1196,8 @@ final class ShelfViewControllerTests {
         try #require(accepted)
         let all = try #require(controller.dragAllOrigin)
         #expect(all.accessibilityLabel() == "クリックで全選択。ドラッグで渡せる全1件をコピー")
-        #expect(messages.contains("見つかりません"))
+        let title = inTrash ? "ゴミ箱の中" : "読み取れません"
+        #expect(messages.contains(title))
         all.mouseDown(with: try event(.leftMouseDown, in: all))
         all.mouseUp(with: try event(.leftMouseUp, in: all))
         let available = try #require(shelf.items.first)
@@ -1147,7 +1209,7 @@ final class ShelfViewControllerTests {
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         }
         shelf.refreshFiles()
-        #expect(!messages.contains("見つかりません"))
+        #expect(!messages.contains(title))
         #expect(all.accessibilityLabel() == "クリックで全選択。ドラッグで渡せる全2件をコピー")
         let drag = try controller.drag(all)
         #expect(drag.writers as? [URL] == [other, file])

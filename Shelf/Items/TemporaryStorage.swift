@@ -1,10 +1,19 @@
 import CryptoKit
 import Foundation
 
+extension timespec {
+    /// iCloud Drive can give a file it downloads its old times a few nanoseconds off (verification.md §46).
+    func isSame(as other: timespec) -> Bool {
+        let seconds = tv_sec - other.tv_sec
+        return abs(seconds) <= 1 && abs(seconds * 1_000_000_000 + tv_nsec - other.tv_nsec) < 1000
+    }
+}
+
 struct FileIdentity: Equatable, Sendable {
     let isDirectory: Bool
     fileprivate let device: dev_t
-    private let number: String
+    private let number: ino_t
+    private let created: timespec
 
     init?(_ url: URL) {
         var info = stat()
@@ -17,16 +26,30 @@ struct FileIdentity: Equatable, Sendable {
         guard type == S_IFREG || type == S_IFDIR else { return nil }
         isDirectory = type == S_IFDIR
         device = info.st_dev
-        let birth = info.st_birthtimespec
-        number = "\(info.st_ino).\(birth.tv_sec).\(birth.tv_nsec)"
+        number = info.st_ino
+        created = info.st_birthtimespec
+    }
+
+    static func == (one: FileIdentity, other: FileIdentity) -> Bool {
+        one.device == other.device && one.isSameAfterRemount(as: other)
+    }
+
+    /// The device number belongs to one mount. The file number and creation time stay with the file.
+    func isSameAfterRemount(as other: FileIdentity) -> Bool {
+        number == other.number && wasCreated(with: other)
+    }
+
+    func wasCreated(with other: FileIdentity) -> Bool {
+        isDirectory == other.isDirectory && created.isSame(as: other.created)
     }
 
     /// Names of the record for `path`, the current one first. A volume can get another device number each
     /// time it is mounted (verification.md §45), so records written since then leave it out.
     fileprivate func attributes(for path: String) -> [String] {
         let digest = Data(SHA256.hash(data: Data(path.utf8))).base64EncodedString()
-        let legacy = "dev.keimvm.Shelf.\(device).\(number)"
-        return ["dev.keimvm.Shelf.\(number).\(digest)", legacy + "." + digest, legacy]
+        let file = "\(number).\(created.tv_sec).\(created.tv_nsec)"
+        let legacy = "dev.keimvm.Shelf.\(device).\(file)"
+        return ["dev.keimvm.Shelf.\(file).\(digest)", legacy + "." + digest, legacy]
     }
 
     /// Deletes a file or an empty folder, unless another one has taken its place.
@@ -35,13 +58,15 @@ struct FileIdentity: Equatable, Sendable {
         FileIdentity(url) == self && (isDirectory ? rmdir(url.path) : unlink(url.path)) == 0
     }
 
-    func withVerifiedFile<T>(at url: URL, read: (FileHandle, Int) throws -> T) throws -> T {
+    /// With `downloading: false`, a file that iCloud Drive has not downloaded stays that way and throws.
+    func withVerifiedFile<T>(at url: URL, downloading: Bool = true, read: (FileHandle, Int) throws -> T) throws -> T {
         guard !isDirectory else { throw CocoaError(.fileReadNoSuchFile) }
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         var info = stat()
         guard fstat(fd, &info) == 0, FileIdentity(info) == self else { throw CocoaError(.fileReadNoSuchFile) }
+        guard downloading || info.st_flags & UInt32(SF_DATALESS) == 0 else { throw CocoaError(.ubiquitousFileUnavailable) }
         let result = try read(handle, Int(info.st_size))
         guard FileIdentity(url) == self else { throw CocoaError(.fileReadNoSuchFile) }
         return result

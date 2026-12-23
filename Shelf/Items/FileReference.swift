@@ -4,19 +4,19 @@ import Foundation
 ///
 /// The file reference follows the original. A security-scoped bookmark can grant access after a move (F10).
 struct FileReference: Equatable, Sendable {
-    enum Availability: Sendable {
-        case available, missing, unreadable
-    }
-
     let id: UUID
-    let identity: FileIdentity?
+    private(set) var identity: FileIdentity?
     private(set) var url: URL
     private(set) var bookmark: Data?
-    private(set) var availability: Availability
-    var isMissing: Bool { availability != .available }
+    private(set) var problem: ItemProblem?
+    var isAvailable: Bool { problem == nil }
     /// Swift's URL bridge converts a file reference to a path, losing its ability to follow renames.
     private let fileReferenceURL: NSURL?
+    private let volume: Volume?
+    /// Whether anything has looked at the file yet.
+    let isChecked: Bool
 
+    /// Looks at the file right away. Its disk or server can keep the caller waiting.
     init(url: URL) {
         self.init(url: url, id: UUID())
     }
@@ -26,14 +26,34 @@ struct FileReference: Equatable, Sendable {
         var url = url
         url.removeAllCachedResourceValues()
         self.url = url
+        isChecked = true
         identity = FileIdentity(url)
         fileReferenceURL = CFURLCreateFileReferenceURL(nil, url as CFURL, nil)?.takeRetainedValue() as NSURL?
-        availability = fileReferenceURL == nil ? .missing : Self.availability(at: url)
-        bookmark = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        volume = Volume(containing: url)
+        problem = fileReferenceURL == nil ? .missing : Self.problem(at: url)
+        bookmark = Self.bookmark(for: url)
     }
 
+    /// Remembers a dropped file without looking at it. `refreshed` does that.
+    init(unchecked url: URL) {
+        id = UUID()
+        self.url = url
+        isChecked = false
+        problem = .unanswered
+        fileReferenceURL = nil
+        volume = nil
+    }
+
+    /// What a drag hands out. A path would lead to whatever is there when the destination reads it (verification.md §46).
+    var draggingURL: NSURL { fileReferenceURL ?? url as NSURL }
+
+    /// The mount point the file was found on.
+    var mountPoint: String? { volume?.root.path }
+    var isOnNetwork: Bool { volume?.isLocal == false }
+
     var isAtKnownLocation: Bool {
-        !isMissing && fileReferenceURL?.filePathURL == url && Self.availability(at: url) == .available
+        isAvailable && Self.problem(at: url) == nil && FileIdentity(url) == identity
+            && fileReferenceURL?.filePathURL == url
     }
 
     var verifiedCreationDate: Date? {
@@ -57,38 +77,116 @@ struct FileReference: Equatable, Sendable {
 
     var location: Location {
         let path = url.standardizedFileURL
-        if availability == .missing, fileReferenceURL?.filePathURL == nil { return .lastKnown(path) }
-        return .current(path)
+        return switch problem {
+        case .disconnected, .unverified, .missing, .temporaryMissing: .lastKnown(path)
+        case nil, .trashed, .unanswered, .unreadable: .current(path)
+        }
+    }
+
+    func with(_ problem: ItemProblem?) -> FileReference {
+        var copy = self
+        copy.problem = problem
+        return copy
     }
 
     /// The caller stops any access it starts here.
     func refreshed(startAccess: (URL) -> Void) -> FileReference {
-        var copy = self
-        copy.availability = .missing
-        guard let fileReferenceURL else { return copy }
+        guard isChecked else { return FileReference(url: url, id: id) }
+        guard let fileReferenceURL else { return lost() }
+        guard let found = fileReferenceURL.filePathURL else {
+            return volume?.isMounted == false ? reconnected(startAccess: startAccess) : lost()
+        }
 
         // A bookmark can resolve to a different file that took the original's old path.
-        var isStale = false
-        if let bookmark, let resolved = try? URL(
-            resolvingBookmarkData: bookmark,
-            options: [.withSecurityScope, .withoutUI, .withoutMounting],
-            relativeTo: nil,
-            bookmarkDataIsStale: &isStale
-        ), resolved == fileReferenceURL.filePathURL {
-            startAccess(resolved)
+        let resolved = resolveBookmark()
+        if resolved?.url == found { startAccess(found) }
+
+        // The original can move while its path is looked at. What was seen counts only if it is still there.
+        for _ in 0..<3 {
+            guard let current = fileReferenceURL.filePathURL else { return lost() }
+            let seen = FileIdentity(current)
+            var copy = with(Self.problem(at: current))
+            guard fileReferenceURL.filePathURL == current else { continue }
+            // A volume without lasting file numbers can have another file in the place this one is known by.
+            if volume?.hasPersistentIDs == false, let seen, let identity, !seen.wasCreated(with: identity) {
+                return with(.unverified)
+            }
+            copy.url = current
+            copy.identity = seen ?? identity
+            if copy.isAvailable, resolved?.isStale == true, let fresh = Self.bookmark(for: current) {
+                copy.bookmark = fresh
+            }
+            return copy
         }
-        guard let current = fileReferenceURL.filePathURL else { return copy }
-        copy.url = current
-        copy.availability = Self.availability(at: current)
-        guard !copy.isMissing else { return copy }
-        if isStale, let fresh = try? current.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil) {
-            copy.bookmark = fresh
-        }
-        return copy
+        return with(.missing)
     }
 
-    private static func availability(at url: URL) -> Availability {
-        if url.pathComponents.contains(where: { $0 == ".Trash" || $0 == ".Trashes" }) { return .missing }
-        return FileManager.default.isReadableFile(atPath: url.path) ? .available : .unreadable
+    private static func bookmark(for url: URL) -> Data? {
+        try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+    }
+
+    private func resolveBookmark() -> (url: URL, isStale: Bool)? {
+        var isStale = false
+        guard let bookmark, let url = try? URL(
+            resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI, .withoutMounting],
+            relativeTo: nil, bookmarkDataIsStale: &isStale) else { return nil }
+        return (url, isStale)
+    }
+
+    private func lost() -> FileReference {
+        with(FileIdentity(url) == nil ? .missing : .unverified)
+    }
+
+    /// File references stop working when their volume is unmounted, even after it returns.
+    ///
+    /// The bookmark then leads to the old path, which can be on another disk with the same name (verification.md §46).
+    private func reconnected(startAccess: (URL) -> Void) -> FileReference {
+        guard let volume else { return lost() }
+        if let resolved = resolveBookmark() {
+            startAccess(resolved.url)
+            let found = FileReference(url: resolved.url, id: id)
+            if volume.isSame(as: found.volume), let identity, found.identity?.isSameAfterRemount(as: identity) == true {
+                return found
+            }
+        }
+        return volume.isBack ? lost() : with(.disconnected)
+    }
+
+    private static func problem(at url: URL) -> ItemProblem? {
+        if url.pathComponents.contains(where: { $0 == ".Trash" || $0 == ".Trashes" }) { return .trashed }
+        return FileManager.default.isReadableFile(atPath: url.path) ? nil : .unreadable
+    }
+}
+
+private extension FileReference {
+    /// One mount of a disk or server.
+    struct Volume: Equatable, Sendable {
+        let root: URL
+        private let rootReference: NSURL
+        /// Network volumes have none.
+        private let uuid: String?
+        let hasPersistentIDs: Bool
+        let isLocal: Bool
+
+        init?(containing url: URL) {
+            let keys: Set<URLResourceKey> = [.volumeURLKey, .volumeUUIDStringKey, .volumeSupportsPersistentIDsKey, .volumeIsLocalKey]
+            guard let values = try? url.resourceValues(forKeys: keys), let root = values.volume,
+                  let reference = CFURLCreateFileReferenceURL(nil, root as CFURL, nil)?.takeRetainedValue() else { return nil }
+            self.root = root
+            rootReference = reference as NSURL
+            uuid = values.volumeUUIDString
+            hasPersistentIDs = values.volumeSupportsPersistentIDs == true
+            isLocal = values.volumeIsLocal == true
+        }
+
+        var isMounted: Bool { rootReference.filePathURL != nil }
+
+        /// Whether this volume, or one that cannot be told from it, is mounted at the same place again.
+        var isBack: Bool {
+            guard let current = Volume(containing: URL(fileURLWithPath: root.path)), current.root.path == root.path else { return false }
+            return uuid == nil || isSame(as: current)
+        }
+
+        func isSame(as other: Volume?) -> Bool { uuid != nil && uuid == other?.uuid }
     }
 }

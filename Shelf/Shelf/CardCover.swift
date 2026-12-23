@@ -1,5 +1,6 @@
 import AVFoundation
 import ImageIO
+import os
 import UniformTypeIdentifiers
 
 enum CardCover: Sendable {
@@ -7,9 +8,13 @@ enum CardCover: Sendable {
     case image(CGImage), video(CGImage), pdf(CGImage)
     case html, folder, file, missing
 
+    /// Reads one file at a time on each disk or server, so one that does not answer holds up only its own covers.
+    ///
+    /// A cover never makes iCloud Drive download a file.
     actor Loader {
         static let shared = Loader()
         private static let maxPixels = 512
+        private var queues: [String: DispatchQueue] = [:]
 
         func load(_ url: URL, identity: FileIdentity?) async -> CardCover {
             guard !Task.isCancelled, let identity else { return .file }
@@ -18,21 +23,19 @@ enum CardCover: Sendable {
             switch ext {
             case "html", "htm": return .html
             case "txt", "text", "md", "markdown", "log":
-                let text = try? identity.withVerifiedFile(at: url) { handle, _ in
-                    try Self.excerpt(handle)
-                }
+                let text = await read(url, identity) { handle, _ in try Self.excerpt(handle) }
                 return text.map(CardCover.excerpt) ?? .file
             case "mp4", "mov", "m4v":
                 let mime = ext == "mov" ? "video/quicktime" : "video/mp4"
-                guard let handle = try? identity.withVerifiedFile(at: url, read: { handle, _ in handle }),
+                guard let handle = await read(url, identity, { handle, _ in handle }),
                       let image = try? await Self.frame(from: handle, mimeType: mime),
-                      !Task.isCancelled, FileIdentity(url) == identity else { return .file }
+                      await read(url, identity, { _, _ in true }) == true, !Task.isCancelled else { return .file }
                 return .video(image)
             case "png", "jpg", "jpeg", "heic", "heif", "gif", "webp", "pdf":
-                let image = try? identity.withVerifiedFile(at: url) { handle, size -> CGImage? in
+                let image = await read(url, identity) { handle, size -> CGImage? in
                     guard size > 0, size <= 24 * 1024 * 1024,
                           let data = try handle.read(upToCount: size), data.count == size,
-                          !Task.isCancelled, let source = CGImageSourceCreateWithData(data as CFData, nil),
+                          let source = CGImageSourceCreateWithData(data as CFData, nil),
                           ext != "pdf" || CGImageSourceGetType(source) as String? == UTType.pdf.identifier else { return nil }
                     return CGImageSourceCreateThumbnailAtIndex(source, 0, [
                         kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -44,6 +47,24 @@ enum CardCover: Sendable {
                 guard let image, !Task.isCancelled else { return .file }
                 return ext == "pdf" ? .pdf(image) : .image(image)
             default: return .file
+            }
+        }
+
+        private func read<Value: Sendable>(_ url: URL, _ identity: FileIdentity,
+                                           _ body: @escaping @Sendable (FileHandle, Int) throws -> Value?) async -> Value? {
+            let volume = VolumeQueues.mountPoint(of: url)
+            let queue = queues[volume] ?? VolumeQueues.makeQueue(qos: .userInitiated)
+            queues[volume] = queue
+            let isCancelled = OSAllocatedUnfairLock(initialState: false)
+            return await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    queue.async {
+                        guard !isCancelled.withLock({ $0 }) else { return continuation.resume(returning: nil) }
+                        continuation.resume(returning: try? identity.withVerifiedFile(at: url, downloading: false, read: body))
+                    }
+                }
+            } onCancel: {
+                isCancelled.withLock { $0 = true }
             }
         }
 
