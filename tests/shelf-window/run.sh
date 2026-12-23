@@ -78,6 +78,11 @@ for role in Source Receiver; do
     done
     plutil -insert LSUIElement -bool true "$app/Contents/Info.plist"
     codesign --force --sign - "$app"
+    actual=$("$app/Contents/MacOS/$role" --check-role)
+    if [ "$actual" != "$role" ]; then
+        echo "$role.app が $actual として起動します。" >&2
+        exit 1
+    fi
 done
 xcrun swiftc -swift-version 6 -parse-as-library -target "$target" "$here/Driver.swift" -o "$build/driver"
 

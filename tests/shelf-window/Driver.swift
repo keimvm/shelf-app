@@ -42,11 +42,16 @@ enum Driver {
         if usesInput {
             try receiver.launch([])
             try source.launch([])
-            await until("ドラッグ元と受け取り先の表示", seconds: 20) { source.place("blank") != nil && receiver.place("nowhere") != nil }
+            let ready = await until("ドラッグ元と受け取り先の表示", seconds: 20) {
+                source.place("blank") != nil && receiver.place("drop") != nil && receiver.place("nowhere") != nil
+            }
+            guard ready else { try await failedToStart() }
         }
         try product.launch(["-newShelfHotKey", "{}", "-SUEnableAutomaticChecks", "NO", "-shakeSensitivity", "standard",
-                            "-shakeEnabled", "YES", "-shelfColumns", "2", "-cardSize", "tiny", "-hidesWhenEmpty", "YES"])
-        await until("検証用の Okineko の起動", seconds: 20) { product.last("ready") != nil }
+                            "-shakeEnabled", "YES", "-cardSize", "tiny", "-hidesWhenEmpty", "YES"])
+        guard await until("検証用の Okineko の起動", seconds: 20, { product.last("ready") != nil }) else {
+            try await failedToStart()
+        }
         await command("at \(Int(shakePoint.x)) \(Int(shakePoint.y))")
         for reduced in [false, true] {
             let mode = reduced ? "視差効果を減らす" : "通常"
@@ -84,6 +89,12 @@ enum Driver {
         try? save(["stopped": true])
         print("中断しました")
         exit(130)
+    }
+
+    static func failedToStart() async throws -> Never {
+        await quit()
+        try save(["stopped": true])
+        exit(1)
     }
 
     static func quit() async {
@@ -147,7 +158,7 @@ enum Driver {
     /// From the toggle at `index` to the last frame before it is at rest.
     static func duration(from index: Int, to visible: Double, _ count: Int) -> Double? {
         let toggles = product.events("toggled", from: count)
-        guard let start = toggles[index]["time"] as? Double else { return nil }
+        guard toggles.indices.contains(index), let start = toggles[index]["time"] as? Double else { return nil }
         let end = index + 1 < toggles.count ? toggles[index + 1]["time"] as? Double ?? .infinity : .infinity
         return product.events("frame", from: count).last {
             let time = $0["time"] as! Double
@@ -241,7 +252,9 @@ enum Driver {
         }
         let items = (product.last("state")?["items"] as? [String])?.count ?? 0
         let (sourceCount, receiverCount, count) = (source.events.count, receiver.events.count, product.events.count)
-        guard let tile = source.place(sample), let drop = receiver.place("drop"), let nowhere = receiver.place("nowhere") else { return }
+        guard let tile = source.place(sample), let drop = receiver.place("drop"), let nowhere = receiver.place("nowhere") else {
+            return expect(false, "ドラッグ元（\(sample)）と受け取り先の座標がそろう")
+        }
 
         await Input.move(to: tile)
         Input.mouse(.leftMouseDown, at: tile)
@@ -258,16 +271,22 @@ enum Driver {
                 await command("shake")
                 Input.mouse(.leftMouseDragged, at: CGPoint(x: shakePoint.x + 1, y: shakePoint.y))
             }
-            await until("シェイクの成立") { !product.events("shake", from: count).isEmpty }
+            guard await until("シェイクの成立", { !product.events("shake", from: count).isEmpty }) else {
+                return Input.releaseButton()
+            }
         }
         for step in during {
             await command(step)
             await pause(1)
         }
 
-        await until("シェルフの表示") { product.last("frame")?["visible"] as? Double == 1 }
-        guard let shelf = product.last("frame"), let shaken = (product.last("shake", from: count) ?? shelf)["time"] as? Double,
-              shelf["visible"] as? Double == 1 else { return }
+        // A shelf that was already visible may still have its old position when the shake is reported.
+        let firstFrame = shaking ? count : 0
+        guard await until("シェルフの表示", { product.last("frame", from: firstFrame)?["visible"] as? Double == 1 }),
+              let shelf = product.last("frame", from: firstFrame), shelf["visible"] as? Double == 1,
+              let shaken = (product.last("shake", from: count) ?? shelf)["time"] as? Double else {
+            return Input.releaseButton()
+        }
         if shaking {
             let (x, y) = (shelf["x"] as! Double - 32, shelf["y"] as! Double + (shelf["height"] as! Double) / 2)
             // The last movement can go a little beyond the point at which the shake is complete.
@@ -387,13 +406,15 @@ enum Driver {
 
     static func pause(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
 
-    static func until(_ what: String, seconds: Double = 5, _ condition: () -> Bool) async {
+    @discardableResult
+    static func until(_ what: String, seconds: Double = 5, _ condition: () -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + .seconds(seconds)
         while ContinuousClock.now < deadline {
-            if condition() { return }
+            if condition() { return true }
             await pause(0.005)
         }
         expect(false, "\(what) を待ったが現れない")
+        return false
     }
 }
 

@@ -1,13 +1,19 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// The app that drags come from, or with `receive` the one that they go to.
+/// Source.app and Receiver.app use the same executable. Their bundle IDs distinguish them.
 @main @MainActor
 enum Peer {
+    private enum Role: String { case source = "Source", receiver = "Receiver" }
+
     static func main() {
+        guard let name = Bundle.main.bundleIdentifier?.split(separator: ".").last, let role = Role(rawValue: String(name)) else {
+            fatalError("ドラッグ元か受け取り先の Bundle ID が不正です")
+        }
+        if CommandLine.arguments.contains("--check-role") { return print(role.rawValue) }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
-        let peer = CommandLine.arguments.contains("receive") ? Window.receiver() : Window.source()
+        let peer = role == .receiver ? Window.receiver() : Window.source()
         withExtendedLifetime(peer) { app.run() }
     }
 
