@@ -23,7 +23,7 @@ DOCK = [("com.apple.dock", "autohide"), ("com.apple.dock", "orientation")]
 INJECTIONS = {
     "Shelf/App/AppDelegate.swift": [
         ("        let preferences = Preferences()\n", "        Remote.prepare(preferences)\n"),
-        ("        self.statusItemController = statusItemController\n", "        Remote.start(shelf, statusItemController)\n"),
+        ("        self.statusItemController = statusItemController\n", "        Remote.start(shelf, statusItemController, shelfHotKey)\n"),
     ],
 }
 OPENED = [("private let statusItem = ", "let statusItem = "), ("private var settings: ", "var settings: ")]

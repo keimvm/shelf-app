@@ -1,23 +1,33 @@
 import AppKit
+import Carbon.HIToolbox
 
 /// Added to a copy of the product. Lets the driver call what the pointer and the menu would, without touching them.
 @MainActor
 enum Remote {
     private static var shelf: ShelfController!
     private static var menu: StatusItemController!
+    private static let shortcut = HotKey(keyCode: UInt16(kVK_F19), modifiers: [.control, .option, .command])
+    private static var registered = false
+    private static var presses = 0
 
     /// Every launch starts from the same settings. ⌃⌥⌘F19 stays clear of the shortcut of an installed Okineko.
     static func prepare(_ preferences: Preferences) {
         preferences.isShakeEnabled = false
-        preferences.shelfHotKey = HotKey(keyCode: 80, modifiers: [.control, .option, .command])
+        preferences.shelfHotKey = shortcut
         preferences.shelfLayout = ShelfLayout()
     }
 
-    static func start(_ shelf: ShelfController, _ menu: StatusItemController) {
+    static func start(_ shelf: ShelfController, _ menu: StatusItemController, _ hotKey: GlobalHotKey) {
         // A copy opened through Launch Services has no input and runs like the product.
         guard ProcessInfo.processInfo.environment["OKINEKO_DISPLAYS"] != nil else { return }
         self.shelf = shelf
         self.menu = menu
+        registered = hotKey.hotKey == shortcut
+        let toggle = hotKey.onPress
+        hotKey.onPress = {
+            presses += 1
+            toggle?()
+        }
         Commands.countKeys()
         Commands.listen(answer)
     }
@@ -72,6 +82,7 @@ enum Remote {
             "main": NSScreen.main.map { Commands.numbers($0.frame) } ?? [],
             "pointer": [NSEvent.mouseLocation.x, NSEvent.mouseLocation.y].map(Double.init),
             "keys": Commands.keys, "shelf": shown, "preview": Commands.describe(shelf.viewController?.quickLookPanel),
+            "shortcutRegistered": registered, "shortcutPresses": presses,
             "settings": Commands.describe(menu.settings?.window), "menuItem": Commands.describe(item),
             "saved": [shelf.layout.columns, shelf.layout.cardSize.rawValue] as [Any],
         ]

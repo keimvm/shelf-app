@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 
 /// Runs the product through screens, Spaces and a crowded menu bar and compares what it reports with the window server.
 @main @MainActor
@@ -27,7 +28,7 @@ enum Driver {
         if options.contains("all") {
             desk = try Peer(folder.appendingPathComponent("Desk.app/Contents/MacOS/Desk"))
             await activate("Desk")
-            await focus("検証の開始", keysTo: desk)
+            await focus("検証の開始", front: desk)
             await pointer()
             await shelf("デスクトップ")
             await settings("デスクトップ")
@@ -149,11 +150,11 @@ enum Driver {
         let state = product.ask()
         check(isShown(state["shelf"], in: state) && state["shelf"]["activeSpace"].bool, "\(place)：シェルフが見える", describe(state["shelf"]))
         screenshot("\(place)-シェルフ")
-        await focus("\(place)：シェルフの表示後", keysTo: peer)
+        await focus("\(place)：シェルフの表示後", front: peer)
         product.ask("hide")
         await pause(0.6)
         check(!product.ask()["shelf"]["visible"].bool, "\(place)：シェルフを隠す")
-        await focus("\(place)：シェルフを隠した後", keysTo: peer)
+        await focus("\(place)：シェルフを隠した後", front: peer)
     }
 
     static func settings(_ place: String, on peer: Peer? = nil) async {
@@ -162,21 +163,21 @@ enum Driver {
         await pause(0.8)
         settingsAreUsable("\(place)：設定画面が見える")
         screenshot("\(place)-設定")
-        await focus("\(place)：設定画面の表示後", front: peer, keysTo: product)
+        await focus("\(place)：設定画面の表示後", front: peer, key: .settings)
         let minimized = await minimizeSettings(place)
-        await focus("\(place)：設定画面の最小化操作後", keysTo: peer)
+        await focus("\(place)：設定画面の最小化操作後", front: peer)
         if minimized {
             product.ask("settings")
             await until { !product.ask()["settings"]["minimized"].bool }
             await pause(0.8)
             settingsAreUsable("\(place)：最小化した設定画面を戻す")
-            await focus("\(place)：設定画面を戻した後", front: peer, keysTo: product)
+            await focus("\(place)：設定画面を戻した後", front: peer, key: .settings)
         } else {
             skip("\(place)：最小化した設定画面を戻す", "最小化を確認できない")
         }
         product.ask("closeSettings")
         await pause(0.5)
-        await focus("\(place)：設定画面を閉じた後", keysTo: peer)
+        await focus("\(place)：設定画面を閉じた後", front: peer)
     }
 
     static func minimizeSettings(_ place: String) async -> Bool {
@@ -221,7 +222,7 @@ enum Driver {
             note("Space の切り替え前後の作業領域", "\(areas) → \(visibleFrames())")
             check(isShown(state["shelf"], in: state), "Space の切り替え後もシェルフが作業領域に収まる", describe(state["shelf"]))
             note("Space の切り替え後の設定画面", describe(state["settings"]))
-            await focus("Space の切り替え後", keysTo: desk)
+            await focus("Space の切り替え後", front: desk)
             product.ask("settings")
             await pause(1)
             settingsAreUsable("別の Space にあった設定画面を今の Space に出す")
@@ -241,7 +242,7 @@ enum Driver {
         await pause(1.5)
         await full.end()
         await activate("Desk")
-        await focus("フルスクリーンを終えた後", keysTo: desk)
+        await focus("フルスクリーンを終えた後", front: desk)
     }
 
     /// run.py puts the setting back, even if this process is killed.
@@ -344,6 +345,9 @@ enum Driver {
                 continue
             }
             check(isShown(shown["shelf"], in: shown) && contains(area, shown["shelf"]["frame"].rect), "\(name)設定画面と一緒に、シェルフを仮想ディスプレイに出す", describe(shown["shelf"]))
+            // Opening Quick Look gives the shelf the keyboard, even while Desk is frontmost (P2).
+            let key = KeyWindow(shown)
+            await focus("\(name)：画面の解除前", front: desk, key: key)
             screenshot("解除の前-\(name)")
             await disconnect(screen)
             let state = product.ask()
@@ -352,7 +356,7 @@ enum Driver {
                   && !state["shelf"]["text"].string.isEmpty, "\(name)：選択と確認中の本文が残る", "\(state["shelf"]["selected"].double)")
             check(isShown(state["preview"], in: state), "\(name)：クイックルックが残った画面に収まる", describe(state["preview"]))
             note("\(name)設定画面：解除の直後", describe(state["settings"]))
-            await focus("\(name)：画面の解除後", keysTo: desk)
+            await focus("\(name)：画面の解除後", front: desk, key: key)
             product.ask("settings")
             await until { !product.ask()["settings"]["minimized"].bool }
             await pause(0.8)
@@ -405,11 +409,48 @@ enum Driver {
         }
         product.ask("hide")
         product.ask("layout", ["columns": 4, "size": "standard"])
+        await activate("Desk")
+        let area = virtual()["visible"].rect
+        product.ask("show", ["x": area.minX, "y": area.midY])
+        await pause(0.5)
+        let shown = product.ask()
+        check(isShown(shown["shelf"], in: shown) && contains(area, shown["shelf"]["frame"].rect),
+              "シェルフだけを仮想ディスプレイに出す", describe(shown["shelf"]))
+        await focus("シェルフのみ：画面の解除前", front: desk)
         await disconnect(screen)
+        let moved = product.ask()
+        check(isShown(moved["shelf"], in: moved), "シェルフだけのときも残った画面に収まる", describe(moved["shelf"]))
+        await focus("シェルフのみ：画面の解除後", front: desk)
+        product.ask("hide")
         await activate("Desk")
     }
 
+    static func shortcut(_ place: String) async {
+        let state = product.ask()
+        let registered = state["shortcutRegistered"].bool
+        check(registered, "\(place)：⌃⌥⌘F19 を登録できる")
+        guard registered else { return }
+        guard canPost else { return skip(place, "キー入力を送る許可がない") }
+        guard !state["shelf"]["visible"].bool else { return check(false, "\(place)：呼び出す前はシェルフが隠れている") }
+        for visible in [true, false] {
+            let step = "\(place)：ショートカットでシェルフを\(visible ? "開く" : "隠す")"
+            let before = product.ask()["shortcutPresses"].double
+            Input.shortcut()
+            await until { product.ask()["shortcutPresses"].double > before }
+            await pause(0.5)
+            let after = product.ask()
+            let presses = after["shortcutPresses"].double - before
+            check(presses == 1, "\(step)操作が 1 回届く", "\(presses) 回")
+            let shelf = after["shelf"]
+            let changed = shelf["visible"].bool == visible && (!visible || isShown(shelf, in: after))
+            check(changed, step, describe(shelf))
+            await focus("\(step)操作の後", front: desk)
+            if !changed { break }
+        }
+    }
+
     static func menuBar() async throws {
+        await shortcut("項目を増やす前")
         await product.end()
         let crowd = try Peer(folder.appendingPathComponent("stage"), ["crowd", "10"])
         for count in [10, 20, 40] {
@@ -419,29 +460,25 @@ enum Driver {
             await pause(2)
             let item = product.ask()["menuItem"]
             note("ほかの項目が \(count) 個あるときの猫", describe(item))
-            if !item["seen"].bool || !isShown(item, in: nil) { break }
-            if count == 40 { skip("猫が隠れた状態", "項目を 40 個並べても猫が見えている") } else { await product.end() }
+            // The status item's window number need not be a WindowServer ID, even for a visible button.
+            if !item["seen"].bool { break }
+            if count == 40 {
+                skip("猫が隠れた状態", "40 個追加しても macOS は表示中と報告。画像で要確認")
+            } else {
+                await product.end()
+            }
         }
         screenshot("メニューバー")
         await activate("Desk")
         product.ask("fill")
-        if canPost {
-            for visible in [true, false] {
-                Input.key(80, [.maskControl, .maskAlternate, .maskCommand])
-                await pause(1)
-                check(product.ask()["shelf"]["visible"].bool == visible, "猫が隠れていても、ショートカットでシェルフを\(visible ? "開く" : "隠す")")
-                await focus("ショートカットの後", keysTo: desk)
-            }
-        } else {
-            skip("ショートカットでの呼び出し", "キー入力を送る許可がない")
-        }
+        await shortcut("項目を増やした後")
         for step in ["もう一度開く", "最小化した後にもう一度開く"] {
             run("/usr/bin/open", [app.path])
             await until { product.ask()["settings"]["visible"].bool }
             await pause(1)
             settingsAreUsable("\(step)と設定画面が出る")
             // Opening an app is the user's own request to bring it to the front.
-            await focus(step, keysTo: product)
+            await focus(step, front: product, key: .settings)
             if step == "もう一度開く" {
                 guard await minimizeSettings("もう一度開く前") else { break }
                 await activate("Desk")
@@ -482,10 +519,9 @@ enum Driver {
     // MARK: Observations
 
     /// The product's view of its window has to match what the window server has on screen, inside one visible frame.
-    static func isShown(_ window: JSON, in state: JSON?) -> Bool {
+    static func isShown(_ window: JSON, in state: JSON) -> Bool {
         guard window["visible"].bool, let bounds = server(window["number"].double) else { return false }
         let frame = window["frame"].rect
-        guard let state else { return true }
         let height = JSON(state["screens"].array[0])["frame"].rect.height
         let shown = CGRect(x: bounds.minX, y: height - bounds.maxY, width: bounds.width, height: bounds.height)
         return shown == frame && state["screens"].array.contains { contains(JSON($0)["visible"].rect, frame) }
@@ -529,27 +565,33 @@ enum Driver {
         return data.map { String(decoding: $0, as: UTF8.self) } ?? ""
     }
 
-    /// Compares the front app, the key window and, with permission, where a key really arrives. The settings take the
-    /// keyboard while the app of the user stays in front.
-    static func focus(_ step: String, front: Peer? = nil, keysTo peer: Peer) async {
+    enum KeyWindow {
+        case otherApp, shelf, settings
+
+        init(_ state: JSON) {
+            self = state["settings"]["key"].bool ? .settings : state["shelf"]["key"].bool ? .shelf : .otherApp
+        }
+    }
+
+    /// The front app and the app receiving keystrokes can be different.
+    static func focus(_ step: String, front: Peer, key: KeyWindow = .otherApp) async {
         let state = product.ask()
-        let expected = front ?? peer
-        check(state["front"].string == expected.id, "\(step)：前面のアプリは \(expected.name)", state["front"].string)
-        let inSettings = peer === product
-        check(state["settings"]["key"].bool == inSettings && !state["shelf"]["key"].bool, "\(step)：キーウインドウ",
+        check(state["front"].string == front.id, "\(step)：前面のアプリは \(front.name)", state["front"].string)
+        check(state["settings"]["key"].bool == (key == .settings) && state["shelf"]["key"].bool == (key == .shelf), "\(step)：キーウインドウ",
               "設定=\(state["settings"]["key"].bool) シェルフ=\(state["shelf"]["key"].bool)")
         guard canPost else {
             if !steps.contains(where: { $0["name"] as? String == "キーの届き先" }) { skip("キーの届き先", "キー入力を送る許可がない") }
             return
         }
-        await arrival("\(step)：次のキーは \(peer.name) に届く", alongside: inSettings ? front : peer, expected: peer)
+        let target = key == .otherApp ? front : product!
+        await arrival("\(step)：次のキーは \(target.name) に届く", alongside: front === product ? desk : front, expected: target)
     }
 
     static func arrival(_ name: String, alongside other: Peer? = nil, expected: Peer? = nil) async {
         guard canPost else { return skip(name, "キー入力を送る許可がない") }
         let peer = other ?? desk!
         let before = (peer.ask()["keys"].double, product.ask()["keys"].double)
-        Input.key(79)
+        Input.key(kVK_F18)
         await pause(0.4)
         let received = (peer.ask()["keys"].double - before.0, product.ask()["keys"].double - before.1)
         let detail = "\(peer.name)=\(received.0) Okineko=\(received.1)"
@@ -589,12 +631,29 @@ enum Driver {
 enum Input {
     private static let source = CGEventSource(stateID: .hidSystemState)
 
-    static func key(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
+    static func key(_ code: Int) {
         for down in [true, false] {
-            let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
-            event?.flags = flags
-            event?.post(tap: .cghidEventTap)
+            CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: down)?.post(tap: .cghidEventTap)
         }
+    }
+
+    /// A global shortcut includes the modifier transitions, not just the flags of the F19 event.
+    static func shortcut() {
+        let control: CGEventFlags = .maskControl
+        let option = control.union(.maskAlternate)
+        let command = option.union(.maskCommand)
+        let chord: [(Int, Bool, CGEventFlags)] = [
+            (kVK_Control, true, control), (kVK_Option, true, option), (kVK_Command, true, command),
+            (kVK_F19, true, command), (kVK_F19, false, command),
+            (kVK_Command, false, option), (kVK_Option, false, control), (kVK_Control, false, []),
+        ]
+        let events = chord.compactMap { code, down, flags -> CGEvent? in
+            let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: down)
+            event?.flags.formUnion(flags)
+            return event
+        }
+        guard events.count == chord.count else { return Driver.check(false, "ショートカットの入力を作る") }
+        for event in events { event.post(tap: .cghidEventTap) }
     }
 }
 
