@@ -217,12 +217,20 @@ final class ShelfMotionTests {
 
         for _ in 0..<60 {
             let place = point([0.05, 0.2, 0.5].randomElement(using: &random)!)
+            let wasVisible = visible
             let shown = controller.viewController != nil && panel.isVisible ? look : nil
             let step = Int.random(in: 0..<9, using: &random)
             switch step {
             case 0, 1: if visible { controller.toggle(near: place); visible = false } else { show(controller.toggle, near: place) }
-            case 2, 4: show(controller.show, near: place)
+            case 2: show(controller.show, near: place)
             case 3: controller.hide(); visible = false
+            case 4:
+                show(controller.showForDrag, near: place)
+                if Bool.random(using: &random) {
+                    let kept = wasVisible || !shelf.items.isEmpty
+                    controller.dragEnded(at: CGPoint(x: area.maxX, y: area.minY))
+                    visible = kept
+                }
             case 5: if shelf.items.count < 8 { try dropText(1) }
             case 6:
                 controller.layout = [ShelfLayout(), ShelfLayout(columns: 2, cardSize: .tiny)].randomElement(using: &random)!

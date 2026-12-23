@@ -18,6 +18,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     /// Called when the user empties the shelf through a menu (F14).
     var onClear: (() -> Void)?
     var onUndo: (() -> Void)?
+    /// Called when a drop arrives, before it is read.
+    var onDrop: (() -> Void)?
     /// How many items the undo button puts back. 0 hides it (F14).
     var undoCount = 0 {
         didSet {
@@ -128,6 +130,12 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         return size
     }
     private let dropView = ShelfDropView()
+    /// The shelf is empty and has nothing to tell.
+    var isUnused: Bool { dropView.showsHint }
+    var dragWasCancelled: Bool {
+        get { dropView.dragWasCancelled }
+        set { dropView.dragWasCancelled = newValue }
+    }
     private let emptyState = EmptyStateView()
     private lazy var pasteButton = ShelfButton("ペースト", symbol: "list.clipboard", radius: 16,
                                                target: self, action: #selector(pasteItem(_:)))
@@ -177,6 +185,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
 
         dropView.onDrop = { [weak self, reader, shelf, log] pasteboard in
+            self?.onDrop?()
             self?.refusal = nil
             return reader.read(pasteboard, onSaveFailure: { self?.refusal = ShelfNotice(refusedDrop: $0) }) { [weak self] items in
                 log.info("Received \(items.count) item(s): \(items.map(\.kindDescription).joined(separator: ","), privacy: .public)")

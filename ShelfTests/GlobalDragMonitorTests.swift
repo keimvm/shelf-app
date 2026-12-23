@@ -173,6 +173,22 @@ struct GlobalDragMonitorTests {
         #expect(shakes().isEmpty)
     }
 
+    @Test func reportsWhereAShakenDragEnds() {
+        let (monitor, shakes) = makeMonitor()
+        var ends: [CGPoint] = []
+        monitor.onShakenDragEnd = { ends.append($0) }
+        press(monitor)
+        #expect(ends == [CGPoint(x: 500, y: 500)] && shakes().count == 1)
+        // The release after Esc reports the end once.
+        monitor.handle(.up, at: .zero, time: 2, inThisApp: false)
+        press(monitor, changePasteboardAfter: nil)
+        press(monitor, inThisApp: true)
+        #expect(ends.count == 1)
+        monitor.isOverShelf = { _ in true }
+        press(monitor)
+        #expect(ends.count == 1)
+    }
+
     @Test func sensitivityIsReadAtMouseDown() {
         // Three short reversals fire at the highest sensitivity but not at the standard one.
         var sensitivity = ShakeSensitivity.standard

@@ -40,6 +40,8 @@ final class ShelfController {
     private var panel: ShelfPanel?
     private(set) lazy var motion = CatPunchPanel()
     private(set) var viewController: ShelfViewController?
+    /// Only the current drag has called for the shelf, by a shake. It goes away with that drag unless it gets something.
+    private var isForDrag = false
     /// The shelf was emptied while promised files were still arriving; hide it if they leave it empty.
     private var emptiedWhileReceiving = false
     private var removal: Shelf.Removal? {
@@ -79,6 +81,7 @@ final class ShelfController {
     /// already on screen comes over to `point` unless it is under it. The app is not activated (F4).
     func show(near point: CGPoint) {
         delayedHide = nil
+        isForDrag = false
         if contains(point) { return }
         let screen = NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) } ?? NSScreen.main
         let visibleFrame = screen?.visibleFrame ?? CGRect(origin: .zero, size: ShelfLayout.defaultSize)
@@ -102,10 +105,29 @@ final class ShelfController {
 
     func hide() {
         delayedHide = nil
+        isForDrag = false
         guard let panel, isVisible else { return }
         viewController?.quickLookPanel?.close()
         motion.play(.closing, on: panel)
         onChange?()
+    }
+
+    /// Shows the shelf for a shaken drag, which ends with `dragEnded(at:)` (F3).
+    func showForDrag(near point: CGPoint) {
+        let opens = !isVisible
+        show(near: point)
+        isForDrag = opens
+        viewController?.dragWasCancelled = false
+    }
+
+    /// Hides the shelf that only this drag brought up, unless it has something to show (F7).
+    func dragEnded(at point: CGPoint) {
+        guard isForDrag else { return }
+        isForDrag = false
+        // Over the shelf, the drop can still be on its way. Only a cancelled drag brings none.
+        guard hidesWhenEmpty, let viewController, viewController.isUnused,
+              !contains(point) || viewController.dragWasCancelled else { return }
+        hide()
     }
 
     func toggle(near point: CGPoint) {
@@ -192,6 +214,8 @@ final class ShelfController {
         controller.onRemove = { [weak self] ids in self?.remove(ids) }
         controller.onClear = { [weak self] in self?.clear() }
         controller.onUndo = { [weak self] in self?.undoRemoval() }
+        // A drop can still arrive after its drag has ended and the shelf has begun to close.
+        controller.onDrop = { [weak self] in self?.open() }
         let panel = ShelfPanel(contentRect: controller.view.frame)
         controller.onSizeChange = { [weak self, weak controller, weak panel] in
             guard let self, let controller, let panel, let screen = panel.screen else { return }

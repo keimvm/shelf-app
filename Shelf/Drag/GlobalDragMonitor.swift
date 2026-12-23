@@ -16,6 +16,10 @@ final class GlobalDragMonitor {
     /// Called with the cursor position (global, bottom-left origin) when a shake completes.
     var onShake: ((CGPoint) -> Void)?
 
+    /// Called with the cursor position when the button is released after a shake. That ends the drag, unless Esc did
+    /// before. It can come before or after the drop. If the release is not reported, neither is the end.
+    var onShakenDragEnd: ((CGPoint) -> Void)?
+
     /// Whether a point is over an existing shelf. Movement there is not counted toward a shake.
     var isOverShelf: ((CGPoint) -> Bool)?
 
@@ -87,7 +91,9 @@ final class GlobalDragMonitor {
             drag(to: point, time: time)
         case .up:
             if case .external = press?.source { log.debug("External drag ended") }
+            let shaken = press?.detector.hasFired == true
             press = nil
+            if shaken { onShakenDragEnd?(point) }
         }
     }
 

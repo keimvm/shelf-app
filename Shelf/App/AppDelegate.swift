@@ -39,7 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shelfHotKey.register(preferences.shelfHotKey)
 
         let dragMonitor = GlobalDragMonitor(sensitivity: { preferences.shakeSensitivity })
-        dragMonitor.onShake = { point in shelf.show(near: point) }
+        dragMonitor.onShake = { point in shelf.showForDrag(near: point) }
+        dragMonitor.onShakenDragEnd = { point in shelf.dragEnded(at: point) }
         dragMonitor.isOverShelf = { point in shelf.contains(point) }
         if preferences.isShakeEnabled { dragMonitor.start() }
 

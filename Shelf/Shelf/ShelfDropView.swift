@@ -11,6 +11,8 @@ final class ShelfDropView: NSView {
     private var isTargeted = false {
         didSet { needsDisplay = true }
     }
+    /// The last drag over the shelf ended or left while the pointer was still over it and without a drop, as with Esc.
+    var dragWasCancelled = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -34,6 +36,7 @@ final class ShelfDropView: NSView {
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         let operation = Self.operation(for: sender)
         isTargeted = !operation.isEmpty
+        dragWasCancelled = false
         return operation
     }
 
@@ -42,15 +45,21 @@ final class ShelfDropView: NSView {
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
-        isTargeted = false
+        noteEnd(of: sender)
     }
 
     override func draggingEnded(_ sender: NSDraggingInfo) {
+        noteEnd(of: sender)
+    }
+
+    private func noteEnd(of drag: NSDraggingInfo?) {
+        if isTargeted, let drag { dragWasCancelled = bounds.contains(convert(drag.draggingLocation, from: nil)) }
         isTargeted = false
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         isTargeted = false
+        dragWasCancelled = false
         return onDrop?(sender.draggingPasteboard) ?? false
     }
 
