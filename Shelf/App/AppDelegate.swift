@@ -33,9 +33,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shelf.layout = preferences.shelfLayout
         shelf.toolSettings = preferences.toolSettings
         shelf.hidesWhenEmpty = preferences.hidesWhenEmpty
-        let shelfHotKey = GlobalHotKey()
+        let shelfHotKey = GlobalHotKey(id: 1)
         shelfHotKey.onPress = { shelf.toggle(near: NSEvent.mouseLocation) }
         shelfHotKey.register(preferences.shelfHotKey)
+        let keyboardHotKey = GlobalHotKey(id: 2)
+        keyboardHotKey.onPress = { shelf.toggleKeyboard(near: NSEvent.mouseLocation) }
+        keyboardHotKey.register(preferences.keyboardHotKey)
 
         let dragMonitor = GlobalDragMonitor(sensitivity: { preferences.shakeSensitivity })
         dragMonitor.onShake = { point in shelf.showForDrag(near: point) }
@@ -45,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if preferences.isShakeEnabled { dragMonitor.start() }
 
         let statusItemController = StatusItemController(
-            preferences: preferences, shelfHotKey: shelfHotKey, shelf: shelf, updater: updater)
+            preferences: preferences, shelfHotKey: shelfHotKey, keyboardHotKey: keyboardHotKey, shelf: shelf, updater: updater)
         statusItemController.onShakeChanged = { enabled in
             enabled ? dragMonitor.start() : dragMonitor.stop()
         }

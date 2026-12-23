@@ -57,6 +57,8 @@ struct ShelfFace {
     var isPointed = false
     var isPressed = false
     var isOn = false
+    /// The keys act on it (F30).
+    var isFocused = false
 
     /// The colors under the title, from the bottom.
     var fills: [NSColor] {
@@ -90,6 +92,19 @@ struct ShelfFace {
         }
         line.setStroke()
         path.stroke()
+        if isFocused { Self.drawFocus(in: bounds, radius: radius) }
+    }
+
+    /// A line between two thin ones of the opposite brightness, as one of them shows on any picture or color. That also
+    /// tells it from the outlines of the other states.
+    static func drawFocus(in bounds: NSRect, radius: CGFloat) {
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 2.5, dy: 2.5), radius: radius - 2.5)
+        let colors = NSAppearance.currentDrawing().isDark ? [ShelfCardPreview.ink, .white] : [.white, ShelfCardPreview.ink]
+        for (color, width) in zip(colors, [5, 3]) {
+            path.lineWidth = CGFloat(width)
+            color.setStroke()
+            path.stroke()
+        }
     }
 }
 

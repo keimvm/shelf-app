@@ -10,12 +10,13 @@ final class HotKeyRecorder: NSObject, NSWindowDelegate {
     var onCommit: ((HotKey?) -> Bool)?
     var onClose: (() -> Void)?
 
+    var title: String { panel.title }
     private let panel: NSPanel
     private let field: RecorderField
     private let messageLabel: NSTextField
     private static let message = "使うキーの組み合わせを押してください。⌃・⌥・⌘ のどれかを含めます（F1〜F20 は単独でも使えます）。"
 
-    init(hotKey: HotKey?) {
+    init(title: String, hotKey: HotKey?) {
         panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 320, height: 160),
             styleMask: [.nonactivatingPanel, .titled, .closable],
@@ -26,7 +27,7 @@ final class HotKeyRecorder: NSObject, NSWindowDelegate {
         messageLabel = NSTextField(wrappingLabelWithString: Self.message)
         super.init()
 
-        panel.title = "シェルフを表示するショートカット"
+        panel.title = title
         panel.level = .modalPanel
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.hidesOnDeactivate = false
@@ -62,6 +63,10 @@ final class HotKeyRecorder: NSObject, NSWindowDelegate {
     func show() {
         panel.center()
         panel.makeKeyAndOrderFront(nil)
+    }
+
+    func close() {
+        panel.close()
     }
 
     func windowWillClose(_ notification: Notification) {

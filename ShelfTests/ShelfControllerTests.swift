@@ -312,12 +312,6 @@ final class ShelfControllerTests {
         panel.makeKeyAndOrderFront(nil)
         #expect(!panel.isKeyWindow)
         #expect(try takesKeyboard(at: NSPoint(x: 5, y: center.y)))
-
-        // The closing animation leaves the panel key until it is gone.
-        #expect(try takesKeyboard(at: NSPoint(x: 5, y: center.y)))
-        panel.ignoresMouseEvents = true
-        try commandV()
-        #expect(shelf.items.count == 3)
     }
 
     @Test func cardClicksTakeTheKeyboardForPasteButToolPaneClicksDoNot() throws {

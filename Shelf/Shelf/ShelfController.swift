@@ -105,8 +105,6 @@ final class ShelfController {
 
     private func open() {
         guard let panel, !isVisible else { return }
-        // A shelf that is still closing is shown again without the keyboard.
-        if panel.isKeyWindow { panel.orderOut(nil) }
         motion.play(.opening, on: panel)
         onChange?()
     }
@@ -116,6 +114,8 @@ final class ShelfController {
         resetDrag()
         guard let panel, isVisible else { return }
         viewController?.prepareToHide()
+        // What is typed during the animation is not meant for the shelf any more.
+        panel.releaseKeyboard()
         motion.play(.closing, on: panel)
         onChange?()
     }
@@ -147,6 +147,13 @@ final class ShelfController {
 
     func toggle(near point: CGPoint) {
         isVisible ? hide() : show(near: point)
+    }
+
+    /// Starts or ends the work with the keys (F30). Ending it leaves the shelf where it is.
+    func toggleKeyboard(near point: CGPoint) {
+        if isVisible, let panel, panel.isKeyWindow { return panel.releaseKeyboard() }
+        if !isVisible { show(near: point) }
+        viewController?.startKeyboard()
     }
 
     /// Takes off items that a drag delivered.
@@ -238,6 +245,7 @@ final class ShelfController {
             fitCards(in: area.height)
         }
         panel.contentViewController = controller
+        panel.delegate = controller
         self.panel = panel
         viewController = controller
         return panel

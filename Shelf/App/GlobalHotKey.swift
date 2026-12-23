@@ -8,33 +8,57 @@ final class GlobalHotKey {
     /// The registered combination. Nil when none is set or the system refused it.
     private(set) var hotKey: HotKey?
 
-    private var reference: EventHotKeyRef?
+    private let id: UInt32
+    private static let signature = OSType(0x5368_6C66) // "Shlf"
+    private var release: (() -> Void)?
+    private var handler: EventHandlerRef?
 
-    init() {
+    /// `id` tells the shortcuts of the app apart.
+    init(id: UInt32) {
+        self.id = id
         var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        // Lives as long as the app, so the handler is never removed.
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, userData in
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, userData in
+            var pressed = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+                              MemoryLayout<EventHotKeyID>.size, nil, &pressed)
             let globalHotKey = Unmanaged<GlobalHotKey>.fromOpaque(userData!).takeUnretainedValue()
-            MainActor.assumeIsolated { globalHotKey.onPress?() }
-            return noErr
-        }, 1, &eventType, Unmanaged.passUnretained(self).toOpaque(), nil)
+            return MainActor.assumeIsolated {
+                // Every shortcut of the app comes to every handler until one takes it.
+                guard pressed.signature == GlobalHotKey.signature, pressed.id == globalHotKey.id else {
+                    return OSStatus(eventNotHandledErr)
+                }
+                globalHotKey.onPress?()
+                return noErr
+            }
+        }, 1, &eventType, Unmanaged.passUnretained(self).toOpaque(), &handler)
+    }
+
+    isolated deinit {
+        register(nil)
+        RemoveEventHandler(handler)
+    }
+
+    /// Asks the system for a combination and returns how to give it back, or nil when it was refused. The tests replace
+    /// this and leave the shortcuts of the user alone (N8).
+    var claim: (HotKey, EventHotKeyID) -> (() -> Void)? = { hotKey, id in
+        var reference: EventHotKeyRef?
+        let status = RegisterEventHotKey(
+            UInt32(hotKey.keyCode), hotKey.carbonModifiers, id, GetApplicationEventTarget(), 0, &reference)
+        guard status == noErr, let reference else { return nil }
+        return { UnregisterEventHotKey(reference) }
     }
 
     /// Replaces the registered combination. Returns false when the system refuses `hotKey` (for example,
     /// another app has registered it); nothing is registered then.
     @discardableResult
     func register(_ hotKey: HotKey?) -> Bool {
-        if let reference {
-            UnregisterEventHotKey(reference)
-        }
-        reference = nil
+        release?()
+        release = nil
         self.hotKey = nil
         guard let hotKey else { return true }
 
-        let id = EventHotKeyID(signature: OSType(0x5368_6C66), id: 1) // "Shlf"
-        let status = RegisterEventHotKey(
-            UInt32(hotKey.keyCode), hotKey.carbonModifiers, id, GetApplicationEventTarget(), 0, &reference)
-        guard status == noErr else { return false }
+        release = claim(hotKey, EventHotKeyID(signature: Self.signature, id: id))
+        guard release != nil else { return false }
         self.hotKey = hotKey
         return true
     }

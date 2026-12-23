@@ -269,6 +269,11 @@ final class ShelfAppearanceTests {
         #expect(Set([normal, pointed, pressed]).count == 3)
         // The number of a card opens nothing.
         #expect(style == .chosen || ![normal, pointed, pressed].contains(on))
+        button.isFocused = true
+        #expect(try pixels(button) != on)
+        button.isOn = false
+        #expect(![normal, pointed, pressed, on].contains(try pixels(button)))
+        button.isFocused = false
 
         // Without a plate and an outline it does not take color to see that it is disabled.
         button.isEnabled = false

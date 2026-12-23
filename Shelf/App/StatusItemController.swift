@@ -12,6 +12,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private let updater: AppUpdater
     private let preferences: Preferences
     private let shelfHotKey: GlobalHotKey
+    private let keyboardHotKey: GlobalHotKey
     private let shelf: ShelfController
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let toggleItem = NSMenuItem(title: "", action: #selector(toggleShelf(_:)), keyEquivalent: "")
@@ -26,10 +27,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private var shortcutRecorder: HotKeyRecorder?
     private var settings: SettingsWindow?
 
-    init(preferences: Preferences, shelfHotKey: GlobalHotKey, shelf: ShelfController, updater: AppUpdater) {
+    init(preferences: Preferences, shelfHotKey: GlobalHotKey, keyboardHotKey: GlobalHotKey, shelf: ShelfController,
+         updater: AppUpdater) {
         self.updater = updater
         self.preferences = preferences
         self.shelfHotKey = shelfHotKey
+        self.keyboardHotKey = keyboardHotKey
         self.shelf = shelf
         super.init()
 
@@ -141,10 +144,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     @objc func showSettings() {
         if settings == nil {
-            let window = SettingsWindow(preferences: preferences, shelf: shelf, registeredShortcut: { [shelfHotKey] in
-                shelfHotKey.hotKey
-            })
+            let window = SettingsWindow(
+                preferences: preferences, shelf: shelf,
+                registeredShortcut: { [shelfHotKey] in shelfHotKey.hotKey },
+                registeredKeyboardShortcut: { [keyboardHotKey] in keyboardHotKey.hotKey })
             window.changeShortcut = { [unowned self] in changeShortcut() }
+            window.changeKeyboardShortcut = { [unowned self] in changeKeyboardShortcut() }
             window.toggleShake = { [unowned self] in toggleShake() }
             window.toggleLogin = { [unowned self] in toggleOpenAtLogin() }
             settings = window
@@ -153,20 +158,29 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     @objc private func changeShortcut() {
-        if let shortcutRecorder {
-            shortcutRecorder.show()
-            return
-        }
-        // Released while recording so that pressing the current combination reaches the recorder.
+        record("シェルフを表示するショートカット", for: shelfHotKey, saved: \.shelfHotKey, other: \.keyboardHotKey)
+    }
+
+    private func changeKeyboardShortcut() {
+        record("キーボード操作のショートカット", for: keyboardHotKey, saved: \.keyboardHotKey, other: \.shelfHotKey)
+    }
+
+    private func record(_ title: String, for globalHotKey: GlobalHotKey,
+                        saved: ReferenceWritableKeyPath<Preferences, HotKey?>, other: KeyPath<Preferences, HotKey?>) {
+        if let shortcutRecorder, shortcutRecorder.title == title { return shortcutRecorder.show() }
+        shortcutRecorder?.close()
+        // Released while recording so that pressing a combination of the app reaches the recorder.
         shelfHotKey.register(nil)
-        let recorder = HotKeyRecorder(hotKey: preferences.shelfHotKey)
+        keyboardHotKey.register(nil)
+        let recorder = HotKeyRecorder(title: title, hotKey: preferences[keyPath: saved])
         recorder.onCommit = { [unowned self] hotKey in
-            guard shelfHotKey.register(hotKey) else { return false }
-            preferences.shelfHotKey = hotKey
+            guard hotKey == nil || hotKey != preferences[keyPath: other], globalHotKey.register(hotKey) else { return false }
+            preferences[keyPath: saved] = hotKey
             return true
         }
         recorder.onClose = { [unowned self] in
             shelfHotKey.register(preferences.shelfHotKey)
+            keyboardHotKey.register(preferences.keyboardHotKey)
             shortcutRecorder = nil
             settings?.refreshGeneral()
         }

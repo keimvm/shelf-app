@@ -24,6 +24,12 @@ final class ShelfButton: NSButton, PointedView {
         get { face.isPointed }
         set { if newValue != face.isPointed { face.isPointed = newValue; needsDisplay = true } }
     }
+    /// The keys act on the button (F30).
+    var isFocused: Bool {
+        get { face.isFocused }
+        set { if newValue != face.isFocused { face.isFocused = newValue; needsDisplay = true } }
+    }
+    var canBePressed: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
     private var drawsContent = false
 
     init(_ title: String, symbol: String? = nil, radius: CGFloat = 10, style: ShelfFace.Style = .plate,
@@ -31,6 +37,8 @@ final class ShelfButton: NSButton, PointedView {
         self.radius = radius
         super.init(frame: .zero)
         isBordered = false
+        // The keys stay with `ShelfViewController`, whatever the keyboard navigation setting of the system is.
+        refusesFirstResponder = true
         self.style = style
         self.title = title
         if !title.isEmpty { setAccessibilityLabel(title) }

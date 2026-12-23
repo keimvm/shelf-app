@@ -60,12 +60,14 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     }
 
     var changeShortcut: (() -> Void)?
+    var changeKeyboardShortcut: (() -> Void)?
     var toggleShake: (() -> Void)?
     var toggleLogin: (() -> Void)?
 
     let preferences: Preferences
     let shelf: ShelfController
     private let registeredShortcut: () -> HotKey?
+    private let registeredKeyboardShortcut: () -> HotKey?
     private let sidebar = NSStackView.column([], spacing: 4)
     let content = NSStackView.column([], spacing: 16)
     private(set) var page = Page.general
@@ -76,10 +78,12 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     let catalog = NSStackView.column([])
     var onlyConfigurable = false
 
-    init(preferences: Preferences, shelf: ShelfController, registeredShortcut: @escaping () -> HotKey?) {
+    init(preferences: Preferences, shelf: ShelfController, registeredShortcut: @escaping () -> HotKey?,
+         registeredKeyboardShortcut: @escaping () -> HotKey?) {
         self.preferences = preferences
         self.shelf = shelf
         self.registeredShortcut = registeredShortcut
+        self.registeredKeyboardShortcut = registeredKeyboardShortcut
         let panel = SettingsPanel(
             contentRect: NSRect(x: 0, y: 0, width: 768, height: 600),
             styleMask: [.nonactivatingPanel, .titled, .closable, .miniaturizable, .fullSizeContentView],
@@ -250,7 +254,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         content.setCustomSpacing(10, after: row)
     }
 
-    func group(_ rows: [NSView]) {
+    func group(_ rows: [NSView], rowHeight: CGFloat = 56) {
         let stack = NSStackView.column([], spacing: 0)
         for row in rows {
             if !stack.arrangedSubviews.isEmpty {
@@ -258,7 +262,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
                 separator.boxType = .separator
                 stack.addRow(separator)
             }
-            row.heightAnchor.constraint(equalToConstant: 56).isActive = true
+            row.heightAnchor.constraint(equalToConstant: rowHeight).isActive = true
             stack.addRow(row)
         }
         content.addRow(SettingsCard(stack))
@@ -296,13 +300,20 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func showGeneral() {
+        // This page has the most rows, and the window cannot be scrolled or made taller.
+        let rowHeight: CGFloat = 48
         heading(page.title)
         section("シェルフの呼び出し")
-        let savedKey = preferences.shelfHotKey
-        var keyTitle = savedKey?.displayName ?? "なし"
-        if savedKey != registeredShortcut() { keyTitle += "（未登録）" }
-        let key = NSButton(title: keyTitle, target: self, action: #selector(record))
-        key.widthAnchor.constraint(greaterThanOrEqualToConstant: 96).isActive = true
+        func shortcut(_ saved: HotKey?, registered: HotKey?, action: Selector) -> NSButton {
+            let title = (saved?.displayName ?? "なし") + (saved == registered ? "" : "（未登録）")
+            let button = NSButton(title: title, target: self, action: action)
+            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 96).isActive = true
+            return button
+        }
+        let key = shortcut(preferences.shelfHotKey, registered: registeredShortcut(), action: #selector(record))
+        let keyboard = shortcut(preferences.keyboardHotKey, registered: registeredKeyboardShortcut(),
+                                action: #selector(recordKeyboard))
+        keyboard.toolTip = "矢印キーと Return でシェルフを操作し、Esc で元のアプリの入力に戻ります"
         let shake = toggle(isOn: preferences.isShakeEnabled, action: #selector(shakeChanged))
         let levels = ShakeSensitivity.allCases
         let sensitivity = NSSegmentedControl(labels: levels.map(\.title), trackingMode: .selectOne,
@@ -311,9 +322,10 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         sensitivity.isEnabled = preferences.isShakeEnabled
         group([
             option("表示のショートカット", icon: "keyboard", control: key),
+            option("キーボード操作のショートカット", icon: "arrowkeys", control: keyboard),
             option("シェイクで開く", icon: "cursorarrow.motionlines", control: shake),
             option("シェイクの感度", icon: "waveform.path", control: sensitivity),
-        ])
+        ], rowHeight: rowHeight)
         note("ドラッグ中にポインタを振ると、手元にシェルフが現れます。")
         section("動作")
         let hide = toggle(isOn: preferences.hidesWhenEmpty, action: #selector(changeHiding))
@@ -324,15 +336,16 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         group([
             option("空になったら隠す", icon: "tray", control: hide),
             option("ログイン時に開く", icon: "power", control: loginControl),
-        ])
+        ], rowHeight: rowHeight)
         section("外観")
         let appearance = NSSegmentedControl(labels: ["システム", "ライト", "ダーク"], trackingMode: .selectOne,
                                             target: self, action: #selector(changeAppearance))
         appearance.selectedSegment = Preferences.Appearance.allCases.firstIndex(of: preferences.appearance)!
-        group([option("表示モード", icon: "circle.lefthalf.filled", control: appearance)])
+        group([option("表示モード", icon: "circle.lefthalf.filled", control: appearance)], rowHeight: rowHeight)
     }
 
     @objc private func record() { changeShortcut?() }
+    @objc private func recordKeyboard() { changeKeyboardShortcut?() }
     @objc private func shakeChanged() { toggleShake?() }
     @objc private func loginChanged() { toggleLogin?() }
 
