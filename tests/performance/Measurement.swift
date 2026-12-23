@@ -27,13 +27,17 @@ final class Measurement {
         descendants(ShelfDragOriginView.self).first { $0.accessibilityLabel()?.contains("ドラッグで渡せる") == true }!
     }
 
-    /// Called by the app once the shelf exists. `mode` is `timing N`, `idle hidden|visible` or `soak SECONDS`.
+    /// Called by the app once the shelf exists. `mode` is `timing N`, `idle hidden|visible` or `soak SECONDS PAUSE`.
     static func start(_ mode: String, _ controller: ShelfController) {
         setlinebuf(stdout)
         let measurement = Measurement(controller)
+        after(2) { measurement.run(mode.split(separator: " ").map(String.init)) }
+    }
+
+    private static func after(_ seconds: TimeInterval, _ action: @escaping @MainActor () -> Void) {
         // From a timer, nested run loops still serve the main queue. A block on that queue would hold it.
-        Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { _ in
-            MainActor.assumeIsolated { measurement.run(mode.split(separator: " ").map(String.init)) }
+        Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { _ in
+            MainActor.assumeIsolated { action() }
         }
     }
 
@@ -68,7 +72,6 @@ final class Measurement {
             emit("ready", memory())
         case "soak":
             soak(until: Date(timeIntervalSinceNow: Double(mode[1])!), pause: Double(mode[2])!)
-            NSApp.terminate(nil)
         default: fatalError("Unknown mode")
         }
     }
@@ -103,7 +106,7 @@ final class Measurement {
         record("take 1 of 100", take(from: card(0), expecting: 0..<1))
         record("take 100 of 100", take(from: dragAll, expecting: 0..<100))
         record("add 1 to 100", drop("files1"))
-        record("remove 101", ["ms": time { controller.clear(); commit() }])
+        record("remove 101", removeAll())
         precondition(shelf.items.isEmpty)
 
         record("add long text", drop("text"))
@@ -136,6 +139,16 @@ final class Measurement {
         record("close frames", FrameLog(window).measure(for: CatPunch.closing.duration))
         wait(seconds: 0.3)
         precondition(!controller.isVisible && !window.isVisible)
+    }
+
+    /// Separate the synchronous change (including the collection reload) from the final display flush.
+    private func removeAll() -> [String: Double] {
+        let start = CACurrentMediaTime()
+        controller.clear()
+        let cleared = CACurrentMediaTime()
+        commit()
+        let end = CACurrentMediaTime()
+        return ["ms": (end - start) * 1000, "clear": (cleared - start) * 1000, "display": (end - cleared) * 1000]
     }
 
     /// From the sample that completes the shake until the first animated frame is due on the display.
@@ -241,15 +254,19 @@ final class Measurement {
         viewController.makeArchive = { [archives] in try archives.make($0) }
         let start = CACurrentMediaTime()
         press("ZIP にまとめる")
+        let action = CACurrentMediaTime()
         commit()
-        let pressed = (CACurrentMediaTime() - start) * 1000
+        let pressed = CACurrentMediaTime()
         let stall = wait { self.viewController.zipTask == nil }
+        let completed = CACurrentMediaTime()
         commit()
-        let ms = (CACurrentMediaTime() - start) * 1000
+        let end = CACurrentMediaTime()
         precondition(buttons.contains { $0.title == "中身" })
         guard case .success(let archive)? = archives.result else { fatalError("No archive") }
         check(archive, samples[name]!)
-        return ["ms": ms, "stall": max(pressed, stall)]
+        return ["ms": (end - start) * 1000, "stall": max((pressed - start) * 1000, stall),
+                "action": (action - start) * 1000, "progressDisplay": (pressed - action) * 1000,
+                "wait": (completed - pressed) * 1000, "loopStall": stall, "resultDisplay": (end - completed) * 1000]
     }
 
     private func check(_ archive: ZIPArchive, _ expected: [Sample]) {
@@ -313,48 +330,52 @@ final class Measurement {
     // MARK: Soak
 
     /// Repeats an ordinary session: collect, look, make a ZIP, hand out, empty and hide.
-    private func soak(until end: Date, pause: TimeInterval) {
-        var cycle = 0
-        while Date() < end {
-            var milliseconds = 0.0
-            autoreleasepool {
-                let start = CACurrentMediaTime()
-                showByShaking().log.stop()
-                wait(seconds: 0.5)
-                drop("files10")
-                scrollToEnds()
-                drop("text")
-                toggle(shelf.items.count - 1)
-                press("本文を確認")
-                commit()
-                press("キャンセル")
-                clear()
-                _ = cover("movie", red: 1, blue: 0)
-                clear()
-                _ = cover("pdf", red: 0, blue: 1)
-                drop("files10")
-                dragAll.onClick!(.select)
-                press("ZIP にまとめる")
-                wait { self.viewController.zipTask == nil }
-                commit()
-                press("戻る")
-                var source: ShelfDragSource?
-                viewController.startDragging = { source = $3 }
-                dragAll.onDragOut!(NSEvent.mouseEvent(with: .leftMouseDragged, location: .zero, modifierFlags: [], timestamp: 0,
-                                                     windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-                                                     clickCount: 1, pressure: 1)!)
-                source!.end(.copy)
-                precondition(shelf.items.isEmpty)
-                controller.hide()
-                wait(seconds: 0.5)
-                milliseconds = (CACurrentMediaTime() - start) * 1000
+    private func soak(until end: Date, pause: TimeInterval, completed: Int = 0) {
+        guard Date() < end else {
+            Self.after(35) { // Past the time to undo the last removal.
+                self.emit("end", self.memory().merging(["cycle": Double(completed)]) { $1 })
+                NSApp.terminate(nil)
             }
-            cycle += 1
-            emit("cycle", memory().merging(["cycle": Double(cycle), "ms": milliseconds]) { $1 })
-            wait(seconds: pause)
+            return
         }
-        wait(seconds: 35) // Past the time to undo the last removal.
-        emit("end", memory().merging(["cycle": Double(cycle)]) { $1 })
+        let milliseconds = autoreleasepool {
+            let start = CACurrentMediaTime()
+            showByShaking().log.stop()
+            wait(seconds: 0.5)
+            drop("files10")
+            scrollToEnds()
+            drop("text")
+            toggle(shelf.items.count - 1)
+            press("本文を確認")
+            commit()
+            press("キャンセル")
+            clear()
+            _ = cover("movie", red: 1, blue: 0)
+            clear()
+            _ = cover("pdf", red: 0, blue: 1)
+            drop("files10")
+            dragAll.onClick!(.select)
+            press("ZIP にまとめる")
+            wait { self.viewController.zipTask == nil }
+            commit()
+            press("戻る")
+            var source: ShelfDragSource?
+            viewController.startDragging = { source = $3 }
+            dragAll.onDragOut!(NSEvent.mouseEvent(with: .leftMouseDragged, location: .zero, modifierFlags: [], timestamp: 0,
+                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                 clickCount: 1, pressure: 1)!)
+            source!.end(.copy)
+            precondition(shelf.items.isEmpty)
+            controller.hide()
+            wait(seconds: 0.5)
+            return (CACurrentMediaTime() - start) * 1000
+        }
+        let cycle = completed + 1
+        emit("cycle", memory().merging(["cycle": Double(cycle), "ms": milliseconds]) { $1 })
+        // Let AppKit drain window events between cycles. Nested run loops alone leave them queued.
+        Self.after(max(0.01, pause)) {
+            self.soak(until: end, pause: pause, completed: cycle)
+        }
     }
 
     private func scrollToEnds() {

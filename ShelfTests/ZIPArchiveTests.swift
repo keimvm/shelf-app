@@ -78,6 +78,28 @@ struct ZIPArchiveTests {
         }
     }
 
+    @Test func editsAfterSelectionUseTheSizeOfTheOpenFile() throws {
+        let first = ShelfItem.file(FileReference(url: try files.makeFile("1.txt")))
+        let url = try files.makeFile("2.bin")
+        let small = ShelfItem.file(FileReference(url: url))
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: UInt64(ZIPArchive.sizeLimit))
+        let large = ShelfItem.file(FileReference(url: url))
+        #expect(small.identity == large.identity)
+        #expect {
+            _ = try ZIPArchive.make([first, small])
+        } throws: { error in
+            guard let failure = error as? ZIPArchive.Failure else { return false }
+            return failure.index == 1 && failure.reason.contains(ZIPArchive.sizeLimitDescription)
+        }
+
+        try handle.truncate(atOffset: 0)
+        let zip = try ZIPArchive.make([first, large])
+        let archive = try files.storage.write(zip.data, named: "Okineko.zip")
+        try files.storage.checkZIP(at: archive.url, contents: ["1.txt": Data("x".utf8), "2.bin": Data()])
+    }
+
     @Test func anUnreachableOriginalIsReportedWithItsProblem() throws {
         let missing = try files.storage.directory().appendingPathComponent("未取得.pdf")
         let item = ShelfItem.file(FileReference(url: missing))

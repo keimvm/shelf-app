@@ -24,7 +24,7 @@ struct ZIPArchive: Sendable {
         var remaining = sizeLimit
         var names = Names()
         var entries: [String] = []
-        var archive = Data()
+        var archive = Data(capacity: try estimatedSize(of: items))
         var directory = Data()
         for (index, item) in items.enumerated() {
             try Task.checkCancellation()
@@ -60,6 +60,21 @@ struct ZIPArchive: Sendable {
         archive.zip16(0)
         try Task.checkCancellation()
         return ZIPArchive(data: archive, names: entries)
+    }
+
+    /// Growing a large Data repeatedly leaves freed buffers in the process footprint (verification.md §44).
+    /// The estimate never decides whether an item fits. Check the open file in selection order above.
+    private static func estimatedSize(of items: [ShelfItem]) throws -> Int {
+        var contents = 0
+        var headers = 22 // End of central directory.
+        for item in items {
+            try Task.checkCancellation()
+            guard let size = item.identity?.sizeHint, (0...sizeLimit - contents).contains(size) else { break }
+            contents += size
+            // Local header and directory entry each include the name, possibly with a suffix up to " 65534".
+            headers += 30 + 46 + 2 * (item.name.utf8.count + 6)
+        }
+        return contents + headers
     }
 
     private static func append(_ handle: FileHandle, size: Int, name: Data,
