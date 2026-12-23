@@ -28,8 +28,16 @@ struct FileResult: Sendable {
         let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        try file.write(contentsOf: data)
-        try file.close()
+        var info = stat()
+        let identity = fstat(fd, &info) == 0 ? FileIdentity(info) : nil
+        do {
+            try file.write(contentsOf: data)
+            try file.close()
+        } catch {
+            // A cut-off page or archive looks complete in Finder, and blocks the next try at the same name.
+            identity?.remove(at: url)
+            throw error
+        }
     }
 }
 

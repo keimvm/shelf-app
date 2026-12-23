@@ -132,6 +132,52 @@ struct TemporaryStorageTests {
         #expect(try note.readText() == "other")
     }
 
+    /// Lets files be made and deleted in `folder`, but no record be written on it.
+    private func denyRecords(on folder: URL) throws {
+        let process = try Process.run(URL(fileURLWithPath: "/bin/chmod"),
+                                      arguments: ["+a", "everyone deny writeextattr", folder.path])
+        process.waitUntilExit()
+        try #require(process.terminationStatus == 0)
+    }
+
+    @Test func nothingIsLeftWithoutItsRecord() throws {
+        let kept = try storage.write(Data("kept".utf8), named: "kept.txt")
+        let other = try storage.directory().appendingPathComponent("other.txt")
+        try Data("other".utf8).write(to: other)
+        let received = try storage.makeFolder(receiving: true)
+        let package = received.appendingPathComponent("note.rtfd", isDirectory: true)
+        let nested = package.appendingPathComponent("contents", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try Data("text".utf8).write(to: nested.appendingPathComponent("TXT.rtf"))
+        try denyRecords(on: storage.root)
+
+        #expect(throws: POSIXError(.EACCES)) { try storage.write(Data("note".utf8), named: "note.txt") }
+        #expect(throws: POSIXError(.EACCES)) { try storage.makeFolder() }
+        #expect(throws: POSIXError(.EACCES)) { try storage.record(GeneratedFile(url: package)) }
+        #expect(!exists(package))
+        #expect(exists(received))
+        storage.finishReceiving(in: received)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: storage.root.path).sorted() == ["kept.txt", "other.txt"])
+        #expect(try kept.readText() == "kept")
+        #expect(try String(contentsOf: other, encoding: .utf8) == "other")
+    }
+
+    @Test func recordsWithADeviceNumberStillAllowCleanup() throws {
+        let folder = try storage.directory()
+        let file = folder.appendingPathComponent("old.txt")
+        try Data("old".utf8).write(to: file)
+        var info = stat()
+        try #require(stat(file.path, &info) == 0)
+        let birth = info.st_birthtimespec
+        let name = "dev.keimvm.Shelf.\(info.st_dev).\(info.st_ino).\(birth.tv_sec).\(birth.tv_nsec)"
+        let other = folder.appendingPathComponent("other.txt")
+        try FileManager.default.copyItem(at: file, to: other)
+        try #require(setxattr(folder.path, name, "old.txt", 7, 0, 0) == 0)
+        storage.removeAll()
+        #expect(!exists(file))
+        #expect(try String(contentsOf: other, encoding: .utf8) == "old")
+    }
+
     @Test func uniqueURLNumbersTakenNames() throws {
         let directory = try storage.directory()
         let first = TemporaryStorage.uniqueURL(for: "note.txt", in: directory)

@@ -132,6 +132,68 @@ final class ShelfModelTests {
         #expect(changes == 2)
     }
 
+    @MainActor @Test func restoringKeepsTheOldOrderBeforeItemsAddedSince() throws {
+        let note = try files.storage.write(Data("note".utf8), named: "note.txt")
+        let items = [file("one"), .generated(note, .text), file("two"), file("three")]
+        shelf.append(items)
+        let removal = try #require(shelf.removeForUndo([items[3].id, items[1].id, items[0].id]))
+        #expect(removal.items == [items[0], items[1], items[3]])
+        #expect(shelf.items == [items[2]])
+        let late = file("late")
+        shelf.append([late])
+        var changes = 0
+        shelf.onChange = { changes += 1 }
+
+        #expect(shelf.restore(removal) == 0)
+        #expect(shelf.items == items + [late])
+        #expect(changes == 1)
+        #expect(shelf.removeForUndo([UUID()]) == nil)
+    }
+
+    @MainActor @Test func restoringAfterTheOthersWereTakenOutPutsBackOnlyTheRemoved() throws {
+        let items = [file("one"), file("two"), file("three")]
+        shelf.append(items)
+        let removal = try #require(shelf.removeForUndo([items[1].id]))
+        shelf.remove([items[0].id])
+        #expect(shelf.restore(removal) == 0)
+        #expect(shelf.items == [items[1], items[2]])
+    }
+
+    @MainActor @Test func anOriginalAddedAgainTakesItsOldPlaceWithoutADuplicate() throws {
+        let original = try files.makeFile("a.txt")
+        let first = file("one")
+        let old = ShelfItem.file(FileReference(url: original))
+        let last = file("two")
+        shelf.append([first, old, last])
+        let removal = try #require(shelf.removeForUndo([first.id, old.id]))
+        let moved = files.storage.root.appendingPathComponent("moved.txt")
+        try FileManager.default.moveItem(at: original, to: moved)
+        let again = ShelfItem.file(FileReference(url: moved))
+        shelf.append([file("late"), again])
+
+        shelf.restore(removal)
+        #expect(shelf.items.map(\.name) == ["one", "moved.txt", "two", "late"])
+        #expect(shelf.items.map(\.id)[0...2] == [first.id, again.id, last.id])
+    }
+
+    @MainActor @Test func aRestoredOriginalIsFollowedAndObservedAgain() throws {
+        let opened = FileReference(url: try files.makeFile("opened.txt"))
+        let other = FileReference(url: try files.makeFile("other.txt"))
+        shelf.append([.file(opened), .file(other)])
+        shelf.observeSaves(of: opened)
+        let removal = try #require(shelf.removeForUndo(shelf.items.map(\.id)))
+        #expect(presenterCount(at: opened.url) == 0)
+        let moved = files.storage.root.appendingPathComponent("moved.txt")
+        try FileManager.default.moveItem(at: other.url, to: moved)
+
+        shelf.restore(removal)
+        #expect(presenterCount(at: opened.url) == 1)
+        #expect(shelf.items.map(\.name) == ["opened.txt", "moved.txt"])
+        #expect(shelf.items.map(\.isAvailable) == [true, true])
+        shelf.remove(shelf.items.map(\.id))
+        #expect(presenterCount(at: opened.url) == 0)
+    }
+
     @Test func refreshMarksDeletedFilesMissing() throws {
         let kept = try files.makeFile("kept.txt")
         let deleted = try files.makeFile("deleted.txt")

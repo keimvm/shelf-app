@@ -353,7 +353,7 @@ final class Measurement {
             emit("cycle", memory().merging(["cycle": Double(cycle), "ms": milliseconds]) { $1 })
             wait(seconds: pause)
         }
-        wait(seconds: 35) // Past the grace for files handed out.
+        wait(seconds: 35) // Past the time to undo the last removal.
         emit("end", memory().merging(["cycle": Double(cycle)]) { $1 })
     }
 

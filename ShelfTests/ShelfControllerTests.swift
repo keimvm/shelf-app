@@ -383,7 +383,8 @@ final class ShelfControllerTests {
         #expect(view.quickLookPanel === panel)
         #expect(preview.previewItem?.previewItemURL == received.url)
         #expect(view.selectedIDs == [original.id])
-        controller.remove([received.id], keepingFilesFor: 0)
+        controller.remove([received.id])
+        controller.finishRemoval()
         #expect(view.quickLookPanel == nil && !panel.isVisible)
         #expect(!FileManager.default.fileExists(atPath: received.url.path))
         let origin = try #require(try view.cell(0).view as? ShelfDragOriginView)
@@ -611,6 +612,7 @@ final class ShelfControllerTests {
         #expect(controller.shelf.items == [next])
         try view.cell(0).onSelect?(next.id, false)
         controller.clear()
+        controller.finishRemoval()
         #expect(view.selectedIDs.isEmpty)
         #expect(view.toolsHeight == 0)
         #expect(!controller.isVisible)
@@ -618,36 +620,42 @@ final class ShelfControllerTests {
 
     @Test func takingOutTheLastItemHidesTheShelf() throws {
         let item = try putText("hello")
-        controller.remove([item.id], keepingFilesFor: 0)
+        controller.takeOut([item.id])
         #expect(controller.shelf.items.isEmpty)
         #expect(!controller.isVisible)
+        #expect(controller.undoCount == 0)
     }
 
     @Test func disablingAutoHideKeepsAnEmptiedShelfOpenUntilTheNextEnabledRemoval() throws {
         controller.hidesWhenEmpty = false
         let item = try putText("first")
-        controller.remove([item.id], keepingFilesFor: ShelfController.temporaryFilesGrace)
+        controller.takeOut([item.id])
         #expect(controller.isVisible)
         _ = try putText("second")
         controller.clear()
         #expect(controller.isVisible)
         controller.hidesWhenEmpty = true
         #expect(controller.isVisible)
+        controller.finishRemoval()
+        #expect(controller.isVisible)
         _ = try putText("last")
         controller.clear()
+        controller.finishRemoval()
         #expect(!controller.isVisible)
     }
 
     @Test func takenOutFileOutlivesItsItemForAWhile() throws {
         let item = try putText("hello")
-        controller.remove([item.id], keepingFilesFor: ShelfController.temporaryFilesGrace)
+        controller.takeOut([item.id])
         #expect(FileManager.default.fileExists(atPath: item.url.path))
     }
 
-    @Test func removedFileIsDeletedRightAway() throws {
+    @Test func removedFileIsDeletedOnceItCannotComeBack() throws {
         let removed = try putText("first")
         let kept = try putText("second")
-        controller.remove([removed.id], keepingFilesFor: 0)
+        controller.remove([removed.id])
+        #expect(FileManager.default.fileExists(atPath: removed.url.path))
+        controller.finishRemoval()
         #expect(!FileManager.default.fileExists(atPath: removed.url.path))
         #expect(FileManager.default.fileExists(atPath: kept.url.path))
         #expect(controller.isVisible)
@@ -655,12 +663,14 @@ final class ShelfControllerTests {
 
     @Test func staleRemovalDoesNotDiscardAReplacement() throws {
         let old = try putText("Note\nfirst")
-        controller.remove([old.id], keepingFilesFor: 0)
+        controller.remove([old.id])
+        controller.finishRemoval()
         let new = try putText("Note\nsecond")
         #expect(new.url == old.url)
 
-        controller.remove([old.id], keepingFilesFor: 0)
+        controller.remove([old.id])
         #expect(controller.shelf.items == [new])
+        #expect(controller.undoCount == 0)
         #expect(try String(contentsOf: new.url, encoding: .utf8) == "Note\nsecond")
         #expect(controller.isVisible)
     }
@@ -673,9 +683,135 @@ final class ShelfControllerTests {
 
         controller.clear()
         #expect(controller.shelf.items.isEmpty)
+        controller.finishRemoval()
         #expect(!controller.isVisible)
         #expect(!FileManager.default.fileExists(atPath: generated.url.path))
         #expect(FileManager.default.fileExists(atPath: original.path))
+    }
+
+    private func waitUntil(_ ready: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !ready(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(ready())
+    }
+
+    @Test func undoButtonRestoresAClearedShelfAlongWithLaterItems() throws {
+        let note = try putText("note")
+        let original = ShelfItem.file(FileReference(url: try files.makeFile("original.txt")))
+        controller.shelf.append([original])
+        let view = try #require(controller.viewController)
+        #expect(view.button("2件を元に戻す") == nil)
+        controller.clear()
+        #expect(controller.isVisible)
+        let undo = try #require(view.button("2件を元に戻す"))
+        view.view.layoutSubtreeIfNeeded()
+        #expect(!undo.isHiddenOrHasHiddenAncestor)
+        #expect(view.view.bounds.contains(undo.convert(undo.bounds, to: view.view)))
+        #expect(view.view.hitTest(undo.convert(NSPoint(x: undo.bounds.midX, y: undo.bounds.midY), to: nil)) === undo)
+        #expect(undo.acceptsFirstMouse(for: nil) && !undo.needsPanelToBecomeKey)
+        let late = try putText("late")
+
+        try view.press("2件を元に戻す")
+        #expect(controller.shelf.items == [note, original, late])
+        #expect(controller.undoCount == 0)
+        #expect(undo.isHiddenOrHasHiddenAncestor)
+        #expect(try String(contentsOf: note.url, encoding: .utf8) == "note")
+        #expect(view.view.descendants.contains { ($0 as? NSTextField)?.stringValue == "2件を戻しました" && !$0.isHiddenOrHasHiddenAncestor })
+        controller.finishRemoval()
+        #expect(FileManager.default.fileExists(atPath: note.url.path))
+        #expect(controller.isVisible)
+    }
+
+    @Test func onlyTheLastRemovalCanBeUndone() throws {
+        let items = try ["first", "second", "third"].map(putText)
+        controller.remove([items[0].id])
+        controller.remove([items[0].id, UUID()])
+        #expect(controller.undoCount == 1)
+        controller.remove([items[2].id])
+        #expect(!FileManager.default.fileExists(atPath: items[0].url.path))
+        #expect(FileManager.default.fileExists(atPath: items[2].url.path))
+        controller.takeOut([items[1].id])
+        #expect(!controller.isVisible)
+        controller.undoRemoval()
+        #expect(controller.shelf.items == [items[2]])
+        #expect(!controller.isVisible)
+        controller.clear()
+        controller.clear()
+        #expect(controller.undoCount == 1)
+        files.storage.removeAll()
+        #expect(!FileManager.default.fileExists(atPath: items[2].url.path))
+        controller.undoRemoval()
+        #expect(controller.shelf.items.map(\.isAvailable) == [false])
+    }
+
+    @Test func anEmptiedShelfOffersTheUndoAndHidesOnceThePointerLeaves() async throws {
+        let controller = ShelfController(storage: files.storage, waits: .init(emptied: 0.05))
+        defer { controller.hide() }
+        var pointer = beside(point)
+        controller.pointer = { pointer }
+        controller.show(near: point)
+        let original = ShelfItem.file(FileReference(url: try files.makeFile("original.txt")))
+        controller.shelf.append([original])
+        controller.clear()
+        #expect(!controller.isVisible)
+        #expect(controller.undoCount == 1)
+
+        controller.show(near: point)
+        _ = try clipboard.dropText("note", into: controller.shelf, using: controller.reader)
+        controller.clear()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(controller.isVisible)
+        pointer = point
+        try await waitUntil { !controller.isVisible }
+        #expect(controller.undoCount == 1)
+
+        controller.undoRemoval()
+        controller.show(near: point)
+        controller.clear()
+        controller.show(near: point)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(controller.isVisible)
+    }
+
+    @Test func expiredUndoDeletesOnlyTheGeneratedFiles() async throws {
+        let controller = ShelfController(storage: files.storage, waits: .init(undo: 0.05))
+        defer { controller.hide() }
+        controller.show(near: point)
+        let original = try files.makeFile("original.txt", contents: "original")
+        let note = try clipboard.dropText("note", into: controller.shelf, using: controller.reader)
+        controller.shelf.append([.file(FileReference(url: original))])
+        controller.clear()
+        #expect(controller.isVisible)
+        try await waitUntil { controller.undoCount == 0 }
+        #expect(!controller.isVisible)
+        #expect(!FileManager.default.fileExists(atPath: note.url.path))
+        #expect(try String(contentsOf: original, encoding: .utf8) == "original")
+        controller.undoRemoval()
+        #expect(controller.shelf.items.isEmpty)
+    }
+
+    @Test(arguments: [ShelfLayout.CardSize.tiny, .small, .standard])
+    func undoButtonFitsBesideTheOtherTools(size: ShelfLayout.CardSize) throws {
+        for columns in 2...4 {
+            controller.layout = ShelfLayout(columns: columns, cardSize: size)
+            let items = try ["first", "second"].map(putText)
+            let view = try #require(controller.viewController)
+            controller.remove([items[0].id])
+            for title in ["1件を元に戻す", "2件を元に戻す"] {
+                view.view.layoutSubtreeIfNeeded()
+                let undo = try #require(view.button(title))
+                #expect(undo.accessibilityLabel() == "外した" + title)
+                #expect(undo.frame.width >= undo.intrinsicContentSize.width)
+                let frame = undo.convert(undo.bounds, to: view.view)
+                #expect(view.view.bounds.contains(frame))
+                for other in [view.button("ペースト"), view.dragAllOrigin].compactMap({ $0 }) where !other.isHidden {
+                    #expect(!frame.intersects(other.convert(other.bounds, to: view.view)))
+                }
+                controller.undoRemoval()
+                controller.clear()
+            }
+            controller.finishRemoval()
+        }
     }
 
     @Test func onChangeReportsItemsAndVisibility() throws {

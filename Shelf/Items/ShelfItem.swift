@@ -62,6 +62,10 @@ enum ShelfItem: Identifiable, Equatable, Sendable {
         }
     }
 
+    var generatedFile: GeneratedFile? {
+        if case .generated(let file, _) = self { file } else { nil }
+    }
+
     static func webURL(_ link: String) -> URL? {
         guard let parts = URLComponents(string: link, encodingInvalidCharacters: false),
               let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https",

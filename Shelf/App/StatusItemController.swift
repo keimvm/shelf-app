@@ -16,6 +16,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let toggleItem = NSMenuItem(title: "", action: #selector(toggleShelf(_:)), keyEquivalent: "")
     private let clearItem = NSMenuItem(title: "シェルフを空にする", action: #selector(clearShelf(_:)), keyEquivalent: "")
+    private let undoItem = NSMenuItem(title: "外した項目を元に戻す", action: #selector(undoRemoval(_:)), keyEquivalent: "")
     private let shakeItem = NSMenuItem(title: "シェイクで開く", action: #selector(toggleShake), keyEquivalent: "")
     private var sensitivityItems: [NSMenuItem] = []
     private let loginItem = NSMenuItem(title: "ログイン時に開く", action: #selector(toggleOpenAtLogin), keyEquivalent: "")
@@ -66,6 +67,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
         add(toggleItem, symbol: "tray", to: menu)
         add(clearItem, symbol: "xmark.circle", to: menu)
+        add(undoItem, symbol: "arrow.uturn.backward", to: menu)
         menu.addItem(.separator())
 
         let shortcuts = NSMenu()
@@ -105,6 +107,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         toggleItem.image = NSImage(systemSymbolName: shelf.isVisible ? "minus.circle" : "tray", accessibilityDescription: nil)
         let count = shelf.shelf.items.count
         clearItem.badge = count == 0 ? nil : NSMenuItemBadge(string: "\(count)件")
+        undoItem.isHidden = shelf.undoCount == 0
+        undoItem.badge = NSMenuItemBadge(string: "\(shelf.undoCount)件")
         // Shown only; the global shortcut is what toggles the shelf. Only a registered one is shown.
         let hotKey = shelfHotKey.hotKey
         toggleItem.keyEquivalent = hotKey?.keyEquivalent ?? ""
@@ -129,6 +133,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     @objc private func clearShelf(_ sender: NSMenuItem) {
         shelf.clear()
+    }
+
+    @objc private func undoRemoval(_ sender: NSMenuItem) {
+        shelf.undoRemoval()
     }
 
     @objc private func showSettings() {

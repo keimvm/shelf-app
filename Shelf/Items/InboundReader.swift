@@ -124,8 +124,13 @@ final class InboundReader {
             let items = webURLs.enumerated().compactMap { index, url in
                 writeWebloc(url, name: names.count == webURLs.count ? names[index] : nil)
             }
+            guard items.count == webURLs.count else {
+                // The refused drop goes back whole, so none of it may stay on the shelf.
+                items.compactMap(\.generatedFile).forEach(storage.discard)
+                return false
+            }
             completion(items)
-            return !items.isEmpty
+            return true
         }
 
         if let text = pasteboard.string(forType: .string), !text.isEmpty, let item = writeText(text) {

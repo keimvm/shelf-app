@@ -3,7 +3,8 @@ import Foundation
 
 struct FileIdentity: Equatable, Sendable {
     let isDirectory: Bool
-    fileprivate let legacyAttribute: String
+    fileprivate let device: dev_t
+    private let number: String
 
     init?(_ url: URL) {
         var info = stat()
@@ -11,17 +12,27 @@ struct FileIdentity: Equatable, Sendable {
         self.init(info)
     }
 
-    fileprivate init?(_ info: stat) {
+    init?(_ info: stat) {
         let type = info.st_mode & S_IFMT
         guard type == S_IFREG || type == S_IFDIR else { return nil }
         isDirectory = type == S_IFDIR
+        device = info.st_dev
         let birth = info.st_birthtimespec
-        legacyAttribute = "dev.keimvm.Shelf.\(info.st_dev).\(info.st_ino).\(birth.tv_sec).\(birth.tv_nsec)"
+        number = "\(info.st_ino).\(birth.tv_sec).\(birth.tv_nsec)"
     }
 
-    fileprivate func attribute(for path: String) -> String {
-        let digest = SHA256.hash(data: Data(path.utf8))
-        return legacyAttribute + "." + Data(digest).base64EncodedString()
+    /// Names of the record for `path`, the current one first. A volume can get another device number each
+    /// time it is mounted (verification.md §45), so records written since then leave it out.
+    fileprivate func attributes(for path: String) -> [String] {
+        let digest = Data(SHA256.hash(data: Data(path.utf8))).base64EncodedString()
+        let legacy = "dev.keimvm.Shelf.\(device).\(number)"
+        return ["dev.keimvm.Shelf.\(number).\(digest)", legacy + "." + digest, legacy]
+    }
+
+    /// Deletes a file or an empty folder, unless another one has taken its place.
+    @discardableResult
+    func remove(at url: URL) -> Bool {
+        FileIdentity(url) == self && (isDirectory ? rmdir(url.path) : unlink(url.path)) == 0
     }
 
     func withVerifiedFile<T>(at url: URL, read: (FileHandle, Int) throws -> T) throws -> T {
@@ -92,7 +103,12 @@ final class TemporaryStorage {
             try FileManager.default.createDirectory(at: root.deletingLastPathComponent(), withIntermediateDirectories: true)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
             guard let identity = FileIdentity(root) else { throw CocoaError(.fileWriteUnknown) }
-            try mark(identity, path: ".")
+            do {
+                try mark(identity, path: ".")
+            } catch {
+                identity.remove(at: root)
+                throw error
+            }
         }
         return root
     }
@@ -127,7 +143,25 @@ final class TemporaryStorage {
     // Keep ownership on the directory so copying a file never copies its cleanup record.
     func record(_ file: GeneratedFile) throws {
         guard let path = managedPath(file.url) else { throw CocoaError(.fileWriteNoPermission) }
-        try recordTree(file, path: path)
+        do {
+            try recordTree(file, path: path)
+        } catch {
+            // Without its record, for example on a full volume, no later cleanup would delete the file.
+            discard(file)
+            if let identity = file.identity { deleteUnrecorded(file.url, identity) }
+            throw error
+        }
+    }
+
+    /// Deletes what `recordTree` would have recorded.
+    private func deleteUnrecorded(_ url: URL, _ identity: FileIdentity) {
+        if identity.isDirectory, FileIdentity(url) == identity,
+           let contents = try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil) {
+            for child in contents {
+                if let identity = FileIdentity(child) { deleteUnrecorded(child, identity) }
+            }
+        }
+        identity.remove(at: url)
     }
 
     private func recordTree(_ file: GeneratedFile, path: String) throws {
@@ -156,14 +190,15 @@ final class TemporaryStorage {
     }
 
     private nonisolated func mark(_ identity: FileIdentity, path: String) throws {
-        guard setxattr(root.path, identity.attribute(for: path), path, path.utf8.count, 0, XATTR_NOFOLLOW) == 0 else {
+        guard setxattr(root.path, identity.attributes(for: path)[0], path, path.utf8.count, 0, XATTR_NOFOLLOW) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
     }
 
     private func matchingAttribute(_ identity: FileIdentity, path: String) -> String? {
+        guard identity.device == FileIdentity(root)?.device else { return nil }
         var buffer = [UInt8](repeating: 0, count: path.utf8.count)
-        return [identity.attribute(for: path), identity.legacyAttribute].first { name in
+        return identity.attributes(for: path).first { name in
             getxattr(root.path, name, &buffer, buffer.count, 0, XATTR_NOFOLLOW) == buffer.count
                 && buffer.elementsEqual(path.utf8)
         }
@@ -189,8 +224,7 @@ final class TemporaryStorage {
     private func removeEntry(_ url: URL, identity: FileIdentity, path: String, attribute: String) {
         guard !receivingFolders.contains(path) else { return }
         if FileIdentity(url) == identity {
-            let result = identity.isDirectory ? rmdir(url.path) : unlink(url.path)
-            guard result == 0 else { return }
+            guard identity.remove(at: url) else { return }
         }
         removexattr(root.path, attribute, XATTR_NOFOLLOW)
     }
