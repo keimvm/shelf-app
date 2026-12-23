@@ -26,6 +26,14 @@ final class ShelfPanel: NSPanel {
         animationBehavior = .none
     }
 
+    /// Turned off until the next click when the system has asked about a paste (verification.md 47.4).
+    var canTakeKeyboard = true
+
     // Lets controls in the panel take clicks; the app still does not activate (verification.md K5).
-    override var canBecomeKey: Bool { true }
+    override var canBecomeKey: Bool { canTakeKeyboard }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown || event.type == .rightMouseDown { canTakeKeyboard = true }
+        super.sendEvent(event)
+    }
 }

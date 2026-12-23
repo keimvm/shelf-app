@@ -347,6 +347,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     private func paste() {
+        let front = NSWorkspace.shared.frontmostApplication
+        let hadKeyboard = view.window?.isKeyWindow == true
+        let panel = view.window as? ShelfPanel
+        panel?.canTakeKeyboard = hadKeyboard
         switch reader.readPaste(clipboard) {
         case .success(let item):
             refusal = nil
@@ -354,6 +358,29 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         case .failure(let error):
             refusal = ShelfNotice(error)
         }
+        // When the system asks whether to allow a paste, the question is a window of this app and brings the app to
+        // the front. Afterwards the next key would no longer reach the app the user works in (P2, verification.md 47.4).
+        // `NSApp.isActive` does not tell: it is also true while the shelf takes keys behind another app.
+        if let front, front != .current, NSWorkspace.shared.frontmostApplication == .current {
+            giveFrontBack(to: front, keepingKeyboard: hadKeyboard)
+        } else {
+            panel?.canTakeKeyboard = true
+        }
+    }
+
+    /// Without `keepingKeyboard`, the shelf cannot take the keyboard until the next click. Closing the question makes
+    /// the shelf the key window, and after Esc that happens once more when the other app is already in front.
+    private func giveFrontBack(to front: NSRunningApplication, keepingKeyboard: Bool) {
+        NSApp.yieldActivation(to: front)
+        guard front.activate(from: .current), keepingKeyboard else { return }
+        // The shelf loses the keyboard along with the front.
+        NotificationCenter.default.addObserver(self, selector: #selector(takeKeyboardBack),
+                                               name: NSApplication.didResignActiveNotification, object: nil)
+    }
+
+    @objc private func takeKeyboardBack() {
+        NotificationCenter.default.removeObserver(self, name: NSApplication.didResignActiveNotification, object: nil)
+        takeKeyboard()
     }
 
     func updateNotices() {
