@@ -1,5 +1,4 @@
-import CoreGraphics
-import Foundation
+import AppKit
 import Testing
 @testable import Shelf
 
@@ -73,6 +72,78 @@ struct GlobalDragMonitorTests {
         pasteboard.changeCount += 1
         drag()
         #expect(shakes().count == 2)
+    }
+
+    @Test(arguments: ShakeSensitivity.allCases)
+    func repeatedShakesInOneDragOpenTheShelfOnce(sensitivity: ShakeSensitivity) {
+        let (monitor, shakes) = makeMonitor { sensitivity }
+        var isOverShelf = false
+        monitor.isOverShelf = { _ in isOverShelf }
+        var time: TimeInterval = 0
+        func shake() {
+            for i in 0..<20 {
+                time += 0.05
+                monitor.handle(.dragged, at: CGPoint(x: i.isMultiple(of: 2) ? 500 : 580, y: 500), time: time, inThisApp: false)
+            }
+            time += 5
+        }
+        for drag in 1...2 {
+            monitor.handle(.down, at: .zero, time: time, inThisApp: false)
+            pasteboard.changeCount += 1
+            shake()
+            isOverShelf = true
+            shake()
+            isOverShelf = false
+            shake()
+            monitor.handle(.up, at: .zero, time: time, inThisApp: false)
+            #expect(shakes().count == drag)
+        }
+    }
+
+    @Test func turningTheShakeOffStopsWatchingAndOnTakesTheNextDrag() throws {
+        var presses = 0
+        let (monitor, shakes) = makeMonitor {
+            presses += 1
+            return .standard
+        }
+        func pressInThisApp() throws {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
+                NSApp.sendEvent(try #require(NSEvent.mouseEvent(
+                    with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+            }
+        }
+        struct Observer { weak var object: AnyObject? }
+        // AppKit keeps an observer alive until it is removed, also when the monitor has forgotten it.
+        func observers() throws -> [Observer] {
+            let monitors = Mirror(reflecting: monitor).children.first { $0.label == "monitors" }
+            return try #require(monitors?.value as? [Any]).map { Observer(object: $0 as AnyObject) }
+        }
+
+        try pressInThisApp()
+        #expect(presses == 0)
+        for round in 1...2 {
+            let installed = try autoreleasepool {
+                monitor.start()
+                monitor.start()
+                try pressInThisApp()
+                return try observers()
+            }
+            #expect(presses == round)
+            // One for other apps and one for this app.
+            #expect(installed.count == 2)
+            #expect(installed.allSatisfy { $0.object != nil })
+
+            autoreleasepool { monitor.stop() }
+            #expect(installed.allSatisfy { $0.object == nil })
+            try pressInThisApp()
+            #expect(presses == round)
+        }
+
+        autoreleasepool { monitor.start() }
+        defer { monitor.stop() }
+        press(monitor)
+        #expect(shakes().count == 1)
     }
 
     @Test func shakeWithoutDragPasteboardChangeIsIgnored() {

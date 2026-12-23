@@ -2,7 +2,7 @@ import AppKit
 import Testing
 @testable import Shelf
 
-private final class PasteProvider: NSObject, NSPasteboardItemDataProvider {
+final class PasteProvider: NSObject, NSPasteboardItemDataProvider {
     typealias Flavor = NSPasteboard.PasteboardType
     var values: [Flavor: String] = [:]
     private(set) var requests: [Flavor] = []
