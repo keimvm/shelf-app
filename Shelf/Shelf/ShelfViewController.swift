@@ -24,7 +24,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     var undoCount = 0 {
         didSet {
             guard isViewLoaded else { return }
-            if undoCount > 0 { handle.dismiss() }
+            // Items can also be taken off from the menu bar.
+            if undoCount > 0 { beginOperation() }
             updateUndoButton()
         }
     }
@@ -33,6 +34,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         view.beginDraggingSession(with: items, event: event, source: source)
     }
     var openFile: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    var makeQuickLook: (ShelfItem, NSWindow) -> ShelfQuickLookPanel? = { ShelfQuickLookPanel(item: $0, near: $1) }
+    /// Where the pointer is on the screen (bottom-left origin).
+    var pointer: () -> NSPoint = { NSEvent.mouseLocation }
     private(set) var quickLookPanel: ShelfQuickLookPanel?
 
     var makeArchive: @Sendable ([ShelfItem]) throws -> ZIPArchive = ZIPArchive.make
@@ -121,8 +125,14 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private lazy var pagerHeight = strip.pager.heightAnchor.constraint(equalToConstant: 0)
     private let notices = ShelfNotices()
     private var noticeOverflow: CGFloat = 0
-    /// Why the last paste or drop added nothing.
-    private var refusal: ShelfNotice? { didSet { updateNotices() } }
+    /// Why the last operation did not work. The failures of the tools are shown with them.
+    private var failure: ShelfNotice? {
+        didSet {
+            guard failure != oldValue else { return }
+            updateNotices()
+            if let failure { announce([failure.title, failure.message].compactMap(\.self).joined(separator: "、")) }
+        }
+    }
     private var transferFailures: [ResultTransfers.Failure] = [] { didSet { updateNotices() } }
     var panelSize: CGSize {
         var size = shelfLayout.size
@@ -142,13 +152,16 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private let dragAllGrip = settingsIcon("circle.grid.3x3.fill", color: .labelColor, size: 11)
     private let dragAll = ShelfDragOriginView()
     private let dragAllCount = NSTextField(labelWithString: "")
-    private let dragAllClick = settingsLabel("", size: 10, color: .secondaryLabelColor)
+    private let dragAllClick = settingsLabel("", size: 10, color: .shelfSecondary)
     private lazy var handleEndsAtDragAll = handle.content.trailingAnchor.constraint(
         lessThanOrEqualTo: dragAll.leadingAnchor, constant: -Self.handleGap)
     private let tools = ToolPane()
     var toolsHeight: CGFloat { tools.fittingSize.height }
     /// The drag in progress, kept alive until it ends.
     private var dragSource: ShelfDragSource?
+    /// A promised file can arrive long after its drop. Another word keeps it from looking like the result of what was
+    /// done since.
+    private var isDropping = false
 
     init(
         shelf: Shelf, reader: InboundReader, transfers: ResultTransfers = ResultTransfers(),
@@ -186,11 +199,13 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
         dropView.onDrop = { [weak self, reader, shelf, log] pasteboard in
             self?.onDrop?()
-            self?.refusal = nil
-            return reader.read(pasteboard, onSaveFailure: { self?.refusal = ShelfNotice(refusedDrop: $0) }) { [weak self] items in
+            self?.beginOperation()
+            self?.isDropping = true
+            defer { self?.isDropping = false }
+            return reader.read(pasteboard, onSaveFailure: { self?.failure = ShelfNotice(refusedDrop: $0) }) { [weak self] items in
                 log.info("Received \(items.count) item(s): \(items.map(\.kindDescription).joined(separator: ","), privacy: .public)")
                 let result = shelf.append(items)
-                self?.confirm(result)
+                self?.confirm(result, done: self?.isDropping == true ? "追加" : "受信")
             }
         }
 
@@ -208,6 +223,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         tools.onAction = { [weak self] in self?.perform($0) }
         tools.onDragResult = { [weak self] result, preview, event in
             guard let self else { return }
+            beginOperation()
             // A drag that writes the file replaces the failures it was meant to make up for.
             let earlier = Set(transferFailures.filter { $0.resultID == result.id }.map(\.id))
             let offer = transfers.offer(result) { [weak self] failure in
@@ -219,14 +235,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
 
         // Hiding keeps the items, so the button does not look like closing for good.
-        let hideButton = FirstMouseButton(
-            image: NSImage(systemSymbolName: "minus.circle", accessibilityDescription: "隠す")!,
-            target: self,
-            action: #selector(hide(_:))
-        )
-        hideButton.isBordered = false
-        hideButton.symbolConfiguration = .init(pointSize: 16, weight: .medium)
-        hideButton.contentTintColor = .labelColor
+        let hideButton = ShelfButton("", symbol: "minus", radius: 15, target: self, action: #selector(hide(_:)))
+        hideButton.setAccessibilityLabel("隠す")
         hideButton.toolTip = "隠す（項目は残ります）"
 
         pasteButton.toolTip = "テキストか Web リンクを1件追加（⌘V）"
@@ -240,7 +250,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let hint = settingsLabel("ここにドロップ", size: 15, weight: .semibold)
         hint.alignment = .center
         emptyState.addArrangedSubview(hint)
-        emptyState.addArrangedSubview(settingsLabel("ファイル、テキスト、Web リンク", size: 12, color: .secondaryLabelColor))
+        emptyState.addArrangedSubview(settingsLabel("ファイル、テキスト、Web リンク", size: 12, color: .shelfSecondary))
 
         handle.addUndo(undoButton)
 
@@ -317,6 +327,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         // Moves show the × of the item under the pointer.
         background.addTrackingArea(NSTrackingArea(
             rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(redraw), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
 
         reload()
     }
@@ -343,10 +355,25 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         updateHover()
     }
 
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        updateHover()
+    }
+
+    /// The colors depend on the display options in System Settings, which can change without a new appearance.
+    @objc private func redraw() {
+        func redraw(_ view: NSView) {
+            view.needsDisplay = true
+            view.subviews.forEach(redraw)
+        }
+        redraw(view)
+    }
+
     override func viewWillDisappear() {
         super.viewWillDisappear()
         quickLookPanel?.close()
-        refusal = nil
+        beginOperation()
+        pointed = nil
         let shown = selection?.body.result?.id
         transferFailures.removeAll { $0.resultID != shown }
     }
@@ -356,16 +383,16 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     private func paste() {
+        beginOperation()
         let front = NSWorkspace.shared.frontmostApplication
         let hadKeyboard = view.window?.isKeyWindow == true
         let panel = view.window as? ShelfPanel
         panel?.canTakeKeyboard = hadKeyboard
         switch reader.readPaste(clipboard) {
         case .success(let item):
-            refusal = nil
-            confirm(shelf.append([item]))
+            confirm(shelf.append([item]), done: "追加")
         case .failure(let error):
-            refusal = ShelfNotice(error)
+            failure = ShelfNotice(error)
         }
         // When the system asks whether to allow a paste, the question is a window of this app and brings the app to
         // the front. Afterwards the next key would no longer reach the app the user works in (P2, verification.md 47.4).
@@ -405,7 +432,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let failures = transferFailures.map { ShelfNotice($0, canRetry: $0.resultID == shown) }
         // The same result can fail in the same way at several places.
         let distinct = failures.enumerated().filter { failures.firstIndex(of: $1) == $0 }.map(\.element)
-        notices.show(reception: reception, notices: status.failures.map(ShelfNotice.init) + [refusal].compactMap { $0 } + distinct,
+        notices.show(reception: reception, isReceiving: status.pending > 0,
+                     notices: status.failures.map(ShelfNotice.init) + [failure].compactMap { $0 } + distinct,
                      width: shelfLayout.size.width - Self.noticeInset * 2)
         dropView.showsHint = shelf.items.isEmpty && notices.isHidden
         emptyState.isHidden = !dropView.showsHint
@@ -447,6 +475,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             selection = clear ? nil : ShelfSelection(ids, in: shelf.items, showsOrder: selection?.showsOrder == true)
         }
         handleEndsAtDragAll.isActive = !dragAll.isHidden
+        let start = Self.toolbarInset + Self.hideButtonWidth + 6 + pasteButton.intrinsicContentSize.width + Self.handleGap
+        let end = Self.toolbarInset + (dragAll.isHidden ? 0 : dragAll.fittingSize.width + Self.handleGap)
+        handle.room = shelfLayout.size.width - start - end
         updateUndoButton()
     }
 
@@ -457,11 +488,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         undoButton.toolTip = "外した\(undoCount)件を元に戻す"
         undoButton.setAccessibilityLabel(undoButton.toolTip)
         undoButton.imagePosition = .imageLeading
-        let start = Self.toolbarInset + Self.hideButtonWidth + 6 + pasteButton.intrinsicContentSize.width
-        let end = Self.toolbarInset + (dragAll.isHidden ? 0 : dragAll.fittingSize.width + Self.handleGap)
-        if start + Self.handleGap + undoButton.intrinsicContentSize.width + end > shelfLayout.size.width {
-            undoButton.imagePosition = .imageOnly
-        }
+        if undoButton.intrinsicContentSize.width > handle.room { undoButton.imagePosition = .imageOnly }
     }
 
     /// Shows the shelf's current items.
@@ -491,10 +518,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         if !shrinking { strip.reload(count: shelf.items.count) }
     }
 
-    private func confirm(_ result: Shelf.AppendResult) {
+    private func confirm(_ result: Shelf.AppendResult, done: String) {
         let added = result.addedCount
         if added > 0 {
-            handle.confirm(shelfLayout.narrowTools ? "\(added)件追加" : "\(added)件追加しました")
+            confirm("\(added)件\(done)しました", short: "\(added)件\n\(done)")
         } else if let id = result.firstDuplicateID, let index = shelf.items.firstIndex(where: { $0.id == id }) {
             handle.dismiss()
             strip.revealDuplicate(at: index)
@@ -503,8 +530,20 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     func confirmUndo(count: Int, at index: Int) {
         guard isViewLoaded else { return }
+        beginOperation()
         strip.reveal(at: index)
-        handle.confirm(shelfLayout.compactTools ? "\(count)件復元" : "\(count)件を戻しました")
+        confirm("\(count)件を戻しました", short: "\(count)件\n復元")
+    }
+
+    private func confirm(_ text: String, short: String) {
+        handle.confirm(text, short: short)
+        announce(text)
+    }
+
+    private func announce(_ text: String) {
+        NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
+            .announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+        ])
     }
 
     private func select(_ id: ShelfItem.ID, command: Bool) {
@@ -551,8 +590,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         guard selectedIDs == [id], case .file = selection?.items.first,
               case .file(let reference) = shelf.refreshedItem(id: id), reference.isAvailable, reference.identity != nil,
               selectedIDs == [id] else { return }
+        beginOperation()
         guard openFile(reference.url) else {
-            handle.confirm("開けませんでした")
+            failure = ShelfNotice(failedToOpen: reference.url.lastPathComponent)
             return
         }
         shelf.observeSaves(of: reference)
@@ -560,6 +600,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     private func toggleQuickLook(_ id: ShelfItem.ID) {
         guard let window = view.window, window.isVisible, !window.ignoresMouseEvents else { return }
+        beginOperation()
         if let quickLookPanel, quickLookPanel.item.id == id {
             quickLookPanel.close()
             return
@@ -568,8 +609,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         if let quickLookPanel {
             quickLookPanel.show(item)
         } else {
-            guard let panel = ShelfQuickLookPanel(item: item, near: window) else {
-                handle.confirm("プレビューを表示できませんでした")
+            guard let panel = makeQuickLook(item, window) else {
+                failure = ShelfNotice(failedToPreview: item.name)
                 return
             }
             panel.delegate = self
@@ -578,15 +619,22 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         takeKeyboard()
     }
 
-    /// The next step on the selection answers what the last one brought up. Arriving files do not.
+    /// What the shelf shows about the last operation ends where the next one starts. Arriving files are not one.
+    private func beginOperation() {
+        handle.dismiss()
+        strip.dismissDuplicate()
+        failure = nil
+    }
+
+    /// The next step on the selection also answers the transfers that failed.
     private func dismissNotices() {
-        refusal = nil
+        beginOperation()
         transferFailures = []
     }
 
     private func perform(_ action: ToolPane.Action) {
         switch action {
-        case .toggleContents, .toggleOrder, .copyPreview: refusal = nil
+        case .toggleContents, .toggleOrder, .copyPreview: beginOperation()
         case .tool, .cancel, .moveUp, .clearSelection: dismissNotices()
         }
         switch action {
@@ -613,7 +661,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         selection = ShelfSelection(ids, in: shelf.items, showsOrder: true)
         view.layoutSubtreeIfNeeded()
         tools.revealMoveUp(to: index - 1)
-        handle.confirm(shelfLayout.narrowTools ? "\(index)番に移動" : "\(index)番目に移動しました")
+        confirm("\(index)番目に移動しました", short: "\(index)番に\n移動")
     }
 
     private func readSelectedText() -> String? {
@@ -724,7 +772,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             return
         }
         selection?.body = .idle
-        handle.confirm(shelfLayout.narrowTools ? "コピー完了" : "コピーしました")
+        confirm("コピーしました", short: "コピー\n完了")
     }
 
     private func renderTools() {
@@ -735,6 +783,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let oldHeight = toolsHeight
         renderTools()
         if toolsHeight != oldHeight { onSizeChange?() }
+        updateHoverAfterLayout()
     }
 
     private func animateArchive() {
@@ -760,10 +809,36 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
     }
 
-    /// Marks the item under the pointer as hovered and the others not.
+    /// The control that looks pointed at. It is found anew instead of being told by each control, so none that was
+    /// replaced, hidden or moved away under a resting pointer keeps the look.
+    private weak var pointed: (any PointedView)? {
+        didSet {
+            guard oldValue !== pointed else { return }
+            oldValue?.isPointed = false
+            pointed?.isPointed = true
+        }
+    }
+    private var updatesHoverLater = false
+
+    private func updateHoverAfterLayout() {
+        guard !updatesHoverLater, view.window?.isVisible == true else { return }
+        updatesHoverLater = true
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.updatesHoverLater = false
+                self.view.layoutSubtreeIfNeeded()
+                self.updateHover()
+            }
+        }
+    }
+
+    /// Marks what is under the pointer as such, and nothing else.
     private func updateHover() {
-        guard let window = view.window else { return }
-        let point = collectionView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        guard let window = view.window, let superview = view.superview else { return }
+        let location = window.convertPoint(fromScreen: pointer())
+        defer { pointed = view.hitTest(superview.convert(location, from: nil)) as? any PointedView }
+        let point = collectionView.convert(location, from: nil)
         let hovered = strip.interactiveCardArea.contains(point) ? collectionView.indexPathForItem(at: point) : nil
         for indexPath in collectionView.indexPathsForVisibleItems() {
             (collectionView.item(at: indexPath) as? ShelfItemView)?.isHovered = indexPath == hovered
@@ -782,6 +857,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             return item
         }
         guard let first = available.first else { return }
+        beginOperation()
         let card = collectionView.visibleItems().compactMap { $0 as? ShelfItemView }.first { $0.item == first }
         let icon = card?.dragThumbnail ?? first.icon
         let preview = ShelfDragPreview(title: scope.title(count: available.count), detail: first.name.singleLineFilename, icon: icon)
@@ -798,10 +874,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private func finishTakingOut(_ dragged: [ShelfItem]) {
         let byID = shelf.refreshedItems(dragged.map(\.id)).byID
         let remaining = dragged.filter { byID[$0.id] != nil }
-        let taken = remaining.filter { byID[$0.id]?.isAvailable == true && byID[$0.id]?.identity == $0.identity }
-        let left = remaining.count - taken.count
+        func isUnchanged(_ item: ShelfItem) -> Bool { byID[item.id]?.isAvailable == true && byID[item.id]?.identity == item.identity }
+        let taken = remaining.filter(isUnchanged)
+        let left = remaining.filter { !isUnchanged($0) }
         if !taken.isEmpty { onTakeOut?(taken.map(\.id)) }
-        if left > 0 { handle.confirm(shelfLayout.narrowTools ? "\(left)件を残しました" : "\(left)件は渡せたか未確認です") }
+        if !left.isEmpty { failure = ShelfNotice(unconfirmed: left.map(\.name)) }
     }
 
     private func beginDrag(_ items: [NSDraggingItem], preview: ShelfDragPreview, event: NSEvent,
@@ -907,20 +984,29 @@ private final class EmptyStateView: NSStackView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-/// Top strip that moves the panel. A grip is drawn in the middle, unless a message or the undo button is there.
+/// Top strip that moves the panel. A grip is drawn in the middle, unless a success or the undo button is there.
 private final class ShelfHandleView: NSView {
     static let gripWidth: CGFloat = 36
     let content = NSStackView()
-    private let message = settingsLabel("", size: 11, weight: .semibold)
+    /// The width between the buttons on both sides.
+    var room: CGFloat = 0 { didSet { if room != oldValue { showText() } } }
+    private let message = BackedStack()
+    private let label = settingsLabel("", size: 11, weight: .semibold)
+    private let symbol = settingsIcon("checkmark.circle.fill", color: .shelfSuccess, size: 11)
+    private var text = (full: "", short: "")
     private var undoButton: NSView?
     private var dismissal: Task<Void, Never>?
     var offersUndo = false { didSet { update() } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        symbol.unregisterDraggedTypes()
+        label.alignment = .center
+        message.radius = 10
+        message.spacing = 3
+        message.addArrangedSubview(symbol)
+        message.addArrangedSubview(label)
         message.isHidden = true
-        message.lineBreakMode = .byTruncatingTail
-        message.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         content.addArrangedSubview(message)
         content.translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)
@@ -937,9 +1023,11 @@ private final class ShelfHandleView: NSView {
         update()
     }
 
-    func confirm(_ text: String) {
+    /// `short` has two lines, for a shelf without room for `text`.
+    func confirm(_ text: String, short: String) {
         dismissal?.cancel()
-        message.stringValue = text
+        self.text = (text, short)
+        showText()
         message.isHidden = false
         update()
         dismissal = Task { [weak self] in
@@ -947,6 +1035,18 @@ private final class ShelfHandleView: NSView {
             guard !Task.isCancelled else { return }
             self?.dismiss()
         }
+    }
+
+    private func showText() {
+        func show(_ text: String, symbol showsSymbol: Bool, padding: CGFloat) {
+            label.stringValue = text
+            symbol.isHidden = !showsSymbol
+            message.edgeInsets = NSEdgeInsets(top: 4, left: padding, bottom: 4, right: padding)
+        }
+        show(text.full, symbol: true, padding: 9)
+        if message.fittingSize.width > room { show(text.short, symbol: false, padding: 4) }
+        label.toolTip = text.full
+        label.setAccessibilityLabel(text.full)
     }
 
     func dismiss() {
@@ -973,7 +1073,7 @@ private final class ShelfHandleView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard message.isHidden, !offersUndo else { return }
         let grip = NSRect(x: bounds.midX - Self.gripWidth / 2, y: bounds.midY - 2, width: Self.gripWidth, height: 4)
-        NSColor.tertiaryLabelColor.setFill()
+        (increasesContrast ? .shelfSecondary : NSColor.tertiaryLabelColor).setFill()
         NSBezierPath(roundedRect: grip, xRadius: 2, yRadius: 2).fill()
     }
 }

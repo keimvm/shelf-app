@@ -23,8 +23,7 @@ final class SelectionList: NSScrollView {
             label.toolTip = name
             label.setContentHuggingPriority(.defaultLow, for: .horizontal)
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            let up = FirstMouseButton(title: "↑", target: target, action: action)
-            up.isBordered = false
+            let up = ShelfButton("↑", radius: 8, style: .quiet, target: target, action: action)
             up.font = .systemFont(ofSize: 16, weight: .medium)
             up.widthAnchor.constraint(equalToConstant: 30).isActive = true
             up.heightAnchor.constraint(equalToConstant: 30).isActive = true
@@ -33,14 +32,14 @@ final class SelectionList: NSScrollView {
             up.isEnabled = index > 0
             up.toolTip = "ひとつ上に移動"
             up.setAccessibilityLabel("\(name) をひとつ上に移動")
-            let row = NSStackView(views: [label])
+            let names = NSStackView.column([label], spacing: 0)
             if case .failure(let reason) = preview?.entries[index].result {
                 let omission = NSTextField(labelWithString: "除外・\(reason.message)")
-                omission.font = label.font
-                omission.textColor = .systemRed
-                row.addArrangedSubview(omission)
+                omission.font = .systemFont(ofSize: 11, weight: .medium)
+                omission.textColor = .shelfAlert
+                names.addArrangedSubview(omission)
             }
-            row.addArrangedSubview(up)
+            let row = NSStackView(views: [names, up])
             row.distribution = .fill
             row.edgeInsets = NSEdgeInsets(top: 0, left: 2, bottom: 0, right: 4)
             rows.addArrangedSubview(row)

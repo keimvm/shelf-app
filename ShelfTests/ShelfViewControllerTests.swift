@@ -806,7 +806,7 @@ final class ShelfViewControllerTests {
         }
         try click(0)
         try click(0, count: 2)
-        #expect(messages.contains("開けませんでした"))
+        #expect(messages.contains("開けませんでした。右クリックで Finder に表示し、そこから開いてください"))
         #expect(controller.selectedIDs == [folder.id])
         #expect(shelf.items.map(\.id) == [folder.id])
     }
@@ -1278,11 +1278,7 @@ final class ShelfViewControllerTests {
         controller.onTakeOut = { taken.append($0) }
         drag.end(.copy)
         #expect(taken == (bulk ? [[other.id]] : []))
-        let message = try #require(controller.view.descendants.compactMap { $0 as? NSTextField }.first {
-            $0.stringValue == "1件は渡せたか未確認です" && !$0.isHiddenOrHasHiddenAncestor
-        })
-        controller.view.layoutSubtreeIfNeeded()
-        #expect(message.frame.width >= message.intrinsicContentSize.width)
+        #expect(messages.contains("1件は渡せたか未確認です。渡し先の内容を確かめてから、もう一度ドラッグしてください"))
         #expect(shelf.items.map(\.problem) == [.unverified, nil])
     }
 

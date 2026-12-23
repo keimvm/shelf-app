@@ -21,12 +21,9 @@ final class ShelfItemView: NSCollectionViewItem {
     private let status = NSTextField(labelWithString: "")
     /// Names the card for a screen reader. The tooltip adds what to do about a problem.
     private var label = ""
-    private lazy var removeButton = FirstMouseButton(
-        image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "シェルフから外す")!,
-        target: self, action: #selector(remove)
-    )
-    private lazy var number = FirstMouseButton(title: "", target: self, action: #selector(toggle))
-    private var quickLookButton: FirstMouseButton?
+    private lazy var removeButton = ShelfButton("", symbol: "xmark", radius: 11.5, style: .card, target: self, action: #selector(remove))
+    private lazy var number = ShelfButton("", symbol: "plus", radius: Self.controlSize / 2, style: .card, target: self, action: #selector(toggle))
+    private var quickLookButton: ShelfButton?
 
     var isHovered = false {
         didSet {
@@ -46,9 +43,7 @@ final class ShelfItemView: NSCollectionViewItem {
             number.toolTip = action
             number.setAccessibilityLabel("\(label) を\(action)")
             number.setAccessibilityValue(selectionNumber.map { "選択順 \($0)" })
-            number.layer?.backgroundColor = showsSelection ? ShelfCardPreview.blue.cgColor : NSColor.white.withAlphaComponent(0.9).cgColor
-            number.layer?.borderWidth = showsSelection ? 1.5 : 0
-            number.image = showsSelection ? nil : NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
+            number.style = showsSelection ? .chosen : .card
             number.attributedTitle = NSAttributedString(string: selectionNumber.map(String.init) ?? "", attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white,
             ])
@@ -117,7 +112,7 @@ final class ShelfItemView: NSCollectionViewItem {
         imageView?.alphaValue = item.isAvailable ? 1 : 0.35
         textField?.stringValue = caption(item.name)
         textField?.setAccessibilityValue(item.name)
-        textField?.textColor = item.isAvailable ? .labelColor : .secondaryLabelColor
+        textField?.textColor = item.isAvailable ? .labelColor : .shelfSecondary
         status.stringValue = item.problem?.title ?? ""
         status.isHidden = item.isAvailable
         label = "\(item.name)\n\(source.stringValue)" + (item.problem.map { "（\($0.title)）" } ?? "")
@@ -136,14 +131,13 @@ final class ShelfItemView: NSCollectionViewItem {
         }
         container.onQuickLook = { [weak self, id = item.id] in self?.onQuickLook?(id) }
         if quickLookButton == nil {
-            let button = FirstMouseButton(image: NSImage(systemSymbolName: "eye", accessibilityDescription: nil)!,
-                                          target: self, action: #selector(previewFile(_:)))
+            let button = ShelfButton("", symbol: "eye", radius: Self.controlSize / 2, style: .card,
+                                     target: self, action: #selector(previewFile(_:)))
             button.frame = NSRect(x: view.bounds.maxX - Self.cornerControlExtent, y: 64,
                                   width: Self.controlSize, height: Self.controlSize)
             button.autoresizingMask = .minXMargin
             button.toolTip = "クイックルック"
             button.isHidden = !isHovered
-            style(button)
             container.addSubview(button)
             quickLookButton = button
         }
@@ -193,11 +187,11 @@ final class ShelfItemView: NSCollectionViewItem {
         label.lineBreakMode = .byTruncatingHead
         label.translatesAutoresizingMaskIntoConstraints = false
         source.font = .systemFont(ofSize: 10, weight: .medium)
-        source.textColor = .secondaryLabelColor
+        source.textColor = .shelfSecondary
         source.translatesAutoresizingMaskIntoConstraints = false
 
         status.font = .systemFont(ofSize: 12, weight: .medium)
-        status.textColor = .systemRed
+        status.textColor = .shelfAlert
         status.alignment = .center
         status.frame = NSRect(x: 5, y: container.bounds.midY - 7, width: container.bounds.width - 10, height: 18)
         status.autoresizingMask = [.width, .minYMargin, .maxYMargin]
@@ -206,11 +200,10 @@ final class ShelfItemView: NSCollectionViewItem {
         removeButton.frame = NSRect(x: 0, y: container.bounds.maxY - 23, width: 23, height: 23)
         removeButton.autoresizingMask = .minYMargin
         removeButton.toolTip = "シェルフから外す"
+        removeButton.setAccessibilityLabel("シェルフから外す")
         removeButton.isHidden = true
         number.frame.size = NSSize(width: Self.controlSize, height: Self.controlSize)
         number.autoresizingMask = [.minXMargin, .minYMargin]
-        style(removeButton)
-        style(number)
 
         container.onClick = { [weak self] action in
             guard let self, let id = item?.id else { return }
@@ -242,18 +235,6 @@ final class ShelfItemView: NSCollectionViewItem {
         view = container
         imageView = icon
         textField = label
-    }
-
-    private func style(_ button: NSButton) {
-        button.isBordered = false
-        button.contentTintColor = NSColor(srgbRed: 0.11, green: 0.18, blue: 0.28, alpha: 1)
-        button.wantsLayer = true
-        button.layer?.cornerRadius = button.frame.height / 2
-        button.layer?.backgroundColor = NSColor.white.cgColor
-        button.layer?.borderColor = NSColor.white.cgColor
-        button.layer?.shadowOpacity = 0.18
-        button.layer?.shadowRadius = 3
-        button.layer?.shadowOffset = CGSize(width: 0, height: -1)
     }
 
     override func prepareForReuse() {

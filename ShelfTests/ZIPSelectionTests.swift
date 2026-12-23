@@ -284,7 +284,7 @@ final class ZIPSelectionTests {
         await (try start()).value
         view.view.layoutSubtreeIfNeeded()
         let fields = view.view.descendants.compactMap { $0 as? NSTextField }
-        let item = try #require(fields.first { $0.toolTip?.contains(name) == true && $0.textColor == .systemRed })
+        let item = try #require(fields.first { $0.toolTip?.contains(name) == true && $0.textColor == .shelfAlert })
         let message = try #require(fields.first { $0.stringValue == reason })
         #expect(item.stringValue == "2. \(name)")
         #expect(message.frame.height > item.frame.height)

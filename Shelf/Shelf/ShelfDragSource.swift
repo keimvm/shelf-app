@@ -41,7 +41,7 @@ final class ShelfDragSource: NSObject, NSDraggingSource {
 /// Clicks on its subviews go to it, except on buttons. It takes the first click while another app is active
 /// (verification.md K2), and starts a drag only from a press it received itself: during an external
 /// drag a stray `mouseDragged` can arrive without one (verification.md K3).
-final class ShelfDragOriginView: NSView {
+final class ShelfDragOriginView: NSView, PointedView {
     enum CardAction {
         case select, toggle, open
     }
@@ -52,17 +52,18 @@ final class ShelfDragOriginView: NSView {
     var onQuickLook: (() -> Void)?
     /// Makes the menu for a secondary click.
     var onMenu: (() -> NSMenu?)?
-    private var press: NSEvent?
+    private var press: NSEvent? { didSet { if drawsPlate { needsDisplay = true } } }
     private var firstClickTime: TimeInterval?
     var drawsPlate = false
+    var isPointed = false { didSet { if drawsPlate, isPointed != oldValue { needsDisplay = true } } }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard drawsPlate else { return }
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 16, yRadius: 16)
-        NSColor.shelfPlate.setFill()
-        shape.fill()
-        NSColor.labelColor.withAlphaComponent(0.08).setStroke()
-        shape.stroke()
+        if drawsPlate { ShelfFace(isPointed: isPointed, isPressed: press != nil).draw(in: bounds, radius: 16) }
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        cancelPress()
     }
 
     func cancelPress() {
