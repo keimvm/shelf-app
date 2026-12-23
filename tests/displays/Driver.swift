@@ -163,19 +163,36 @@ enum Driver {
         settingsAreUsable("\(place)：設定画面が見える")
         screenshot("\(place)-設定")
         await focus("\(place)：設定画面の表示後", front: peer, keysTo: product)
-        product.ask("minimizeSettings")
-        await until { product.ask()["settings"]["minimized"].bool }
-        await pause(0.5)
-        check(product.ask()["settings"]["minimized"].bool, "\(place)：設定画面を最小化")
-        await focus("\(place)：設定画面の最小化後", keysTo: peer)
-        product.ask("settings")
-        await until { !product.ask()["settings"]["minimized"].bool }
-        await pause(0.8)
-        settingsAreUsable("\(place)：最小化した設定画面を戻す")
-        await focus("\(place)：設定画面を戻した後", front: peer, keysTo: product)
+        let minimized = await minimizeSettings(place)
+        await focus("\(place)：設定画面の最小化操作後", keysTo: peer)
+        if minimized {
+            product.ask("settings")
+            await until { !product.ask()["settings"]["minimized"].bool }
+            await pause(0.8)
+            settingsAreUsable("\(place)：最小化した設定画面を戻す")
+            await focus("\(place)：設定画面を戻した後", front: peer, keysTo: product)
+        } else {
+            skip("\(place)：最小化した設定画面を戻す", "最小化を確認できない")
+        }
         product.ask("closeSettings")
         await pause(0.5)
         await focus("\(place)：設定画面を閉じた後", keysTo: peer)
+    }
+
+    static func minimizeSettings(_ place: String) async -> Bool {
+        let start = ContinuousClock.now
+        var observed = product.ask("minimizeSettings")["settings"]["minimized"].bool
+        await until {
+            observed = observed || product.ask()["settings"]["minimized"].bool
+            return observed
+        }
+        let elapsed = start.duration(to: .now)
+        await pause(0.5)
+        let window = product.ask()["settings"]
+        let minimized = window["minimized"].bool
+        check(minimized, "\(place)：設定画面を最小化", "待ち時間 \(elapsed) 最小化の観測=\(observed) その 0.5 秒後 \(describe(window))")
+        if !minimized { screenshot("\(place)-最小化失敗") }
+        return minimized
     }
 
     static func fullScreen() async throws {
@@ -319,6 +336,13 @@ enum Driver {
             await pause(2)
             await activate("Desk")
             let shown = product.ask()
+            if prepare == "minimizeSettings", !shown["settings"]["minimized"].bool {
+                check(false, "画面の解除前に設定画面を最小化", describe(shown["settings"]))
+                product.ask("closeSettings")
+                product.ask("hide")
+                await pause(0.5)
+                continue
+            }
             check(isShown(shown["shelf"], in: shown) && contains(area, shown["shelf"]["frame"].rect), "\(name)設定画面と一緒に、シェルフを仮想ディスプレイに出す", describe(shown["shelf"]))
             screenshot("解除の前-\(name)")
             await disconnect(screen)
@@ -419,8 +443,7 @@ enum Driver {
             // Opening an app is the user's own request to bring it to the front.
             await focus(step, keysTo: product)
             if step == "もう一度開く" {
-                product.ask("minimizeSettings")
-                await until { product.ask()["settings"]["minimized"].bool }
+                guard await minimizeSettings("もう一度開く前") else { break }
                 await activate("Desk")
             }
         }
@@ -471,7 +494,7 @@ enum Driver {
     static func settingsAreUsable(_ name: String) {
         let state = product.ask(), window = state["settings"]
         let areas = state["screens"].array.map { JSON($0)["visible"].rect }
-        check(window["visible"].bool && window["activeSpace"].bool && server(window["number"].double) != nil
+        check(window["visible"].bool && !window["minimized"].bool && window["activeSpace"].bool && server(window["number"].double) != nil
               && areas.contains { $0.contains(window["frame"].rect.center) }, name, describe(window))
     }
 
@@ -519,18 +542,19 @@ enum Driver {
             if !steps.contains(where: { $0["name"] as? String == "キーの届き先" }) { skip("キーの届き先", "キー入力を送る許可がない") }
             return
         }
-        let before = peer.ask()["keys"].double
-        Input.key(79)
-        await pause(0.4)
-        check(peer.ask()["keys"].double == before + 1, "\(step)：次のキーは \(peer.name) に届く")
+        await arrival("\(step)：次のキーは \(peer.name) に届く", alongside: inSettings ? front : peer, expected: peer)
     }
 
-    static func arrival(_ name: String) async {
+    static func arrival(_ name: String, alongside other: Peer? = nil, expected: Peer? = nil) async {
         guard canPost else { return skip(name, "キー入力を送る許可がない") }
-        let before = (desk.ask()["keys"].double, product.ask()["keys"].double)
+        let peer = other ?? desk!
+        let before = (peer.ask()["keys"].double, product.ask()["keys"].double)
         Input.key(79)
         await pause(0.4)
-        note(name, "Desk=\(desk.ask()["keys"].double - before.0) Okineko=\(product.ask()["keys"].double - before.1)")
+        let received = (peer.ask()["keys"].double - before.0, product.ask()["keys"].double - before.1)
+        let detail = "\(peer.name)=\(received.0) Okineko=\(received.1)"
+        guard let expected else { return note(name, detail) }
+        check(received == (expected === product ? (0, 1) : (1, 0)), name, detail)
     }
 
     // MARK: Actions

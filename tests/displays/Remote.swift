@@ -40,7 +40,7 @@ enum Remote {
         case "opacity": panel?.alphaValue = number("value")
         case "settings": menu.showSettings()
         case "placeSettings": settings?.setFrameOrigin(point)
-        case "minimizeSettings": settings?.miniaturize(nil)
+        case "minimizeSettings": settings?.performMiniaturize(nil)
         case "closeSettings": settings?.close()
         case "sweep": return sweep()
         default: break
