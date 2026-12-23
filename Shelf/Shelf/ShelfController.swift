@@ -204,7 +204,8 @@ final class ShelfController {
     private func hideLater() {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            if contains(pointer()) { return hideLater() }
+            // Hidden under someone's hands, the shelf would leave the next click or key to the app behind it (P2).
+            if contains(pointer()) || viewController?.focus.isShown == true { return hideLater() }
             delayedHide = nil
             hideIfEmpty()
         }

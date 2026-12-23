@@ -53,7 +53,10 @@ final class ShelfPanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown || event.type == .rightMouseDown { canTakeKeyboard = true }
+        if event.type == .leftMouseDown || event.type == .rightMouseDown {
+            canTakeKeyboard = true
+            (contentViewController as? ShelfViewController)?.focus.hide()
+        }
         super.sendEvent(event)
     }
 }

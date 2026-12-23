@@ -184,6 +184,29 @@ final class ShelfKeyboardTests {
         #expect(view.selectedIDs == [ids[1], ids[0]])
     }
 
+    /// The button with the focus can be gone after a click, and Return must not go to a card that has no mark then.
+    @Test(arguments: [NSEvent.EventType.leftMouseDown, .rightMouseDown])
+    func aClickAnywhereHidesTheMarkOfAButton(type: NSEvent.EventType) throws {
+        let ids = try add("1.txt", "2.txt")
+        // A secondary click would wait for its menu.
+        view.view.menu = nil
+        view.startKeyboard()
+        try press(kVK_ANSI_A, .command)
+        try press(kVK_Tab)
+        try press(kVK_Tab)
+        try #require(focusedButtons.count == 1)
+        let place = view.strip.convert(NSPoint(x: 2, y: view.strip.bounds.midY), to: nil)
+        panel.sendEvent(try #require(NSEvent.mouseEvent(
+            with: type, location: place, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        #expect(focusedButtons.isEmpty && marked.isEmpty && panel.isKeyWindow)
+        try view.press("選択解除")
+        try press(kVK_Return)
+        #expect(view.selectedIDs.isEmpty && marked.isEmpty)
+        try press(kVK_RightArrow)
+        #expect(marked == [ids[1]])
+    }
+
     @Test func escapeGoesBackOneStepAtATimeAndThenGivesTheKeyboardBack() throws {
         let front = NSWorkspace.shared.frontmostApplication
         let ids = try add("note.text", "1.txt")
@@ -527,6 +550,35 @@ final class KeyboardShortcutTests {
         controller.hide()
         controller.motion.finish()
         #expect(!panel.isVisible && NSApp.keyWindow == nil)
+    }
+
+    /// Otherwise the Return meant for the undo button would go to the app behind the shelf.
+    @Test(arguments: [true, false])
+    func anEmptiedShelfStaysWhileTheKeysAreAtWork(startsBefore: Bool) async throws {
+        let controller = ShelfController(storage: files.storage, waits: .init(emptied: 0.05))
+        defer { controller.hide() }
+        controller.motion.reducesMotion = { true }
+        controller.pointer = { CGPoint(x: -10_000, y: -10_000) }
+        let item = ShelfItem.generated(try files.storage.write(Data("本文".utf8), named: "note.txt"), .text)
+        controller.shelf.append([item])
+        startsBefore ? controller.toggleKeyboard(near: point) : controller.show(near: point)
+        controller.clear()
+        if !startsBefore { controller.toggleKeyboard(near: point) }
+        let view = try #require(controller.viewController)
+        // Another suite can take the keyboard meanwhile.
+        view.view.window?.delegate = nil
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(controller.isVisible)
+        view.view.window?.makeKeyAndOrderFront(nil)
+        for _ in 1...5 where view.focusedButton !== view.undoButton { try press(kVK_Tab) }
+        try press(kVK_Return)
+        #expect(controller.shelf.items == [item])
+
+        controller.clear()
+        view.focus.hide()
+        let deadline = ContinuousClock.now + .seconds(3)
+        while controller.isVisible, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!controller.isVisible)
     }
 
     @Test func theHideButtonAndAnEmptiedShelfGiveTheKeyboardBack() throws {
