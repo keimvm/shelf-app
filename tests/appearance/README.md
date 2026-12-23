@@ -11,7 +11,7 @@
 | `tests/appearance/run.sh screen` | 出す | ガラスを通した実際の表示を撮る。表示設定はアプリの中だけで切り替える |
 | `tests/appearance/run.sh actual` | 出す | その Mac のシステム設定のまま撮る |
 
-`draw` は手元で約 40 秒かかった。[GitHub Actions での撮影](../../docs/verification.md#487-画面に出して比べた結果)では、ビルドを除き、4 枚・標準と 2 枚・極小で `screen` が約 96 秒、`actual` が 1 回 40〜47 秒。6 枚・大まで含めた時間は未計測。
+`draw` は手元で約 40 秒かかった。[GitHub Actions での撮影](../../docs/verification.md#487-画面に出して比べた結果)では、ビルドを除き、6 枚・大まで含めた `screen` が約 114 秒。4 枚・標準と 2 枚・極小で `actual` が 1 回 40〜47 秒。
 
 ## 画面に出して比べる
 
