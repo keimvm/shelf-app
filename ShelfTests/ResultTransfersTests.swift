@@ -59,6 +59,7 @@ final class ResultTransfersTests {
         let concurrent = try files.storage.makeFolder().appendingPathComponent("index.html")
         try active.provider.write(to: concurrent) { [transfers] in
             shelf.clear()
+            shelf.finishRemoval()
             #expect(transfers.counts == (waiting: 1, writing: 1))
         }
         #expect(transfers.counts == (waiting: 1, writing: 0))

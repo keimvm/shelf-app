@@ -5,13 +5,26 @@ import os
 final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     static let handleHeight: CGFloat = 55
     private static let toolbarInset: CGFloat = 17
+    private static let handleGap: CGFloat = 6
+    private static let hideButtonWidth: CGFloat = 30
 
     /// Called when the hide button is clicked.
     var onHide: (() -> Void)?
+    /// Called with the items of a drag before it starts.
+    var onOffer: (([ShelfItem]) -> Void)?
     var onTakeOut: (([ShelfItem.ID]) -> Void)?
     var onRemove: (([ShelfItem.ID]) -> Void)?
     /// Called when the user empties the shelf through a menu (F14).
     var onClear: (() -> Void)?
+    var onUndo: (() -> Void)?
+    /// How many items the undo button puts back. 0 hides it (F14).
+    var undoCount = 0 {
+        didSet {
+            guard isViewLoaded else { return }
+            if undoCount > 0 { handle.dismiss() }
+            updateUndoButton()
+        }
+    }
     var onSizeChange: (() -> Void)?
     var startDragging: (NSView, [NSDraggingItem], NSEvent, ShelfDragSource) -> Void = { view, items, event, source in
         view.beginDraggingSession(with: items, event: event, source: source)
@@ -80,6 +93,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private var clipboard: any ShelfClipboard { suppliedClipboard ?? NSPasteboard.general }
     private let log = Logger(subsystem: "dev.keimvm.Shelf", category: "shelf")
     private let handle = ShelfHandleView()
+    private lazy var undoButton = ShelfButton("", symbol: "arrow.uturn.backward", radius: 16,
+                                              target: self, action: #selector(undo(_:)))
     private var foreground: [NSView] = []
     private lazy var strip = CardStrip(cardSize: shelfLayout.cardSize.size)
     private var cardHints: [ShelfItem.ID: String] = [:]
@@ -117,6 +132,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private let dragAll = ShelfDragOriginView()
     private let dragAllCount = NSTextField(labelWithString: "")
     private let dragAllClick = settingsLabel("", size: 10, color: .secondaryLabelColor)
+    private lazy var handleEndsAtDragAll = handle.content.trailingAnchor.constraint(
+        lessThanOrEqualTo: dragAll.leadingAnchor, constant: -Self.handleGap)
     private let tools = ToolPane()
     var toolsHeight: CGFloat { tools.fittingSize.height }
     /// The drag in progress, kept alive until it ends.
@@ -218,6 +235,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         pasteStatus.setAccessibilityElement(true)
         pasteStatus.setAccessibilityLabel("ペーストの結果")
 
+        handle.addUndo(undoButton)
+
         dragAllGrip.unregisterDraggedTypes()
         dragAll.drawsPlate = true
         dragAllCount.setAccessibilityElement(false)
@@ -250,11 +269,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             handle.leadingAnchor.constraint(equalTo: background.leadingAnchor),
             handle.trailingAnchor.constraint(equalTo: background.trailingAnchor),
             handle.heightAnchor.constraint(equalToConstant: Self.handleHeight),
-            handle.message.leadingAnchor.constraint(greaterThanOrEqualTo: pasteButton.trailingAnchor, constant: 6),
-            handle.message.trailingAnchor.constraint(lessThanOrEqualTo: dragAll.leadingAnchor, constant: -6),
+            handle.content.leadingAnchor.constraint(greaterThanOrEqualTo: pasteButton.trailingAnchor, constant: Self.handleGap),
+            handle.content.trailingAnchor.constraint(lessThanOrEqualTo: background.trailingAnchor, constant: -Self.toolbarInset),
 
             hideButton.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: Self.toolbarInset),
-            hideButton.widthAnchor.constraint(equalToConstant: 30),
+            hideButton.widthAnchor.constraint(equalToConstant: Self.hideButtonWidth),
             hideButton.heightAnchor.constraint(equalToConstant: 30),
             hideButton.centerYAnchor.constraint(equalTo: handle.centerYAnchor),
 
@@ -405,6 +424,22 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             guard let self else { return }
             selection = clear ? nil : ShelfSelection(ids, in: shelf.items, showsOrder: selection?.showsOrder == true)
         }
+        handleEndsAtDragAll.isActive = !dragAll.isHidden
+        updateUndoButton()
+    }
+
+    private func updateUndoButton() {
+        handle.offersUndo = undoCount > 0
+        guard undoCount > 0 else { return }
+        undoButton.title = "\(undoCount)件を元に戻す"
+        undoButton.toolTip = "外した\(undoCount)件を元に戻す"
+        undoButton.setAccessibilityLabel(undoButton.toolTip)
+        undoButton.imagePosition = .imageLeading
+        let start = Self.toolbarInset + Self.hideButtonWidth + 6 + pasteButton.intrinsicContentSize.width
+        let end = Self.toolbarInset + (dragAll.isHidden ? 0 : dragAll.fittingSize.width + Self.handleGap)
+        if start + Self.handleGap + undoButton.intrinsicContentSize.width + end > shelfLayout.size.width {
+            undoButton.imagePosition = .imageOnly
+        }
     }
 
     /// Shows the shelf's current items.
@@ -443,6 +478,12 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             handle.dismiss()
             strip.revealDuplicate(at: index)
         }
+    }
+
+    func confirmUndo(count: Int, at index: Int) {
+        guard isViewLoaded else { return }
+        strip.reveal(at: index)
+        handle.confirm(shelfLayout.compactTools ? "\(count)件復元" : "\(count)件を戻しました")
     }
 
     private func select(_ id: ShelfItem.ID, command: Bool) {
@@ -719,6 +760,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let preview = ShelfDragPreview(title: scope.title(count: available.count), detail: first.name.singleLineFilename, icon: icon)
         let draggingItems = available.map { NSDraggingItem(pasteboardWriter: $0.url as NSURL) }
         let ids = available.map(\.id)
+        onOffer?(available)
         beginDrag(draggingItems, preview: preview, event: event) { [weak self] operation in
             if !operation.isEmpty { self?.onTakeOut?(ids) }
         }
@@ -780,6 +822,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         return item
     }
 
+    @objc private func undo(_ sender: NSButton) {
+        onUndo?()
+    }
+
     @objc private func hide(_ sender: NSButton) {
         onHide?()
     }
@@ -824,31 +870,41 @@ private final class EmptyStateView: NSStackView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-/// Top strip that moves the panel. A grip is drawn in the middle.
+/// Top strip that moves the panel. A grip is drawn in the middle, unless a message or the undo button is there.
 private final class ShelfHandleView: NSView {
     static let gripWidth: CGFloat = 36
-    let message = settingsLabel("", size: 11, weight: .semibold)
+    let content = NSStackView()
+    private let message = settingsLabel("", size: 11, weight: .semibold)
+    private var undoButton: NSView?
     private var dismissal: Task<Void, Never>?
+    var offersUndo = false { didSet { update() } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         message.isHidden = true
         message.lineBreakMode = .byTruncatingTail
         message.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        message.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(message)
-        let center = message.centerXAnchor.constraint(equalTo: centerXAnchor)
+        content.addArrangedSubview(message)
+        content.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(content)
+        let center = content.centerXAnchor.constraint(equalTo: centerXAnchor)
         center.priority = .defaultLow
-        NSLayoutConstraint.activate([center, message.centerYAnchor.constraint(equalTo: centerYAnchor)])
+        NSLayoutConstraint.activate([center, content.centerYAnchor.constraint(equalTo: centerYAnchor)])
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func addUndo(_ button: NSView) {
+        undoButton = button
+        content.addArrangedSubview(button)
+        update()
+    }
 
     func confirm(_ text: String) {
         dismissal?.cancel()
         message.stringValue = text
         message.isHidden = false
-        needsDisplay = true
+        update()
         dismissal = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1.6))
             guard !Task.isCancelled else { return }
@@ -859,10 +915,18 @@ private final class ShelfHandleView: NSView {
     func dismiss() {
         dismissal?.cancel()
         message.isHidden = true
+        update()
+    }
+
+    private func update() {
+        undoButton?.isHidden = !offersUndo || !message.isHidden
         needsDisplay = true
     }
 
-    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard frame.contains(point) else { return nil }
+        return super.hitTest(point) as? NSButton ?? self
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
@@ -870,7 +934,7 @@ private final class ShelfHandleView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard message.isHidden else { return }
+        guard message.isHidden, !offersUndo else { return }
         let grip = NSRect(x: bounds.midX - Self.gripWidth / 2, y: bounds.midY - 2, width: Self.gripWidth, height: 4)
         NSColor.tertiaryLabelColor.setFill()
         NSBezierPath(roundedRect: grip, xRadius: 2, yRadius: 2).fill()

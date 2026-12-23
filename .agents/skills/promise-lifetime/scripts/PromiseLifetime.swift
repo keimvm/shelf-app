@@ -3,11 +3,43 @@ import AppKit
 private let names = ["A", "B"]
 
 private enum Step: Hashable {
-    case write(String), success(String), failure(String), remove(String), clear
+    case write(String), success(String), failure(String), remove(String), clear, undo, expire
+}
+
+/// What the user should find after some steps, regardless of what Shelf actually keeps.
+private struct Expected {
+    /// Delivered items on the shelf in the order of their arrival, and those the last removal can put back.
+    var shelf: [String] = []
+    var undoable: Set<String> = []
+    var deleted: Set<String> = []
+    private var arrivals: [String] = []
+
+    init(after steps: some Sequence<Step>) {
+        for step in steps {
+            switch step {
+            case .success(let name):
+                arrivals.append(name)
+                shelf.append(name)
+            case .remove(let name): takeOff([name])
+            case .clear: takeOff(Set(shelf))
+            case .undo:
+                shelf = arrivals.filter { shelf.contains($0) || undoable.contains($0) }
+                undoable = []
+            case .expire: takeOff([])
+            case .write, .failure: break
+            }
+        }
+    }
+
+    private mutating func takeOff(_ names: Set<String>) {
+        deleted.formUnion(undoable)
+        undoable = names
+        shelf.removeAll(where: names.contains)
+    }
 }
 
 // Enumerate provider and user actions independently of what Shelf actually keeps on disk.
-// A failure may leave a partial file. Only a delivered item can be removed by the user.
+// A failure may leave a partial file. Only a delivered item can be removed by the user, and put back once.
 private func schedules(after steps: [Step] = []) -> [[Step]] {
     var next: [Step] = []
     for name in names where !steps.contains(.success(name)) && !steps.contains(.failure(name)) {
@@ -15,10 +47,14 @@ private func schedules(after steps: [Step] = []) -> [[Step]] {
         next.append(.failure(name))
     }
     guard !next.isEmpty else { return [steps] }
-    if !steps.contains(.clear),
-       let item = names.first(where: { steps.contains(.success($0)) && !steps.contains(.remove($0)) }) {
-        next += [.remove(item), .clear]
+    let expected = Expected(after: steps)
+    if !steps.contains(.clear), !expected.shelf.isEmpty {
+        next.append(.clear)
+        if let item = names.first(where: { expected.shelf.contains($0) && !steps.contains(.remove($0)) }) {
+            next.append(.remove(item))
+        }
     }
+    if !expected.undoable.isEmpty { next += [.undo, .expire].filter { !steps.contains($0) } }
     return next.flatMap { schedules(after: steps + [$0]) }
 }
 
@@ -37,36 +73,32 @@ private struct PromiseLifetime {
         func file(_ name: String) -> URL { receiver(name).folder!.appendingPathComponent(name) }
 
         var pending = Set(names)
-        var delivered = Set<String>()
-        var protected = Set<String>()
+        var written = Set<String>()
         for (index, step) in steps.enumerated() {
             let trace = steps[...index].map { String(describing: $0) }.joined(separator: " → ")
             switch step {
             case .write(let name):
                 try Data(name.utf8).write(to: file(name))
-                protected.insert(name)
+                written.insert(name)
             case .success(let name), .failure(let name):
                 let success = step == .success(name)
                 await receiver(name).deliver(file(name), to: reader, error: success ? nil : CocoaError(.fileWriteUnknown))
                 pending.remove(name)
-                if success { delivered.insert(name) }
             case .remove(let name):
                 let url = file(name)
                 guard let item = controller.shelf.items.first(where: { $0.url == url }) else {
                     throw CheckError.unexpectedState(trace)
                 }
-                controller.remove([item.id], keepingFilesFor: 0)
-                delivered.remove(name)
-                protected.remove(name)
-            case .clear:
-                controller.clear()
-                protected.subtract(delivered)
-                delivered.removeAll()
+                controller.remove([item.id])
+            case .clear: controller.clear()
+            case .undo: controller.undoRemoval()
+            case .expire: controller.finishRemoval()
             }
 
             // A missed callback or missing shelf item would invalidate later user actions.
-            guard reader.pendingFileCount == pending.count,
-                  Set(controller.shelf.items.map(\.url)) == Set(delivered.map(file)) else {
+            let expected = Expected(after: steps[...index])
+            guard reader.pendingFileCount == pending.count, controller.undoCount == expected.undoable.count,
+                  controller.shelf.items.map(\.url) == expected.shelf.map(file) else {
                 throw CheckError.unexpectedState(trace)
             }
             for name in names {
@@ -77,7 +109,9 @@ private struct PromiseLifetime {
                         return "\(trace) — destination missing while \(name) is pending"
                     }
                 }
-                if protected.contains(name) {
+                if expected.deleted.contains(name) {
+                    if FileManager.default.fileExists(atPath: file(name).path) { return "\(trace) — file \(name) left behind" }
+                } else if written.contains(name) {
                     guard FileManager.default.fileExists(atPath: file(name).path),
                           try Data(contentsOf: file(name)) == Data(name.utf8) else {
                         return "\(trace) — file \(name) lost or changed"
@@ -98,7 +132,7 @@ private struct PromiseLifetime {
         }
         do {
             let traces = schedules()
-            guard traces.count == 74, Set(traces).count == 74 else { throw CheckError.incompleteEnumeration }
+            guard traces.count == 218, Set(traces).count == 218 else { throw CheckError.incompleteEnumeration }
             let work = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
             var total = 0, failures = 0
             var examples = Set<String>()

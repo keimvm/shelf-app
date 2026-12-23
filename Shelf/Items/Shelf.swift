@@ -72,9 +72,31 @@ final class Shelf {
 
     @discardableResult
     func remove(_ ids: [ShelfItem.ID]) -> [ShelfItem] {
-        guard !items.isEmpty, !ids.isEmpty else { return [] }
+        removeForUndo(ids)?.items ?? []
+    }
+
+    /// Items taken off together, with what putting them back needs. Their originals stay accessible while it lives.
+    final class Removal {
+        let items: [ShelfItem]
+        fileprivate let order: [ShelfItem.ID]
+        fileprivate var accessedURLs: [ShelfItem.ID: URL] = [:]
+        fileprivate var opened: Set<ShelfItem.ID> = []
+
+        fileprivate init(_ items: [ShelfItem], order: [ShelfItem.ID]) {
+            self.items = items
+            self.order = order
+        }
+
+        deinit {
+            accessedURLs.values.forEach { $0.stopAccessingSecurityScopedResource() }
+        }
+    }
+
+    func removeForUndo(_ ids: [ShelfItem.ID]) -> Removal? {
+        guard !items.isEmpty, !ids.isEmpty else { return nil }
+        let order = items.map(\.id)
         var removed: [ShelfItem] = []
-        if items.count == ids.count, items.elementsEqual(ids, by: { $0.id == $1 }) {
+        if order == ids {
             removed = items
             items.removeAll()
         } else {
@@ -85,17 +107,42 @@ final class Shelf {
                 return true
             }
         }
-        guard !removed.isEmpty else { return [] }
-        if items.isEmpty {
-            releaseAccess()
-        } else {
-            for item in removed {
+        guard !removed.isEmpty else { return nil }
+        let removal = Removal(removed, order: order)
+        for item in removed {
+            if openedDocuments[item.id] != nil {
+                removal.opened.insert(item.id)
                 stopObserving(item.id)
-                accessedURLs.removeValue(forKey: item.id)?.stopAccessingSecurityScopedResource()
             }
+            removal.accessedURLs[item.id] = accessedURLs.removeValue(forKey: item.id)
         }
         onChange?()
-        return removed
+        return removal
+    }
+
+    /// Puts items back at their old places, before the ones added since. An original that was added again
+    /// stays one item and takes its old place. Returns the index of the first item put back.
+    @MainActor @discardableResult
+    func restore(_ removal: Removal) -> Int {
+        accessedURLs.merge(removal.accessedURLs) { current, _ in current }
+        removal.accessedURLs.removeAll()
+        items = items.map(refreshed(_:))
+        let added = Dictionary(items.compactMap { item in item.original.map { ($0.location, item) } },
+                               uniquingKeysWith: { first, _ in first })
+        let restored = removal.items.map { item -> ShelfItem in
+            let item = refreshed(item)
+            guard let original = item.original, let again = added[original.location] else { return item }
+            accessedURLs.removeValue(forKey: item.id)?.stopAccessingSecurityScopedResource()
+            return again
+        }
+        let byID = items.byID.merging(zip(removal.items.map(\.id), restored)) { current, _ in current }
+        var placed: Set<ShelfItem.ID> = []
+        items = (removal.order.compactMap { byID[$0] } + items).filter { placed.insert($0.id).inserted }
+        onChange?()
+        for case .file(let reference) in restored where removal.opened.contains(reference.id) {
+            observeSaves(of: reference)
+        }
+        return items.firstIndex { $0.id == restored.first?.id } ?? 0
     }
 
     /// Follows moved or renamed originals and marks deleted ones missing (F10), for display only.

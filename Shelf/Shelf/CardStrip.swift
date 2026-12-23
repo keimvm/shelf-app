@@ -96,11 +96,17 @@ final class CardStrip: NSScrollView {
         scrolled()
     }
 
-    func revealDuplicate(at index: Int) {
+    @discardableResult
+    func reveal(at index: Int) -> NSRect? {
         let path = IndexPath(item: index, section: 0)
-        guard let frame = cards.layoutAttributesForItem(at: path)?.frame else { return }
+        guard let frame = cards.layoutAttributesForItem(at: path)?.frame else { return nil }
         cards.scrollToVisible(frame.insetBy(dx: -ShelfLayout.inset, dy: 0))
         cards.layoutSubtreeIfNeeded()
+        return frame
+    }
+
+    func revealDuplicate(at index: Int) {
+        guard let frame = reveal(at: index) else { return }
 
         duplicateBadge?.removeFromSuperview()
         let badge = DuplicateBadge(over: contentView.convert(frame, from: cards))

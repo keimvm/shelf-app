@@ -14,6 +14,11 @@ final class GeneratedFileTests {
         controller = ShelfController(storage: files.storage)
     }
 
+    private func clear() {
+        controller.clear()
+        controller.finishRemoval()
+    }
+
     private func put(_ text: String) throws -> URL {
         try clipboard.dropText(text, into: shelf, using: controller.reader).url
     }
@@ -29,7 +34,10 @@ final class GeneratedFileTests {
         let view = ShelfViewController(shelf: shelf, reader: controller.reader)
         let window = view.makeTestWindow()
         defer { window.close() }
-        view.onRemove = { [controller] in controller.remove($0, keepingFilesFor: 0) }
+        view.onRemove = { [controller] in
+            controller.remove($0)
+            controller.finishRemoval()
+        }
         let first = try #require(try view.cell(0).view as? ShelfDragOriginView)
         let menu = try #require(first.onMenu?())
         #expect(menu.item(withTitle: "Finder に表示")?.isEnabled == false)
@@ -44,14 +52,16 @@ final class GeneratedFileTests {
         let url = try put("Report")
         try manager.removeItem(at: url)
         try Data("unrelated".utf8).write(to: url)
-        controller.clear()
+        clear()
         #expect(try String(contentsOf: url, encoding: .utf8) == "unrelated")
     }
 
     @Test func delayedCleanupLeavesANewFileAtTheOldPath() async throws {
+        let controller = ShelfController(storage: files.storage, waits: .init(undo: 0.02))
         let old = try put("Note\nfirst")
         let control = try put("Control")
-        controller.remove(shelf.items.map(\.id), keepingFilesFor: 0.02)
+        controller.shelf.append(shelf.items)
+        controller.clear()
         #expect(manager.fileExists(atPath: control.path))
         try manager.moveItem(at: old, to: files.storage.root.appendingPathComponent("moved.txt"))
         let new = try put("Note\nsecond")
@@ -62,7 +72,7 @@ final class GeneratedFileTests {
         }
         #expect(!manager.fileExists(atPath: control.path))
         #expect(try String(contentsOf: new, encoding: .utf8) == "Note\nsecond")
-        controller.clear()
+        clear()
         #expect(!manager.fileExists(atPath: new.path))
     }
 
@@ -75,7 +85,7 @@ final class GeneratedFileTests {
         #expect(throws: (any Error).self) { try file.readText() }
         shelf.refreshFiles()
         #expect(shelf.items.map(\.isAvailable) == [false])
-        controller.clear()
+        clear()
         files.storage.removeAll()
         #expect(try manager.destinationOfSymbolicLink(atPath: file.url.path) == moved.path)
         #expect(try String(contentsOf: moved, encoding: .utf8) == "Note")
@@ -122,7 +132,7 @@ final class GeneratedFileTests {
             try manager.removeItem(at: text)
             try Data("other".utf8).write(to: text)
         }
-        controller.clear()
+        clear()
         #expect(!manager.fileExists(atPath: picture.path))
         if replace {
             files.storage.removeAll()
@@ -149,7 +159,7 @@ final class GeneratedFileTests {
         if afterRestart {
             TemporaryStorage(root: files.storage.root).removeAll()
         } else {
-            controller.clear()
+            clear()
         }
 
         #expect(!manager.fileExists(atPath: first.path))
@@ -169,7 +179,7 @@ final class GeneratedFileTests {
         try Data("owned".utf8).write(to: text)
         await receiver.deliver(package, to: controller.reader)
         #expect(shelf.items.filter(\.isAvailable).map(\.url) == [package])
-        controller.clear()
+        clear()
         #expect(!manager.fileExists(atPath: text.path))
         #expect(try manager.destinationOfSymbolicLink(atPath: link.path) == original.path)
         #expect(try String(contentsOf: original, encoding: .utf8) == "original")

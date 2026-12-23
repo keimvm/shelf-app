@@ -20,7 +20,8 @@ final class FilePromiseTests {
     }
 
     private func takeAll() {
-        controller.remove(shelf.items.map(\.id), keepingFilesFor: 0)
+        controller.clear()
+        controller.finishRemoval()
     }
 
     private func dropView() throws -> ShelfDropView {
@@ -271,6 +272,8 @@ final class FilePromiseTests {
         await first.deliver(to: reader)
 
         controller.clear()
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        controller.finishRemoval()
         #expect(!FileManager.default.fileExists(atPath: file.path))
         #expect(FileManager.default.fileExists(atPath: folder.path))
         #expect(controller.isVisible)
@@ -278,6 +281,36 @@ final class FilePromiseTests {
         await second.deliver(to: reader, error: CocoaError(.userCancelled))
         #expect(!FileManager.default.fileExists(atPath: folder.path))
         #expect(!controller.isVisible)
+    }
+
+    @Test func undoWhileReceivingKeepsTheOrderOfArrival() async throws {
+        let receiver = try reader.receive(["first.txt", "second.txt", "bad.txt"], into: shelf)
+        _ = try receiver.writeNextFile()
+        await receiver.deliver(to: reader)
+        controller.clear()
+        let second = try receiver.writeNextFile()
+        await receiver.deliver(to: reader)
+        controller.undoRemoval()
+        #expect(shelf.items.map(\.name) == ["first.txt", "second.txt"])
+        #expect(shelf.items.map(\.isAvailable) == [true, true])
+        await receiver.deliver(to: reader, error: CocoaError(.userCancelled))
+        #expect(controller.isVisible)
+        takeAll()
+        #expect(!FileManager.default.fileExists(atPath: second.deletingLastPathComponent().path))
+    }
+
+    @Test func aNewDropOntoAnEmptiedShelfKeepsItsFailureVisible() async throws {
+        let controller = ShelfController(storage: files.storage, waits: .init(emptied: 0.05))
+        defer { controller.hide() }
+        controller.pointer = { CGPoint(x: -1e6, y: 0) }
+        controller.show(near: .zero)
+        let note = try files.storage.write(Data("note".utf8), named: "note.txt")
+        controller.shelf.append([.generated(note, .text)])
+        controller.clear()
+        let receiver = try controller.reader.receive(["late.txt"], into: controller.shelf)
+        await receiver.deliver(to: controller.reader, error: CocoaError(.userCancelled))
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(controller.isVisible)
     }
 
     @Test func deferredHideFinishesWhenEveryPendingFileFails() async throws {

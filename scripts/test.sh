@@ -65,6 +65,9 @@ if [ "$#" -eq 0 ]; then
     set -- 'SettingsWindowTests/showingMinimizedSettingsRestoresThePanel()' \
         'ShelfControllerTests/reopeningDuringHideLeavesOneInteractiveShelf()' \
         'GeneratedFileTests/delayedCleanupLeavesANewFileAtTheOldPath()' \
+        'HandedOutFilesTests' \
+        'ShelfControllerTests/anEmptiedShelfOffersTheUndoAndHidesOnceThePointerLeaves()' \
+        'ShelfControllerTests/expiredUndoDeletesOnlyTheGeneratedFiles()' \
         'ZIPSelectionTests/cancelledWorkCannotPublishEvenWhenTheSameSelectionReturns(_:)'
     run_tests Shelf skip "$@" || status=$?
     run_tests MainRunLoop only "$@" || status=$?

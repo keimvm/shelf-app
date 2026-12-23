@@ -37,7 +37,7 @@ scripts/test.sh
 
 引数なしで Swift の全テスト、[File Promise の受信と削除の検証](../.agents/skills/promise-lifetime/SKILL.md)、[HTML 転送の検証用アプリ](../tests/result-lifetime/README.md)のビルド、[性能の計測コード](../tests/performance/README.md)の型検査と判定テストを並行して実行します。`ShelfTests` に宣言したテストの件数と、成功した件数が一致することも調べます。すべて成功すると終了コードは 0 です。テストのホストはショートカットを登録せず、利用中の一時ファイルも清掃しません。
 
-全件実行では、[最小化・再表示・遅延削除の 3 件](verification.md#39-全件テストとメインスレッドの待ち時間2026-12-21)と [ZIP 作成のキャンセル](verification.md#zip-作成のキャンセル)を、他のテストの後に別プロセスで 1 件ずつ実行します。Xcode から直接実行した場合や、テスト名を指定した場合は分けません。
+全件実行では、[最小化・再表示・遅延削除の 3 件](verification.md#39-全件テストとメインスレッドの待ち時間2026-12-21)、[ZIP 作成のキャンセル](verification.md#zip-作成のキャンセル)、時間の経過で一時ファイルやシェルフが消えることを待つテストを、他のテストの後に別プロセスで 1 件ずつ実行します。Xcode から直接実行した場合や、テスト名を指定した場合は分けません。
 
 設定画面のフォーカスとシェルフの開閉アニメーションのテストは、画面ロック中に失敗することがあります。全件を検証するときは Mac のロックを解除しておきます。
 
@@ -47,6 +47,7 @@ scripts/test.sh
 |---|---|
 | 一覧に追加した順序 | `scripts/test.sh 'ShelfModelTests/appendKeepsOrder()'` |
 | 取り出す原本と一時ファイルの識別 | `scripts/test.sh FileReferenceTests GeneratedFileTests` |
+| 渡した一時ファイルの利用の検出と削除 | `scripts/test.sh HandedOutFilesTests` |
 | テキストのコピーと Markdown | `scripts/test.sh TextCopyTests MarkdownTests` |
 | シェルフの操作と HTML・ZIP の転送 | `scripts/test.sh ShelfViewControllerTests ResultTransfersTests` |
 | ZIP の作成と展開、同名・差し替え・上限・キャンセル・選択変更 | `scripts/test.sh ZIPArchiveTests ZIPSelectionTests` |
@@ -61,7 +62,7 @@ scripts/test.sh
 scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemoved()'
 ```
 
-失敗したら、出力の `ShelfTests/ファイル名:行: テスト名: 内容` で場所を確認します。Xcode のテスト一覧に失敗の詳細がない場合は、テスト名と実行ログの ✘ の行を表示します。詳しい記録は、末尾に表示される検証用ディレクトリにあります。全件実行で分けた 4 件の結果は `MainRunLoop.xcresult`、その他の結果は `Shelf.xcresult` を Xcode で開いて確認できます。成功時はスクリプトがこのディレクトリを削除します。
+失敗したら、出力の `ShelfTests/ファイル名:行: テスト名: 内容` で場所を確認します。Xcode のテスト一覧に失敗の詳細がない場合は、テスト名と実行ログの ✘ の行を表示します。詳しい記録は、末尾に表示される検証用ディレクトリにあります。全件実行で分けたテストの結果は `MainRunLoop.xcresult`、その他の結果は `Shelf.xcresult` を Xcode で開いて確認できます。成功時はスクリプトがこのディレクトリを削除します。
 
 検証用のコピーを Computer Use で操作するときは、コピー専用の Bundle ID を指定します。アプリ名で指定すると、通常の Debug 版が開くことがあります。テスト用の Debug 版が LaunchServices に残った場合は、次のコマンドでその登録を解除します。
 
@@ -81,6 +82,9 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 - [HTML の転送中に再変換や終了を試す](../tests/result-lifetime/README.md#finder-に渡す)。Finder の 1 つのウインドウに保存先を並べます。
 - [ペーストで受信側に見える形式を調べる](../tests/paste/README.md)。一般クリップボードの試験は内容を上書きするため、専用の環境で行います。
 - [応答時間、待機負荷、メモリの増加を測る](../tests/performance/README.md)。カードの描画、項目の追加、取り出し、ZIP を変更したら、`--against origin/main` で前後を比べます。[基準機での実測と採用した基準](verification.md#44-待機負荷応答時間大量ファイルの基準852026-12-23)を参照してください。
+- [渡した一時ファイルを遅い受け取り先が読み終えられるか調べる](../tests/direct-drag/run.py)には、`/usr/bin/python3 tests/direct-drag/run.py` を実行します。約 5 分かかります。製品のドラッグ処理が書いた URL を、別の Sandbox で動く受信側が時間を変えて読みます。`--revision コミット` を付けると、そのコミットの製品コードで同じ表を作れます。
+- [渡した一時ファイルを Finder と Web ページに落とす](../tests/direct-drag/apps.py)には、画面のロックを解除して `/usr/bin/python3 tests/direct-drag/apps.py` を実行します。約 2 分かかります。最初の十数秒はポインタが自動で動くので、マウスに触れずに待ちます。同名のファイルがない専用フォルダと、40 MB のディスクイメージだけを使います。`--mail` を付けると、代わりにメールの新規メッセージに落とします。添付を手で戻して照合し、最後に保存せずに閉じます。送信はしません。
+- [容量不足、強制終了、再マウントを試す](../tests/storage-failure/run.py)には、`/usr/bin/python3 tests/storage-failure/run.py` を実行します。24 MB のディスクイメージだけを満杯にし、Mac のディスクは使い切りません。
 - [同時起動と異常終了後の清掃を調べる](../tests/storage-lifetime/run.py)には、タグ `v0.2.0` と `v0.3.0` のある作業ツリーで `/usr/bin/python3 tests/storage-lifetime/run.py` を実行します。毎回専用の Bundle ID を発行し、開発版のコピーと両タグの清掃処理を同じ Sandbox コンテナで動かします。
 
 初期のドラッグ実験や旧方式との比較は、[過去の試作を再現する手順](verification.md#過去の試作を再現する)を参照してください。

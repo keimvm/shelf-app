@@ -7,13 +7,23 @@ import AppKit
 final class ShelfController {
     /// Space between the cursor and the shelf shown beside it, so the item under the cursor stays in view.
     static let gap: CGFloat = 32
-    /// How long a generated file outlives its item after it was dragged out. The destination may still
-    /// be copying it after the drop.
-    static let temporaryFilesGrace: TimeInterval = 30
+
+    struct Waits {
+        /// How long a dragged out generated file stays after its receiver last used it (F9).
+        var handedOut: TimeInterval = 30
+        /// How long the last removal can be undone. Its generated files stay until then (F14).
+        var undo: TimeInterval = 30
+        /// How long a shelf emptied of generated files stays up to offer that (F7).
+        var emptied: TimeInterval = 10
+    }
 
     let shelf = Shelf()
     let reader: InboundReader
     private let transfers: ResultTransfers
+    private let handedOut: HandedOutFiles
+    private let waits: Waits
+    /// Where the pointer is. A shelf under it does not hide by itself.
+    var pointer: () -> CGPoint = { NSEvent.mouseLocation }
     var layout = ShelfLayout() {
         didSet {
             guard layout != oldValue, let panel, isVisible, let screen = panel.screen else { return }
@@ -33,10 +43,21 @@ final class ShelfController {
     private(set) var viewController: ShelfViewController?
     /// The shelf was emptied while promised files were still arriving; hide it if they leave it empty.
     private var emptiedWhileReceiving = false
+    private var removal: Shelf.Removal? {
+        didSet { viewController?.undoCount = undoCount }
+    }
+    /// How many items `undoRemoval` puts back.
+    var undoCount: Int { removal?.items.count ?? 0 }
+    /// Hides a shelf that was emptied by hand and stayed up to offer the undo.
+    private var delayedHide: DispatchWorkItem? {
+        willSet { delayedHide?.cancel() }
+    }
 
-    init(storage: TemporaryStorage, transfers: ResultTransfers = ResultTransfers()) {
+    init(storage: TemporaryStorage, transfers: ResultTransfers = ResultTransfers(), waits: Waits = Waits()) {
         reader = InboundReader(storage: storage)
         self.transfers = transfers
+        self.waits = waits
+        handedOut = HandedOutFiles(storage: storage, grace: waits.handedOut)
         shelf.onChange = { [weak self] in
             guard let self else { return }
             if viewController?.isViewLoaded == true { viewController?.reload() }
@@ -45,7 +66,11 @@ final class ShelfController {
         reader.onPendingFilesChanged = { [weak self] in
             guard let self else { return }
             if viewController?.isViewLoaded == true { viewController?.updatePromiseStatus() }
-            if emptiedWhileReceiving { hideIfEmpty() }
+            if emptiedWhileReceiving {
+                hideIfEmpty()
+            } else if reader.pendingFileCount > 0 {
+                delayedHide = nil
+            }
         }
     }
 
@@ -54,6 +79,7 @@ final class ShelfController {
     /// Shows the shelf beside `point` (global, bottom-left origin), kept inside that screen. A shelf
     /// already on screen comes over to `point` unless it is under it. The app is not activated (F4).
     func show(near point: CGPoint) {
+        delayedHide = nil
         if contains(point) { return }
         motion.finish()
         let screen = NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) } ?? NSScreen.main
@@ -72,6 +98,7 @@ final class ShelfController {
     }
 
     func hide() {
+        delayedHide = nil
         guard let panel, isVisible else { return }
         viewController?.quickLookPanel?.close()
         motion.finish()
@@ -83,24 +110,60 @@ final class ShelfController {
         isVisible ? hide() : show(near: point)
     }
 
-    func remove(_ ids: [ShelfItem.ID], keepingFilesFor delay: TimeInterval) {
-        let generated = shelf.remove(ids).compactMap { item -> GeneratedFile? in
-            if case .generated(let file, _) = item { file } else { nil }
-        }
-        if !generated.isEmpty {
-            if delay > 0 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [storage = reader.storage] in
-                    generated.forEach(storage.discard)
-                }
-            } else {
-                generated.forEach(reader.storage.discard)
+    /// Takes off items that a drag delivered.
+    func takeOut(_ ids: [ShelfItem.ID]) {
+        delayedHide = nil
+        handedOut.release(shelf.remove(ids).compactMap(\.generatedFile))
+        hideIfEmpty()
+    }
+
+    /// Takes off items at the user's request. `undoRemoval` can put them back until the next one (F14).
+    func remove(_ ids: [ShelfItem.ID]) {
+        if let next = shelf.removeForUndo(ids) {
+            delayedHide = nil
+            finishRemoval()
+            removal = next
+            DispatchQueue.main.asyncAfter(deadline: .now() + waits.undo) { [weak self, weak next] in
+                if let next, self?.removal === next { self?.finishRemoval() }
+            }
+            if hidesWhenEmpty, shelf.items.isEmpty, isVisible, next.items.contains(where: { $0.generatedFile != nil }) {
+                hideLater()
             }
         }
         hideIfEmpty()
     }
 
     func clear() {
-        remove(shelf.items.map(\.id), keepingFilesFor: 0)
+        remove(shelf.items.map(\.id))
+    }
+
+    func undoRemoval() {
+        guard let removal else { return }
+        delayedHide = nil
+        self.removal = nil
+        let index = shelf.restore(removal)
+        viewController?.confirmUndo(count: removal.items.count, at: index)
+    }
+
+    /// Gives up the undo and deletes the generated files kept for it.
+    func finishRemoval() {
+        removal?.items.compactMap(\.generatedFile).forEach(reader.storage.discard)
+        removal = nil
+        if delayedHide != nil {
+            delayedHide = nil
+            hideIfEmpty()
+        }
+    }
+
+    private func hideLater() {
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if contains(pointer()) { return hideLater() }
+            delayedHide = nil
+            hideIfEmpty()
+        }
+        delayedHide = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + waits.emptied, execute: work)
     }
 
     /// Whether `point` (global, bottom-left origin) is over the shelf. Used to keep shakes over it from
@@ -113,17 +176,20 @@ final class ShelfController {
     /// Hides an empty shelf, waiting for promised files that are still arriving (F7).
     private func hideIfEmpty() {
         emptiedWhileReceiving = shelf.items.isEmpty && reader.pendingFileCount > 0
-        if hidesWhenEmpty && shelf.items.isEmpty && !emptiedWhileReceiving { hide() }
+        if hidesWhenEmpty && shelf.items.isEmpty && !emptiedWhileReceiving && delayedHide == nil { hide() }
     }
 
     private func makePanel(layout: ShelfLayout) -> ShelfPanel {
         let controller = ShelfViewController(shelf: shelf, reader: reader, transfers: transfers)
         controller.shelfLayout = layout
         controller.toolSettings = toolSettings
+        controller.undoCount = undoCount
         controller.onHide = { [weak self] in self?.hide() }
-        controller.onTakeOut = { [weak self] ids in self?.remove(ids, keepingFilesFor: Self.temporaryFilesGrace) }
-        controller.onRemove = { [weak self] ids in self?.remove(ids, keepingFilesFor: 0) }
+        controller.onOffer = { [weak self] items in self?.handedOut.offer(items.compactMap(\.generatedFile)) }
+        controller.onTakeOut = { [weak self] ids in self?.takeOut(ids) }
+        controller.onRemove = { [weak self] ids in self?.remove(ids) }
         controller.onClear = { [weak self] in self?.clear() }
+        controller.onUndo = { [weak self] in self?.undoRemoval() }
         let panel = ShelfPanel(contentRect: controller.view.frame)
         controller.onSizeChange = { [weak controller, weak panel] in
             guard let controller, let panel, let screen = panel.screen else { return }
