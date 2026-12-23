@@ -29,6 +29,7 @@ final class Gallery: NSObject, NSApplicationDelegate {
     }
 
     private struct Failure: Error { let message: String }
+    private struct TooLarge: Error { let size: NSSize }
 
     private let mode: Mode
     private let output: URL
@@ -36,6 +37,8 @@ final class Gallery: NSObject, NSApplicationDelegate {
     private var report: [String] = []
     private var problems = 0
     private var images: [(shot: Shot, contrast: Double)] = []
+    /// What the screen has no room for.
+    private var missing: [String] = []
 
     init(mode: Mode, output: URL) {
         self.mode = mode
@@ -52,7 +55,7 @@ final class Gallery: NSObject, NSApplicationDelegate {
                 problems += 1
             }
             try? FileManager.default.removeItem(at: files)
-            exit(problems == 0 ? 0 : 1)
+            exit(problems == 0 && missing.isEmpty ? 0 : 1)
         }
     }
 
@@ -68,7 +71,15 @@ final class Gallery: NSObject, NSApplicationDelegate {
             }
         }
         for layout in [ShelfLayout(columns: 2, cardSize: .tiny), ShelfLayout(columns: 6, cardSize: .large)] {
-            for state in ShelfState.allCases { try await save(Shot(state: state, layout: layout)) }
+            for state in ShelfState.allCases {
+                let shot = Shot(state: state, layout: layout)
+                do {
+                    try await save(shot)
+                } catch let error as TooLarge {
+                    missing.append(shot.name)
+                    note("撮れません  \(shot.name)  \(Int(error.size.width))×\(Int(error.size.height)) pt")
+                }
+            }
         }
         if mode == .screen {
             for options in [[], [DisplayOption.motion]] as [Set<DisplayOption>] {
@@ -79,7 +90,10 @@ final class Gallery: NSObject, NSApplicationDelegate {
         }
         let worst = images.min { $0.contrast < $1.contrast }!
         note("画像 \(images.count) 枚  文字の最小コントラスト \(format(worst.contrast)) (\(worst.shot.name))")
-        note(problems == 0 ? "PASS" : "FAIL \(problems) か所")
+        if !missing.isEmpty, let area = NSScreen.screens.first?.visibleFrame {
+            note("\(missing.count) 枚は、\(Int(area.width))×\(Int(area.height)) pt の画面に収まらず撮っていない")
+        }
+        note(problems > 0 ? "FAIL \(problems) か所" : missing.isEmpty ? "PASS" : "未完了")
         try report.joined(separator: "\n").write(to: output.appendingPathComponent("report.txt"), atomically: true, encoding: .utf8)
         try writeIndex()
     }
@@ -110,7 +124,10 @@ final class Gallery: NSObject, NSApplicationDelegate {
         guard let screen = NSScreen.screens.first else { throw Failure(message: "画面がありません") }
         let area = screen.visibleFrame
         guard panel.frame.width <= area.width, panel.frame.height <= area.height else {
-            throw Failure(message: "\(shot.name) は \(Int(panel.frame.width))×\(Int(panel.frame.height)) pt で、画面に収まりません")
+            let size = panel.frame.size
+            await sample.close()
+            panel.close()
+            throw TooLarge(size: size)
         }
         panel.setFrameOrigin(NSPoint(x: (area.midX - panel.frame.width / 2).rounded(), y: (area.midY - panel.frame.height / 2).rounded()))
         let backdrop = NSWindow(contentRect: panel.frame.insetBy(dx: -40, dy: -40).intersection(screen.frame), styleMask: .borderless,
