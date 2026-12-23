@@ -34,6 +34,7 @@ Okineko（旧名 Shelf）の設計で判断が分かれた箇所を、実験と�
 | シェイクで出した空のシェルフをいつ隠せるか。開閉の途中で操作すると跳ばないか | [開閉中の操作 §50](#50-シェイクで出した空のシェルフと開閉中の操作772026-12-23)。跳びを 5 通り再現した。別のアプリからのドラッグで Esc の通知順を記録し、同じ順序で修正を確かめた | [実ドラッグの途中での開閉](../tests/shelf-window/README.md)・[閉じる条件のテスト](../ShelfTests/ShakenShelfTests.swift)・[演出のテスト](../ShelfTests/ShelfMotionTests.swift) |
 | 複数の画面の端、画面を外したとき、猫が隠れたメニューバーで、シェルフと設定画面はどこに出るか | [画面の構成と位置 §51](#51-複数の画面spacesフルスクリーンでの位置782026-12-23)。実画面と仮想画面の端、フルスクリーンと Space の切り替えを確認した。Stage Manager で設定の最小化に失敗した | [画面と Space の検証](../tests/displays/README.md) |
 | 応答時間、待機負荷、メモリはどの程度か | [性能の基準 §44](#44-待機負荷応答時間大量ファイルの基準852026-12-23)。初回と反復、変更前との比較、30 分のヒープ傾向。[常用版の記録](#常用版の記録2026-12-24)はアプリの終了により 24 時間未満 | [性能の計測](../tests/performance/README.md) |
+| ログにファイル名や本文が残らないか。利用者がログを書き出して渡せるか | [診断ログ §52](#52-診断ログに残る情報942026-12-24)。Release 版で 15 件の失敗を起こし、配布中の版と比べた。消した一時ファイルのパスは macOS 側に残っていたため、保存先を変えた | [ログの検証](../tests/logs/README.md) |
 
 ### 現行版の判断に使うときの注意
 
@@ -2331,3 +2332,94 @@ macOS 27.3（26C62）、Apple Silicon、Xcode 27.3。内蔵画面 1800 × 1169 p
 - 手元では Space の切り替え 6 回で、画面構成の通知は 1 度も来なかった。外部画面の作業領域の高さは、1410 pt のほかに 1440 pt の時間帯があった。フルスクリーンの Space でメニューバーの分だけ広がったとすれば（推測）、画面の上端に出したシェルフが、デスクトップに戻ったときにメニューバーと重なるおそれがある。
 - 「ログイン時に開く」と、macOS がログイン時にアプリを開き直す機能が重なったとき、再オープンとして設定画面が出ないか。
 - 実際のケーブルの抜き差し、スリープからの復帰、Sidecar、macOS 14〜26。
+
+## 52. 診断ログに残る情報（#94、2026-12-24）
+
+macOS 27.3（26C62）、Apple Silicon、Xcode 27.3、管理者アカウント。仕様は PRD の [N11](PRD.md#6-非機能要件) に反映した。
+
+### 52.1 ログの棚卸し
+
+subsystem は `dev.keimvm.Shelf`。`print` や `NSLog` による出力、文字列を埋め込んだ `fatalError` は、どの版にもない。
+
+| 記録する時点 | 配布中の v0.3.0 | 変更前（`f254adc`） | 変更後 |
+|---|---|---|---|
+| 起動 | `Launched` | 同じ | 同じ |
+| 一時フォルダを確保できない | 記録しない | エラーの説明文（`<private>`） | `Could not claim the shelf directory: NSPOSIXErrorDomain 35` |
+| 他のアプリでのドラッグの開始と終了 | `External drag began`、`External drag ended` | 同じ | 同じ |
+| ドラッグの監視を始められない | `Global mouse monitor could not be installed` | 同じ | 同じ |
+| シェイク | `Shake at (900.156250, 565.281250) sensitivity=standard` | 同じ | `Shake: standard` |
+| 項目が届く | `Received 2 item(s): file,text` | 同じ | `Received 2: file,text` |
+| 取り出しの開始と終了 | `Drag out began with 1 item(s): text`、`Drag out ended with operation 1` | 同じ | `Drag out began 1: text`、`Drag out ended with operation: 1` |
+| 受信先を作れない、File Promise が届かない、テキストやリンクを保存できない | **エラーの説明文** | **エラーの domain** と番号 | `Promised file failed: NSCocoaErrorDomain 640 < NSPOSIXErrorDomain 28` |
+| 届いたファイルの所有を記録できない | 届かない場合と同じ行 | `Could not record promised file` と domain、番号 | 同じ文と、既知の domain、番号 |
+| HTML や ZIP を渡せない | 記録しない | `Could not write a result` と domain、番号 | 同じ文と、既知の domain、番号 |
+
+- 太字とシェイクの座標は公開の値として残る。File Promise のエラーは提供元のアプリが作るため、説明文だけでなく domain も任意の文字列になる。
+- 変更後は、Cocoa、POSIX、OSStatus、URL の 4 種類以外の domain を `other` と書く。`<` の右は原因のエラーで、4 段まで残す。「保存できない」だけでは分からない容量不足を、`NSPOSIXErrorDomain 28` で区別できる。
+- 項目の種類は `file`、`promise`、`text`、`webURL` の固定語で、拡張子は含まない。
+- シェイクは notice から info に下げた。長く残るのは失敗だけになる（§52.5）。
+
+### 52.2 Release 版での実測
+
+[検証ツール](../tests/logs/README.md)で、毎回変わる識別用の文字列をファイル名、フォルダ名、本文、リンク、エラーの domain・説明文・付加情報に入れた。受信と保存の失敗 10 件、HTML の転送の失敗 3 件、起動の失敗 2 件を起こした。通常の起動と、`<private>` の値も表示させた起動の両方で調べた。
+
+| 版 | 製品のログ | 見つかったもの |
+|---|---:|---|
+| v0.3.0 | 21 行 | シェイクの座標、提供元が付けた説明文、保存に失敗した場所のファイル名とフォルダ名 |
+| 変更前（`f254adc`） | 25 行 | シェイクの座標、提供元が付けた domain |
+| 変更後 | 25 行 | 0 件。期待した 25 行がすべて出た（4 回とも同じ） |
+
+識別用の文字列、座標、パス、URL、利用者名、ホスト名を調べた。検証用のコードが書いた対照の行は毎回検出した。`<private>` の表示を許しても、変更後の結果は変わらなかった。隠す値を渡していないため。
+
+ドラッグの代役と、通る製品コードの範囲は[ツールの説明](../tests/logs/README.md#製品の経路をどこまで通るか)に示した。
+
+### 52.3 macOS とライブラリが書くログ
+
+同じプロセスで動く AppKit、クイックルック、Sparkle などのログ約 7,600〜8,200 行（変更後、1 回の起動）も調べた。
+
+- **通常の起動**　識別用の文字列も座標も 0 件。
+- **`<private>` も表示させた起動**　原本の名前とフォルダ名が 63 行に出た。原本を置く操作とクイックルックで、`com.apple.CFPasteboard`、`com.apple.FileURL`、`com.apple.foundation.filecoordination`、`com.apple.quicklook` が書いた。本文、リンク、File Promise の名前、座標は出ない。
+
+ファイルを開く、共有するといった macOS の機能を使う限り、製品の側からは止められない。値の表示は環境変数 `OS_ACTIVITY_DT_MODE=1` で許した。Mac 全体では[構成プロファイル](https://developer.apple.com/documentation/devicemanagement/systemlogging)で許せるとされるが、試していない。
+
+### 52.4 消した一時ファイルのパスを Spotlight が記録する
+
+ファイルを消した後で、Spotlight の `mds` が次の行を**公開の値、error レベル**で残すことがあった。一時ファイルの名前には、テキストの 1 行目、リンクのページ名、提供元が付けたファイル名を使うため、内容の一部と利用者名が読める。
+
+```text
+mds [com.apple.libsystem.sandbox:] sandbox_extension_issue_file failed for /System/Volumes/Data/Users/利用者名/Library/Containers/…/Data/tmp/Shelves/テキストの1行目.txt: 2 (No such file or directory)
+```
+
+- §52.2 と同じ操作では、v0.3.0 と変更前の `f254adc` のどちらも 2 回中 2 回、テキスト、リンク、File Promise の 3 ファイルが記録された。v0.3.0 では、終了の約 20 秒後に書かれた回があった。
+- 出方にはむらがある。ログだけを直して保存先を変える前の版では、同じ操作で 2 回中 1 回、普通に起動して終了した 8 回のうち 3 回で記録され、別の 7 回では 0 回だった。
+- Sandbox の小さなアプリから、`Items` と `Items.noindex` に同じ内容のファイルを同時に書き、0.02〜8 秒後に消した。1,440 件ずつのうち、`Items` は 101 件記録され、`Items.noindex` は 0 件だった。記録されたのは、書いてから約 1 秒以内に消したものだけだった。
+
+保存先を `Okineko/Items.noindex/` に変えた。変更後の 4 回の計測では、終了から 1 分以上たっても `mds` の行はない。同時起動、強制終了、容量不足、再マウントの検証（[storage-lifetime](../tests/storage-lifetime/run.py)、[storage-failure](../tests/storage-failure/run.py)）も成功した。
+
+フォルダ名の末尾が `.noindex` なら Spotlight が調べないことは、この Mac での観測に基づく。Spotlight が調べる前に消えたファイルを記録する、という理由は推測。`Items/` は配布していない開発版だけが使ったため、残った中身は移行も清掃もしない。
+
+### 52.5 ログを書き出して共有する
+
+サポートで足りない情報があるときの手順。問題の操作をもう一度行い、すぐにターミナルで実行する。
+
+```sh
+/usr/bin/log show --last 10m --info --predicate 'subsystem == "dev.keimvm.Shelf"' --style compact > ~/Okineko-log.txt
+open -e ~/Okineko-log.txt
+```
+
+テキストエディットで内容を確かめ、見せたくない行を消してから、利用者が自分で送る。
+
+- **`/usr/bin/` を省かない**　ターミナルの標準の zsh には同じ名前の組み込みコマンドがあり、`log show` だけでは `too many arguments` と出て終わる。
+- **出力の内容**　約 2 秒で終わる。各行は時刻、レベル、アプリ名、プロセスとスレッドの番号、分類、文。変更後の版の出力に、利用者名、ホスト名、パスは 0 件だった。該当する行がなければ見出しだけになる。
+- **v0.3.0 の出力**　エラーの説明文にファイル名やフォルダ名が、シェイクの行に座標が入り得る。
+- **残る期間**　失敗（error）は約 15 時間前の分も残っていた。操作の記録（info）は 1 分半で消えた回と、数分後まで残った回がある。`--last 10m` としたのはこのため。どちらも macOS が決め、保証はない。debug は残らない。
+- **求めないもの**　sysdiagnose には、ほかのアプリや §52.4 のようなログも入る。`--style ndjson` はアプリのパスを含むので使わない。
+- **コンソール.app**　**アクション** メニューで情報メッセージを含め、開いている間のログを見られる。[管理者でない場合は管理者の名前とパスワードが要る](https://support.apple.com/guide/console/cnsl1012/mac)。過去の分は表示されないため、案内には使わない。
+
+### 52.6 未確認
+
+- 管理者でないアカウントでの書き出し。ログの保存先 `/var/db/diagnostics` は管理者のグループだけが読める権限なので、読めない可能性が高い（推測）。その場合はログを求めず、操作と画面の文だけで調べる。
+- 実際のドラッグで AppKit が File Promise を受け渡すときのログ。検証では代役を使った。
+- 構成プロファイルで `<private>` の表示を許した状態、sysdiagnose の中身。
+- `open -e` の動作。利用中の Mac の入力先を奪うため実行していない。
+- macOS 14〜26、Intel。
