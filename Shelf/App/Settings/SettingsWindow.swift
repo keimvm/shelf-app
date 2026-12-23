@@ -136,10 +136,21 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
     override func showWindow(_ sender: Any?) {
         guard let window else { return }
+        moveWithinReach(window)
         if window.isMiniaturized { window.deminiaturize(sender) }
         window.level = .floating
         super.showWindow(sender)
         window.orderFrontRegardless()
+    }
+
+    /// AppKit moves a closed window back onto a screen, but of a minimized or open one it can leave only 40 points in
+    /// view (verification.md §51). A window whose center is in view stays where the user put it.
+    private func moveWithinReach(_ window: NSWindow) {
+        let screens = ScreenArea.current
+        guard !screens.contains(where: { $0.visibleFrame.contains(window.frame.center) }),
+              let screen = screens.showing(window.frame) else { return }
+        let frame = window.frame.fitted(in: screen.visibleFrame)
+        window.setFrameTopLeftPoint(CGPoint(x: frame.minX, y: frame.maxY))
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
