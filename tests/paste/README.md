@@ -12,11 +12,13 @@
 tests/paste/build.sh
 ```
 
-スクリプトは両アプリをビルドし、署名を検証する。続いて同一プロセスの `Paste test` と、別プロセスの Source と Paste による `exchange` を実行する。どちらも専用ボードを使い、ウインドウは表示しない。
+スクリプトは両アプリをビルドし、署名を検証する。Source だけをビルドするときは `tests/paste/build.sh Source` を使う。続いて同一プロセスの `Paste test` と、別プロセスの Source と Paste による `exchange` を実行する。どちらも専用ボードを使い、ウインドウは表示しない。
 
 `failures=0`、`sandbox=true`、`PASS no-outside-reads` と 10 種類の `PASS exchange` を確認する。下表の混在試料ではすべて `accepted=0`、`outside=0` になる。`outside-control=1` は計測器の確認用に、空の専用ボードをペースト操作の外から 1 回読んだ結果。通常の集計には含めない。
 
 ## 一般クリップボードでの実機確認
+
+製品の通し操作は[専用の Mac での検証](../clipboard/README.md)で自動的に確かめる。ここでは試作のパネルを手で操作する。
 
 **Source のサンプルボタンと Paste の「本文をコピー」は一般クリップボードを上書きする。** 以前の内容は保存・復元しない。検証用の環境で行う。確認中にほかのデータをコピーしない。両アプリのログは標準出力に出る。
 
