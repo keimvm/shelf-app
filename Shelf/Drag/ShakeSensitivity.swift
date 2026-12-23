@@ -17,6 +17,14 @@ enum ShakeSensitivity: String, CaseIterable, Sendable {
         }
     }
 
+    var logName: StaticString {
+        switch self {
+        case .standard: "standard"
+        case .high: "high"
+        case .highest: "highest"
+        }
+    }
+
     /// Direction reversals needed within `timeWindow`.
     var requiredReversals: Int {
         switch self {

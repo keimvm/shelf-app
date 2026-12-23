@@ -1,6 +1,5 @@
 import AppKit
 import Carbon.HIToolbox
-import os
 
 final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     static let handleHeight: CGFloat = 55
@@ -99,7 +98,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private let transfers: ResultTransfers
     private let suppliedClipboard: (any ShelfClipboard)?
     private var clipboard: any ShelfClipboard { suppliedClipboard ?? NSPasteboard.general }
-    private let log = Logger(subsystem: "dev.keimvm.Shelf", category: "shelf")
+    private let log = DiagnosticLog("shelf")
     private let handle = ShelfHandleView()
     private lazy var undoButton = ShelfButton("", symbol: "arrow.uturn.backward", radius: 16,
                                               target: self, action: #selector(undo(_:)))
@@ -201,7 +200,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             self?.isDropping = true
             defer { self?.isDropping = false }
             return reader.read(pasteboard, onSaveFailure: { self?.failure = ShelfNotice(refusedDrop: $0) }) { [weak self] items in
-                log.info("Received \(items.count) item(s): \(items.map(\.kindDescription).joined(separator: ","), privacy: .public)")
+                log.info("Received", items.map(\.logName))
                 let result = shelf.append(items)
                 self?.confirm(result, done: self?.isDropping == true ? "追加" : "受信")
             }
@@ -872,7 +871,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         beginDrag(draggingItems, preview: preview, event: event) { [weak self] operation in
             if !operation.isEmpty { self?.finishTakingOut(available) }
         }
-        log.info("Drag out began with \(available.count) item(s): \(available.map(\.kindDescription).joined(separator: ","), privacy: .public)")
+        log.info("Drag out began", available.map(\.logName))
     }
 
     /// An original can be deleted, cut off or replaced by a save while it is dragged. The destination may then have got
@@ -898,7 +897,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
         let source = ShelfDragSource(announcement: preview.announcement) { [weak self] source, operation in
             if self?.dragSource === source { self?.dragSource = nil }
-            self?.log.info("Drag out ended with operation \(operation.rawValue)")
+            self?.log.info("Drag out ended with operation", operation.rawValue)
             onEnd(operation)
         }
         dragSource = source

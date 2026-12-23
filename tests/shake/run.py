@@ -74,7 +74,7 @@ def application():
             CFBundleExecutable="OkinekoShake", CFBundleIdentifier="dev.keimvm.OkinekoShake", CFBundleName="シェイクの計測",
             CFBundlePackageType="APPL", CFBundleVersion="1", LSMinimumSystemVersion="14.0", LSUIElement=True)))
         subprocess.run(["codesign", "--sign", "-", contents.parent], check=True, stderr=subprocess.DEVNULL)
-    sources = [*sorted(Path("Shelf/Drag").glob("*.swift")),
+    sources = [*sorted(Path("Shelf/Drag").glob("*.swift")), Path("Shelf/Items/DiagnosticLog.swift"),
                *(HERE / f"{name}.swift" for name in ("Observer", "Session", "Stage", "Window", "Rehearsal", "main"))]
     return built("app", sources, make) / "OkinekoShake.app/Contents/MacOS/OkinekoShake"
 

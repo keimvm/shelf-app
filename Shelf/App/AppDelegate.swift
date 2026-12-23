@@ -1,5 +1,4 @@
 import AppKit
-import os
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -14,18 +13,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !isHostingTests else { return }
-        let logger = Logger(subsystem: "dev.keimvm.Shelf", category: "app")
+        let log = DiagnosticLog("app")
         let storage: TemporaryStorage
         do {
             storage = try TemporaryStorage()
         } catch {
-            logger.error("Could not claim the shelf directory: \(error.localizedDescription)")
+            log.error("Could not claim the shelf directory", error)
             NSApp.terminate(nil)
             return
         }
         self.storage = storage
         storage.removeAll()
-        logger.info("Launched")
+        log.info("Launched")
 
         let preferences = Preferences()
         NSApp.appearance = preferences.appearance.value

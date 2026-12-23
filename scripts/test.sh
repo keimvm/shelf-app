@@ -47,6 +47,12 @@ run_tests() {
     return "$code"
 }
 
+# DiagnosticLog takes no text made at run time, so nothing else may write to the log (N11).
+if grep -rnE '\b(Logger|OSLog|NSLog|os_log|print|debugPrint|dump)\(' Shelf --include='*.swift' | grep -v '^Shelf/Items/DiagnosticLog\.swift:' >&2; then
+    echo "ログの出力には DiagnosticLog を使ってください。" >&2
+    exit 1
+fi
+
 mkdir -p build
 work=$(mktemp -d build/tests.XXXXXXXX)
 status=0
