@@ -108,7 +108,7 @@ def launch(binary, name, *, crash=False):
             path = process.stdout.readline().strip()
             if path:
                 root = Path(path)
-                if root not in (tmp / "Shelves", tmp / "Okineko/Items") or (root / name).read_text() != name:
+                if root not in (tmp / "Shelves", tmp / "Okineko/Items.noindex") or (root / name).read_text() != name:
                     raise ValueError(path)
                 yield root / name
                 if crash:

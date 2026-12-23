@@ -108,7 +108,8 @@ final class TemporaryStorage {
         let fd = open(parent.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_EXLOCK | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         lock = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        root = parent.appendingPathComponent("Items", isDirectory: true)
+        // Without the suffix, Spotlight can log the full path of a file that is gone before it is indexed (verification.md §52).
+        root = parent.appendingPathComponent("Items.noindex", isDirectory: true)
     }
 
     nonisolated init(root: URL) {
