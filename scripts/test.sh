@@ -9,6 +9,7 @@ usage() {
 
 promises=.agents/skills/promise-lifetime/scripts/check.sh
 result_lifetime=tests/result-lifetime/run.sh
+appearance=tests/appearance/run.sh
 repeat=1
 case "$#:${1-}" in
     1:promises) exec "$promises" ;;
@@ -54,12 +55,17 @@ promises_pid=
 if [ "$#" -eq 0 ]; then
     "$promises" &
     promises_pid=$!
-    # Only builds the app; running it needs a drag by hand.
+    # Only build the apps; running them needs a drag by hand or the screen.
     "$result_lifetime" build &
     result_lifetime_pid=$!
+    "$appearance" build &
+    appearance_pid=$!
     # Check the Swift sources and the reporting rules. Measuring needs a quiet Mac.
     /usr/bin/python3 tests/performance/run.py check &
     performance_pid=$!
+    # Builds the app and checks the counting. Shaking needs a hand.
+    /usr/bin/python3 tests/shake/run.py check &
+    shake_pid=$!
     declared=$(grep -rhE '^[^/"]*@Test' ShelfTests | wc -l)
     # Other suites can occupy the main thread past these tests' deadlines.
     set -- 'SettingsWindowTests/showingMinimizedSettingsRestoresThePanel()' \
@@ -171,7 +177,9 @@ wait_for() {
 if [ -n "$promises_pid" ]; then
     wait_for "$promises_pid" "File Promise の検証"
     wait_for "$result_lifetime_pid" "HTML 転送の検証用アプリのビルド"
+    wait_for "$appearance_pid" "表示の比較用アプリのビルド"
     wait_for "$performance_pid" "性能の計測コードの確認"
+    wait_for "$shake_pid" "シェイクの計測ツールの確認"
 fi
 if [ "$status" -ne 0 ]; then
     echo "テストの記録は $work にあります。" >&2

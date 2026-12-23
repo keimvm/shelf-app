@@ -139,7 +139,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         shelf.undoRemoval()
     }
 
-    @objc private func showSettings() {
+    @objc func showSettings() {
         if settings == nil {
             let window = SettingsWindow(preferences: preferences, shelf: shelf, registeredShortcut: { [shelfHotKey] in
                 shelfHotKey.hotKey

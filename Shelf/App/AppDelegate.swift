@@ -7,7 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let resultTermination = ResultTermination()
     private let updater = AppUpdater()
     private weak var shelf: ShelfController?
-    private var statusItemController: StatusItemController?
+    var statusItemController: StatusItemController?
     /// The unit tests run inside this app. The app then leaves the user's shortcut and the
     /// files of another instance using the same container alone.
     private let isHostingTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -39,7 +39,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shelfHotKey.register(preferences.shelfHotKey)
 
         let dragMonitor = GlobalDragMonitor(sensitivity: { preferences.shakeSensitivity })
-        dragMonitor.onShake = { point in shelf.show(near: point) }
+        dragMonitor.onShake = { point in shelf.showForDrag(near: point) }
+        dragMonitor.onShakenDragEnd = { point in shelf.dragEnded(at: point) }
+        dragMonitor.onReset = { shelf.resetDrag() }
         dragMonitor.isOverShelf = { point in shelf.contains(point) }
         if preferences.isShakeEnabled { dragMonitor.start() }
 
@@ -51,6 +53,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shelf.onChange = { [weak statusItemController] in statusItemController?.update() }
         self.statusItemController = statusItemController
         updater.controller.startUpdater()
+    }
+
+    /// Opening the app again while it runs. This reaches the settings when the menu bar has no room for the cat (F19).
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        statusItemController?.showSettings()
+        return false
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

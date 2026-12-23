@@ -11,40 +11,60 @@ enum CatPunch {
     }
 
     func frame(at progress: CGFloat) -> Frame {
-        let tap, hit, up, settle, top: CGFloat
         switch self {
         case .opening:
-            tap = hump(progress, 0.03, 0.34, 0.72)
-            hit = hump(progress, 0.26, 0.39, 0.56)
+            let hit = hump(progress, 0.26, 0.39, 0.56)
             let remaining = 1 - ramp(progress, 0.05, 0.56)
-            up = 1 - remaining * remaining * remaining
-            settle = hump(progress, 0.39, 0.58, 0.82)
-            top = 13 * (1 - up) + 11 * hit - 5 * settle
+            let up = 1 - remaining * remaining * remaining
+            let settle = hump(progress, 0.39, 0.58, 0.82)
+            return Frame(up: up, tap: hump(progress, 0.03, 0.34, 0.72), hit: hit, settle: settle,
+                         inset: max(0, 13 * (1 - up) + 11 * hit - 5 * settle), lift: 0, marks: hit)
         case .closing:
-            tap = hump(progress, 0, 0.30, 0.87)
-            hit = hump(progress, 0.21, 0.33, 0.60)
-            up = 1 - ease(progress, 0.28, 0.88)
-            settle = 0
-            top = -24 * (1 - up) + 4 * hit
+            let hit = hump(progress, 0.21, 0.33, 0.60)
+            let up = 1 - ease(progress, 0.28, 0.88)
+            let top = 4 * hit - 24 * (1 - up)
+            return Frame(up: up, tap: hump(progress, 0, 0.30, 0.87), hit: hit, settle: 0,
+                         inset: max(0, top), lift: max(0, -top), marks: 0)
         }
-        return Frame(
-            scaleX: 0.32 + 0.68 * up + 0.026 * hit,
-            scaleY: 0.16 + 0.84 * up - 0.063 * hit + 0.018 * settle,
-            top: top,
-            opacity: min(1, up * 2.5),
-            content: ease(up, 0.24, 0.92),
-            grip: 1 - 0.94 * tap,
-            tap: tap, hit: hit, marks: self == .opening ? hit : 0
-        )
+    }
+
+    /// How far this punch has come when the shelf is as open as in `frame`, to go on from there.
+    func progress(at frame: Frame) -> CGFloat {
+        stride(from: 0, through: 1, by: 0.01).first { progress in
+            let up = self.frame(at: progress).up
+            return self == .opening ? up >= frame.up : up <= frame.up
+        } ?? 0
+    }
+
+    /// The frame at `progress` when the punch cut in on another one at `start`. It begins with `shown`, the frame on
+    /// screen at that time, so that neither the shelf nor the paw jumps.
+    func frame(at progress: CGFloat, from shown: Frame, since start: CGFloat) -> Frame {
+        shown.blended(with: frame(at: progress), by: ramp(progress, start, (start + 1) / 2))
     }
 
     struct Frame {
-        let scaleX, scaleY, top, opacity, content, grip: CGFloat
-        fileprivate let tap, hit, marks: CGFloat
+        /// How open the shelf is, from 0 to 1.
+        fileprivate let up: CGFloat
+        fileprivate let tap, hit, settle, inset: CGFloat
+        /// How far the shelf is pulled up from its place.
+        let lift: CGFloat
+        fileprivate let marks: CGFloat
+
+        var scaleX: CGFloat { 0.32 + 0.68 * up + 0.026 * hit }
+        var scaleY: CGFloat { 0.16 + 0.84 * up - 0.063 * hit + 0.018 * settle }
+        var opacity: CGFloat { min(1, up * 2.5) }
+        var content: CGFloat { ease(up, 0.24, 0.92) }
+        var grip: CGFloat { 1 - 0.94 * tap }
 
         @MainActor private static let pads = NSImage(named: "CatPaw")!
 
-        private var inset: CGFloat { max(0, top) }
+        fileprivate func blended(with other: Frame, by share: CGFloat) -> Frame {
+            func blend(_ value: KeyPath<Frame, CGFloat>) -> CGFloat {
+                self[keyPath: value] + (other[keyPath: value] - self[keyPath: value]) * share
+            }
+            return Frame(up: blend(\.up), tap: blend(\.tap), hit: blend(\.hit), settle: blend(\.settle),
+                         inset: blend(\.inset), lift: blend(\.lift), marks: blend(\.marks))
+        }
 
         func transform(aboutTopCenterOf size: CGSize) -> CGAffineTransform {
             let sx = min(1, scaleX)

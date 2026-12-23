@@ -35,7 +35,7 @@ Shelf v0.2.0 と Okineko v0.3.0 はこの制限に従わず、互いの一時フ
 scripts/test.sh
 ```
 
-引数なしで Swift の全テスト、[File Promise の受信と削除の検証](../.agents/skills/promise-lifetime/SKILL.md)、[HTML 転送の検証用アプリ](../tests/result-lifetime/README.md)のビルド、[性能の計測コード](../tests/performance/README.md)の型検査と判定テストを並行して実行します。`ShelfTests` に宣言したテストの件数と、成功した件数が一致することも調べます。すべて成功すると終了コードは 0 です。テストのホストはショートカットを登録せず、利用中の一時ファイルも清掃しません。
+引数なしで Swift の全テスト、[File Promise の受信と削除の検証](../.agents/skills/promise-lifetime/SKILL.md)、[HTML 転送の検証用アプリ](../tests/result-lifetime/README.md)と[表示の比較用アプリ](../tests/appearance/README.md)のビルド、[性能の計測コード](../tests/performance/README.md)の型検査と判定テスト、[シェイクの計測ツール](../tests/shake/README.md)のビルドと集計テストを並行して実行します。`ShelfTests` に宣言したテストの件数と、成功した件数が一致することも調べます。すべて成功すると終了コードは 0 です。テストのホストはショートカットを登録せず、利用中の一時ファイルも清掃しません。
 
 全件実行では、[最小化・再表示・遅延削除の 3 件](verification.md#39-全件テストとメインスレッドの待ち時間2026-12-21)、[ZIP 作成のキャンセル](verification.md#zip-作成のキャンセル)、時間の経過で一時ファイルやシェルフが消えることを待つテストを、他のテストの後に別プロセスで 1 件ずつ実行します。Xcode から直接実行した場合や、テスト名を指定した場合は分けません。
 
@@ -47,11 +47,14 @@ scripts/test.sh
 |---|---|
 | 一覧に追加した順序 | `scripts/test.sh 'ShelfModelTests/appendKeepsOrder()'` |
 | 取り出す原本と一時ファイルの識別 | `scripts/test.sh FileReferenceTests GeneratedFileTests` |
+| ドラッグの検知とシェイクの判定、ドロップ前に内容を読まないこと | `scripts/test.sh ShakeDetectorTests GlobalDragMonitorTests ShakeToDropTests` |
 | 応答しないディスクやサーバーの待ち方 | `scripts/test.sh VolumeQueuesTests` |
 | 渡した一時ファイルの利用の検出と削除 | `scripts/test.sh HandedOutFilesTests` |
+| シェルフの開閉の途中の操作と、シェイクで出した空のシェルフ | `scripts/test.sh ShelfMotionTests ShakenShelfTests` |
 | テキストのコピーと Markdown | `scripts/test.sh TextCopyTests MarkdownTests` |
 | シェルフの操作と HTML・ZIP の転送 | `scripts/test.sh ShelfViewControllerTests ResultTransfersTests` |
 | ZIP の作成と展開、同名・差し替え・上限・キャンセル・選択変更 | `scripts/test.sh ZIPArchiveTests ZIPSelectionTests` |
+| 結果が消える時点、ボタンの状態、全サイズでの重なり、文字のコントラスト | `scripts/test.sh ShelfAppearanceTests` |
 | 更新の署名設定と再起動の確認 | `scripts/test.sh AppUpdaterTests` |
 | 受信と削除の順序だけ | `scripts/test.sh promises` |
 
@@ -83,7 +86,11 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 - [HTML の転送中に再変換や終了を試す](../tests/result-lifetime/README.md#finder-に渡す)。Finder の 1 つのウインドウに保存先を並べます。
 - [ペーストで受信側に見える形式を調べる](../tests/paste/README.md)。一般クリップボードの試験は内容を上書きするため、専用の環境で行います。
 - [製品で一般クリップボードから追加し、入力先と許可を確かめる](../tests/clipboard/README.md)。クリップボード、ポインタ、キー入力を使うので、個人のデータがない Mac だけで実行します。
+- [複数の画面、Spaces、混んだメニューバーでシェルフと設定画面の位置を調べる](../tests/displays/README.md)。`quiet` はポインタと入力先を変えずに数秒で終わります。`all --take-over` は画面、ポインタ、入力先を数分間占有し、Stage Manager も切り替えるので、作業中の Mac では実行しないでください。
+- [明るい書類や写真の前で、文字とボタンの読みやすさを比べる](../tests/appearance/README.md)。色、文字、余白、カードの上の通知を変更したら実行します。`draw` は画面に何も出さずに画像を保存します。
 - [応答時間、待機負荷、メモリの増加を測る](../tests/performance/README.md)。カードの描画、項目の追加、取り出し、ZIP を変更したら、`--against origin/main` で前後を比べます。[基準機での実測と採用した基準](verification.md#44-待機負荷応答時間大量ファイルの基準852026-12-23)を参照してください。
+- [シェイクの出しやすさと誤検知を、実際の手の動きで測る](../tests/shake/README.md)には、`/usr/bin/python3 tests/shake/run.py record` を実行します。装置と画面の組み合わせ 1 つにつき 22 回ドラッグします。感度の値を変えるときは、保存した記録に候補の値を当てて前後を比べます。
+- [実ドラッグの途中でシェルフを開閉する](../tests/shelf-window/README.md)には、画面のロックを解除して `tests/shelf-window/run.sh run` を実行します。約 4 分間、ポインタとキーが自動で動きます。シェイクの後始末や開閉の演出を変更したら実行します。`run.sh check` はポインタとキーに触れず、続けざまの開閉だけを約 1 分で調べます。
 - [渡した一時ファイルを遅い受け取り先が読み終えられるか調べる](../tests/direct-drag/run.py)には、`/usr/bin/python3 tests/direct-drag/run.py` を実行します。約 5 分かかります。製品のドラッグ処理が書いた URL を、別の Sandbox で動く受信側が時間を変えて読みます。`--revision コミット` を付けると、そのコミットの製品コードで同じ表を作れます。
 - [渡した一時ファイルを Finder と Web ページに落とす](../tests/direct-drag/apps.py)には、画面のロックを解除して `/usr/bin/python3 tests/direct-drag/apps.py` を実行します。約 2 分かかります。最初の十数秒はポインタが自動で動くので、マウスに触れずに待ちます。同名のファイルがない専用フォルダと、40 MB のディスクイメージだけを使います。`--mail` を付けると、代わりにメールの新規メッセージに落とします。添付を手で戻して照合し、最後に保存せずに閉じます。送信はしません。
 - [ドラッグ中の原本の差し替え、ディスクの取り外し、応答しないサーバー、iCloud Drive を試す](../tests/originals/README.md)。原本の照合、待ち時間、使えない項目の表示を変更したら実行します。Finder と Web ページには `/usr/bin/python3 tests/direct-drag/apps.py --originals` で渡し、ドロップの直前に改名した原本と、元の名前で作った別のファイルを区別できるか調べます。

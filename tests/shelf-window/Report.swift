@@ -1,0 +1,132 @@
+import AppKit
+
+/// Added to the test build of the product. Writes one JSON object per line to standard output, with the time since
+/// startup that every process on the Mac shares, and takes commands from the driver.
+@MainActor
+enum Report {
+    /// The next movement of a drag counts as the end of a shake, so that the pointer need not be shaken.
+    nonisolated(unsafe) static var shakesNext = false
+    private static var controller: ShelfController!
+    /// Where the commands show the shelf.
+    private static var point = CGPoint.zero
+    private static var last: [String: Double] = [:]
+    private static var observer: CFRunLoopObserver?
+    private static var tracing = false
+
+    nonisolated static func takeShake() -> Bool {
+        defer { shakesNext = false }
+        return shakesNext
+    }
+
+    static func line(_ event: String, _ values: [String: Any] = [:]) {
+        var values = values
+        values["event"] = event
+        values["time"] = CACurrentMediaTime()
+        let data = try! JSONSerialization.data(withJSONObject: values, options: .sortedKeys)
+        FileHandle.standardOutput.write(data + Data("\n".utf8))
+    }
+
+    static func start(_ shelf: ShelfController) {
+        controller = shelf
+        controller.motion.reducesMotion = { false }
+        // Core Animation commits at the end of a run loop pass. This looks right before, so it sees each committed state.
+        observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_999_999) { _, _ in
+            MainActor.assumeIsolated { look() }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
+            line("key", ["characters": $0.characters ?? ""])
+            return $0
+        }
+        // The app is never active, and would get the commands only then.
+        DistributedNotificationCenter.default().addObserver(
+            Commands.shared, selector: #selector(Commands.take), name: .init(Bundle.main.bundleIdentifier! + ".command"),
+            object: nil, suspensionBehavior: .deliverImmediately)
+        line("ready", ["reducedBySystem": NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                       "hz": NSScreen.main?.maximumFramesPerSecond ?? 0])
+    }
+
+    private static func look() {
+        guard let view = controller.viewController?.view, let panel = view.window, let layer = view.layer else { return }
+        let transform = layer.affineTransform()
+        let top = NSScreen.screens[0].frame.maxY
+        var state: [String: Double] = [
+            "visible": panel.isVisible ? 1 : 0, "x": panel.frame.minX, "y": top - panel.frame.maxY,
+            "width": panel.frame.width, "height": panel.frame.height,
+            "scaleX": transform.a, "scaleY": transform.d, "opacity": Double(layer.opacity),
+            "closing": controller.motion.isClosing ? 1 : 0, "ignoresMouse": panel.ignoresMouseEvents ? 1 : 0,
+            "children": Double(panel.childWindows?.count ?? 0),
+        ]
+        if !panel.isVisible { state = ["visible": 0, "ignoresMouse": state["ignoresMouse"]!, "children": state["children"]!] }
+        guard state != last else { return }
+        last = state
+        line("frame", state)
+    }
+
+    static func drag(_ callback: String, _ info: NSDraggingInfo?, _ view: NSView) {
+        let inside = info.map { view.bounds.contains(view.convert($0.draggingLocation, from: nil)) }
+        line("drag", ["callback": callback, "inside": inside.map(String.init) ?? "nil"])
+    }
+
+    /// Log only the driver's drags. The driver's coordinates start at the top of the main screen.
+    static func pointer(_ event: String, _ point: CGPoint, _ timestamp: TimeInterval, inThisApp: Bool? = nil) {
+        guard tracing else { return }
+        var values: [String: Any] = ["timestamp": timestamp, "x": point.x, "y": NSScreen.screens[0].frame.maxY - point.y,
+                                     "armed": shakesNext, "overShelf": controller.contains(point)]
+        values["inThisApp"] = inThisApp
+        line(event, values)
+        if event == "release" { tracing = false }
+    }
+
+    private static func state() {
+        let shelf = controller.shelf
+        line("state", [
+            "visible": controller.isVisible, "items": shelf.items.map { (try? Data(contentsOf: $0.url))?.base64EncodedString() ?? "" },
+            "pending": controller.reader.pendingFileCount, "key": NSApp.keyWindow != nil,
+            "front": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil",
+        ])
+    }
+
+    fileprivate static func run(_ command: String) {
+        let words = command.split(separator: " ").map(String.init)
+        line("command", ["command": command])
+        switch words[0] {
+        case "at": point = CGPoint(x: Double(words[1])!, y: NSScreen.screens[0].frame.maxY - Double(words[2])!)
+        case "trace": tracing = true
+        case "shake": shakesNext = true
+        case "toggle":
+            // Offsets in milliseconds, so that the calls come close together whatever the driver does.
+            for word in words.dropFirst() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Int(word)!), qos: .userInteractive, flags: .enforceQoS) {
+                    // The animation can have moved on in this pass already. That is not what the call does.
+                    look()
+                    controller.toggle(near: point)
+                    line("toggled", ["visible": controller.isVisible])
+                }
+            }
+        case "add":
+            let file = try! controller.reader.storage.write(Data("Kept".utf8), named: "Kept.txt")
+            controller.shelf.append([.generated(file, .text)])
+        case "reset":
+            controller.hidesWhenEmpty = true
+            tracing = false
+            shakesNext = false
+            controller.clear()
+            controller.finishRemoval()
+            controller.hide()
+            controller.motion.finish()
+        case "keepEmpty": controller.hidesWhenEmpty = false
+        case "reduceMotion": controller.motion.reducesMotion = { words[1] == "on" }
+        default: break
+        }
+        state()
+    }
+
+    @MainActor private final class Commands: NSObject {
+        static let shared = Commands()
+
+        @objc func take(_ note: Notification) {
+            if let command = note.object as? String { Report.run(command) }
+        }
+    }
+}

@@ -2,7 +2,7 @@ import AppKit
 import UniformTypeIdentifiers
 
 /// The tools for the selection, below the cards. It shows what it is given and reports what was pressed.
-final class ToolPane: NSStackView {
+final class ToolPane: BackedStack {
     enum Action {
         case tool(ShelfTool), copyPreview, cancel, toggleContents
         case toggleOrder, moveUp(Int), clearSelection
@@ -57,8 +57,8 @@ final class ToolPane: NSStackView {
         return button
     }
 
-    private func button(_ title: String, symbol: String? = nil, _ action: Action) -> ShelfButton {
-        bind(ShelfButton(title, symbol: symbol, target: self, action: #selector(press(_:))), to: action)
+    private func button(_ title: String, symbol: String? = nil, style: ShelfFace.Style = .plate, _ action: Action) -> ShelfButton {
+        bind(ShelfButton(title, symbol: symbol, style: style, target: self, action: #selector(press(_:))), to: action)
     }
 
     func show(_ selection: ShelfSelection?, settings: ToolSettings, layout: ShelfLayout) {
@@ -72,23 +72,16 @@ final class ToolPane: NSStackView {
         edgeInsets.bottom = selection == nil ? 0 : 16
         guard let selection else { return }
 
-        func link(_ title: String, _ action: Action) -> NSButton {
-            let button = bind(FirstMouseButton(title: title, target: self, action: #selector(press(_:))), to: action)
-            button.isBordered = false
-            button.font = .systemFont(ofSize: 12, weight: .semibold)
-            button.contentTintColor = .linkColor
-            button.heightAnchor.constraint(equalToConstant: 30).isActive = true
-            return button
-        }
-
         let count = selection.ids.count
-        let summary = settingsLabel("\(count)件選択中", size: 14, weight: .semibold)
-        let header = NSStackView.row([summary], spacing: 8)
+        let summary = settingsLabel("\(count)件選択中", size: layout.narrowTools ? 13 : 14, weight: .semibold)
+        let title = NSStackView.row([summary], spacing: 6)
+        let header = NSStackView.row([title], spacing: 6)
         let left = NSStackView.column([header], spacing: 6)
         let right = NSStackView.column([], spacing: 8, alignment: .trailing)
         header.widthAnchor.constraint(equalTo: left.widthAnchor).isActive = true
         let spacer = NSView()
         let actions = NSStackView.row([spacer], spacing: 8)
+        actions.setCustomSpacing(0, after: spacer)
         func addResult(_ result: FileResult, count: Int = 1) {
             let origin = fileDragOrigin(for: result, count: count)
             // With two small cards the result and the return buttons need separate rows.
@@ -108,6 +101,7 @@ final class ToolPane: NSStackView {
             actions.addArrangedSubview(copyButton("コピー"))
         case .creatingZIP:
             summary.stringValue = "\(count)件を ZIP にまとめています…"
+            title.insertArrangedSubview(ProgressMark(), at: 0)
             actions.addArrangedSubview(button("キャンセル", .cancel))
         case .zip(let archive, let expanded):
             showOrder = false
@@ -118,14 +112,13 @@ final class ToolPane: NSStackView {
                 left.addRow(preview(of: entries.joined(separator: "\n")))
             }
             let contents = button("中身", .toggleContents)
-            contents.state = expanded ? .on : .off
-            contents.setAccessibilityExpanded(expanded)
+            contents.isOn = expanded
             addResult(.zip(archive), count: archive.names.count)
             actions.addArrangedSubview(contents)
-            actions.addArrangedSubview(link("戻る", .cancel))
+            actions.addArrangedSubview(button("戻る", style: .quiet, .cancel))
         case .html(let html):
             addResult(html)
-            actions.addArrangedSubview(link("戻る", .cancel))
+            actions.addArrangedSubview(button("戻る", style: .quiet, .cancel))
         case .markdown(let preview):
             markdown = preview
             showOrder = true
@@ -142,23 +135,12 @@ final class ToolPane: NSStackView {
         case .idle, .failed:
             if count > 1 {
                 let toggle = button("選択順", symbol: "list.number", .toggleOrder)
-                toggle.state = showOrder ? .on : .off
-                toggle.setAccessibilityExpanded(showOrder)
+                toggle.isOn = showOrder
                 header.addArrangedSubview(toggle)
             }
             if case .failed(let message, let item) = selection.body {
-                if let item {
-                    let name = settingsLabel(item.singleLineFilename, size: 12, color: .systemRed)
-                    name.lineBreakMode = .byTruncatingMiddle
-                    name.toolTip = item
-                    name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-                    right.addRow(name)
-                }
-                let reason = NSTextField(wrappingLabelWithString: message)
-                reason.font = .systemFont(ofSize: 12, weight: .medium)
-                reason.textColor = .systemRed
-                reason.preferredMaxLayoutWidth = shelfLayout.toolWidth
-                right.addRow(reason)
+                let notice = ShelfNotice(source: "ツールの結果", title: item, names: [item].compactMap { $0 }, message: message)
+                right.addRow(ShelfNoticeRow(notice, width: shelfLayout.toolWidth, size: 12))
             }
             let visible = selection.input.map { settings.visible(for: $0) } ?? []
             let candidates = visible.filter { $0 != .markdown || selection.items.contains(where: \.supportsMarkdown) }
@@ -173,7 +155,7 @@ final class ToolPane: NSStackView {
                 }
                 let hint = NSTextField(wrappingLabelWithString: message)
                 hint.font = .systemFont(ofSize: 12, weight: .medium)
-                hint.textColor = .secondaryLabelColor
+                hint.textColor = .shelfSecondary
                 hint.alignment = .right
                 hint.preferredMaxLayoutWidth = shelfLayout.toolWidth
                 right.addRow(hint)
@@ -201,11 +183,13 @@ final class ToolPane: NSStackView {
             }
             right.addRow(actions)
         }
-        header.addArrangedSubview(NSView())
-        header.addArrangedSubview(link("選択解除", .clearSelection))
+        let gap = NSView()
+        header.addArrangedSubview(gap)
+        header.setCustomSpacing(0, after: gap)
+        header.addArrangedSubview(button("選択解除", style: .quiet, .clearSelection))
         if shelfLayout.narrowTools && header.fittingSize.width > shelfLayout.toolWidth {
-            summary.removeFromSuperview()
-            left.insertArrangedSubview(summary, at: 0)
+            title.removeFromSuperview()
+            left.insertArrangedSubview(title, at: 0)
         }
         if showOrder {
             let list = SelectionList(names: selection.items.map(\.name), preview: markdown, target: self, action: #selector(moveItemUp(_:)))
@@ -214,7 +198,10 @@ final class ToolPane: NSStackView {
         }
 
         let separator = NSBox()
-        separator.boxType = .separator
+        separator.boxType = .custom
+        separator.borderWidth = 0
+        separator.fillColor = .shelfLine
+        separator.heightAnchor.constraint(equalToConstant: 1).isActive = true
         addRow(separator)
         let content = NSStackView.row([], spacing: shelfLayout.wideTools ? 16 : 8)
         content.edgeInsets = NSEdgeInsets(top: 0, left: 18, bottom: 0, right: 18)
@@ -233,7 +220,7 @@ final class ToolPane: NSStackView {
 
     private func copyButton(_ title: String) -> NSButton {
         let copy = button(title, .copyPreview)
-        copy.isPrimary = true
+        copy.style = .primary
         return copy
     }
 
@@ -273,7 +260,7 @@ final class ToolPane: NSStackView {
         case _ where shelfLayout.narrowTools: "\(count)件収録・ドラッグ"
         default: "\(count)件収録・\(action)"
         }
-        let hint = settingsLabel(detail, size: 11, color: .secondaryLabelColor)
+        let hint = settingsLabel(detail, size: 11, color: .shelfSecondary)
         let labels = NSStackView.column([name, hint], spacing: 3)
         let grip = settingsIcon("circle.grid.3x3.fill", size: 12)
         grip.unregisterDraggedTypes()

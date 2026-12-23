@@ -24,13 +24,17 @@ final class ShelfController {
     private let waits: Waits
     /// Where the pointer is. A shelf under it does not hide by itself.
     var pointer: () -> CGPoint = { NSEvent.mouseLocation }
+    var screens: () -> [ScreenArea] = { ScreenArea.current }
     var layout = ShelfLayout() {
         didSet {
-            guard layout != oldValue, let panel, isVisible, let screen = panel.screen else { return }
-            motion.finish()
-            viewController?.shelfLayout = layout.fitting(width: screen.visibleFrame.width)
+            guard layout != oldValue, isVisible, let area else { return }
+            placedLayout = layout.fitting(width: area.width)
+            fitCards(in: area.height)
         }
     }
+    /// The part of `layout` that fits where the shelf was last placed. Cards can be smaller still while tools are open.
+    private var placedLayout = ShelfLayout()
+    private var isFittingCards = false
     var toolSettings = ToolSettings() {
         didSet { viewController?.toolSettings = toolSettings }
     }
@@ -39,8 +43,10 @@ final class ShelfController {
     var onChange: (() -> Void)?
 
     private var panel: ShelfPanel?
-    private lazy var motion = CatPunchPanel()
+    private(set) lazy var motion = CatPunchPanel()
     private(set) var viewController: ShelfViewController?
+    /// Only the current drag has called for the shelf, by a shake. It goes away with that drag unless it gets something.
+    private var isForDrag = false
     /// The shelf was emptied while promised files were still arriving; hide it if they leave it empty.
     private var emptiedWhileReceiving = false
     private var removal: Shelf.Removal? {
@@ -72,6 +78,8 @@ final class ShelfController {
                 delayedHide = nil
             }
         }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
     var isVisible: Bool { panel?.isVisible == true && !motion.isClosing }
@@ -80,30 +88,61 @@ final class ShelfController {
     /// already on screen comes over to `point` unless it is under it. The app is not activated (F4).
     func show(near point: CGPoint) {
         delayedHide = nil
+        resetDrag()
         if contains(point) { return }
-        motion.finish()
-        let screen = NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) } ?? NSScreen.main
-        let visibleFrame = screen?.visibleFrame ?? CGRect(origin: .zero, size: ShelfLayout.defaultSize)
+        let visibleFrame = screens().containing(point)?.visibleFrame ?? CGRect(origin: .zero, size: ShelfLayout.defaultSize)
         let room = max(visibleFrame.maxX - point.x, point.x - visibleFrame.minX) - Self.gap
-        let fitted = layout.fitting(width: room)
-        let panel = panel ?? makePanel(layout: fitted)
-        viewController?.shelfLayout = fitted
-        let size = viewController?.panelSize ?? fitted.size
-        panel.setFrame(Self.frame(for: size, beside: point, gap: Self.gap, in: visibleFrame), display: true)
+        // Over the Dock at the side of a screen, the far edge is further away than the visible frame is wide.
+        placedLayout = layout.fitting(width: min(room, visibleFrame.width))
+        let panel = panel ?? makePanel(layout: placedLayout)
+        fitCards(in: visibleFrame.height)
+        let size = viewController?.panelSize ?? placedLayout.size
+        motion.place(panel, at: Self.frame(for: size, beside: point, gap: Self.gap, in: visibleFrame))
+        viewController?.quickLookPanel?.follow(panel, in: visibleFrame)
         motion.mirrored = point.x > panel.frame.midX
-        if !panel.isVisible {
-            motion.play(.opening, on: panel)
-            onChange?()
-        }
+        open()
+    }
+
+    private func open() {
+        guard let panel, !isVisible else { return }
+        // A shelf that is still closing is shown again without the keyboard.
+        if panel.isKeyWindow { panel.orderOut(nil) }
+        motion.play(.opening, on: panel)
+        onChange?()
     }
 
     func hide() {
         delayedHide = nil
+        resetDrag()
         guard let panel, isVisible else { return }
-        viewController?.quickLookPanel?.close()
-        motion.finish()
+        viewController?.prepareToHide()
         motion.play(.closing, on: panel)
         onChange?()
+    }
+
+    func resetDrag() {
+        isForDrag = false
+        viewController?.resetDrag()
+    }
+
+    /// Shows the shelf for a shaken drag, which ends with `dragEnded(at:)` (F3).
+    func showForDrag(near point: CGPoint) {
+        let opens = !isVisible
+        show(near: point)
+        isForDrag = opens
+    }
+
+    /// Hides the shelf that only this drag brought up, unless it has something to show (F7).
+    func dragEnded(at point: CGPoint) {
+        guard isForDrag else { return }
+        isForDrag = false
+        guard hidesWhenEmpty, let viewController, viewController.isUnused else { return }
+        guard contains(point) else { return hide() }
+        // Over the shelf, the drop can still be on its way. Only a cancelled drag brings none.
+        viewController.ifDragCancelled { [weak self] in
+            guard let self, hidesWhenEmpty, self.viewController?.isUnused == true else { return }
+            hide()
+        }
     }
 
     func toggle(near point: CGPoint) {
@@ -190,12 +229,13 @@ final class ShelfController {
         controller.onRemove = { [weak self] ids in self?.remove(ids) }
         controller.onClear = { [weak self] in self?.clear() }
         controller.onUndo = { [weak self] in self?.undoRemoval() }
+        // A drop can still arrive after its drag has ended and the shelf has begun to close.
+        controller.onDrop = { [weak self] in self?.open() }
         let panel = ShelfPanel(contentRect: controller.view.frame)
-        controller.onSizeChange = { [weak controller, weak panel] in
-            guard let controller, let panel, let screen = panel.screen else { return }
-            let size = controller.panelSize
-            let origin = CGPoint(x: panel.frame.minX, y: panel.frame.maxY - size.height)
-            panel.setFrame(Self.frame(for: size, at: origin, in: screen.visibleFrame), display: true)
+        controller.onSizeChange = { [weak self] in
+            guard let self, let area else { return }
+            resizePanel(in: area)
+            fitCards(in: area.height)
         }
         panel.contentViewController = controller
         self.panel = panel
@@ -203,19 +243,54 @@ final class ShelfController {
         return panel
     }
 
+    /// The visible frame of the screen that the panel is on.
+    private var area: CGRect? {
+        panel.flatMap { screens().showing($0.frame)?.visibleFrame }
+    }
+
+    /// Keeps the shelf usable when a screen is removed or resized or the Dock moves. It gets smaller where it has to,
+    /// but its full size comes back only with the next `show(near:)` (F4).
+    @objc private func screensChanged() {
+        // The display that drives the motion may be gone.
+        motion.finish()
+        guard let panel, isVisible, let area else { return }
+        placedLayout = placedLayout.fitting(width: area.width)
+        fitCards(in: area.height, allowGrowth: false)
+        resizePanel(in: area)
+        viewController?.quickLookPanel?.follow(panel, in: area)
+    }
+
+    private func resizePanel(in area: CGRect) {
+        guard let panel, let size = viewController?.panelSize else { return }
+        let origin = CGPoint(x: panel.frame.minX, y: panel.frame.maxY - motion.lift - size.height)
+        motion.place(panel, at: CGRect(origin: origin, size: size).fitted(in: area))
+    }
+
+    /// Uses the largest cards with which the panel is no taller than `height`. Open tools can need more than a small
+    /// screen has, and the cards would be cut off. Narrower tools can also be taller, so smaller cards do not always help.
+    private func fitCards(in height: CGFloat, allowGrowth: Bool = true) {
+        guard !isFittingCards, let viewController else { return }
+        isFittingCards = true
+        defer { isFittingCards = false }
+        let current = viewController.shelfLayout.cardSize
+        var best = placedLayout
+        var least = CGFloat.infinity
+        for cardSize in ShelfLayout.CardSize.allCases.reversed().drop(while: { $0 != placedLayout.cardSize }) {
+            if !allowGrowth, cardSize.size.height > current.size.height { continue }
+            let candidate = ShelfLayout(columns: placedLayout.columns, cardSize: cardSize)
+            viewController.shelfLayout = candidate
+            let excess = viewController.panelSize.height - height
+            if excess < least { (best, least) = (candidate, excess) }
+            if excess <= 0 { break }
+        }
+        viewController.shelfLayout = best
+    }
+
     /// A frame of `size` vertically centered on `point`, `gap` to its right, or to its left when the right
     /// side of `bounds` has no room. Shifted as little as needed to fit in `bounds`.
     nonisolated static func frame(for size: CGSize, beside point: CGPoint, gap: CGFloat, in bounds: CGRect) -> CGRect {
         var origin = CGPoint(x: point.x + gap, y: point.y - size.height / 2)
         if origin.x + size.width > bounds.maxX { origin.x = point.x - gap - size.width }
-        return frame(for: size, at: origin, in: bounds)
-    }
-
-    private nonisolated static func frame(for size: CGSize, at point: CGPoint, in bounds: CGRect) -> CGRect {
-        let size = CGSize(width: min(size.width, bounds.width), height: min(size.height, bounds.height))
-        var origin = point
-        origin.x = min(max(origin.x, bounds.minX), bounds.maxX - size.width)
-        origin.y = min(max(origin.y, bounds.minY), bounds.maxY - size.height)
-        return CGRect(origin: origin, size: size)
+        return CGRect(origin: origin, size: size).fitted(in: bounds)
     }
 }

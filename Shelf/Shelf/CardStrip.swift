@@ -7,7 +7,7 @@ final class CardStrip: NSScrollView {
 
     let cards = NSCollectionView()
     var interactiveCardArea: NSRect { contentView.bounds.insetBy(dx: ShelfLayout.inset, dy: 0) }
-    let pager = NSStackView()
+    let pager = BackedStack()
     private let range = NSTextField(labelWithString: "")
     private lazy var previous = pageButton(-1, symbol: "chevron.left", label: "前のカード")
     private lazy var next = pageButton(1, symbol: "chevron.right", label: "次のカード")
@@ -29,8 +29,11 @@ final class CardStrip: NSScrollView {
         documentView = cards
         drawsBackground = false
         range.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
-        range.textColor = .secondaryLabelColor
+        range.textColor = .shelfSecondary
         pager.alignment = .centerY
+        pager.radius = 14
+        pager.margin = 3
+        pager.edgeInsets = NSEdgeInsets(top: 0, left: 2, bottom: 0, right: 2)
         for part in [previous, range, next] { pager.addArrangedSubview(part) }
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled),
                                                name: NSView.boundsDidChangeNotification, object: contentView)
@@ -63,7 +66,7 @@ final class CardStrip: NSScrollView {
 
     /// Keep the same first card, or stay at the end if the strip was scrolled all the way there.
     func resize(to layout: ShelfLayout, updatePanel: () -> Void) {
-        duplicateBadge?.removeFromSuperview()
+        dismissDuplicate()
         let atEnd = contentView.bounds.minX > 0 && contentView.bounds.maxX >= cards.bounds.width - 1
         let first = firstIndex
         flow.itemSize = layout.cardSize.size
@@ -75,7 +78,7 @@ final class CardStrip: NSScrollView {
     }
 
     func reload(count: Int) {
-        duplicateBadge?.removeFromSuperview()
+        dismissDuplicate()
         let added = count > self.count
         self.count = count
         cards.reloadData()
@@ -108,7 +111,7 @@ final class CardStrip: NSScrollView {
     func revealDuplicate(at index: Int) {
         guard let frame = reveal(at: index) else { return }
 
-        duplicateBadge?.removeFromSuperview()
+        dismissDuplicate()
         let badge = DuplicateBadge(over: contentView.convert(frame, from: cards))
         contentView.addSubview(badge)
         duplicateBadge = badge
@@ -116,6 +119,10 @@ final class CardStrip: NSScrollView {
             try? await Task.sleep(for: .seconds(1.6))
             badge?.removeFromSuperview()
         }
+    }
+
+    func dismissDuplicate() {
+        duplicateBadge?.removeFromSuperview()
     }
 
     @objc private func page(_ sender: NSButton) {

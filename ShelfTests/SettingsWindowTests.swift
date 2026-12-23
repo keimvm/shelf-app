@@ -153,6 +153,8 @@ final class SettingsWindowTests {
     @Test func showingMinimizedSettingsRestoresThePanel() async throws {
         settings.showWindow(nil)
         let panel = try #require(settings.window)
+        #expect(panel.collectionBehavior.contains(.canJoinAllApplications))
+        try #require(panel.isKeyWindow)
         func waitForMiniaturization(_ minimized: Bool) async throws {
             let deadline = ContinuousClock.now + .seconds(3)
             while panel.isMiniaturized != minimized, ContinuousClock.now < deadline {
@@ -162,11 +164,54 @@ final class SettingsWindowTests {
         }
         panel.miniaturize(nil)
         try await waitForMiniaturization(true)
+        #expect(!panel.isKeyWindow)
+        #expect(panel.level == .normal)
+        // The screen it was on is gone.
+        panel.setFrameOrigin(CGPoint(x: 90_000, y: 300))
         settings.showWindow(nil)
         try await waitForMiniaturization(false)
         #expect(panel.isVisible)
+        #expect(NSScreen.screens.contains { $0.visibleFrame.contains(panel.frame.center) })
         #expect(panel.isKeyWindow)
         #expect(panel.level == .floating)
+    }
+
+    @Test func openSettingsMoveOnlyWhenTheyAreOutOfReach() throws {
+        settings.showWindow(nil)
+        let panel = try #require(settings.window)
+        let screen = try #require(NSScreen.main).visibleFrame
+        // Partly off the screen, as a user can leave it.
+        panel.setFrameTopLeftPoint(CGPoint(x: screen.maxX - panel.frame.width * 0.6, y: screen.maxY - 40))
+        let place = panel.frame
+        settings.showWindow(nil)
+        #expect(panel.frame == place)
+        for origin in [CGPoint(x: 90_000, y: 300), CGPoint(x: -90_000, y: -90_000)] {
+            panel.setFrameOrigin(origin)
+            settings.showWindow(nil)
+            let shown = try #require(NSScreen.screens.first { $0.visibleFrame.contains(panel.frame.center) }).visibleFrame
+            // The buttons at the top stay in reach even on a screen lower than the panel.
+            #expect(shown.minX <= panel.frame.minX && panel.frame.maxX <= shown.maxX && panel.frame.maxY <= shown.maxY)
+            #expect(panel.isKeyWindow)
+        }
+    }
+
+    @Test func openingTheRunningAppAgainShowsTheSettings() throws {
+        // Other tests can have their own settings open.
+        let others = NSApp.windows
+        func shown() -> [NSWindow] { NSApp.windows.filter { $0.title == "Okineko 設定" && $0.isVisible && !others.contains($0) } }
+        let delegate = AppDelegate()
+        // The app that finds another one running quits before it has a menu bar item.
+        #expect(!delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
+        #expect(shown().isEmpty)
+        delegate.statusItemController = StatusItemController(
+            preferences: Preferences(defaults: defaults.defaults), shelfHotKey: GlobalHotKey(), shelf: shelf, updater: AppUpdater())
+        #expect(!delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
+        let window = try #require(shown().first)
+        #expect(window.isKeyWindow)
+        window.close()
+        #expect(!delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: true))
+        #expect(shown() == [window] && window.isKeyWindow)
+        window.close()
     }
 
     @Test func settingsReopenAndControlAnExistingSelection() throws {

@@ -2,8 +2,9 @@ import AppKit
 import AVFoundation
 
 final class ShelfCardPreview: NSView {
-    static let blue = NSColor(srgbRed: 0.04, green: 0.37, blue: 0.82, alpha: 1)
-    private let ink = NSColor(srgbRed: 0.1, green: 0.18, blue: 0.29, alpha: 1)
+    nonisolated static let blue = NSColor(srgbRed: 0.04, green: 0.37, blue: 0.82, alpha: 1)
+    static let ink = NSColor(srgbRed: 0.1, green: 0.18, blue: 0.29, alpha: 1)
+    private let ink = ShelfCardPreview.ink
     private var face: NSRect {
         NSRect(x: 5, y: 5, width: bounds.width - 10, height: bounds.height - 66)
     }
@@ -71,10 +72,13 @@ final class ShelfCardPreview: NSView {
         cover = .file
     }
 
+    static func paper(dark: Bool) -> NSColor {
+        dark ? NSColor(srgbRed: 0.1, green: 0.15, blue: 0.23, alpha: 1) : NSColor(srgbRed: 0.96, green: 0.97, blue: 1, alpha: 1)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let paper = dark ? NSColor(srgbRed: 0.1, green: 0.15, blue: 0.23, alpha: 1)
-                         : NSColor(srgbRed: 0.96, green: 0.97, blue: 1, alpha: 1)
+        let dark = effectiveAppearance.isDark
+        let paper = Self.paper(dark: dark)
         let card = bounds.insetBy(dx: 5, dy: 5)
         let outline = NSBezierPath(roundedRect: card, xRadius: 18, yRadius: 18)
         NSGraphicsContext.saveGraphicsState()
@@ -89,14 +93,14 @@ final class ShelfCardPreview: NSView {
         if selectionWidth != nil {
             let ring = NSBezierPath(roundedRect: card.insetBy(dx: -2, dy: -2), xRadius: 20, yRadius: 20)
             ring.lineWidth = 5
-            (dark ? NSColor.systemCyan : Self.blue).setStroke()
+            NSColor.shelfAccent.setStroke()
             ring.stroke()
             paper.setFill()
             ring.fill()
         }
         outline.addClip()
         drawCover()
-        NSColor.white.withAlphaComponent(0.32).setStroke()
+        (increasesContrast ? NSColor.shelfLine : .white.withAlphaComponent(0.32)).setStroke()
         outline.stroke()
     }
 
@@ -152,9 +156,9 @@ final class ShelfCardPreview: NSView {
                        fraction: 1, respectFlipped: true, hints: nil)
             chip(folder ? "フォルダ" : format, symbol: folder ? "folder" : "doc", tint: ink)
         case .missing:
-            chip(format, symbol: "exclamationmark.triangle", tint: .systemRed)
+            chip(format, symbol: "exclamationmark.triangle", tint: color(0x9e000d))
             guard !tiny else { return }
-            symbol("questionmark.folder", color: .secondaryLabelColor, in: NSRect(x: face.midX - 17, y: face.midY - 16, width: 34, height: 30))
+            symbol("questionmark.folder", color: .shelfSecondary, in: NSRect(x: face.midX - 17, y: face.midY - 16, width: 34, height: 30))
         }
     }
 
