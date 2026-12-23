@@ -1182,19 +1182,32 @@ extension ShelfControllerTests {
 
     @Test func onlyAScreenTooLowForTheOpenToolsMakesTheCardsSmaller() throws {
         let items = try ["first", "second", "third"].map(putText)
-        let screen = ScreenArrangement.all[2].screens[0]
-        controller.screens = { [screen] }
+        let tall = ScreenArrangement.all[2].screens[1]
+        controller.screens = { [tall] }
         controller.layout = ShelfLayout(columns: 3, cardSize: .large)
-        controller.show(near: CGPoint(x: screen.frame.minX, y: screen.frame.midY))
+        controller.show(near: CGPoint(x: tall.frame.minX, y: tall.frame.midY))
         let view = try #require(controller.viewController)
         let panel = try shelfPanel()
         for index in items.indices { try view.cell(index).onSelect?(items[index].id, true) }
-        #expect(view.shelfLayout == controller.layout)
         let selected = panel.frame.size
-        let markdown = try #require(view.view.descendants.compactMap { $0 as? NSButton }.first {
-            $0.accessibilityLabel()?.hasPrefix("Markdown にまとめる") == true || $0.title.hasPrefix("Markdown にまとめる")
-        })
-        markdown.performClick(nil)
+        func openMarkdown() throws {
+            try #require(view.view.descendants.compactMap { $0 as? NSButton }.first {
+                $0.accessibilityLabel()?.hasPrefix("Markdown にまとめる") == true || $0.title.hasPrefix("Markdown にまとめる")
+            }).performClick(nil)
+        }
+        try openMarkdown()
+        #expect(view.shelfLayout == controller.layout)
+        let opened = panel.frame.height
+        try view.press("キャンセル")
+
+        // The shelf fits as long as the preview is closed.
+        try #require(selected.height < opened)
+        let screen = ScreenArea(frame: tall.frame, visibleFrame: CGRect(
+            origin: tall.frame.origin, size: CGSize(width: 1280, height: opened - 1)))
+        changeScreens(to: [screen])
+        #expect(view.shelfLayout == controller.layout)
+        #expect(panel.frame.size == selected)
+        try openMarkdown()
         #expect(view.textPreview != nil)
         #expect(view.shelfLayout.columns == 3 && view.shelfLayout.cardSize != .large)
         #expect(screen.visibleFrame.contains(panel.frame))
@@ -1209,7 +1222,7 @@ extension ShelfControllerTests {
         // Wide tools are lower than narrow ones. Smaller cards would only make this shelf taller.
         let low = ScreenArea(frame: screen.frame, visibleFrame: CGRect(origin: screen.frame.origin, size: CGSize(width: 1280, height: 420)))
         controller.layout = ShelfLayout()
-        view.view.descendants.compactMap { $0 as? NSButton }.first { $0.title.hasPrefix("Markdown") }?.performClick(nil)
+        try openMarkdown()
         changeScreens(to: [low])
         #expect(low.visibleFrame.contains(panel.frame))
         #expect(view.shelfLayout == ShelfLayout())
