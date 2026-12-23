@@ -38,6 +38,11 @@ final class ShelfQuickLookPanel: NSPanel {
         orderFrontRegardless()
     }
 
+    /// Moves the preview along when the shelf goes to another screen or the screen gets smaller.
+    func follow(_ shelf: NSWindow, in screen: NSRect) {
+        if !screen.contains(frame) { setFrame(Self.placement(near: shelf.frame, in: screen), display: true) }
+    }
+
     /// Use the side with the most room, keeping the shelf accessible for switching files.
     nonisolated static func placement(near shelf: NSRect, in screen: NSRect) -> NSRect {
         let gap: CGFloat = 12
