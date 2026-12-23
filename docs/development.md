@@ -194,7 +194,7 @@ tools=build/DerivedData.noindex/SourcePackages/artifacts/sparkle/Sparkle/bin
 ### 公開の手順
 
 1. Xcode の Shelf ターゲットで **Version**（`MARKETING_VERSION`）を次のリリース番号に、**Build**（`CURRENT_PROJECT_VERSION`）を前回より大きい整数にします。アプリは Build で新旧を比較します。[受け入れ基準](PRD.md#10-受け入れ基準)、`scripts/test.sh`、[DMG の検査と表示・コピー](#配布用-dmg-を確認する)を確認します。
-2. 配布内容に合わせて[インストール案内](install.md)と[開発版の操作例](tools.md)を更新し、変更をコミットして `origin` に push します。GitHub CLI（`gh`）で公開先に認証します。
+2. 配布内容に合わせて[インストール案内](install.md)と[開発版の操作例](tools.md)を更新します。[プライバシーの説明](privacy.md)は、配布するコード、Entitlements、`Info.plist`、Sparkle の版と[照合し](verification.md#54-公開用のプライバシー説明と配布版の照合952026-12-24)、**次の版で変わること** を本文に移して版と確認日を改めます。変更をコミットして `origin` に push します。GitHub CLI（`gh`）で公開先に認証します。
 3. 正式版は[公証の準備](#正式版の署名と公証を準備する)を済ませ、`scripts/release.sh` を実行します。0.x の試用版を未公証で配布するときだけ `scripts/release.sh --publish-ad-hoc` を使います。
 4. 公開された `Okineko.dmg` と[最新の更新情報](https://github.com/keimvm/shelf-app/releases/latest/download/appcast.xml)を確認します。[README](../README.md) のリンク、インストール手順、アイコン、更新方法を新しい配布版に合わせます。
 5. [GitHub Actions](https://github.com/keimvm/shelf-app/actions/workflows/ci.yml) で公開したタグの[自動検査](#リリース公開時の自動検査)が 2 件とも成功したことを確認します。

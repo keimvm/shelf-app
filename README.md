@@ -12,7 +12,8 @@
 
 <p align="center">
   <a href="https://github.com/keimvm/shelf-app/releases/download/v0.3.0/Okineko.dmg"><strong>v0.3.0 を入手（試用版 DMG・未公証）</strong></a><br>
-  macOS 14 以降 · Apple Silicon / Intel
+  macOS 14 以降 · Apple Silicon / Intel<br>
+  入れる前に: <a href="docs/privacy.md">何を読み、どこに残し、何と通信するか</a>
 </p>
 
 <picture>
@@ -101,11 +102,15 @@ Finder から置いたファイルは原本を参照します。カードを右�
 <details>
 <summary>一時ファイルはいつ消えますか？</summary>
 
-カードを手動で外すと、Okineko は一時ファイルをすぐに削除します。カードや右上の件数をドラッグして渡した場合は、30 秒後に削除します。終了時と次回起動時にも残った一時ファイルを削除します。
+カードを手動で外すと、Okineko は一時ファイルをすぐに削除します。カードや右上の件数をドラッグして渡した場合は、30 秒後に削除します。終了時にも残った一時ファイルを削除します。強制終了などで残った分は、次に開いたときに削除します。受信の途中で途切れたファイルなど、[削除せずに残すもの](docs/privacy.md#消せないもの)もあります。
 
 </details>
 
-Okineko はドロップするまでドラッグの内容を読みません。クリップボードを読むのは **ペースト** を押したときだけです。アクセシビリティ、オートメーション、フルディスクアクセスの許可は不要です。
+- **読み取り**　ドロップするまでドラッグの内容を読みません。クリップボードを読むのは **ペースト** を押したときだけです。画像や PDF などのファイルは、置くとカードの見本を作るために中身も読みます。
+- **通信**　置いたファイルや文章を外へ送りません。通信するのは、GitHub でのアップデートの確認とダウンロードだけです。
+- **権限**　アクセシビリティ、画面収録、オートメーション、フルディスクアクセスの許可は不要です。
+
+読むタイミング、保存場所、通信の内容、ログについては[プライバシーの説明](docs/privacy.md)にまとめています。
 
 ## 設定と更新
 
@@ -122,8 +127,8 @@ Okineko はドロップするまでドラッグの内容を読みません。ク
 
 </details>
 
-Okineko は起動中に毎日 GitHub Releases で更新を確認します。猫の横に ↑ が付いたら、必要なものを保存してから **アップデートを確認…** で更新します。手動でのみ確認するには **毎日アップデートを確認** をオフにします。
+Okineko は初めて開いた直後と、その後は起動中に毎日、GitHub Releases で更新を確認します。猫の横に ↑ が付いたら、必要なものを保存してから **アップデートを確認…** で更新します。手動でのみ確認するには **毎日アップデートを確認** をオフにします。
 
 ---
 
-[リリース一覧](https://github.com/keimvm/shelf-app/releases) · [インストールと移行](docs/install.md) · [開発版の操作ガイド](docs/tools.md) · [ビルドとテスト](docs/development.md) · [製品仕様](docs/PRD.md) · [検証記録](docs/verification.md) · [MIT ライセンス](LICENSE)
+[リリース一覧](https://github.com/keimvm/shelf-app/releases) · [インストールと移行](docs/install.md) · [プライバシー](docs/privacy.md) · [開発版の操作ガイド](docs/tools.md) · [ビルドとテスト](docs/development.md) · [製品仕様](docs/PRD.md) · [検証記録](docs/verification.md) · [MIT ライセンス](LICENSE)
