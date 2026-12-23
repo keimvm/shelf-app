@@ -57,7 +57,7 @@ final class ResultTransfers: Sendable {
         let reason: WriteFailure
     }
 
-    private enum Phase { case waiting, writing }
+    private enum Phase { case waiting, writing, reportingFailure }
     private let phases = OSAllocatedUnfairLock(initialState: [UUID: Phase]())
     private let onChange: @MainActor @Sendable (Failure?) -> Void
 
@@ -67,6 +67,14 @@ final class ResultTransfers: Sendable {
     }
 
     var counts: (waiting: Int, writing: Int) {
+        phases.withLock { phases in
+            (phases.values.count { $0 == .waiting }, phases.values.count { $0 == .writing })
+        }
+    }
+
+    /// A queued start notification can run after the write has already failed. Keep the transfer
+    /// outstanding for quit until the main thread delivers that failure.
+    var countsForTermination: (waiting: Int, writing: Int) {
         phases.withLock { phases in
             let waiting = phases.values.count { $0 == .waiting }
             return (waiting, phases.count - waiting)
@@ -89,7 +97,7 @@ final class ResultTransfers: Sendable {
     func cancelWaiting() {
         let cancelled = phases.withLock { phases in
             let count = phases.count
-            phases = phases.filter { $0.value == .writing }
+            phases = phases.filter { $0.value != .waiting }
             return phases.count != count
         }
         if cancelled { notify() }
@@ -107,15 +115,19 @@ final class ResultTransfers: Sendable {
     }
 
     private func finishWriting(_ promise: Promise, _ failure: Failure?) {
-        phases.withLock { $0[promise.id] = nil }
-        notify(failure, before: promise.onWrite)
+        let id = promise.id
+        phases.withLock { $0[id] = failure == nil ? nil : .reportingFailure }
+        notify(failure) { [self, onWrite = promise.onWrite] in
+            onWrite(failure)
+            if failure != nil { phases.withLock { $0[id] = nil } }
+        }
     }
 
-    private func notify(_ failure: Failure? = nil, before onWrite: (@MainActor @Sendable (Failure?) -> Void)? = nil) {
+    private func notify(_ failure: Failure? = nil, beforeChange: (@MainActor @Sendable () -> Void)? = nil) {
         // terminate(_:) can be waiting for a reply inside its modal run loop.
         RunLoop.main.perform(inModes: [.default, .modalPanel]) { [onChange] in
             MainActor.assumeIsolated {
-                onWrite?(failure)
+                beforeChange?()
                 onChange(failure)
             }
         }

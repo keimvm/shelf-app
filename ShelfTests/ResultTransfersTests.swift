@@ -175,6 +175,32 @@ final class ResultTransfersTests {
         #expect(outcomes[1]?.reason == .exists)
     }
 
+    @Test func quittingWaitsForTheLastFailureEvenWhenItsStartNotificationIsStillQueued() throws {
+        let taken = try files.storage.directory().appendingPathComponent("index.html")
+        try Data("existing".utf8).write(to: taken)
+        for quitBeforeWrite in [true, false] {
+            var answers: [Bool] = []
+            let termination = ResultTermination { answers.append($0) }
+            let offer = termination.transfers.offer(.html("new"))
+            offer.end(.copy)
+            runMainLoopOnce()
+            if quitBeforeWrite { #expect(termination.requestQuit() == .terminateLater) }
+            #expect(throws: POSIXError(.EEXIST)) { try offer.provider.write(to: taken) }
+            if !quitBeforeWrite { #expect(termination.requestQuit() == .terminateLater) }
+            termination.transfers.cancelWaiting()
+            runMainLoopOnce(in: .modalPanel)
+            #expect(answers.isEmpty)
+            let panel = try #require(NSApp.windows.first { $0.title == "Okineko を終了" && $0.isVisible })
+            let controls = try #require(panel.contentView).descendants
+            #expect(controls.compactMap { $0 as? NSTextField }.contains { $0.stringValue.contains("index.html：渡し先に同じ名前") })
+            let keep = try #require(controls.compactMap { $0 as? NSButton }.first { $0.title == "終了をやめる" })
+            keep.performClick(nil)
+            #expect(answers == [false])
+            #expect(termination.requestQuit() == .terminateNow)
+        }
+        #expect(try Data(contentsOf: taken) == Data("existing".utf8))
+    }
+
     @Test func quittingWaitsForAnAnswerAfterAFailedWrite() throws {
         var answers: [Bool] = []
         let termination = ResultTermination { answers.append($0) }

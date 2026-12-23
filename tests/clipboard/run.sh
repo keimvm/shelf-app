@@ -24,6 +24,7 @@ esac
 mkdir -p build
 work=$(mktemp -d "$PWD/build/run.XXXXXXXX")
 id=dev.keimvm.ShelfClipboard.${work##*.}
+name=Okineko-${work##*.}
 cp -R ../../Shelf ../../Shelf.xcodeproj "$work/"
 cp Report.swift "$work/Shelf/Shelf/"
 /usr/bin/python3 - "$work" <<'PY'
@@ -58,9 +59,11 @@ fi
 
 xcodebuild -project "$work/Shelf.xcodeproj" -scheme Shelf -configuration Release \
     -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$work/dd" \
-    -quiet build PRODUCT_BUNDLE_IDENTIFIER="$id"
-app="$work/dd/Build/Products/Release/Okineko.app"
+    -quiet build PRODUCT_BUNDLE_IDENTIFIER="$id" PRODUCT_NAME="$name"
+app="$work/dd/Build/Products/Release/$name.app"
 codesign --verify --strict "$app"
+test "$(plutil -extract CFBundleName raw "$app/Contents/Info.plist")" = "$name"
+test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = "$id"
 ../paste/build.sh Source
 xcrun swiftc -swift-version 6 -parse-as-library Driver.swift -o "$work/driver"
 [ "$1" = --dedicated ] || exit 0

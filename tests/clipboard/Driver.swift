@@ -46,7 +46,10 @@ enum Driver {
         }
         expect(readsOutsidePastes() == 0, "ペーストの操作以外の読み取り 0 回")
         await settingsPane()
+        await finish()
+    }
 
+    static func finish() async -> Never {
         await source.quit()
         await shelf.quit()
         print(failures == 0 ? "PASS" : "FAIL \(failures) 件")
@@ -78,39 +81,51 @@ enum Driver {
         await paste("text", expects: nil, answer: .allow)
         guard Prompt.seen else { return print("note 許可画面は出なかった。許可・拒否・キャンセルの選択は未確認") }
         await click(card: 0)
-        await paste("text", expects: "refused", adds: 0, answer: .cancel)
+        await paste("text", expects: "refused=unavailable", adds: 0, answer: .cancel)
         // Trying again is up to the user. The same copy is asked about anew.
         await paste(nil, expects: "added=txt", adds: 1, answer: .allow)
         for byKey in [false, true] { await paste("text", inShelf: true, byKey: byKey, expects: "added=txt", adds: 1, answer: .allow) }
         // This ⌘V only arrives if the shelf still has the keyboard after the questions.
         await paste(nil, inShelf: true, byKey: true, expects: "added=txt", adds: 1, answer: .allow)
-        await paste("text", expects: "refused", adds: 0, answer: .deny)
+        await paste("text", expects: "refused=unavailable", adds: 0, answer: .deny)
         await paste(nil, expects: "added=txt", adds: 1, answer: .allowByKey)
         await paste("web", expects: "added=webloc", adds: 1, answer: .allow)
         expect(shelf.texts.contains("1件選択中"), "拒否と再試行の後も選択が残る")
-        guard await choose(["Deny", "Don", "Never"]) else { return print("note 設定で拒否を選べない") }
-        await paste("text", expects: "refused", adds: 0, answer: .cancel)
+        guard await denyInSettings() else { return expect(false, "検証用の Okineko の拒否設定を選べない") }
+        await paste("text", expects: "refused=unavailable", adds: 0, answer: .deniedInSettings)
         expect(shelf.texts.contains("1件選択中"), "設定で拒否した後も選択が残る")
     }
 
-    /// Changes the permission in System Settings to the first choice that begins with one of `names`.
-    static func choose(_ names: [String]) async -> Bool {
+    /// The test build has a unique name. Only operate on the control in its row.
+    static func denyInSettings() async -> Bool {
+        guard shelf.id.hasPrefix("dev.keimvm.ShelfClipboard."),
+              let suffix = shelf.id.split(separator: ".").last else { return false }
+        let name = "Okineko-\(suffix)"
+        guard shelf.running?.localizedName == name else { return false }
         let settings = await openSettings()
         defer { settings?.terminate() }
         guard let settings else { return false }
         let app = Element(settings.processIdentifier)
-        guard let popup = app.first(where: { $0.role == kAXPopUpButtonRole }) else { return false }
-        await click(popup, "許可の選択")
+        let elements = app.descendants
+        let labels = elements.filter { $0.role == kAXStaticTextRole && $0.text == name }
+        guard labels.count == 1, let label = labels.first, let frame = label.frame,
+              let window = label.window else { return false }
+        let popups = elements.filter {
+            guard $0.role == kAXPopUpButtonRole, let owner = $0.window, CFEqual(owner.ax, window.ax),
+                  let control = $0.frame else { return false }
+            return control.midX > frame.midX && frame.minY <= control.midY && control.midY <= frame.maxY
+        }
+        guard popups.count == 1, let popup = popups.first, popup.press() else { return false }
         await pause(1.5)
         screenshot("settings-choices")
         let items = app.descendants.filter { $0.role == kAXMenuItemRole }
         print("settings choices=\(items.compactMap(\.title))")
-        guard let item = items.first(where: { item in names.contains { item.title?.hasPrefix($0) == true } }) else {
+        let deny = items.filter { $0.title == "Deny" || $0.title == "拒否" }
+        guard deny.count == 1, let item = deny.first, item.press() else {
             Input.key(kVK_Escape)
             return false
         }
-        print("settings chose \(item.title ?? "")")
-        await click(item, "設定の選択肢")
+        print("settings chose \(name) \(item.title ?? "")")
         await pause(1.5)
         screenshot("settings-chosen")
         return true
@@ -119,8 +134,13 @@ enum Driver {
     /// Drags the HTML into folders shown by Finder: an empty one, the same again, and one without permission to write.
     static func finder() async {
         let folders = ["empty", "locked"].map { record.appendingPathComponent($0, isDirectory: true) }
-        for folder in folders { try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-        chmod(folders[1].path, 0o500)
+        do {
+            for folder in folders { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false) }
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folders[1].path)
+        } catch {
+            return expect(false, "Finder の保存先を準備できない \(error)")
+        }
+        defer { expect(chmod(folders[1].path, 0o700) == 0, "検証用フォルダの書き込み権限を戻した") }
         for (index, folder) in [folders[0], folders[0], folders[1]].enumerated() {
             show(folder)
             await pause(2)
@@ -128,18 +148,37 @@ enum Driver {
             await drag(from: CGPoint(x: origin.midX, y: origin.midY), to: CGPoint(x: 790, y: 330))
             await pause(6)
             screenshot("finder-\(index)")
-            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0 != ".DS_Store" }.sorted()) ?? []
-            let same = names.allSatisfy { (try? Data(contentsOf: folder.appendingPathComponent($0)))?.base64EncodedString() == copiedMarkdown }
             let new = Prompt.find()
-            print("     finder \(folder.lastPathComponent) files=\(names) same=\(same) dialog=\(new.map { "\($0.owner) \(Element($0.pid).texts)" } ?? "none")")
-            print("     shelf \(shelf.texts)")
-            if index == 0 { expect(names == ["index.html"] && same, "Finder に渡した index.html の内容が一致する") }
+            let texts = shelf.texts
+            print("     finder \(folder.lastPathComponent) dialog=\(new.map { "\($0.owner) \(Element($0.pid).texts)" } ?? "none")")
+            print("     shelf \(texts)")
+            do {
+                try checkFolder(folders[0], copies: min(index + 1, 2))
+                if index == 2 {
+                    try checkFolder(folders[1], copies: 0)
+                    expect(texts.contains("渡し先のフォルダに書き込めません。別のフォルダにドラッグしてください"),
+                           "シェルフに書き込み拒否の理由と次の手順が表示された")
+                }
+            } catch {
+                expect(false, "Finder の保存結果を読み取れない \(error)")
+            }
             if new != nil { Input.key(kVK_Escape); await pause(1) }
             expect(shelf.element("index.html をドラッグしてコピー") != nil, "渡した後も結果が残る")
         }
-        chmod(folders[1].path, 0o700)
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: folders[0].path).filter { $0 != ".DS_Store" }.sorted()) ?? []
-        expect(names.count == 2, "同じフォルダに 2 度渡すと別の名前で保存される \(names)")
+    }
+
+    static func checkFolder(_ folder: URL, copies: Int) throws {
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0 != ".DS_Store" }.sorted()
+        if copies == 0 {
+            return expect(names.isEmpty, "書き込みを拒否したフォルダには何も残らない \(names)")
+        }
+        expect(names.count == copies && names.contains("index.html"), "Finder に渡した HTML が \(copies) 件ある \(names)")
+        for name in names {
+            let file = folder.appendingPathComponent(name)
+            let data = try Data(contentsOf: file)
+            expect(file.pathExtension == "html" && !data.isEmpty && data.base64EncodedString() == copiedMarkdown,
+                   "Finder に渡した \(name) の内容が一致する")
+        }
     }
 
     private static func show(_ folder: URL) {
@@ -247,7 +286,7 @@ enum Driver {
     /// Pastes `name`, or what is already on the pasteboard, and checks the count, the selection and where a key goes.
     /// Without an expected outcome, whatever was added or refused has to match the count.
     /// With `inShelf`, a click beside the cards gives the shelf the keyboard first. `byKey` presses ⌘V, not the button.
-    static func paste(_ name: String?, inShelf: Bool = false, byKey: Bool = false, expects outcome: String?, adds: Int? = nil, answer: Prompt.Answer = .cancel) async {
+    static func paste(_ name: String?, inShelf: Bool = false, byKey: Bool = false, expects outcome: String?, adds: Int? = nil, answer: Prompt.Answer? = nil) async {
         if let name {
             await sample(name)
             if inShelf { await click(card: 3) }
@@ -260,12 +299,13 @@ enum Driver {
         while !shelf.lines.dropFirst(start).contains(where: { $0.contains("paste after") }), clicked.duration(to: .now) < .seconds(60) {
             await pause(0.1)
             // The read does not return while the system waits for an answer.
-            if !asked, let prompt = Prompt.find() {
+            if !asked, let pid = shelf.running?.processIdentifier, let prompt = Prompt.find(pid: pid) {
                 asked = true
                 print("     prompt after \(clicked.duration(to: .now)) front=\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil")")
                 await pause(0.5)
-                screenshot("prompt-\(title)-\(answer)")
-                await prompt.give(answer)
+                let response = answer ?? .cancel
+                screenshot("prompt-\(title)-\(response)")
+                await prompt.give(response)
             }
             if !asked, !late, clicked.duration(to: .now) > .seconds(5) {
                 late = true
@@ -277,7 +317,14 @@ enum Driver {
         for line in lines { print("     \(line)") }
         guard let begin = lines.first(where: { $0.contains("paste begin") }), let end = lines.first(where: { $0.contains("paste end") }),
               let after = lines.first(where: { $0.contains("paste after") }) else { return expect(false, "\(title)：結果が出ない") }
-        print("     prompt=\(asked)" + (asked ? " answer=\(answer)" : ""))
+        print("     prompt=\(asked)" + (asked ? " answer=\(answer ?? .cancel)" : ""))
+        if answer == .cancel || answer == .deny || answer == .allowByKey {
+            expect(asked, "\(title)：操作対象の許可画面が出た")
+        }
+        if answer == .deniedInSettings {
+            expect(!asked && begin.value("access") == "3" && end.value("access") == "3",
+                   "検証用の Okineko が常に拒否に設定され、許可画面が出ない")
+        }
         if let outcome { expect(end.contains(outcome), "\(title)：\(outcome.prefix(40))") }
         let before = Int(begin.value("items") ?? "") ?? -1
         let adds = adds ?? (end.contains("added=") ? 1 : 0)
@@ -449,6 +496,9 @@ struct Element {
     }
 
     var role: String? { value(kAXRoleAttribute) as? String }
+    var text: String? { (value(kAXValueAttribute) as? String) ?? title }
+
+    func press() -> Bool { AXUIElementPerformAction(ax, kAXPressAction as CFString) == .success }
 
     func move(to point: CGPoint) {
         var point = point
@@ -463,14 +513,14 @@ struct Element {
     func first(where condition: (Element) -> Bool) -> Element? { descendants.first(where: condition) }
 
     var texts: [String] {
-        descendants.compactMap { ($0.value(kAXValueAttribute) as? String) ?? $0.title }.filter { !$0.isEmpty }
+        descendants.compactMap(\.text).filter { !$0.isEmpty }
     }
 }
 
 /// A window that appears during a paste: where the system asks.
 @MainActor
 struct Prompt {
-    enum Answer { case cancel, deny, allow, allowByKey }
+    enum Answer { case cancel, deny, allow, allowByKey, deniedInSettings }
 
     static var known: [Int] = []
     static var seen = false
@@ -489,8 +539,8 @@ struct Prompt {
     }
 
     /// Tooltips are smaller than any question.
-    static func find() -> Prompt? {
-        windows().first { !known.contains($0.id) && $0.frame.width > 200 && $0.frame.height > 100 }
+    static func find(pid: pid_t? = nil) -> Prompt? {
+        windows().first { (pid == nil || pid == $0.pid) && !known.contains($0.id) && $0.frame.width > 200 && $0.frame.height > 100 }
     }
 
     func give(_ answer: Answer) async {
@@ -498,13 +548,16 @@ struct Prompt {
         let app = Element(pid)
         let choices = app.descendants.filter { $0.role == kAXButtonRole }
         print("     prompt owner=\(owner) frame=\(frame) buttons=\(choices.map { $0.title ?? "" }) texts=\(app.texts)")
-        if answer == .cancel {
+        if answer == .cancel || answer == .deniedInSettings {
             let keys = Driver.source.lines.count { $0.contains("source keys=") }
             Input.key(kVK_Escape)
             await Driver.pause(2)
-            let closed = Self.find() == nil
-            print("     Esc closed=\(closed) keys to Source=\(Driver.source.lines.count { $0.contains("source keys=") } - keys)")
-            if closed { return }
+            let closed = !Self.windows().contains { $0.id == id && $0.pid == pid }
+            let received = Driver.source.lines.count { $0.contains("source keys=") } - keys
+            Driver.expect(closed && received == 0, "Esc だけで許可画面が閉じ、Source には届かない")
+            // The next step would answer the same question with Allow.
+            if !closed { await Driver.finish() }
+            return
         }
         if answer == .allowByKey { return Input.key(kVK_Return) }
         // The question has to be answered for the paste to end.

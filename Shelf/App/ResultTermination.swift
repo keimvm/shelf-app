@@ -11,7 +11,7 @@ final class ResultTermination {
     }
 
     func requestQuit() -> NSApplication.TerminateReply {
-        let counts = transfers.counts
+        let counts = transfers.countsForTermination
         guard counts.waiting + counts.writing > 0 else { return .terminateNow }
         if panel == nil {
             let panel = TransferPanel()
@@ -29,7 +29,7 @@ final class ResultTermination {
     private func update(_ failure: ResultTransfers.Failure?) {
         guard let panel else { return }
         if let failure { panel.failures.append(failure) }
-        let counts = transfers.counts
+        let counts = transfers.countsForTermination
         // Quitting discards the result, which is then the only copy of what did not arrive.
         if counts.waiting + counts.writing == 0 && panel.failures.isEmpty {
             reply(true)
