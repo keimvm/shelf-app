@@ -169,7 +169,7 @@ F22 と F23 は既定で非表示。F22 は PNG、JPEG（`.jpg` と `.jpeg`）�
 
 ### 5.5 アプリの更新（F27）
 
-- メニューバーの **アップデートを確認…** から手動で確認できる。**毎日アップデートを確認** は既定でオン。オフにしても手動確認は使える。
+- メニューバーの **アップデートを確認…** から手動で確認できる。**毎日アップデートを確認** は既定でオン。初めて開いた直後にも許可を求めずに確認し、その後は 24 時間ごとに確認する。オフにしても手動確認は使える。
 - 定期確認で新版が見つかったら、猫と件数を保ったまま ↑ を添え、メニューに新版の番号を出す。別のアプリからフォーカスを奪わない。
 - 利用者が更新を選ぶとダウンロードして差し替え、再起動する。終了時に項目または受信待ちがあれば、シェルフが空になることを知らせる。既定の選択は **キャンセル**。HTML と ZIP の転送中は §7.6 に従う。通常の終了操作は変えない。
 
@@ -351,7 +351,7 @@ HTML と ZIP はどちらも **戻る** で結果だけを閉じる。選択を�
 
 ### 7.8 アプリの更新
 
-[AppUpdater](../Shelf/App/AppUpdater.swift) は [Sparkle](https://sparkle-project.org/documentation/) に確認間隔の管理と更新処理を任せる。通信先は GitHub Releases とその配信先。シェルフの内容やシステムプロファイルを送らない。[公開時](development.md#github-releases-に公開する)に最終版の DMG と `appcast.xml` に署名する。アプリ内の公開鍵で更新情報を検証し、自分の Bundle ID と対応する新しいビルドだけを提示する。展開前に DMG の署名も検証する。署名の検証失敗は時間経過で解除しない。
+[AppUpdater](../Shelf/App/AppUpdater.swift) は [Sparkle](https://sparkle-project.org/documentation/) に確認間隔の管理と更新処理を任せる。通信先は GitHub Releases とその配信先。送るのは Okineko と Sparkle の版、言語、GitHub が発行したクッキーで、シェルフの内容やシステムプロファイルは送らない。クッキーはコンテナに最長 1 年残り、[次の確認で送り返す](verification.md#542-観測した結果)。利用者には[プライバシーの説明](privacy.md#外との通信)で示す。[公開時](development.md#github-releases-に公開する)に最終版の DMG と `appcast.xml` に署名する。アプリ内の公開鍵で更新情報を検証し、自分の Bundle ID と対応する新しいビルドだけを提示する。展開前に DMG の署名も検証する。署名の検証失敗は時間経過で解除しない。
 
 [Sandbox 内のインストール](https://sparkle-project.org/documentation/sandboxing/)には Installer XPC を使う。一時例外の対象は Bundle ID に `-spks`、`-spki` を付けたサービス名に限る。アドホック署名には Team ID がなく、そのままでは Sparkle を読み込めない。[ライブラリ検証を無効にする](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation)と、読み込めるコードの制限が緩む。Hardened Runtime 自体は維持し、Developer ID で配布するときはこの例外を外す。更新の署名は Apple の公証を代替しない。
 
