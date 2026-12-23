@@ -90,9 +90,7 @@ final class Gallery: NSObject, NSApplicationDelegate {
         }
         let worst = images.min { $0.contrast < $1.contrast }!
         note("画像 \(images.count) 枚  文字の最小コントラスト \(format(worst.contrast)) (\(worst.shot.name))")
-        if !missing.isEmpty, let area = NSScreen.screens.first?.visibleFrame {
-            note("\(missing.count) 枚は、\(Int(area.width))×\(Int(area.height)) pt の画面に収まらず撮っていない")
-        }
+        if !missing.isEmpty { note("\(missing.count) 枚は、どの画面の作業領域にも収まらず撮っていない") }
         note(problems > 0 ? "FAIL \(problems) か所" : missing.isEmpty ? "PASS" : "未完了")
         try report.joined(separator: "\n").write(to: output.appendingPathComponent("report.txt"), atomically: true, encoding: .utf8)
         try writeIndex()
@@ -121,14 +119,18 @@ final class Gallery: NSObject, NSApplicationDelegate {
         }
         sample.view.shelfLayout = shot.layout
         panel.setContentSize(sample.view.panelSize)
-        guard let screen = NSScreen.screens.first else { throw Failure(message: "画面がありません") }
-        let area = screen.visibleFrame
-        guard panel.frame.width <= area.width, panel.frame.height <= area.height else {
-            let size = panel.frame.size
+        let screens = NSScreen.screens
+        let size = panel.frame.size
+        guard let (index, screen) = screens.enumerated().first(where: { _, screen in
+            let area = screen.visibleFrame
+            return size.width <= area.width && size.height <= area.height
+        }) else {
             await sample.close()
             panel.close()
+            if screens.isEmpty { throw Failure(message: "画面がありません") }
             throw TooLarge(size: size)
         }
+        let area = screen.visibleFrame
         panel.setFrameOrigin(NSPoint(x: (area.midX - panel.frame.width / 2).rounded(), y: (area.midY - panel.frame.height / 2).rounded()))
         let backdrop = NSWindow(contentRect: panel.frame.insetBy(dx: -40, dy: -40).intersection(screen.frame), styleMask: .borderless,
                                 backing: .buffered, defer: true)
@@ -145,6 +147,8 @@ final class Gallery: NSObject, NSApplicationDelegate {
         try await Task.sleep(for: .milliseconds(mode == .draw ? 60 : 400))
         sample.view.view.layoutSubtreeIfNeeded()
         let value = try await body(sample, panel, backdrop)
+        let placement = "\(shot.layout.columns)-\(shot.layout.cardSize)  画面 \(index + 1)  作業領域 \(Int(area.width))×\(Int(area.height)) pt  \(screen.backingScaleFactor) 倍"
+        if !report.contains(placement) { note(placement) }
         backdrop.close()
         await sample.close()
         panel.close()
