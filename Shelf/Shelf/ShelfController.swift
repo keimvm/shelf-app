@@ -89,6 +89,7 @@ final class ShelfController {
     func show(near point: CGPoint) {
         delayedHide = nil
         isForDrag = false
+        viewController?.resetDrag()
         if contains(point) { return }
         let visibleFrame = screens().containing(point)?.visibleFrame ?? CGRect(origin: .zero, size: ShelfLayout.defaultSize)
         let room = max(visibleFrame.maxX - point.x, point.x - visibleFrame.minX) - Self.gap
@@ -114,6 +115,7 @@ final class ShelfController {
     func hide() {
         delayedHide = nil
         isForDrag = false
+        viewController?.resetDrag()
         guard let panel, isVisible else { return }
         viewController?.quickLookPanel?.close()
         motion.play(.closing, on: panel)
@@ -125,17 +127,19 @@ final class ShelfController {
         let opens = !isVisible
         show(near: point)
         isForDrag = opens
-        viewController?.dragWasCancelled = false
     }
 
     /// Hides the shelf that only this drag brought up, unless it has something to show (F7).
     func dragEnded(at point: CGPoint) {
         guard isForDrag else { return }
         isForDrag = false
+        guard hidesWhenEmpty, let viewController, viewController.isUnused else { return }
+        guard contains(point) else { return hide() }
         // Over the shelf, the drop can still be on its way. Only a cancelled drag brings none.
-        guard hidesWhenEmpty, let viewController, viewController.isUnused,
-              !contains(point) || viewController.dragWasCancelled else { return }
-        hide()
+        viewController.ifDragCancelled { [weak self] in
+            guard let self, hidesWhenEmpty, self.viewController?.isUnused == true else { return }
+            hide()
+        }
     }
 
     func toggle(near point: CGPoint) {

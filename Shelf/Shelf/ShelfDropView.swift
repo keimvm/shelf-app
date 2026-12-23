@@ -8,11 +8,20 @@ final class ShelfDropView: NSView {
     var onPaste: (() -> Void)?
 
     var showsHint = false { didSet { needsDisplay = true } }
-    private var isTargeted = false {
+    private var target: (sequence: Int, onCancel: (() -> Void)?)? {
         didSet { needsDisplay = true }
     }
-    /// The last drag over the shelf ended or left while the pointer was still over it and without a drop, as with Esc.
-    var dragWasCancelled = false
+    private var dragWasCancelled = false
+
+    /// Esc can reach this view before or after the monitor sees the button come up (verification.md §50).
+    func ifDragCancelled(_ action: @escaping () -> Void) {
+        if dragWasCancelled { action() } else { target?.onCancel = action }
+    }
+
+    func resetDrag() {
+        target = nil
+        dragWasCancelled = false
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -35,7 +44,7 @@ final class ShelfDropView: NSView {
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         let operation = Self.operation(for: sender)
-        isTargeted = !operation.isEmpty
+        target = operation.isEmpty ? nil : (sender.draggingSequenceNumber, nil)
         dragWasCancelled = false
         return operation
     }
@@ -53,13 +62,16 @@ final class ShelfDropView: NSView {
     }
 
     private func noteEnd(of drag: NSDraggingInfo?) {
-        if isTargeted, let drag { dragWasCancelled = bounds.contains(convert(drag.draggingLocation, from: nil)) }
-        isTargeted = false
+        guard let target else { return }
+        guard let drag else { return resetDrag() }
+        guard target.sequence == drag.draggingSequenceNumber else { return }
+        self.target = nil
+        dragWasCancelled = bounds.contains(convert(drag.draggingLocation, from: nil))
+        if dragWasCancelled { target.onCancel?() }
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        isTargeted = false
-        dragWasCancelled = false
+        resetDrag()
         return onDrop?(sender.draggingPasteboard) ?? false
     }
 
@@ -104,7 +116,7 @@ final class ShelfDropView: NSView {
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 29, yRadius: 29)
         (increasesContrast ? NSColor.shelfLine : .white.withAlphaComponent(effectiveAppearance.isDark ? 0.25 : 0.7)).setStroke()
         path.stroke()
-        guard isTargeted else { return }
+        guard target != nil else { return }
         path.lineWidth = increasesContrast ? 4 : 2
         NSColor.controlAccentColor.setStroke()
         path.stroke()

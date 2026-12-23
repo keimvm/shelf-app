@@ -142,10 +142,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private let dropView = ShelfDropView()
     /// The shelf is empty and has nothing to tell.
     var isUnused: Bool { dropView.showsHint }
-    var dragWasCancelled: Bool {
-        get { dropView.dragWasCancelled }
-        set { dropView.dragWasCancelled = newValue }
-    }
+    func resetDrag() { dropView.resetDrag() }
+    func ifDragCancelled(_ action: @escaping () -> Void) { dropView.ifDragCancelled(action) }
     private let emptyState = EmptyStateView()
     private lazy var pasteButton = ShelfButton("ペースト", symbol: "list.clipboard", radius: 16,
                                                target: self, action: #selector(pasteItem(_:)))

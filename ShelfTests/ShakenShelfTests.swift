@@ -48,10 +48,10 @@ final class ShakenShelfTests {
         monitor.handle(.up, at: point, time: 1, inThisApp: false)
     }
 
-    private func drag(over point: CGPoint) -> FakeDrag {
+    private func drag(over point: CGPoint, sequence: Int = 1) -> FakeDrag {
         clipboard.board.clearContents()
         clipboard.board.setString("Dropped", forType: .string)
-        return FakeDrag(clipboard.board, at: controller.viewController!.view.window!.convertPoint(fromScreen: point))
+        return FakeDrag(clipboard.board, at: controller.viewController!.view.window!.convertPoint(fromScreen: point), sequence: sequence)
     }
 
     @Test func goesAwayWhenTheDragEndsElsewhere() {
@@ -146,6 +146,7 @@ final class ShakenShelfTests {
     @Test(arguments: [
         [Event.release, .drop, .end], [.drop, .release, .end], [.drop, .end, .release], [.release, .end, .drop],
         [.end, .release, .drop], [.end, .drop, .release], [.exit, .release, .drop], [.exit, .drop, .release],
+        [.release, .exit, .end, .drop],
     ])
     func aDropStaysOnAVisibleShelfInAnyOrder(events: [Event]) throws {
         for reduced in [true, false] {
@@ -201,6 +202,61 @@ final class ShakenShelfTests {
         #expect(!controller.isVisible)
     }
 
+    // Esc over the shelf sent the mouse-up before draggingExited and draggingEnded (verification.md §50).
+    @Test(arguments: [true, false])
+    func goesAwayWhenCancellationArrivesAfterRelease(reduced: Bool) {
+        controller.motion.reducesMotion = { reduced }
+        beginDrag()
+        let drag = drag(over: overShelf)
+        _ = dropView.draggingEntered(drag)
+        release(at: overShelf)
+        #expect(controller.isVisible)
+        dropView.draggingExited(drag)
+        dropView.draggingEnded(drag)
+        #expect(!controller.isVisible)
+    }
+
+    @Test func aLateCancellationDoesNotHideARecalledShelf() {
+        beginDrag()
+        let drag = drag(over: overShelf)
+        _ = dropView.draggingEntered(drag)
+        release(at: overShelf)
+        controller.show(near: overShelf)
+        dropView.draggingExited(drag)
+        dropView.draggingEnded(drag)
+        #expect(controller.isVisible)
+    }
+
+    @Test func aLateCancellationDoesNotHideAPendingFile() async throws {
+        beginDrag()
+        let drag = drag(over: overShelf)
+        _ = dropView.draggingEntered(drag)
+        release(at: overShelf)
+        let receiver = try controller.reader.receive(["late.txt"], into: controller.shelf)
+        dropView.draggingExited(drag)
+        dropView.draggingEnded(drag)
+        #expect(controller.isVisible)
+        await receiver.deliver(to: controller.reader, error: CocoaError(.userCancelled))
+        #expect(controller.isVisible)
+    }
+
+    @Test func aLateCancellationDoesNotEndAnotherDrag() {
+        beginDrag()
+        let earlier = drag(over: overShelf)
+        _ = dropView.draggingEntered(earlier)
+        release(at: overShelf)
+        controller.hide()
+        beginDrag()
+        let current = drag(over: overShelf, sequence: 2)
+        _ = dropView.draggingEntered(current)
+        dropView.draggingExited(earlier)
+        dropView.draggingEnded(earlier)
+        release(at: overShelf)
+        #expect(controller.isVisible)
+        dropView.draggingEnded(current)
+        #expect(!controller.isVisible)
+    }
+
     @Test func comingBackAfterLeavingIsNotACancelledDrag() {
         beginDrag()
         _ = dropView.draggingEntered(drag(over: overShelf))
@@ -239,15 +295,16 @@ private final class FakeDrag: NSObject, NSDraggingInfo {
     var draggedImageLocation: NSPoint { draggingLocation }
     let draggedImage: NSImage? = nil
     let draggingSource: Any? = nil
-    let draggingSequenceNumber = 1
+    let draggingSequenceNumber: Int
     var draggingFormation = NSDraggingFormation.default
     var animatesToDestination = false
     var numberOfValidItemsForDrop = 1
     let springLoadingHighlight = NSSpringLoadingHighlight.none
 
-    init(_ pasteboard: NSPasteboard, at location: NSPoint) {
+    init(_ pasteboard: NSPasteboard, at location: NSPoint, sequence: Int) {
         draggingPasteboard = pasteboard
         draggingLocation = location
+        draggingSequenceNumber = sequence
     }
 
     func slideDraggedImage(to screenPoint: NSPoint) {}
