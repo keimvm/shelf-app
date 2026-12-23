@@ -50,6 +50,7 @@ scripts/test.sh
 | ドラッグの検知とシェイクの判定、ドロップ前に内容を読まないこと | `scripts/test.sh ShakeDetectorTests GlobalDragMonitorTests ShakeToDropTests` |
 | 応答しないディスクやサーバーの待ち方 | `scripts/test.sh VolumeQueuesTests` |
 | 渡した一時ファイルの利用の検出と削除 | `scripts/test.sh HandedOutFilesTests` |
+| シェルフの開閉の途中の操作と、シェイクで出した空のシェルフ | `scripts/test.sh ShelfMotionTests ShakenShelfTests` |
 | テキストのコピーと Markdown | `scripts/test.sh TextCopyTests MarkdownTests` |
 | シェルフの操作と HTML・ZIP の転送 | `scripts/test.sh ShelfViewControllerTests ResultTransfersTests` |
 | ZIP の作成と展開、同名・差し替え・上限・キャンセル・選択変更 | `scripts/test.sh ZIPArchiveTests ZIPSelectionTests` |
@@ -86,6 +87,7 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 - [製品で一般クリップボードから追加し、入力先と許可を確かめる](../tests/clipboard/README.md)。クリップボード、ポインタ、キー入力を使うので、個人のデータがない Mac だけで実行します。
 - [応答時間、待機負荷、メモリの増加を測る](../tests/performance/README.md)。カードの描画、項目の追加、取り出し、ZIP を変更したら、`--against origin/main` で前後を比べます。[基準機での実測と採用した基準](verification.md#44-待機負荷応答時間大量ファイルの基準852026-12-23)を参照してください。
 - [シェイクの出しやすさと誤検知を、実際の手の動きで測る](../tests/shake/README.md)には、`/usr/bin/python3 tests/shake/run.py record` を実行します。装置と画面の組み合わせ 1 つにつき 22 回ドラッグします。感度の値を変えるときは、保存した記録に候補の値を当てて前後を比べます。
+- [実ドラッグの途中でシェルフを開閉する](../tests/shelf-window/README.md)には、画面のロックを解除して `tests/shelf-window/run.sh run` を実行します。約 4 分間、ポインタとキーが自動で動きます。シェイクの後始末や開閉の演出を変更したら実行します。`run.sh check` はポインタとキーに触れず、続けざまの開閉だけを約 1 分で調べます。
 - [渡した一時ファイルを遅い受け取り先が読み終えられるか調べる](../tests/direct-drag/run.py)には、`/usr/bin/python3 tests/direct-drag/run.py` を実行します。約 5 分かかります。製品のドラッグ処理が書いた URL を、別の Sandbox で動く受信側が時間を変えて読みます。`--revision コミット` を付けると、そのコミットの製品コードで同じ表を作れます。
 - [渡した一時ファイルを Finder と Web ページに落とす](../tests/direct-drag/apps.py)には、画面のロックを解除して `/usr/bin/python3 tests/direct-drag/apps.py` を実行します。約 2 分かかります。最初の十数秒はポインタが自動で動くので、マウスに触れずに待ちます。同名のファイルがない専用フォルダと、40 MB のディスクイメージだけを使います。`--mail` を付けると、代わりにメールの新規メッセージに落とします。添付を手で戻して照合し、最後に保存せずに閉じます。送信はしません。
 - [ドラッグ中の原本の差し替え、ディスクの取り外し、応答しないサーバー、iCloud Drive を試す](../tests/originals/README.md)。原本の照合、待ち時間、使えない項目の表示を変更したら実行します。Finder と Web ページには `/usr/bin/python3 tests/direct-drag/apps.py --originals` で渡し、ドロップの直前に改名した原本と、元の名前で作った別のファイルを区別できるか調べます。

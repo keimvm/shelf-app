@@ -1,0 +1,494 @@
+import AppKit
+import Carbon.HIToolbox
+
+/// Calls the shelf during real drags between other apps and while it opens and closes. Then looks at what stayed on
+/// screen, what was delivered, and where the next key went. The events enter at the HID tap, like those of a mouse.
+@main @MainActor
+enum Driver {
+    static let arguments = CommandLine.arguments
+    static let record = URL(fileURLWithPath: arguments[4], isDirectory: true)
+    static let product = App(URL(fileURLWithPath: arguments[1]), name: "product")
+    static let source = App(URL(fileURLWithPath: arguments[2]), name: "source")
+    static let receiver = App(URL(fileURLWithPath: arguments[3]), name: "receiver")
+    /// Without input, only the calls to the shelf are tried.
+    static let usesInput = !arguments.contains("--without-input")
+    /// Shakes the pointer, instead of telling the test build to take the next movement for a shake.
+    static let shakes = arguments.contains("--real-shake")
+    static var results: [[String: Any]] = []
+    static var failures = 0
+    static var trial = ""
+    static var signals: [any DispatchSourceSignal] = []
+
+    /// Beside the windows of the other apps. The shelf shows up on the right.
+    static let shakePoint = CGPoint(x: 390, y: 330)
+
+    static func main() async throws {
+        setlinebuf(stdout)
+        if arguments[1] == "release" { return Input.releaseButton() }
+        try FileManager.default.createDirectory(at: record, withIntermediateDirectories: true)
+        for number in [SIGINT, SIGTERM, SIGHUP] {
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+            source.setEventHandler { MainActor.assumeIsolated { stop() } }
+            source.resume()
+            signals.append(source)
+        }
+        guard !usesInput || CGPreflightPostEventAccess() else {
+            print("FAIL このプロセスには、ポインタとキーを操作する許可（アクセシビリティ）がありません")
+            exit(1)
+        }
+        let start = ContinuousClock.now
+        let pointer = CGEvent(source: nil)!.location
+        if usesInput {
+            try receiver.launch([])
+            try source.launch([])
+            await until("ドラッグ元と受け取り先の表示", seconds: 20) { source.place("blank") != nil && receiver.place("nowhere") != nil }
+        }
+        try product.launch(["-newShelfHotKey", "{}", "-SUEnableAutomaticChecks", "NO", "-shakeSensitivity", "standard",
+                            "-shakeEnabled", "YES", "-shelfColumns", "2", "-cardSize", "tiny", "-hidesWhenEmpty", "YES"])
+        await until("検証用の Okineko の起動", seconds: 20) { product.last("ready") != nil }
+        await command("at \(Int(shakePoint.x)) \(Int(shakePoint.y))")
+        for reduced in [false, true] {
+            let mode = reduced ? "視差効果を減らす" : "通常"
+            await command("reduceMotion \(reduced ? "on" : "off")")
+            await calls(mode, reduced: reduced)
+            if usesInput {
+                await drags(mode, reduced: reduced)
+                await keyboard(mode)
+            }
+        }
+        if usesInput { Input.mouse(.mouseMoved, at: pointer) }
+        let seconds = Int((ContinuousClock.now - start) / .seconds(1))
+        await quit()
+        try save(["seconds": seconds])
+        print(failures == 0 ? "PASS \(seconds) 秒" : "FAIL \(failures) 件")
+        exit(failures == 0 ? 0 : 1)
+    }
+
+    static func save(_ more: [String: Any]) throws {
+        let ready = product.last("ready") ?? [:]
+        let result: [String: Any] = [
+            "macOS": ProcessInfo.processInfo.operatingSystemVersionString, "screen": "\(NSScreen.screens[0].frame.size)",
+            "hz": ready["hz"] ?? 0, "reducedBySystem": ready["reducedBySystem"] ?? false,
+            "shake": !usesInput ? "none" : shakes ? "real" : "signal", "failures": failures, "trials": results,
+        ].merging(more) { $1 }
+        try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+            .write(to: record.appendingPathComponent("result.json"))
+    }
+
+    /// Ends early, without leaving the button down or the apps running.
+    static func stop() {
+        Input.releaseButton()
+        for app in [product, source, receiver] { app.running?.terminate() }
+        failures += 1
+        try? save(["stopped": true])
+        print("中断しました")
+        exit(130)
+    }
+
+    static func quit() async {
+        for app in [product, source, receiver] {
+            app.running?.terminate()
+            await until("\(app.id) の終了") { app.running == nil }
+        }
+    }
+
+    // MARK: Results
+
+    static func expect(_ condition: Bool, _ message: String) {
+        if !condition { failures += 1 }
+        print("  \(condition ? "ok  " : "FAIL") \(message)")
+        results.append(["trial": trial, "check": message, "ok": condition])
+    }
+
+    static func measure(_ name: String, _ value: Double?, _ unit: String = "ms") {
+        print("       \(name) \(value.map { String(format: "%.0f", $0) } ?? "—") \(unit)")
+        results.append(["trial": trial, "measure": name, "value": value.map { ($0 * 10).rounded() / 10 } ?? NSNull(), "unit": unit])
+    }
+
+    static func begin(_ name: String) async {
+        trial = name
+        print(name)
+        await command("reset")
+        await pause(0.1)
+        await command("at \(Int(shakePoint.x)) \(Int(shakePoint.y))")
+    }
+
+    @discardableResult
+    static func command(_ text: String) async -> [String: Any] {
+        let count = product.events.count
+        DistributedNotificationCenter.default().postNotificationName(
+            .init(product.id + ".command"), object: text, userInfo: nil, deliverImmediately: true)
+        await until("コマンド \(text) の応答") { product.last("state", from: count) != nil }
+        return product.last("state", from: count) ?? [:]
+    }
+
+    // MARK: Calls in quick succession
+
+    static func calls(_ mode: String, reduced: Bool) async {
+        for (name, offsets) in [
+            ("開いてから隠す", [0, 600]), ("開き始めに隠す", [0, 40]), ("開く途中で隠す", [0, 120]), ("開き終わりに隠す", [0, 260]),
+            ("閉じ始めに呼び戻す", [0, 600, 640]), ("閉じる途中で呼び戻す", [0, 600, 730]), ("閉じ終わりに呼び戻す", [0, 600, 810]),
+            ("60 ms おきに 9 回", Array(stride(from: 0, to: 540, by: 60))), ("20 ms おきに 20 回", Array(stride(from: 0, to: 400, by: 20))),
+        ] {
+            await begin("\(mode)：\(name)")
+            let count = product.events.count
+            await command("toggle " + offsets.map(String.init).joined(separator: " "))
+            await until("呼び出しの完了") { product.events("toggled", from: count).count == offsets.count }
+            await pause(0.6)
+            checkFrames(Array(product.events[count...]), visible: !offsets.count.isMultiple(of: 2), reduced: reduced)
+            if offsets == [0, 600] {
+                measure("表示にかかった時間", duration(from: 0, to: 1, count))
+                measure("隠れるまでの時間", duration(from: 1, to: 0, count))
+            }
+        }
+    }
+
+    /// From the toggle at `index` to the last frame before it is at rest.
+    static func duration(from index: Int, to visible: Double, _ count: Int) -> Double? {
+        let toggles = product.events("toggled", from: count)
+        guard let start = toggles[index]["time"] as? Double else { return nil }
+        let end = index + 1 < toggles.count ? toggles[index + 1]["time"] as? Double ?? .infinity : .infinity
+        return product.events("frame", from: count).last {
+            let time = $0["time"] as! Double
+            return time >= start - 0.005 && time < end - 0.005 && $0["visible"] as? Double == visible
+        }.map { ($0["time"] as! Double - start) * 1000 }
+    }
+
+    /// Every state that Core Animation committed is in `events`, after the call that led to it.
+    /// The shelf may only grow after it was called and only shrink after it was hidden.
+    static func checkFrames(_ events: [[String: Any]], visible: Bool, reduced: Bool) {
+        var last: [String: Any]?
+        var opens = false, jump = 0.0, gaps = 0, shift = 0.0, states = 0
+        var place: (x: Double, y: Double)?
+        for event in events {
+            if event["event"] as? String == "toggled" { opens = event["visible"] as! Bool }
+            guard event["event"] as? String == "frame" else { continue }
+            func value(_ key: String, _ event: [String: Any]?) -> Double { event?[key] as? Double ?? 0 }
+            states += 1
+            let wasVisible = value("visible", last) == 1, isVisible = value("visible", event) == 1
+            if isVisible {
+                if place == nil { place = (value("x", event), value("y", event)) }
+                shift = max(shift, abs(value("x", event) - place!.x), max(value("y", event) - place!.y, place!.y - value("y", event) - 24))
+            }
+            if wasVisible {
+                for key in ["scaleX", "opacity"] where isVisible {
+                    let change = value(key, event) - value(key, last)
+                    jump = max(jump, opens ? -change : change)
+                }
+                if !isVisible, opens { gaps += 1 }
+            }
+            last = event
+        }
+        measure("動きに逆らう変化の最大", jump * 100, "%")
+        expect(jump < 0.03, "途中で全表示に跳んだり縮んだりしない")
+        expect(gaps == 0, "呼び戻したシェルフが途中で消えない")
+        expect(shift < 1, "位置がずれない")
+        if reduced { expect(states <= events.count { $0["event"] as? String == "toggled" } + 1, "動きを見せない（\(states) コマ）") }
+        expect(rests(last, visible: visible), visible ? "最後は元の大きさで、操作を受け取る" : "最後は消えている")
+    }
+
+    static func rests(_ frame: [String: Any]?, visible: Bool) -> Bool {
+        guard let frame, frame["visible"] as? Double == (visible ? 1 : 0), frame["ignoresMouse"] as? Double == 0,
+              frame["children"] as? Double == 0 else { return false }
+        return !visible || frame["scaleX"] as? Double == 1 && frame["scaleY"] as? Double == 1 && frame["opacity"] as? Double == 1
+    }
+
+    // MARK: Drags
+
+    enum End { case receiver, nowhere, escape, escapeOverShelf, shelf }
+
+    static func drags(_ mode: String, reduced: Bool) async {
+        if let blank = source.place("blank") { await click(blank) }
+        await drag("\(mode)：別のアプリに落とす", to: .receiver, stays: false)
+        await drag("\(mode)：シェルフの上を通って別のアプリに落とす", over: true, to: .receiver, stays: false)
+        await drag("\(mode)：受け取らない場所で離す", to: .nowhere, stays: false)
+        await drag("\(mode)：シェルフの外で Esc を押す", to: .escape, stays: false)
+        await drag("\(mode)：シェルフの上で Esc を押す", to: .escapeOverShelf, stays: false)
+        await drag("\(mode)：ファイルをシェルフに落とす", to: .shelf, stays: true)
+        await drag("\(mode)：テキストをシェルフに落とす", "text", to: .shelf, stays: true)
+        await drag("\(mode)：渡すのに 1.5 秒かかる内容をシェルフに落とす", "lazy", to: .shelf, stays: true)
+        await drag("\(mode)：表示した直後に落とす", to: .shelf, at: 0.03, stays: true)
+        if !reduced { await drag("\(mode)：開く途中で落とす", to: .shelf, at: 0.12, stays: true) }
+        await drag("\(mode)：手で開き、シェイクせずに別のアプリに落とす", before: ["toggle 0"], shaking: false, to: .receiver, stays: true)
+        await drag("\(mode)：手で開いたシェルフをシェイクで移す", before: ["at 420 560", "toggle 0"], to: .receiver, stays: true)
+        await drag("\(mode)：項目がある", before: ["add"], to: .receiver, stays: true)
+        await drag("\(mode)：ドラッグ中に隠して開き直す", during: ["toggle 0 400"], to: .receiver, stays: true)
+        await drag("\(mode)：空のまま表示する設定", before: ["keepEmpty"], to: .receiver, stays: true)
+
+        await drag("\(mode)：受信待ち", "promise", to: .shelf, stays: true)
+        await command("toggle 0")
+        await pause(0.5)
+        await drag(nil, to: .receiver, stays: true)
+        var state = await command("report")
+        for _ in 0..<20 where state["pending"] as? Int != 0 {
+            await pause(0.5)
+            state = await command("report")
+        }
+        expect((state["items"] as? [String])?.contains(encoded("promise")) == true, "受信したファイルが届く")
+    }
+
+    static func encoded(_ sample: String) -> String { Data("Okineko \(sample)\n".utf8).base64EncodedString() }
+
+    /// Without a `name`, goes on from the last trial.
+    static func drag(_ name: String?, _ sample: String = "file", before: [String] = [], shaking: Bool = true, over: Bool = false,
+                     during: [String] = [], to end: End, at delay: Double = 0.6, stays: Bool) async {
+        if let name { await begin(name) }
+        for step in before { await command(step) }
+        if !before.isEmpty {
+            await command("at \(Int(shakePoint.x)) \(Int(shakePoint.y))")
+            await pause(0.5)
+        }
+        let items = (product.last("state")?["items"] as? [String])?.count ?? 0
+        let (sourceCount, receiverCount, count) = (source.events.count, receiver.events.count, product.events.count)
+        guard let tile = source.place(sample), let drop = receiver.place("drop"), let nowhere = receiver.place("nowhere") else { return }
+
+        await Input.move(to: tile)
+        Input.mouse(.leftMouseDown, at: tile)
+        await Input.drag(from: tile, to: shaking && shakes ? CGPoint(x: shakePoint.x - 60, y: shakePoint.y) : shakePoint)
+        expect(!source.events("began", from: sourceCount).isEmpty, "ドラッグが始まる")
+        if shaking {
+            if shakes {
+                for swing in 0..<6 {
+                    let (left, right) = (CGPoint(x: shakePoint.x - 60, y: shakePoint.y), shakePoint)
+                    await swing.isMultiple(of: 2) ? Input.drag(from: left, to: right, steps: 6) : Input.drag(from: right, to: left, steps: 6)
+                    if !product.events("shake", from: count).isEmpty { break }
+                }
+            } else {
+                await command("shake")
+                Input.mouse(.leftMouseDragged, at: CGPoint(x: shakePoint.x + 1, y: shakePoint.y))
+            }
+            await until("シェイクの成立") { !product.events("shake", from: count).isEmpty }
+        }
+        for step in during {
+            await command(step)
+            await pause(1)
+        }
+
+        await until("シェルフの表示") { product.last("frame")?["visible"] as? Double == 1 }
+        guard let shelf = product.last("frame"), let shaken = (product.last("shake", from: count) ?? shelf)["time"] as? Double,
+              shelf["visible"] as? Double == 1 else { return }
+        if shaking {
+            let (x, y) = (shelf["x"] as! Double - 32, shelf["y"] as! Double + (shelf["height"] as! Double) / 2)
+            // The last movement can go a little beyond the point at which the shake is complete.
+            expect(abs(x - shakePoint.x) < (shakes ? 70 : 3) && abs(y - shakePoint.y) < 3, "ポインタの横に表示する")
+        }
+        let target = CGPoint(x: (shelf["x"] as! Double) + 70, y: (shelf["y"] as! Double) + 100)
+        // A drop while the shelf still opens must not come later than it was meant to.
+        await pause(max(0, delay - (CACurrentMediaTime() - shaken) - 0.02))
+        var at = Input.position
+        if end == .shelf || end == .escapeOverShelf || over {
+            await Input.drag(from: at, to: target, steps: delay < 0.6 ? 2 : 12, over: delay < 0.6 ? 0.016 : 0.2)
+            at = target
+            if delay >= 0.6 { await pause(0.3) }
+        }
+        switch end {
+        case .receiver, .nowhere:
+            let destination = end == .receiver ? drop : nowhere
+            await Input.drag(from: at, to: destination)
+            at = destination
+            await pause(0.3)
+        case .escape, .escapeOverShelf:
+            Input.key(kVK_Escape)
+            await pause(0.4)
+        case .shelf: break
+        }
+        let released = CACurrentMediaTime()
+        Input.mouse(.leftMouseUp, at: at)
+        await until("ドラッグの終了", seconds: 15) { !source.events("ended", from: sourceCount).isEmpty }
+        await pause(1.2)
+
+        let state = await command("report")
+        let events = product.events[count...]
+        expect(state["visible"] as? Bool == stays, stays ? "シェルフが残る" : "シェルフが隠れる")
+        expect(rests(product.last("frame"), visible: stays), "動きの途中の状態が残らない")
+        let contents = state["items"] as? [String] ?? []
+        if end == .shelf, sample != "promise" {
+            expect(contents.count == items + 1 && contents.last == encoded(sample), "落とした内容が一致する")
+        } else {
+            expect(contents.count == items, "項目が増えない")
+        }
+        let received = receiver.events("received", from: receiverCount).compactMap { $0["contents"] as? String }
+        expect(received == (end == .receiver ? [encoded(sample)] : []), end == .receiver ? "受け取り先の内容が一致する" : "受け取り先には届かない")
+        let requests = source.events("requested", from: sourceCount).compactMap { $0["time"] as? Double }
+        expect(requests.allSatisfy { $0 >= released - 0.005 }, "落とす前に内容を求めない")
+        let callbacks = events.compactMap { event -> String? in
+            switch event["event"] as? String {
+            case "drag": "\(event["callback"]!)(\(event["inside"]!))"
+            case "release": "release"
+            default: nil
+            }
+        }
+        print("       順序 " + callbacks.joined(separator: " → "))
+        results.append(["trial": trial, "order": callbacks])
+        if shaking, let shown = events.first(where: { $0["event"] as? String == "frame" && $0["visible"] as? Double == 1 && $0["time"] as! Double >= shaken - 0.005 }) {
+            measure("シェイクから表示の開始まで", (shown["time"] as! Double - shaken) * 1000)
+        }
+        if end == .shelf, let entered = events.first(where: { $0["callback"] as? String == "entered" }) {
+            measure("シェイクからドロップ先になるまで", (entered["time"] as! Double - shaken) * 1000)
+            measure("シェイクから離すまで", (released - shaken) * 1000)
+        }
+        if !stays, let gone = events.last(where: { $0["event"] as? String == "frame" && $0["visible"] as? Double == 0 }) {
+            measure("離してから消えるまで", (gone["time"] as! Double - released) * 1000)
+        }
+        await checkFocus(state, "")
+    }
+
+    // MARK: Focus
+
+    static func checkFocus(_ state: [String: Any], _ step: String) async {
+        expect(state["front"] as? String == source.id && state["key"] as? Bool == false, "\(step)ドラッグ元が前面のまま、シェルフはキーウインドウにならない")
+        expect(await type() == (1, 0), "\(step)次のキーはドラッグ元に届く")
+    }
+
+    /// Presses a letter without naming an application and counts where it arrives.
+    static func type() async -> (source: Int, shelf: Int) {
+        let (before, own) = (source.events("key").count, product.events("key").count)
+        Input.key(kVK_ANSI_A)
+        await pause(0.4)
+        return (source.events("key").count - before, product.events("key").count - own)
+    }
+
+    /// Hides the shelf by its command while it has the keyboard after a click on a card.
+    static func keyboard(_ mode: String) async {
+        await begin("\(mode)：シェルフがキー入力を受けている間に隠す")
+        guard let blank = source.place("blank") else { return }
+        await click(blank)
+        await command("add")
+        await command("toggle 0")
+        await pause(0.6)
+        guard let shelf = product.last("frame"), let x = shelf["x"] as? Double, let y = shelf["y"] as? Double else {
+            return expect(false, "シェルフがない")
+        }
+        let card = CGPoint(x: x + 70, y: y + 110)
+        await click(card)
+        expect(await type() == (0, 1), "カードのクリック後はシェルフがキー入力を受ける")
+        await command("toggle 0")
+        let during = await type()
+        measure("隠し始めてすぐのキーがドラッグ元に届いた数", Double(during.source), "回")
+        measure("隠し始めてすぐのキーがシェルフに届いた数", Double(during.shelf), "回")
+        await checkFocus(await command("report"), "隠した後、")
+        // Called back while it closes, the shelf does not take the keyboard again.
+        await command("toggle 0")
+        await pause(0.6)
+        await click(card)
+        await command("toggle 0 60")
+        await pause(0.8)
+        await checkFocus(await command("report"), "呼び戻した後、")
+    }
+
+    static func click(_ point: CGPoint) async {
+        await Input.move(to: point)
+        Input.mouse(.leftMouseDown, at: point)
+        await pause(0.05)
+        Input.mouse(.leftMouseUp, at: point)
+        await pause(0.4)
+    }
+
+    static func pause(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
+
+    static func until(_ what: String, seconds: Double = 5, _ condition: () -> Bool) async {
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        while ContinuousClock.now < deadline {
+            if condition() { return }
+            await pause(0.005)
+        }
+        expect(false, "\(what) を待ったが現れない")
+    }
+}
+
+@MainActor
+enum Input {
+    private static let origin = CGEventSource(stateID: .hidSystemState)
+    private(set) static var position = CGPoint.zero
+
+    static func mouse(_ type: CGEventType, at point: CGPoint) {
+        position = point
+        CGEvent(mouseEventSource: origin, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+    }
+
+    static func move(to point: CGPoint) async {
+        mouse(.mouseMoved, at: point)
+        await Driver.pause(0.15)
+    }
+
+    /// Straight, so that an installed Okineko does not take it for a shake.
+    static func drag(from start: CGPoint, to end: CGPoint, steps: Int = 16, over seconds: Double = 0.24) async {
+        for step in 1...steps {
+            let part = CGFloat(step) / CGFloat(steps)
+            mouse(.leftMouseDragged, at: CGPoint(x: start.x + (end.x - start.x) * part, y: start.y + (end.y - start.y) * part))
+            await Driver.pause(seconds / Double(steps))
+        }
+    }
+
+    static func key(_ code: Int) {
+        for down in [true, false] {
+            let event = CGEvent(keyboardEventSource: origin, virtualKey: CGKeyCode(code), keyDown: down)
+            event?.flags = []
+            event?.post(tap: .cghidEventTap)
+        }
+    }
+
+    static func releaseButton() {
+        guard CGEventSource.buttonState(.combinedSessionState, button: .left) else { return }
+        // Esc first, so that nothing is dropped where the pointer happens to be.
+        key(kVK_Escape)
+        usleep(200_000)
+        mouse(.leftMouseUp, at: CGEvent(source: nil)!.location)
+    }
+}
+
+/// An app started through Launch Services, as a user would, that writes a JSON object per line.
+@MainActor
+final class App {
+    let url: URL
+    let id: String
+    private let log: URL
+
+    init(_ url: URL, name: String) {
+        self.url = url
+        id = Bundle(url: url)!.bundleIdentifier!
+        log = Driver.record.appendingPathComponent(name + ".jsonl")
+    }
+
+    var running: NSRunningApplication? { NSRunningApplication.runningApplications(withBundleIdentifier: id).first }
+
+    private lazy var handle = try? FileHandle(forReadingFrom: log)
+    private var rest = Data()
+    private var read: [[String: Any]] = []
+
+    /// Everything the app has written so far.
+    var events: [[String: Any]] {
+        guard let new = try? handle?.readToEnd() else { return read }
+        rest.append(new)
+        while let end = rest.firstIndex(of: UInt8(ascii: "\n")) {
+            if let event = (try? JSONSerialization.jsonObject(with: rest[..<end])) as? [String: Any] { read.append(event) }
+            rest = Data(rest[(end + 1)...])
+        }
+        return read
+    }
+
+    func events(_ name: String, from count: Int = 0) -> [[String: Any]] {
+        events.dropFirst(count).filter { $0["event"] as? String == name }
+    }
+
+    func last(_ name: String, from count: Int = 0) -> [String: Any]? {
+        events.dropFirst(count).last { $0["event"] as? String == name }
+    }
+
+    func place(_ name: String) -> CGPoint? {
+        guard let place = events("place").last(where: { $0["name"] as? String == name }) else { return nil }
+        return CGPoint(x: place["x"] as! Double, y: place["y"] as! Double)
+    }
+
+    func launch(_ arguments: [String]) throws {
+        FileManager.default.createFile(atPath: log.path, contents: nil)
+        let open = Process()
+        open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        open.arguments = ["-n", "--stdout", log.path, "--stderr", log.deletingPathExtension().appendingPathExtension("err").path,
+                          url.path, "--args"] + arguments
+        try open.run()
+        open.waitUntilExit()
+        if open.terminationStatus != 0 { throw CocoaError(.executableLoad) }
+    }
+}
