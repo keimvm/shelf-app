@@ -60,6 +60,9 @@ if [ "$#" -eq 0 ]; then
     # Check the Swift sources and the reporting rules. Measuring needs a quiet Mac.
     /usr/bin/python3 tests/performance/run.py check &
     performance_pid=$!
+    # Builds the app and checks the counting. Shaking needs a hand.
+    /usr/bin/python3 tests/shake/run.py check &
+    shake_pid=$!
     declared=$(grep -rhE '^[^/"]*@Test' ShelfTests | wc -l)
     # Other suites can occupy the main thread past these tests' deadlines.
     set -- 'SettingsWindowTests/showingMinimizedSettingsRestoresThePanel()' \
@@ -172,6 +175,7 @@ if [ -n "$promises_pid" ]; then
     wait_for "$promises_pid" "File Promise の検証"
     wait_for "$result_lifetime_pid" "HTML 転送の検証用アプリのビルド"
     wait_for "$performance_pid" "性能の計測コードの確認"
+    wait_for "$shake_pid" "シェイクの計測ツールの確認"
 fi
 if [ "$status" -ne 0 ]; then
     echo "テストの記録は $work にあります。" >&2
