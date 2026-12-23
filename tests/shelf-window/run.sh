@@ -51,8 +51,11 @@ add("Drag/ShakeDetector.swift",
     ("        guard !hasFired else { return false }\n",
      "        if Report.takeShake() {\n            hasFired = true\n            return true\n        }\n"))
 add("Drag/GlobalDragMonitor.swift",
-    ("              let detector = press?.detector else { return }\n", '        Report.line("shake")\n'),
-    ("        case .up:\n", '            Report.line("release", ["inThisApp": inThisApp])\n'))
+    ("        case .down:\n            begin(inThisApp: inThisApp)\n", '            Report.pointer("press", point, time, inThisApp: inThisApp)\n'),
+    ("        case .dragged:\n", '            Report.pointer("dragged", point, time, inThisApp: inThisApp)\n'),
+    ("            press?.source = .external\n", '            Report.pointer("external", point, time)\n'),
+    ("              let detector = press?.detector else { return }\n", '        Report.pointer("shake", point, time)\n'),
+    ("        case .up:\n", '            Report.pointer("release", point, time, inThisApp: inThisApp)\n'))
 add("Shelf/ShelfDropView.swift",
     ("    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {\n", '        Report.drag("entered", sender, self)\n'),
     ("    override func draggingExited(_ sender: NSDraggingInfo?) {\n", '        Report.drag("exited", sender, self)\n'),

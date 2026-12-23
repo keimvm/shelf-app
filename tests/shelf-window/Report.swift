@@ -11,6 +11,7 @@ enum Report {
     private static var point = CGPoint.zero
     private static var last: [String: Double] = [:]
     private static var observer: CFRunLoopObserver?
+    private static var tracing = false
 
     nonisolated static func takeShake() -> Bool {
         defer { shakesNext = false }
@@ -67,6 +68,16 @@ enum Report {
         line("drag", ["callback": callback, "inside": inside.map(String.init) ?? "nil"])
     }
 
+    /// Log only the driver's drags. The driver's coordinates start at the top of the main screen.
+    static func pointer(_ event: String, _ point: CGPoint, _ timestamp: TimeInterval, inThisApp: Bool? = nil) {
+        guard tracing else { return }
+        var values: [String: Any] = ["timestamp": timestamp, "x": point.x, "y": NSScreen.screens[0].frame.maxY - point.y,
+                                     "armed": shakesNext, "overShelf": controller.contains(point)]
+        values["inThisApp"] = inThisApp
+        line(event, values)
+        if event == "release" { tracing = false }
+    }
+
     private static func state() {
         let shelf = controller.shelf
         line("state", [
@@ -81,6 +92,7 @@ enum Report {
         line("command", ["command": command])
         switch words[0] {
         case "at": point = CGPoint(x: Double(words[1])!, y: NSScreen.screens[0].frame.maxY - Double(words[2])!)
+        case "trace": tracing = true
         case "shake": shakesNext = true
         case "toggle":
             // Offsets in milliseconds, so that the calls come close together whatever the driver does.
@@ -97,6 +109,7 @@ enum Report {
             controller.shelf.append([.generated(file, .text)])
         case "reset":
             controller.hidesWhenEmpty = true
+            tracing = false
             shakesNext = false
             controller.clear()
             controller.finishRemoval()

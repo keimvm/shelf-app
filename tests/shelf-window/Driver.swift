@@ -257,23 +257,33 @@ enum Driver {
         }
 
         await Input.move(to: tile)
+        await command("trace")
         Input.mouse(.leftMouseDown, at: tile)
-        await Input.drag(from: tile, to: shaking && shakes ? CGPoint(x: shakePoint.x - 60, y: shakePoint.y) : shakePoint)
+        // Let the monitor take its initial pasteboard count before the source starts a drag.
+        guard await until("ボタンを押した通知", { product.last("press", from: count) != nil }) else {
+            return Input.releaseButton()
+        }
+        let approach = CGPoint(x: shakePoint.x - (shakes ? 60 : 2), y: shakePoint.y)
+        Input.drag(from: tile, to: shaking ? approach : shakePoint)
         expect(!source.events("began", from: sourceCount).isEmpty, "ドラッグが始まる")
         if shaking {
+            guard await until("別アプリからのドラッグの認識", { product.last("external", from: count) != nil }) else {
+                return Input.releaseButton()
+            }
+            func detected() -> Bool { product.last("shake", from: count) != nil }
             if shakes {
                 for swing in 0..<6 {
-                    let (left, right) = (CGPoint(x: shakePoint.x - 60, y: shakePoint.y), shakePoint)
-                    await swing.isMultiple(of: 2) ? Input.drag(from: left, to: right, steps: 6) : Input.drag(from: right, to: left, steps: 6)
-                    if !product.events("shake", from: count).isEmpty { break }
+                    let end = swing.isMultiple(of: 2) ? shakePoint : approach
+                    Input.drag(from: Input.position, to: end, steps: 8, over: 0.064, until: detected)
+                    if detected() { break }
                 }
             } else {
                 await command("shake")
-                Input.mouse(.leftMouseDragged, at: CGPoint(x: shakePoint.x + 1, y: shakePoint.y))
+                // A single 1 pt movement can be lost. Finish the approach in a straight line, with just one signal.
+                let end = CGPoint(x: shakePoint.x + 2, y: shakePoint.y)
+                Input.drag(from: approach, to: end, steps: 4, over: 0.032, until: detected)
             }
-            guard await until("シェイクの成立", { !product.events("shake", from: count).isEmpty }) else {
-                return Input.releaseButton()
-            }
+            guard await until("シェイクの成立", detected) else { return Input.releaseButton() }
         }
         for step in during {
             await command(step)
@@ -293,18 +303,21 @@ enum Driver {
             expect(abs(x - shakePoint.x) < (shakes ? 70 : 3) && abs(y - shakePoint.y) < 3, "ポインタの横に表示する")
         }
         let target = CGPoint(x: (shelf["x"] as! Double) + 70, y: (shelf["y"] as! Double) + 100)
-        // A drop while the shelf still opens must not come later than it was meant to.
-        await pause(max(0, delay - (CACurrentMediaTime() - shaken) - 0.02))
+        if delay < 0.6 {
+            Input.wait(until: shaken + delay - 0.016)
+        } else {
+            await pause(max(0, delay - (CACurrentMediaTime() - shaken) - 0.02))
+        }
         var at = Input.position
         if end == .shelf || end == .escapeOverShelf || over {
-            await Input.drag(from: at, to: target, steps: delay < 0.6 ? 2 : 12, over: delay < 0.6 ? 0.016 : 0.2)
+            Input.drag(from: at, to: target, steps: delay < 0.6 ? 2 : 12, over: delay < 0.6 ? 0.016 : 0.2)
             at = target
             if delay >= 0.6 { await pause(0.3) }
         }
         switch end {
         case .receiver, .nowhere:
             let destination = end == .receiver ? drop : nowhere
-            await Input.drag(from: at, to: destination)
+            Input.drag(from: at, to: destination)
             at = destination
             await pause(0.3)
         case .escape, .escapeOverShelf:
@@ -343,8 +356,11 @@ enum Driver {
         if shaking, let shown = events.first(where: { $0["event"] as? String == "frame" && $0["visible"] as? Double == 1 && $0["time"] as! Double >= shaken - 0.005 }) {
             measure("シェイクから表示の開始まで", (shown["time"] as! Double - shaken) * 1000)
         }
-        if end == .shelf, let entered = events.first(where: { $0["callback"] as? String == "entered" }) {
-            measure("シェイクからドロップ先になるまで", (entered["time"] as! Double - shaken) * 1000)
+        if end == .shelf {
+            if let entered = events.first(where: { $0["callback"] as? String == "entered" }) {
+                measure("シェイクからドロップ先になるまで", (entered["time"] as! Double - shaken) * 1000)
+            }
+            if delay < 0.6 { measure("シェイクから離すまでの目標", delay * 1000) }
             measure("シェイクから離すまで", (released - shaken) * 1000)
         }
         if !stays, let gone = events.last(where: { $0["event"] as? String == "frame" && $0["visible"] as? Double == 0 }) {
@@ -433,13 +449,25 @@ enum Input {
         await Driver.pause(0.15)
     }
 
-    /// Straight, so that an installed Okineko does not take it for a shake.
-    static func drag(from start: CGPoint, to end: CGPoint, steps: Int = 16, over seconds: Double = 0.24) async {
+    /// Only the driver waits. A separate Task.sleep per point can stretch a swing beyond the detector's time window.
+    static func wait(until deadline: Double) {
+        let remaining = deadline - CACurrentMediaTime()
+        if remaining > 0 { usleep(useconds_t(remaining * 1_000_000)) }
+    }
+
+    static func drag(from start: CGPoint, to end: CGPoint, steps: Int = 16, over seconds: Double = 0.24,
+                     until done: () -> Bool = { false }) {
+        let began = CACurrentMediaTime()
+        var sent: [Double] = []
         for step in 1...steps {
             let part = CGFloat(step) / CGFloat(steps)
+            sent.append(CACurrentMediaTime())
             mouse(.leftMouseDragged, at: CGPoint(x: start.x + (end.x - start.x) * part, y: start.y + (end.y - start.y) * part))
-            await Driver.pause(seconds / Double(steps))
+            wait(until: began + seconds * part)
+            if done() { break }
         }
+        Driver.results.append(["trial": Driver.trial, "from": [start.x, start.y], "to": [end.x, end.y],
+                               "steps": steps, "seconds": seconds, "sent": sent])
     }
 
     static func key(_ code: Int) {
