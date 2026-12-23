@@ -91,9 +91,12 @@ final class ShelfNotices: NSStackView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    /// The height beyond the one line that fits above the cards.
-    var overflow: CGFloat {
-        isHidden ? 0 : max(0, fittingSize.height - reception.intrinsicContentSize.height)
+    /// The height that the shelf has no room for.
+    func overflow(besides strip: NSScrollView) -> CGFloat {
+        guard !isHidden else { return 0 }
+        // One line fits above the cards, unless a scroll bar that always shows takes its room.
+        let room = strip.scrollerStyle == .legacy ? 0 : reception.intrinsicContentSize.height
+        return max(0, fittingSize.height - room)
     }
 
     func show(reception status: String, notices: [ShelfNotice], width: CGFloat) {

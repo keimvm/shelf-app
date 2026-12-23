@@ -410,23 +410,25 @@ final class FilePromiseTests {
     }
 
     /// The longest messages at the narrowest width push the cards down instead of covering them.
-    @Test(arguments: [ShelfLayout(columns: 2, cardSize: .tiny), ShelfLayout()])
-    func noticesFitAboveTheCards(layout: ShelfLayout) async throws {
+    @Test(arguments: [ShelfLayout(columns: 2, cardSize: .tiny), ShelfLayout()], [NSScroller.Style.overlay, .legacy])
+    func noticesFitAboveTheCards(layout: ShelfLayout, scroller: NSScroller.Style) async throws {
         controller.layout = layout
         controller.show(near: .zero)
         let drop = try dropView()
         let grid = try #require(drop.subviews.compactMap { $0 as? NSScrollView }.first)
-        let cards = grid.frame.size
+        grid.scrollerStyle = scroller
         let name = String(repeating: "長い名前", count: 12) + ".png"
         let receiver = try reader.receive([name], into: shelf)
-        await receiver.deliver(to: reader, error: CocoaError(.fileWriteOutOfSpace))
         let view = try #require(controller.viewController)
+        view.view.layoutSubtreeIfNeeded()
+        #expect(grid.contentSize.height >= layout.cardSize.size.height)
+        await receiver.deliver(to: reader, error: CocoaError(.fileWriteOutOfSpace))
         view.view.layoutSubtreeIfNeeded()
         let notices = try notices()
         #expect(view.view.frame.size == view.panelSize)
         #expect(view.view.bounds.width == layout.size.width)
         #expect(!notices.frame.intersects(grid.frame))
-        #expect(abs(grid.frame.height - cards.height) <= 15)
+        #expect(grid.contentSize.height >= layout.cardSize.size.height)
         #expect(notices.frame.height >= notices.fittingSize.height)
         let labels = notices.descendants.compactMap { $0 as? NSTextField }
         #expect(labels.count == 3)

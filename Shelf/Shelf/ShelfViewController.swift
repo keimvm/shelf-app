@@ -373,8 +373,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                      width: shelfLayout.size.width - Self.noticeInset * 2)
         dropView.showsHint = shelf.items.isEmpty && notices.isHidden
         emptyState.isHidden = !dropView.showsHint
-        if noticeOverflow != notices.overflow {
-            noticeOverflow = notices.overflow
+        let overflow = notices.overflow(besides: strip)
+        if noticeOverflow != overflow {
+            noticeOverflow = overflow
             onSizeChange?()
         }
     }
