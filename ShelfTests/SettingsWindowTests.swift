@@ -153,6 +153,8 @@ final class SettingsWindowTests {
     @Test func showingMinimizedSettingsRestoresThePanel() async throws {
         settings.showWindow(nil)
         let panel = try #require(settings.window)
+        #expect(panel.collectionBehavior.contains(.canJoinAllApplications))
+        try #require(panel.isKeyWindow)
         func waitForMiniaturization(_ minimized: Bool) async throws {
             let deadline = ContinuousClock.now + .seconds(3)
             while panel.isMiniaturized != minimized, ContinuousClock.now < deadline {
@@ -162,6 +164,8 @@ final class SettingsWindowTests {
         }
         panel.miniaturize(nil)
         try await waitForMiniaturization(true)
+        #expect(!panel.isKeyWindow)
+        #expect(panel.level == .normal)
         // The screen it was on is gone.
         panel.setFrameOrigin(CGPoint(x: 90_000, y: 300))
         settings.showWindow(nil)

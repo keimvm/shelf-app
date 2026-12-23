@@ -1261,9 +1261,11 @@ extension ShelfControllerTests {
         #expect(preview.frame == placed)
         controller.show(near: CGPoint(x: halves[1].minX, y: halves[1].midY))
         #expect(halves[1].contains(preview.frame))
+        try #require(try shelfPanel().isKeyWindow)
         changeScreens(to: [screens[0]])
         #expect(halves[0].contains(preview.frame))
         #expect(halves[0].contains(try shelfPanel().frame))
+        #expect(try shelfPanel().isKeyWindow && !preview.isKeyWindow)
         #expect(view.quickLookPanel === preview && preview.isVisible)
     }
 }

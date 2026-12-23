@@ -89,7 +89,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         panel.title = "Okineko 設定"
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
-        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        // Stage Manager can put the panel aside without releasing its keyboard (verification.md §51).
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .canJoinAllApplications]
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.isMovableByWindowBackground = true
