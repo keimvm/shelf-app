@@ -118,12 +118,11 @@ final class MarkdownTests {
         try manager.createDirectory(at: trash, withIntermediateDirectories: false)
         let trashed = trash.appendingPathComponent("page.html")
         try manager.moveItem(at: moved, to: trashed)
-        let missing = [MarkdownPreview.Omission(id: file.id, reason: .missing)]
-        #expect(shelf.markdown(for: [file.id]).omissions == missing)
+        #expect(shelf.markdown(for: [file.id]).omissions == [.init(id: file.id, reason: .problem(.trashed))])
         try manager.moveItem(at: trashed, to: moved)
         #expect(shelf.markdown(for: [file.id]).body == expected)
         try manager.removeItem(at: moved)
-        #expect(shelf.markdown(for: [file.id]).omissions == missing)
+        #expect(shelf.markdown(for: [file.id]).omissions == [.init(id: file.id, reason: .problem(.missing))])
         #expect(try Data(contentsOf: file.url) == Data("OTHER".utf8))
     }
 
@@ -148,7 +147,7 @@ final class MarkdownTests {
         }
         let result = shelf.markdown(for: [page.id])
         #expect(result.body == (delete ? "" : "ファイル名：` final.html `\n\n```html\nORIGINAL\n```"))
-        #expect(result.omissions == (delete ? [.init(id: page.id, reason: .missing)] : []))
+        #expect(result.omissions == (delete ? [.init(id: page.id, reason: .problem(.unverified))] : []))
         #expect(shelf.markdown(for: [page.id]).hasSameResults(as: result))
     }
 
@@ -168,7 +167,7 @@ final class MarkdownTests {
         try manager.setAttributes([.posixPermissions: 0], ofItemAtPath: page.url.path)
         let preview = shelf.markdown(for: [file.id, page.id])
         #expect(preview.body.isEmpty)
-        #expect(preview.omissions == [.init(id: file.id, reason: .unreadable), .init(id: page.id, reason: .unreadable)])
+        #expect(preview.omissions == [file.id, page.id].map { .init(id: $0, reason: .problem(.unreadable)) })
     }
 
     @Test func boundsEachSourceIncludingPlistAndLeavesSingleCopyUnbounded() throws {

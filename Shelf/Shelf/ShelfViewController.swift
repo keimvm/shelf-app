@@ -83,7 +83,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         cell.selectionNumber = selectedIDs.firstIndex(of: item.id).map { $0 + 1 }
         let scope = dragTarget(from: item.id).scope
         let count = if scope == .selection, let selection { selection.availableCount } else { item.isAvailable ? 1 : 0 }
-        cell.view.setAccessibilityHelp(count == 0 ? "ドラッグできません" : "ドラッグで\(scope.title(count: count))")
+        let drag = count == 0 ? "ドラッグできません" : "ドラッグで\(scope.title(count: count))"
+        cell.view.setAccessibilityHelp([item.problem?.advice, drag].compactMap(\.self).joined(separator: " "))
     }
 
     private let shelf: Shelf
@@ -527,8 +528,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     private func openOriginal(_ id: ShelfItem.ID) {
         guard selectedIDs == [id], case .file = selection?.items.first,
-              case .file(let reference) = shelf.refreshedItem(id: id), !reference.isMissing,
-              let identity = reference.identity, FileIdentity(reference.url) == identity,
+              case .file(let reference) = shelf.refreshedItem(id: id), reference.isAvailable, reference.identity != nil,
               selectedIDs == [id] else { return }
         guard openFile(reference.url) else {
             handle.confirm("開けませんでした")
@@ -543,8 +543,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             quickLookPanel.close()
             return
         }
-        guard let item = shelf.refreshedItem(id: id), item.canQuickLook,
-              FileIdentity(item.url) == item.identity else { return }
+        guard let item = shelf.refreshedItem(id: id), item.canQuickLook else { return }
         if let quickLookPanel {
             quickLookPanel.show(item)
         } else {
@@ -610,7 +609,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     private func makeZIP() {
         let ids = selectedIDs
-        guard var current = ShelfSelection(ids, in: shelf.refreshedItems(), showsOrder: selection?.showsOrder == true),
+        guard var current = ShelfSelection(ids, in: shelf.refreshedItems(ids), showsOrder: selection?.showsOrder == true),
               current.ids == ids, selectedIDs == ids else { return }
         let items = current.items
         let task = Task.detached(priority: .userInitiated) { [weak self, makeArchive] in
@@ -645,12 +644,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         guard let id = selectedIDs.first,
               let item = shelf.refreshedItem(id: id), selectedIDs == [id] else { return }
         switch item {
-        case .file(let reference):
-            guard let input = item.toolInput, toolSettings.visible(for: input).contains(.copyName),
-                  FileIdentity(item.url) == reference.identity else {
-                selection?.body = .failed("ファイルを確認できません")
-                return
-            }
+        case .file:
+            // The tools already tell what to do about an original that cannot be used.
+            guard let input = item.toolInput, toolSettings.visible(for: input).contains(.copyName) else { return }
             copyToClipboard(toolSettings.includesExtension ? item.name : item.url.deletingPathExtension().lastPathComponent)
         case .generated(_, .webURL):
             guard toolSettings.visible(for: .web).contains(.copyLink), let link = item.webLinkForCopy() else {
@@ -749,22 +745,32 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     private func beginDragOut(_ idsAtDragStart: [ShelfItem.ID], scope: ShelfDragPreview.Scope, event: NSEvent) {
-        let byID = shelf.refreshedItems().byID
+        let byID = shelf.refreshedItems(idsAtDragStart).byID
         let available = idsAtDragStart.compactMap { id -> ShelfItem? in
             guard let item = byID[id], item.isAvailable else { return nil }
             return item
         }
         guard let first = available.first else { return }
         let card = collectionView.visibleItems().compactMap { $0 as? ShelfItemView }.first { $0.item == first }
-        let icon = card?.dragThumbnail ?? NSWorkspace.shared.icon(forFile: first.url.path)
+        let icon = card?.dragThumbnail ?? first.icon
         let preview = ShelfDragPreview(title: scope.title(count: available.count), detail: first.name.singleLineFilename, icon: icon)
-        let draggingItems = available.map { NSDraggingItem(pasteboardWriter: $0.url as NSURL) }
-        let ids = available.map(\.id)
+        let draggingItems = available.map { NSDraggingItem(pasteboardWriter: $0.draggingURL) }
         onOffer?(available)
         beginDrag(draggingItems, preview: preview, event: event) { [weak self] operation in
-            if !operation.isEmpty { self?.onTakeOut?(ids) }
+            if !operation.isEmpty { self?.finishTakingOut(available) }
         }
         log.info("Drag out began with \(available.count) item(s): \(available.map(\.kindDescription).joined(separator: ","), privacy: .public)")
+    }
+
+    /// An original can be deleted, cut off or replaced by a save while it is dragged. The destination may then have got
+    /// nothing, so it stays on the shelf.
+    private func finishTakingOut(_ dragged: [ShelfItem]) {
+        let byID = shelf.refreshedItems(dragged.map(\.id)).byID
+        let remaining = dragged.filter { byID[$0.id] != nil }
+        let taken = remaining.filter { byID[$0.id]?.isAvailable == true && byID[$0.id]?.identity == $0.identity }
+        let left = remaining.count - taken.count
+        if !taken.isEmpty { onTakeOut?(taken.map(\.id)) }
+        if left > 0 { handle.confirm(shelfLayout.narrowTools ? "\(left)件を残しました" : "\(left)件は渡せたか未確認です") }
     }
 
     private func beginDrag(_ items: [NSDraggingItem], preview: ShelfDragPreview, event: NSEvent,

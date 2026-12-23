@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Drop temporary files from the shelf on Finder and on a web page that reads them late.
+"""Drop temporary files, or originals, from the shelf on Finder and on a web page that reads them late.
 
 The pointer moves by itself for about two seconds per drop. Leave the mouse alone until all of them are accepted.
 Mail reads an attachment when it saves the draft, so close the message without saving at the end.
@@ -21,6 +21,8 @@ source = root / "tests/direct-drag"
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--mail", action="store_true", help="代わりにメールの新規メッセージに落とし、添付を手で戻して照合する。送信はしない")
+parser.add_argument("--originals", action="store_true",
+                    help="代わりに原本を渡す。ドロップの前に 1 件を改名し、元の名前で別のファイルを作る")
 parser.add_argument("--revision", help="比較するために、このコミットの製品コードで動かす")
 options = parser.parse_args()
 
@@ -115,6 +117,12 @@ def opening(app, target):
     return show
 
 
+def opening_page():
+    global web
+    web = Process(web_app, "web")
+    return web.process.pid
+
+
 def wait_until(done, seconds):
     deadline = time.monotonic() + seconds
     while not done() and time.monotonic() < deadline:
@@ -151,8 +159,17 @@ def drop_on_mail():
     time.sleep(5)
 
 
+def drop_originals():
+    folder = work / "Okineko drop"
+    folder.mkdir()
+    senders["Finder"] = (drop("originals", opening("Finder", folder)), folder)
+    senders["Web ページ"] = (drop("originals", opening_page), None)
+    print("どちらも受け取られました。約 2 分待ちます", flush=True)
+    wait_until(lambda: len(web.fields("read")) == 3, 150)
+
+
 def drop_on_finder_and_web():
-    global web, volume
+    global volume
     image = work / "volume.dmg"
     subprocess.run(["hdiutil", "create", "-quiet", "-size", "40m", "-fs", "APFS", "-volname", "Okineko-" + uuid.uuid4().hex[:8], image], check=True)
     output = subprocess.check_output(["hdiutil", "attach", "-plist", "-nobrowse", image])
@@ -161,14 +178,13 @@ def drop_on_finder_and_web():
     for name, folder in [("Finder（同じボリューム）", work / "Okineko drop"), ("Finder（別のボリューム）", volume / "Okineko drop")]:
         folder.mkdir()
         senders[name] = (drop("package", opening("Finder", folder)), folder)
-    web = Process(web_app, "web")
-    senders["Web ページ"] = (drop("files", lambda: web.process.pid), None)
+    senders["Web ページ"] = (drop("files", opening_page), None)
     print("3 つとも受け取られました。約 2 分待ちます", flush=True)
     wait_until(lambda: len(web.fields("read")) == 3 and all_gone(), 250)
 
 
 try:
-    drop_on_mail() if options.mail else drop_on_finder_and_web()
+    (drop_on_mail if options.mail else drop_originals if options.originals else drop_on_finder_and_web)()
     wrong = []
     print("| 受け取り先 | ファイル | 内容 | 使われた時点（秒） | 削除（秒） |\n|---|---|---|---|---|")
     for name, (sender, folder) in senders.items():
@@ -176,9 +192,13 @@ try:
         gone = dict(sender.fields("gone"))
         copies = delivered(folder) if folder else {}
         expected = dict(sender.fields("sent"))
-        if folder and set(copies) != set(expected):
-            wrong.append(name)
+        arrived = copies if folder else {file for file, _, _ in web.fields("read")}
+        for path in sorted(set(arrived) - set(expected)):
+            wrong.append(f"{name} {path}")
+            print(f"| {name} | {path} | 渡していないファイルが届いた | — | — |")
         for path, digest in expected.items():
+            if not folder and "/" in path:
+                continue  # The page reads files only.
             if folder:
                 result = "届かない" if path not in copies else "一致" if copies[path] == digest else "不一致"
                 failed = result != "一致"
@@ -187,7 +207,7 @@ try:
                 result = "、".join(f"{delay} 秒後 {text}" for delay, text in reads) or "届かない"
                 # The second read of a file comes long after the first one.
                 failed = not reads or reads[0][1] != "一致"
-            if failed or path not in gone:
+            if failed or not options.originals and path not in gone:
                 wrong.append(f"{name} {path}")
             print(f"| {name} | {path} | {result} | {used.get(path, '—')} | {gone.get(path, '—')} |")
 finally:

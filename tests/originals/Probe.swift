@@ -1,0 +1,192 @@
+import AppKit
+
+/// Runs the product's shelf in its own sandbox and works its cards with mouse events. Commands come from run.py.
+@main @MainActor
+enum Probe {
+    static var controller: ShelfController!
+    static var outgoing: NSPasteboard!
+    static var source: ShelfDragSource?
+    static var opened: [String] = []
+    /// Closed while run.py changes the files between the press of the ZIP button and the reading.
+    nonisolated static let gate = Gate()
+
+    static var viewController: ShelfViewController { controller.viewController! }
+    static var shelf: Shelf { controller.shelf }
+
+    static func main() {
+        setlinebuf(stdout)
+        let id = Bundle.main.bundleIdentifier!
+        precondition(id.hasPrefix("dev.keimvm.OriginalsTrial.") && NSHomeDirectory().contains("/Containers/\(id)/Data"))
+        // A shell can turn off downloads from iCloud for its children. An app opened from Finder has them on.
+        setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_PROCESS, IOPOL_MATERIALIZE_DATALESS_FILES_ON)
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        outgoing = NSPasteboard(name: .init(id + ".out"))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        controller = ShelfController(storage: TemporaryStorage(root: root))
+        controller.hidesWhenEmpty = false
+        controller.layout = ShelfLayout(columns: 6, cardSize: .tiny)
+        controller.show(near: .zero)
+        viewController.openFile = { opened.append($0.path); return true }
+        viewController.startDragging = { _, items, _, source in
+            self.source = source
+            outgoing.clearContents()
+            precondition(outgoing.writeObjects(items.map { $0.item as! NSPasteboardWriting }))
+        }
+        let archive = FileManager.default.temporaryDirectory.appendingPathComponent("last.zip")
+        viewController.makeArchive = { items in
+            gate.wait()
+            let made = try ZIPArchive.make(items)
+            try made.data.write(to: archive)
+            return made
+        }
+        // Keep the shelf out of the way of whoever is using this Mac. Away from any screen it does not resize itself.
+        let window = viewController.view.window!
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        viewController.onSizeChange = { [unowned window] in window.setContentSize(viewController.panelSize) }
+        let watch = MainThreadWatch()
+        Thread.detachNewThread {
+            while let line = readLine() {
+                DispatchQueue.main.async { run(line.components(separatedBy: "\t"), watch) }
+            }
+            DispatchQueue.main.async { NSApp.terminate(nil) }
+        }
+        app.run()
+    }
+
+    static func run(_ words: [String], _ watch: MainThreadWatch) {
+        let between = watch.longestStall()
+        let start = ContinuousClock.now
+        var reply: [String: Any] = [:]
+        // An older shelf can have let go of a card that run.py still asks for.
+        let onCard = ["click", "add", "open", "menu", "drag", "quicklook"].contains(words[0])
+        switch onCard && cell(words[1]) == nil ? "state" : words[0] {
+        case "drop":
+            reply["accepted"] = drop.onDrop!(NSPasteboard(name: .init(words[1])))
+        case "hover":
+            viewController.mouseEntered(with: event(.mouseMoved, at: .zero))
+        case "click", "add":
+            let point = center(of: cell(words[1])!)
+            let flags: NSEvent.ModifierFlags = words[0] == "add" ? .command : []
+            cell(words[1])!.view.mouseDown(with: event(.leftMouseDown, at: point, flags))
+            cell(words[1])!.view.mouseUp(with: event(.leftMouseUp, at: point, flags))
+        case "open":
+            opened = []
+            cell(words[1])!.onOpen!(shelf.items[index(words[1])].id)
+            reply["opened"] = opened
+        case "menu":
+            let menu = cell(words[1])!.view.menu(for: event(.rightMouseDown, at: center(of: cell(words[1])!)))
+            reply["menu"] = menu!.items.map { ($0.isEnabled ? "" : "× ") + $0.title }
+        case "drag", "dragall":
+            source = nil
+            outgoing.clearContents()
+            let view = words[0] == "drag" ? cell(words[1])!.view : handle
+            let point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+            view.mouseDown(with: event(.leftMouseDown, at: point))
+            view.mouseDragged(with: event(.leftMouseDragged, at: NSPoint(x: point.x + 9, y: point.y)))
+            view.mouseUp(with: event(.leftMouseUp, at: point))
+            reply["title"] = source?.announcement ?? ""
+        case "end":
+            source?.end(words[1] == "copy" ? .copy : [])
+            source = nil
+        case "press":
+            let button = descendants(viewController.view).compactMap { $0 as? NSButton }.first {
+                !$0.isHiddenOrHasHiddenAncestor && ($0.title.hasPrefix(words[1]) || $0.accessibilityLabel()?.hasPrefix(words[1]) == true)
+            }
+            button?.performClick(nil)
+            reply["found"] = button != nil
+        case "gate":
+            gate.set(open: words[1] == "open")
+        case "home":
+            reply["home"] = FileManager.default.temporaryDirectory.path
+        case "quicklook":
+            cell(words[1])!.onQuickLook!(shelf.items[index(words[1])].id)
+        case "clear":
+            controller.clear()
+        case "state":
+            break
+        default:
+            fatalError(words.joined(separator: " "))
+        }
+        viewController.view.layoutSubtreeIfNeeded()
+        viewController.view.window!.displayIfNeeded()
+        let elapsed = ContinuousClock.now - start
+        reply["ms"] = Double(elapsed.components.attoseconds) / 1e15 + Double(elapsed.components.seconds) * 1000
+        reply["between"] = between
+        reply["cards"] = shelf.items.indices.map { index -> [String: Any] in
+            let item = shelf.items[index]
+            guard let cell = cell("\(index)") else { return ["name": item.name, "available": item.isAvailable] }
+            let labels = descendants(cell.view).compactMap { $0 as? NSTextField }.filter { !$0.isHidden }.map(\.stringValue)
+            return ["name": item.name, "available": item.isAvailable, "labels": labels, "thumbnail": cell.dragThumbnail != nil,
+                    "spoken": cell.view.accessibilityLabel() ?? "", "help": cell.view.accessibilityHelp() ?? ""]
+        }
+        reply["pane"] = descendants(viewController.view).filter { !$0.isHiddenOrHasHiddenAncestor && !($0.isDescendant(of: grid)) }.compactMap {
+            ($0 as? NSTextField)?.stringValue ?? ($0 as? NSTextView)?.string ?? ($0 as? NSButton)?.title
+        }.filter { !$0.isEmpty }
+        reply["preview"] = viewController.quickLookPanel?.item.name ?? ""
+        watch.reset()
+        print(String(decoding: try! JSONSerialization.data(withJSONObject: reply), as: UTF8.self))
+    }
+
+    static var drop: ShelfDropView { descendants(viewController.view).compactMap { $0 as? ShelfDropView }.first! }
+    static var grid: NSCollectionView { descendants(viewController.view).compactMap { $0 as? NSCollectionView }.first! }
+    static var handle: NSView {
+        descendants(viewController.view).first {
+            $0 is ShelfDragOriginView && !$0.isDescendant(of: grid) && $0.accessibilityLabel()?.hasPrefix("クリックで") == true
+        }!
+    }
+
+    static func index(_ word: String) -> Int { Int(word)! }
+    static func cell(_ word: String) -> ShelfItemView? {
+        grid.item(at: IndexPath(item: index(word), section: 0)) as? ShelfItemView
+    }
+
+    static func center(of cell: ShelfItemView) -> NSPoint {
+        cell.view.convert(NSPoint(x: cell.view.bounds.midX, y: cell.view.bounds.midY), to: nil)
+    }
+
+    static func event(_ type: NSEvent.EventType, at point: NSPoint, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: viewController.view.window!.windowNumber, context: nil, eventNumber: 0,
+                           clickCount: 1, pressure: 1)!
+    }
+
+    static func descendants(_ view: NSView) -> [NSView] {
+        view.subviews + view.subviews.flatMap { descendants($0) }
+    }
+}
+
+final class Gate: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var isOpen = true
+
+    func set(open: Bool) { condition.withLock { isOpen = open; condition.broadcast() } }
+    func wait() { condition.withLock { while !isOpen { condition.wait() } } }
+}
+
+/// Finds how long the main thread left a request waiting, for work that starts after a command has returned.
+final class MainThreadWatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var longest = 0.0
+    private var commands = 0
+
+    init() {
+        Thread.detachNewThread { [self] in
+            while true {
+                let start = ContinuousClock.now
+                let before = lock.withLock { commands }
+                let answered = DispatchSemaphore(value: 0)
+                DispatchQueue.main.async { answered.signal() }
+                answered.wait()
+                let waited = ContinuousClock.now - start
+                let ms = Double(waited.components.attoseconds) / 1e15 + Double(waited.components.seconds) * 1000
+                // A request that waited for a command says nothing about the time after it.
+                lock.withLock { if commands == before { longest = max(longest, ms) } }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+        }
+    }
+
+    func longestStall() -> Double { lock.withLock { longest } }
+    func reset() { lock.withLock { longest = 0; commands += 1 } }
+}

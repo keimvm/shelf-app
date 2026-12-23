@@ -47,6 +47,7 @@ scripts/test.sh
 |---|---|
 | 一覧に追加した順序 | `scripts/test.sh 'ShelfModelTests/appendKeepsOrder()'` |
 | 取り出す原本と一時ファイルの識別 | `scripts/test.sh FileReferenceTests GeneratedFileTests` |
+| 応答しないディスクやサーバーの待ち方 | `scripts/test.sh VolumeQueuesTests` |
 | 渡した一時ファイルの利用の検出と削除 | `scripts/test.sh HandedOutFilesTests` |
 | テキストのコピーと Markdown | `scripts/test.sh TextCopyTests MarkdownTests` |
 | シェルフの操作と HTML・ZIP の転送 | `scripts/test.sh ShelfViewControllerTests ResultTransfersTests` |
@@ -84,6 +85,7 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 - [応答時間、待機負荷、メモリの増加を測る](../tests/performance/README.md)。カードの描画、項目の追加、取り出し、ZIP を変更したら、`--against origin/main` で前後を比べます。[基準機での実測と採用した基準](verification.md#44-待機負荷応答時間大量ファイルの基準852026-12-23)を参照してください。
 - [渡した一時ファイルを遅い受け取り先が読み終えられるか調べる](../tests/direct-drag/run.py)には、`/usr/bin/python3 tests/direct-drag/run.py` を実行します。約 5 分かかります。製品のドラッグ処理が書いた URL を、別の Sandbox で動く受信側が時間を変えて読みます。`--revision コミット` を付けると、そのコミットの製品コードで同じ表を作れます。
 - [渡した一時ファイルを Finder と Web ページに落とす](../tests/direct-drag/apps.py)には、画面のロックを解除して `/usr/bin/python3 tests/direct-drag/apps.py` を実行します。約 2 分かかります。最初の十数秒はポインタが自動で動くので、マウスに触れずに待ちます。同名のファイルがない専用フォルダと、40 MB のディスクイメージだけを使います。`--mail` を付けると、代わりにメールの新規メッセージに落とします。添付を手で戻して照合し、最後に保存せずに閉じます。送信はしません。
+- [ドラッグ中の原本の差し替え、ディスクの取り外し、応答しないサーバー、iCloud Drive を試す](../tests/originals/README.md)。原本の照合、待ち時間、使えない項目の表示を変更したら実行します。Finder と Web ページには `/usr/bin/python3 tests/direct-drag/apps.py --originals` で渡し、ドロップの直前に改名した原本と、元の名前で作った別のファイルを区別できるか調べます。
 - [容量不足、強制終了、再マウントを試す](../tests/storage-failure/run.py)には、`/usr/bin/python3 tests/storage-failure/run.py` を実行します。24 MB のディスクイメージだけを満杯にし、Mac のディスクは使い切りません。
 - [同時起動と異常終了後の清掃を調べる](../tests/storage-lifetime/run.py)には、タグ `v0.2.0` と `v0.3.0` のある作業ツリーで `/usr/bin/python3 tests/storage-lifetime/run.py` を実行します。毎回専用の Bundle ID を発行し、開発版のコピーと両タグの清掃処理を同じ Sandbox コンテナで動かします。
 

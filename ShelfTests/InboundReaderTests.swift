@@ -46,12 +46,15 @@ final class InboundReaderTests {
         let (accepted, items) = read()
         #expect(accepted)
         #expect(items.map(\.url.standardizedFileURL) == [a.standardizedFileURL, b.standardizedFileURL])
-        for item in items {
+        let shelf = Shelf()
+        shelf.append(items)
+        #expect(shelf.items.map(\.id) == items.map(\.id))
+        for item in shelf.items {
             guard case .file(let reference) = item else {
                 Issue.record("expected a file reference, got \(item)")
                 continue
             }
-            #expect(reference.bookmark != nil)
+            #expect(reference.isAvailable && reference.bookmark != nil)
         }
         // Nothing is generated for files.
         #expect(try FileManager.default.contentsOfDirectory(atPath: files.storage.root.path) == ["originals"])

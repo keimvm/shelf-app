@@ -109,7 +109,7 @@ final class InboundReader {
     func read(_ pasteboard: NSPasteboard, completion: @escaping @MainActor @Sendable ([ShelfItem]) -> Void) -> Bool {
         let fileURLs = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         if !fileURLs.isEmpty {
-            completion(fileURLs.map { .file(FileReference(url: $0)) })
+            completion(fileURLs.map { .file(FileReference(unchecked: $0)) })
             return true
         }
 

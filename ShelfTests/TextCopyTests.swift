@@ -186,15 +186,13 @@ final class TextCopyTests {
     @Test(arguments: ["本文を確認", "HTML ファイルにする", "コピー", "Markdown をコピー"])
     func aSelectionMadeDuringTheRefreshKeepsItsOwnState(action: String) throws {
         let (first, second, third) = (try add("first"), try add("second"), try add("third"))
-        let original = FileReference(url: try files.makeFile("page.html"))
-        shelf.append([.file(original)])
         try controller.cell(0).onSelect?(first.id, false)
         if action == "コピー" { try controller.press("本文を確認") }
         if action == "Markdown をコピー" {
             try controller.cell(1).onSelect?(second.id, true)
             try controller.press("Markdown にまとめる")
         }
-        try FileManager.default.moveItem(at: original.url, to: files.storage.root.appendingPathComponent("renamed.html"))
+        try FileManager.default.removeItem(at: first.url)
         let reload = shelf.onChange
         let select = try #require(try controller.cell(2).onSelect)
         shelf.onChange = { [weak shelf] in
@@ -467,8 +465,7 @@ extension TextCopyTests {
 
     @Test func selectionChangesDuringCopyRefreshCannotWriteTheOldResult() throws {
         let first = try add("first")
-        _ = try add("second")
-        let other = try add("unselected")
+        let second = try add("second")
         try select([0, 1])
         try controller.press("Markdown にまとめる")
         let cell = try controller.cell(0)
@@ -477,7 +474,7 @@ extension TextCopyTests {
             cell.onSelect?(first.id, false)
         }
         defer { shelf.onChange = nil }
-        try FileManager.default.removeItem(at: other.url)
+        try FileManager.default.removeItem(at: second.url)
         try controller.press("コピー")
         #expect(controller.selectedIDs == [first.id])
         #expect(controller.button("本文を確認") != nil)

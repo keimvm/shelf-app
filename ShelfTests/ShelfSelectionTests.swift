@@ -34,7 +34,7 @@ struct ShelfSelectionTests {
         let text = try generated("text.txt"), other = try generated("other.txt")
         shelf.append([text, other])
         try FileManager.default.removeItem(at: text.url)
-        let items = shelf.refreshedItems()
+        let items = shelf.refreshedItems([text.id, other.id])
         let both = try #require(ShelfSelection([text.id, other.id], in: items, showsOrder: false))
         #expect(both.availableCount == 1)
         guard case .idle = both.body else { Issue.record("Two items can still be combined"); return }

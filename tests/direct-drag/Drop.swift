@@ -2,7 +2,7 @@ import AppKit
 import CryptoKit
 import WebKit
 
-/// Drops generated files on another app through the product's own drag, without a pressed mouse button.
+/// Drops generated files, or originals, on another app through the product's own drag, without a pressed mouse button.
 /// `apps.py` starts one process per drop, and the one with the web page that receives them.
 @main @MainActor
 private enum Drop {
@@ -35,6 +35,8 @@ private enum Drop {
         private let screenHeight = NSScreen.screens[0].frame.height
         /// Stands in for the asset that the opening animation draws.
         private let paw = NSImage(size: NSSize(width: 64, height: 64))
+        private let originals = FileManager.default.temporaryDirectory.appendingPathComponent("originals." + UUID().uuidString)
+        private let sendsOriginals = CommandLine.arguments[2] == "originals"
 
         init() throws {
             paw.setName("CatPaw")
@@ -43,9 +45,21 @@ private enum Drop {
             controller.hidesWhenEmpty = false
             func contents() -> Data { Data((0..<2_000_003).map { _ in UInt8.random(in: 0...255) }) }
             var items: [GeneratedFile] = []
-            for name in ["first.bin", "second.bin"] {
-                items.append(try storage.write(contents(), named: name))
-                files.append((name, items.last!.url, []))
+            if sendsOriginals {
+                try FileManager.default.createDirectory(at: originals.appendingPathComponent("third"), withIntermediateDirectories: true)
+                for (name, final) in [("first.bin", "first.bin"), ("second.bin", "moved.bin"), ("third/a.bin", "third/a.bin")] {
+                    let data = contents()
+                    try data.write(to: originals.appendingPathComponent(name))
+                    print("sent", final, Drop.digest(data))
+                }
+                controller.shelf.append(["first.bin", "second.bin", "third"].map {
+                    .file(FileReference(url: originals.appendingPathComponent($0)))
+                })
+            } else {
+                for name in ["first.bin", "second.bin"] {
+                    items.append(try storage.write(contents(), named: name))
+                    files.append((name, items.last!.url, []))
+                }
             }
             if CommandLine.arguments[2] == "package" {
                 let package = try storage.makeFolder().appendingPathComponent("note.rtfd", isDirectory: true)
@@ -58,7 +72,7 @@ private enum Drop {
                 try storage.record(items.last!)
             }
             for file in files { print("sent", file.path, Drop.digest(try Data(contentsOf: file.url))) }
-            controller.shelf.append(items.map { .generated($0, .promise) })
+            if !sendsOriginals { controller.shelf.append(items.map { .generated($0, .promise) }) }
 
             let earlier = Set(Self.windows().map(\.id))
             print("ready")
@@ -111,6 +125,12 @@ private enum Drop {
             let before = files.map { $0.url }
             origin.onDragOut!(event(.leftMouseDragged, at: NSPoint(x: panel.frame.width / 2, y: 20), window: panel.windowNumber))
             panel.orderOut(nil)
+            if sendsOriginals {
+                // Another file takes the name of an original that moves before the drop.
+                let second = originals.appendingPathComponent("second.bin")
+                try! FileManager.default.moveItem(at: second, to: originals.appendingPathComponent("moved.bin"))
+                try! Data("another file".utf8).write(to: second)
+            }
             for index in files.indices { files[index].before = Self.trace(before[index]) }
             for step in 0...10 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4 + Double(step) * 0.1) {
@@ -174,6 +194,7 @@ private enum Drop {
             let storage = controller.reader.storage
             print("left", files.count { FileManager.default.fileExists(atPath: $0.url.path) })
             storage.removeAll()
+            try? FileManager.default.removeItem(at: originals)
             exit(FileManager.default.fileExists(atPath: storage.root.path) ? 1 : 0)
         }
     }
@@ -196,7 +217,7 @@ private enum Drop {
             addEventListener("dragover", event => { event.preventDefault(); event.dataTransfer.dropEffect = "copy" });
             addEventListener("drop", event => {
                 event.preventDefault();
-                const delays = [[45], [5, 120]], dropped = performance.now();
+                const delays = [[45], [5, 120], []], dropped = performance.now();
                 const seconds = () => Math.round((performance.now() - dropped) / 1000);
                 [...event.dataTransfer.files].sort((a, b) => a.name < b.name ? -1 : 1).forEach((file, index) => {
                     for (const delay of delays[index]) setTimeout(() => {

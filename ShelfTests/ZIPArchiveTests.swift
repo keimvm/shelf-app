@@ -77,13 +77,13 @@ struct ZIPArchiveTests {
         }
     }
 
-    @Test func anUnreachableOriginalIsReportedAsUnreadable() throws {
+    @Test func anUnreachableOriginalIsReportedWithItsProblem() throws {
         let missing = try files.storage.directory().appendingPathComponent("未取得.pdf")
         let item = ShelfItem.file(FileReference(url: missing))
         #expect {
             _ = try ZIPArchive.make([item])
         } throws: { error in
-            (error as? ZIPArchive.Failure)?.reason == "読み取れません"
+            (error as? ZIPArchive.Failure)?.reason == "見つかりません：" + ItemProblem.missing.advice
         }
     }
 

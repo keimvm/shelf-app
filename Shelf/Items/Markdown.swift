@@ -1,8 +1,8 @@
 import Foundation
 
 struct MarkdownPreview {
-    enum Reason: Error {
-        case removed, missing, unsupported, tooLarge, invalidText, invalidLink, unreadable
+    enum Reason: Error, Equatable {
+        case removed, unsupported, tooLarge, invalidText, invalidLink, problem(ItemProblem)
     }
 
     struct Entry {
@@ -29,7 +29,7 @@ struct MarkdownPreview {
         }
     }
 
-    func matchesSelection(_ selectedIDs: [ShelfItem.ID], in shelf: Shelf) -> Bool {
+    @MainActor func matchesSelection(_ selectedIDs: [ShelfItem.ID], in shelf: Shelf) -> Bool {
         ids == selectedIDs && Set(selectedIDs).isSubset(of: shelf.items.lazy.map(\.id))
     }
 
@@ -47,11 +47,18 @@ struct MarkdownPreview {
 
 extension Shelf {
     func markdown(for ids: [ShelfItem.ID]) -> MarkdownPreview {
-        let byID = refreshedItems().byID
+        let byID = refreshedItems(ids).byID
+        let deadline = DispatchTime.now() + Self.patience
         var remaining = 4 * 1024 * 1024
         return MarkdownPreview(entries: ids.map { id in
-            let result = byID[id]?.markdown(remaining: &remaining) ?? .failure(.removed)
-            return MarkdownPreview.Entry(id: id, result: result)
+            guard let item = byID[id] else { return MarkdownPreview.Entry(id: id, result: .failure(.removed)) }
+            let read = reading(item, by: deadline) { [remaining] in
+                var remaining = remaining
+                let result = item.markdown(remaining: &remaining)
+                return (result: result, remaining: remaining)
+            }
+            remaining = read?.remaining ?? remaining
+            return MarkdownPreview.Entry(id: id, result: read?.result ?? .failure(.problem(.unanswered)))
         })
     }
 }
@@ -84,15 +91,14 @@ private extension ShelfItem {
             remaining -= size
             let data = try handle.read(upToCount: size) ?? Data()
             guard data.count == size, try handle.seekToEnd() == size else {
-                throw MarkdownPreview.Reason.unreadable
+                throw MarkdownPreview.Reason.problem(.unreadable)
             }
             return data
         }
     }
 
     func markdown(remaining: inout Int) -> Result<String, MarkdownPreview.Reason> {
-        if case .file(let reference) = self, reference.availability == .unreadable { return .failure(.unreadable) }
-        guard isAvailable else { return .failure(.missing) }
+        if let problem { return .failure(.problem(problem)) }
         do {
             switch self {
             case .generated(_, .promise):
@@ -114,9 +120,9 @@ private extension ShelfItem {
         } catch let reason as MarkdownPreview.Reason {
             return .failure(reason)
         } catch CocoaError.fileReadNoSuchFile, POSIXError.ENOENT, POSIXError.ELOOP {
-            return .failure(.missing)
+            return .failure(.problem(.missing))
         } catch {
-            return .failure(.unreadable)
+            return .failure(.problem(.unreadable))
         }
     }
 

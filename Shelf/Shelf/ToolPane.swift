@@ -165,8 +165,7 @@ final class ToolPane: NSStackView {
             if candidates.isEmpty {
                 let message: String
                 if count == 1 {
-                    message = selection.items[0].isAvailable
-                        ? "カードをドラッグして渡せます" : "原本を確認してください"
+                    message = selection.items[0].problem?.advice ?? "カードをドラッグして渡せます"
                 } else if visible.contains(.markdown) {
                     message = "Markdown の対象はテキスト、Web リンク、HTML ファイルです"
                 } else {

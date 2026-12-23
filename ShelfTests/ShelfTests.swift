@@ -2,11 +2,11 @@ import Foundation
 import Testing
 @testable import Shelf
 
-final class ShelfModelTests {
+@MainActor final class ShelfModelTests {
     private let files = TestFiles()
     private let shelf = Shelf()
 
-    deinit {
+    isolated deinit {
         shelf.releaseAccess()
     }
 
@@ -176,6 +176,17 @@ final class ShelfModelTests {
         #expect(shelf.items.map(\.id)[0...2] == [first.id, again.id, last.id])
     }
 
+    @Test func undoDoesNotTrustAnotherFileAtTheOldPlace() throws {
+        let original = try files.makeFile("a.txt", contents: "ORIGINAL")
+        shelf.append([.file(FileReference(url: original))])
+        let removal = try #require(shelf.removeForUndo(shelf.items.map(\.id)))
+        try FileManager.default.removeItem(at: original)
+        _ = try files.makeFile("a.txt", contents: "OTHER")
+
+        shelf.restore(removal)
+        #expect(shelf.items.map(\.problem) == [.unverified])
+    }
+
     @MainActor @Test func aRestoredOriginalIsFollowedAndObservedAgain() throws {
         let opened = FileReference(url: try files.makeFile("opened.txt"))
         let other = FileReference(url: try files.makeFile("other.txt"))
@@ -249,7 +260,7 @@ final class ShelfModelTests {
         move()
         shelf.onChange = move
 
-        let item = try #require(shelf.refreshedItems().first)
+        let item = try #require(shelf.refreshedItems(shelf.items.map(\.id)).first)
         #expect(item.name == "3.txt")
         #expect(try String(contentsOf: item.url, encoding: .utf8) == "ORIGINAL")
         #expect(moves == 3)
@@ -329,7 +340,7 @@ final class ShelfModelTests {
         #expect(try String(contentsOf: restored.url, encoding: .utf8) == "ORIGINAL")
     }
 
-    @MainActor @Test func consecutiveSavesKeepTheOpenedCardAndRefreshItsContents() async throws {
+    @Test func consecutiveSavesKeepTheOpenedCardAndRefreshItsContents() async throws {
         let original = FileReference(url: try files.makeFile("report.html"))
         shelf.append([.file(original)])
         shelf.observeSaves(of: original)
@@ -360,7 +371,7 @@ final class ShelfModelTests {
         #expect(try String(contentsOf: latest.url, encoding: .utf8) == "SECOND")
     }
 
-    @MainActor @Test func aLaterWriteCannotAdoptAnUncoordinatedReplacement() async throws {
+    @Test func aLaterWriteCannotAdoptAnUncoordinatedReplacement() async throws {
         let original = FileReference(url: try files.makeFile("report.txt"))
         shelf.append([.file(original)])
         shelf.observeSaves(of: original)
@@ -372,7 +383,7 @@ final class ShelfModelTests {
         #expect(shelf.refreshedItem(id: original.id)?.isAvailable == false)
     }
 
-    @MainActor @Test(arguments: [false, true])
+    @Test(arguments: [false, true])
     func coordinatedSwapCannotReplaceAMovedOrDeletedOriginal(move: Bool) async throws {
         let original = FileReference(url: try files.makeFile("report.txt", contents: "ORIGINAL"))
         let moved = files.storage.root.appendingPathComponent("moved.txt")
@@ -396,7 +407,7 @@ final class ShelfModelTests {
         if move { #expect(try String(contentsOf: item.url, encoding: .utf8) == "ORIGINAL") }
     }
 
-    @MainActor @Test func deletionNoticeRejectsEvenAReplacementWithTheSameCreationDate() async throws {
+    @Test func deletionNoticeRejectsEvenAReplacementWithTheSameCreationDate() async throws {
         let original = FileReference(url: try files.makeFile("report.txt"))
         let replacement = try files.makeFile("other.txt", contents: "OTHER")
         shelf.append([.file(original)])
@@ -408,7 +419,7 @@ final class ShelfModelTests {
         #expect(shelf.refreshedItem(id: original.id)?.isAvailable == false)
     }
 
-    @MainActor @Test func observesOnlyOpenedRegularFilesUntilRemoval() throws {
+    @Test func observesOnlyOpenedRegularFilesUntilRemoval() throws {
         let first = FileReference(url: try files.makeFile("first.txt"))
         let last = FileReference(url: try files.makeFile("last.txt"))
         let folder = FileReference(url: files.storage.root)
