@@ -161,7 +161,12 @@ final class InboundReaderTests {
         let reader = InboundReader(storage: files.storage)
         let provider = PasteProvider()
         try #require(pasteboard.writeObjects([provider.item(.string), provider.item(.URL)]))
-        #expect(reader.readPaste(clipboard) == .failure(.unsupported))
+        #expect(reader.readPaste(clipboard) == .failure(.multiple))
+        #expect(provider.requests.isEmpty)
+
+        pasteboard.clearContents()
+        try #require(pasteboard.writeObjects([provider.item(.string), provider.item(.fileURL)]))
+        #expect(reader.readPaste(clipboard) == .failure(.file))
         #expect(provider.requests.isEmpty)
 
         let fileTypes = ["public.file-url", "public.FILE-URL", "com.apple.pasteboard.promised-file-url",
@@ -170,7 +175,7 @@ final class InboundReaderTests {
         for type in fileTypes {
             pasteboard.clearContents()
             try #require(pasteboard.writeObjects([provider.item(.URL, .string, .init(type))]))
-            #expect(reader.readPaste(clipboard) == .failure(.unsupported))
+            #expect(reader.readPaste(clipboard) == .failure(.file))
             #expect(provider.requests.isEmpty)
         }
         pasteboard.clearContents()
@@ -179,7 +184,7 @@ final class InboundReaderTests {
                            NSPasteboard.PasteboardType.fileContents.rawValue, "NSFileContentsPboardType", "NXTypedFileContentsPboardType:txt"]
         for type in fileTypes + legacyTypes {
             clipboard.reportedTypes = [.URL, .string, .init(type)]
-            #expect(reader.readPaste(clipboard) == .failure(.unsupported))
+            #expect(reader.readPaste(clipboard) == .failure(.file))
             #expect(provider.requests.isEmpty)
         }
         clipboard.reportedTypes = nil
@@ -195,7 +200,7 @@ final class InboundReaderTests {
         try #require(pasteboard.setString("abc.txt", forType: .string))
         try #require(pasteboard.pasteboardItems?.count == 1)
         try #require(pasteboard.types?.contains(.fileContents) == true)
-        #expect(InboundReader(storage: files.storage).readPaste(pasteboard) == .failure(.unsupported))
+        #expect(InboundReader(storage: files.storage).readPaste(pasteboard) == .failure(.file))
         #expect(!FileManager.default.fileExists(atPath: files.storage.root.path))
     }
 
@@ -212,14 +217,15 @@ final class InboundReaderTests {
     }
 
     @Test(arguments: [
-        "file:///tmp/example", "mailto:example@example.org", "https:///missing", "https://example.org/a b",
-        "http://host:65536", "https://%0a", "http://%2F", "https://[bad]",
+        ("FILE:///tmp/example", InboundReader.PasteError.file), ("mailto:example@example.org", .link),
+        ("https:///missing", .link), ("https://example.org/a b", .link), ("http://host:65536", .link),
+        ("https://%0a", .link), ("http://%2F", .link), ("https://[bad]", .link),
     ])
-    func pasteNeverFallsBackToALabel(value: String) throws {
+    func pasteNeverFallsBackToALabel(value: String, reason: InboundReader.PasteError) throws {
         let provider = PasteProvider()
         provider.values = [.URL: value, .string: "label"]
         try #require(pasteboard.writeObjects([provider.item(.string, .URL)]))
-        #expect(InboundReader(storage: files.storage).readPaste(pasteboard) == .failure(.unsupported))
+        #expect(InboundReader(storage: files.storage).readPaste(pasteboard) == .failure(reason))
         #expect(provider.requests == [.URL])
     }
 
@@ -235,7 +241,7 @@ final class InboundReaderTests {
         #expect(reader.readPaste(pasteboard) == .failure(.empty))
         pasteboard.clearContents()
         pasteboard.setString(" \n FiLe:///tmp/secret", forType: .string)
-        #expect(reader.readPaste(pasteboard) == .failure(.unsupported))
+        #expect(reader.readPaste(pasteboard) == .failure(.file))
         pasteboard.clearContents()
         try #require(pasteboard.writeObjects([provider.item(.png)]))
         #expect(reader.readPaste(pasteboard) == .failure(.unsupported))

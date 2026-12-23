@@ -28,8 +28,9 @@ EOF
     codesign --verify --strict "$app"
 }
 
-build Paste ../../Shelf/Shelf/ShelfPanel.swift Probe.swift Tests.swift
 build Source
+[ "${1-}" != Source ] || exit 0
+build Paste ../../Shelf/Shelf/ShelfPanel.swift Probe.swift Tests.swift
 build/Paste.app/Contents/MacOS/Paste test
 for sample in text web empty unsupported mixed promise missing sibling missingWeb separate; do
     id=$(uuidgen)

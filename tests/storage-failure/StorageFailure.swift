@@ -61,10 +61,15 @@ private enum StorageFailure {
         defer { board.releaseGlobally() }
         let original = volume.appendingPathComponent("original.bin")
         shelf.append([.file(FileReference(url: original))])
+        var refusal: WriteFailure?
+        func drop() -> Bool {
+            refusal = nil
+            return reader.read(board, onSaveFailure: { refusal = $0 }) { shelf.append($0) }
+        }
         func dropText(_ text: String) -> Bool {
             board.clearContents()
             board.setString(text, forType: .string)
-            return reader.read(board) { shelf.append($0) }
+            return drop()
         }
         func paste(_ text: String) -> Result<ShelfItem, InboundReader.PasteError> {
             board.clearContents()
@@ -80,7 +85,8 @@ private enum StorageFailure {
         for room in [0, 300_000] {
             try fill(leaving: room)
             expect(!dropText(big), "A cut-off text was accepted with \(room) bytes left")
-            guard case .failure(.saveFailed) = paste(big) else { return expect(false, "A cut-off paste was accepted") }
+            expect(refusal == .full, "The refused text gives \(String(describing: refusal)) as its reason")
+            expect(paste(big) == .failure(.saveFailed(.full)), "A cut-off paste was accepted, or refused for another reason")
             expect(shelf.items.count == 2 && names(storage.root) == before, "Something stayed: \(names(storage.root))")
             try free()
         }
@@ -88,10 +94,10 @@ private enum StorageFailure {
         let long = String(repeating: "a", count: 3000)
         board.writeObjects((0..<60).map { NSURL(string: "https://example.org/\($0)/\(long)")! })
         try fill(leaving: 100_000)
-        expect(!reader.read(board) { shelf.append($0) }, "Only some of the links were accepted")
+        expect(!drop() && refusal == .full, "Only some of the links were accepted, or refused for another reason")
         expect(shelf.items.count == 2 && names(storage.root) == before, "Some links stayed: \(names(storage.root).count)")
         try free()
-        expect(reader.read(board) { shelf.append($0) } && shelf.items.count == 62, "The links could not be dropped again")
+        expect(drop() && shelf.items.count == 62, "The links could not be dropped again")
         controller.remove(shelf.items.dropFirst(2).map(\.id))
         controller.finishRemoval()
         expect(names(storage.root) == before, "The links were not removed")
@@ -112,6 +118,8 @@ private enum StorageFailure {
         expect(shelf.items.count == 2 && reader.promiseStatus.failed == 1 && reader.pendingFileCount == 1, "The failure is not shown")
         await receiver.deliver(to: reader, error: CocoaError(.userCancelled))
         expect(shelf.items.count == 2 && reader.promiseStatus.failed == 2 && reader.pendingFileCount == 0, "The failure is not shown")
+        expect(reader.promiseStatus.failures == [.init(cause: .notSaved(.full), unnamed: 1), .init(cause: .notReceived, unnamed: 1)],
+               "The causes are \(reader.promiseStatus.failures)")
         expect(fm.fileExists(atPath: part.path), "A file with an unknown writer was deleted")
         try free()
         try fm.removeItem(at: folder)
@@ -128,6 +136,9 @@ private enum StorageFailure {
         print("recorded \(received.count) of 20 on the full volume")
         expect(received.count + reader.promiseStatus.failed == 20 && reader.pendingFileCount == 0, "A file is neither here nor failed")
         expect(names(folder).count == received.count, "A file without its card stayed")
+        let lost = Set(receiver.fileNames).subtracting(received.map(\.name))
+        expect(reader.promiseStatus.failures.map(\.cause) == (lost.isEmpty ? [] : [.notSaved(.full)])
+               && Set(reader.promiseStatus.failures.flatMap(\.names)) == lost, "Lost \(lost), shown \(reader.promiseStatus.failures)")
         controller.remove(received.map(\.id))
         expect(fm.fileExists(atPath: folder.path) == !received.isEmpty, "The undo lost its files")
         controller.undoRemoval()
@@ -148,17 +159,21 @@ private enum StorageFailure {
         let result = FileResult.html(big)
         let copy = recipient.appendingPathComponent(result.name)
         let transfers = ResultTransfers()
+        var outcomes: [WriteFailure?] = []
+        func offer() -> ResultTransfers.Offer { transfers.offer(result) { outcomes.append($0?.reason) } }
         for room in [0, 300_000] {
             try fill(leaving: room)
-            let offer = transfers.offer(result)
-            expect(send(offer.provider, to: copy) != nil, "The cut-off result counts as written")
-            offer.end(.copy)
+            let cutOff = offer()
+            expect(send(cutOff.provider, to: copy) != nil, "The cut-off result counts as written")
+            cutOff.end(.copy)
             expect(names(recipient) == ["delivered.html"], "The recipient got \(names(recipient))")
-            expect(send(transfers.offer(result).provider, to: recipient.appendingPathComponent("delivered.html")) != nil,
+            expect(send(offer().provider, to: recipient.appendingPathComponent("delivered.html")) != nil,
                    "A file of the recipient was replaced")
             try free()
         }
-        expect(send(transfers.offer(result).provider, to: copy) == nil, "The retry failed")
+        expect(send(offer().provider, to: copy) == nil, "The retry failed")
+        runMainLoop()
+        expect(outcomes == [.full, .exists, .full, .exists, nil], "The shelf was told \(outcomes)")
         expect(try Data(contentsOf: copy) == result.data, "The retried result differs")
         expect(transfers.counts == (0, 1) || transfers.counts == (0, 0), "Transfers left \(transfers.counts)")
         print("ok result")
@@ -172,6 +187,8 @@ private enum StorageFailure {
         expect(!fm.fileExists(atPath: saved.url.path) && fm.fileExists(atPath: original.path), "Wrong cleanup")
         print("ok cleanup on a full volume")
     }
+
+    private static func runMainLoop() { RunLoop.main.run(mode: .default, before: Date()) }
 
     private static func send(_ provider: NSFilePromiseProvider, to url: URL) -> Error? {
         var reply: Error?

@@ -316,7 +316,7 @@ final class ShelfViewControllerTests {
         clipboard.unavailable = true
         try controller.press("ペースト")
         #expect(clipboard.metadataReads == 1)
-        #expect(messages.contains("クリップボードを読み取れませんでした"))
+        #expect(messages.contains("クリップボードを読み取れませんでした。コピーし直してからペーストしてください"))
         #expect(shelf.items == before)
         #expect(controller.selectedIDs == [b.id, a.id])
         #expect(preview.isDescendant(of: controller.view))
@@ -328,7 +328,7 @@ final class ShelfViewControllerTests {
         try controller.press("ペースト")
         try controller.press("ペースト")
         #expect(clipboard.metadataReads == 5)
-        #expect(!messages.contains("クリップボードを読み取れませんでした"))
+        #expect(!messages.contains("クリップボードを読み取れませんでした。コピーし直してからペーストしてください"))
         #expect(shelf.items.map(\.name) == ["a.txt", "b.txt", "example.org.webloc", "example.org 2.webloc"])
         #expect(controller.selectedIDs == [b.id, a.id])
         #expect(controller.toolsHeight == height)
@@ -449,18 +449,18 @@ final class ShelfViewControllerTests {
 
     @Test func pasteErrorsLeavePromiseStatusAndItemsAlone() async throws {
         startEmpty()
-        reader.onPendingFilesChanged = { [weak controller] in controller?.updatePromiseStatus() }
+        reader.onPendingFilesChanged = { [weak controller] in controller?.updateNotices() }
         let receiver = try reader.receive(["late.txt"], into: shelf)
         try controller.press("ペースト")
         #expect(clipboard.metadataReads == 1)
         #expect(messages.contains("受信待ち 1件"))
-        #expect(messages.contains("ペーストする内容がありません"))
+        #expect(messages.contains("ペーストする内容がありません。コピーしてからもう一度試してください"))
         #expect(!messages.contains("ここにドロップ"))
         clipboard.board.setString("file:///tmp/test", forType: .string)
         try controller.press("ペースト")
         #expect(clipboard.metadataReads == 3)
-        #expect(messages.contains("テキストか Web リンクを1件コピーしてください"))
-        #expect(!messages.contains("ペーストする内容がありません"))
+        #expect(messages.contains("ファイルはペーストできません。シェルフにドラッグしてください"))
+        #expect(!messages.contains("ペーストする内容がありません。コピーしてからもう一度試してください"))
         #expect(shelf.items.isEmpty)
         await receiver.deliver(to: reader, error: CocoaError(.fileWriteUnknown))
         #expect(messages.contains("受信完了・失敗 1件"))
@@ -469,7 +469,7 @@ final class ShelfViewControllerTests {
         try controller.press("ペースト")
         #expect(clipboard.metadataReads == 5)
         #expect(messages.contains("受信完了・失敗 1件"))
-        #expect(!messages.contains("テキストか Web リンクを1件コピーしてください"))
+        #expect(!messages.contains("ファイルはペーストできません。シェルフにドラッグしてください"))
         #expect(shelf.items.map(\.name) == ["retry.txt"])
     }
 
@@ -481,13 +481,154 @@ final class ShelfViewControllerTests {
         clipboard.board.setString("new", forType: .string)
         try controller.press("ペースト")
         #expect(clipboard.metadataReads == 2)
-        #expect(messages.contains("ペーストした内容を保存できませんでした"))
+        #expect(messages.contains("一時ファイルを保存できず、追加できませんでした。もう一度ペーストしてください"))
         #expect(try Data(contentsOf: blocked) == Data("keep".utf8))
         #expect(shelf.items == before)
         #expect(controller.selectedIDs == [second.id])
         try controller.press("選択解除")
-        #expect(!messages.contains("ペーストした内容を保存できませんでした"))
+        #expect(!messages.contains("一時ファイルを保存できず、追加できませんでした。もう一度ペーストしてください"))
         #expect(clipboard.metadataReads == 2)
+    }
+
+    @Test func aLateFileLeavesTheReasonForTheRefusedPasteInPlace() async throws {
+        startEmpty()
+        reader.onPendingFilesChanged = { [weak controller] in controller?.updateNotices() }
+        let kept = try files.storage.write(Data("kept".utf8), named: "kept.txt")
+        shelf.append([.generated(kept, .text)])
+        try controller.cell(0).onSelect?(kept.id, false)
+        let receiver = try reader.receive(["late.txt"], into: shelf)
+        let refusal = "この形式は追加できません。テキストか Web リンクをコピーしてください"
+        try paste("x", as: .init("dev.keimvm.unsupported"))
+        #expect(messages.contains(refusal))
+        _ = try receiver.writeNextFile()
+        await receiver.deliver(to: reader)
+        #expect(messages.contains(refusal))
+        #expect(shelf.items.map(\.name) == ["kept.txt", "late.txt"])
+        #expect(controller.selectedIDs == [kept.id])
+        try controller.press("本文を確認")
+        #expect(!messages.contains(refusal))
+    }
+
+    @Test func aDropThatCannotBeSavedSaysWhyAndTheNextOneClearsIt() throws {
+        startEmpty()
+        let root = URL(fileURLWithPath: files.storage.root.path, isDirectory: false)
+        try Data("keep".utf8).write(to: root)
+        let drop = try #require(controller.view.subviews.compactMap { $0 as? ShelfDropView }.first)
+        let refusal = "一時ファイルを保存できず、追加できませんでした。もう一度ドラッグしてください"
+        for (value, type) in [("text", NSPasteboard.PasteboardType.string), ("https://example.org", .URL)] {
+            clipboard.board.clearContents()
+            try #require(clipboard.board.setString(value, forType: type))
+            #expect(drop.onDrop?(clipboard.board) == false)
+            #expect(messages.contains(refusal))
+            #expect(shelf.items.isEmpty)
+        }
+        var reason: WriteFailure?
+        #expect(!reader.receivePromises([DeferredPromiseReceiver(names: ["a.txt"])], onSaveFailure: { reason = $0 }) { _ in })
+        #expect(reason != nil)
+        #expect(reader.pendingFileCount == 0)
+        #expect(try Data(contentsOf: root) == Data("keep".utf8))
+
+        try FileManager.default.removeItem(at: root)
+        #expect(drop.onDrop?(clipboard.board) == true)
+        #expect(!messages.contains(refusal))
+        #expect(shelf.items.count == 1)
+    }
+
+    private func showHTML(_ text: String) throws -> GeneratedFile {
+        let file = try files.storage.write(Data(text.utf8), named: "source.txt")
+        shelf.append([.generated(file, .text)])
+        try controller.cell(shelf.items.count - 1).onSelect?(file.id, false)
+        try controller.press("HTML ファイルにする")
+        return file
+    }
+
+    @Test func aFailedTransferKeepsTheResultForAnotherFolder() throws {
+        startEmpty()
+        let source = try showHTML("<p>new</p>")
+        let before = shelf.items
+        let taken = try files.storage.makeFolder().appendingPathComponent("index.html")
+        try Data("existing".utf8).write(to: taken)
+        let failed = try controller.dragResult()
+        failed.end(.copy)
+        #expect(throws: POSIXError(.EEXIST)) { try failed.provider.write(to: taken) }
+        runMainLoopOnce()
+        let exists = "渡し先に同じ名前の項目があります。別のフォルダにドラッグしてください"
+        #expect(messages.contains(exists))
+        #expect(messages.filter { $0 == "index.html" }.count == 2)
+        #expect(controller.selectedIDs == [source.id])
+        #expect(shelf.items == before)
+
+        // Neither a cancelled drag nor a request after it is a failed write.
+        let cancelled = try controller.dragResult()
+        cancelled.end([])
+        #expect(throws: CocoaError(.userCancelled)) { try cancelled.provider.write(to: taken) }
+        runMainLoopOnce()
+        #expect(messages.contains(exists))
+
+        let locked = try files.storage.makeFolder()
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: locked.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locked.path) }
+        let refused = try controller.dragResult()
+        refused.end(.copy)
+        #expect(throws: POSIXError(.EACCES)) { try refused.provider.write(to: locked.appendingPathComponent("index.html")) }
+        runMainLoopOnce()
+        #expect(!messages.contains(exists))
+        #expect(messages.contains("渡し先のフォルダに書き込めません。別のフォルダにドラッグしてください"))
+
+        let copy = try files.storage.makeFolder().appendingPathComponent("index.html")
+        let retry = try controller.dragResult()
+        retry.end(.copy)
+        try retry.provider.write(to: copy)
+        runMainLoopOnce()
+        #expect(!messages.contains { $0.hasPrefix("渡し先") })
+        #expect(try Data(contentsOf: copy) == Data("<p>new</p>".utf8))
+        #expect(try Data(contentsOf: taken) == Data("existing".utf8))
+        #expect(controller.selectedIDs == [source.id])
+        #expect(controller.htmlOrigin != nil)
+    }
+
+    @Test func aLateFailureOfAnOlderResultLeavesTheNewOneAlone() throws {
+        startEmpty()
+        controller.toolSettings.htmlFilename = .page
+        let first = try showHTML("first")
+        let old = try controller.dragResult(named: "page.html")
+        old.end(.copy)
+        controller.toolSettings.htmlFilename = .index
+        let second = try showHTML("second")
+        let taken = try files.storage.makeFolder().appendingPathComponent("page.html")
+        try Data("existing".utf8).write(to: taken)
+        #expect(throws: POSIXError(.EEXIST)) { try old.provider.write(to: taken) }
+        runMainLoopOnce()
+        #expect(messages.contains("前に作った page.html"))
+        #expect(messages.contains("渡し先に同じ名前の項目があります。もう一度作り、別のフォルダにドラッグしてください"))
+        #expect(controller.selectedIDs == [second.id])
+        #expect(shelf.items.map(\.id) == [first.id, second.id])
+
+        let copy = try files.storage.makeFolder().appendingPathComponent("index.html")
+        let new = try controller.dragResult()
+        new.end(.copy)
+        try new.provider.write(to: copy)
+        runMainLoopOnce()
+        #expect(try Data(contentsOf: copy) == Data("second".utf8))
+        #expect(messages.contains("前に作った page.html"))
+        try controller.press("戻る")
+        #expect(!messages.contains("前に作った page.html"))
+    }
+
+    @Test func aFailureStaysUntilTheShelfIsShownAgain() throws {
+        startEmpty()
+        _ = try showHTML("page")
+        let drag = try controller.dragResult()
+        drag.end(.copy)
+        controller.viewWillDisappear()
+        let locked = try files.storage.makeFolder().appendingPathComponent("missing/index.html")
+        #expect(throws: POSIXError(.ENOENT)) { try drag.provider.write(to: locked) }
+        runMainLoopOnce()
+        #expect(messages.contains("渡し先に書き込めませんでした。もう一度ドラッグするか、別のフォルダを試してください"))
+        controller.viewWillDisappear()
+        #expect(messages.contains("渡し先に書き込めませんでした。もう一度ドラッグするか、別のフォルダを試してください"))
+        try controller.press("選択解除")
+        #expect(!messages.contains { $0.hasPrefix("渡し先") })
     }
 
     @Test func itemIconsLeaveFileDropsToTheShelf() throws {

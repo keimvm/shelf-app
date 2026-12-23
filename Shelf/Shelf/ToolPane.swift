@@ -120,7 +120,7 @@ final class ToolPane: NSStackView {
             let contents = button("中身", .toggleContents)
             contents.state = expanded ? .on : .off
             contents.setAccessibilityExpanded(expanded)
-            addResult(.zip(archive.data), count: archive.names.count)
+            addResult(.zip(archive), count: archive.names.count)
             actions.addArrangedSubview(contents)
             actions.addArrangedSubview(link("戻る", .cancel))
         case .html(let html):

@@ -7,6 +7,15 @@ struct ShelfSelection {
         case creatingZIP(Task<Void, Never>), zip(ZIPArchive, showsContents: Bool = false)
         case html(FileResult)
         case failed(String, item: String? = nil)
+
+        /// The file that can be dragged out now.
+        var result: FileResult? {
+            switch self {
+            case .html(let html): html
+            case .zip(let archive, _): .zip(archive)
+            case .idle, .text, .markdown, .creatingZIP, .failed: nil
+            }
+        }
     }
 
     let ids: [ShelfItem.ID]

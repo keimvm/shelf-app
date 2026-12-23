@@ -65,7 +65,7 @@ final class ShelfController {
         }
         reader.onPendingFilesChanged = { [weak self] in
             guard let self else { return }
-            if viewController?.isViewLoaded == true { viewController?.updatePromiseStatus() }
+            if viewController?.isViewLoaded == true { viewController?.updateNotices() }
             if emptiedWhileReceiving {
                 hideIfEmpty()
             } else if reader.pendingFileCount > 0 {

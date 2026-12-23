@@ -305,7 +305,13 @@ final class ShelfControllerTests {
 
         other.makeKeyAndOrderFront(nil)
         button.performClick(nil)
-        #expect(shelf.items.count == 3 && !panel.isKeyWindow)
+        #expect(shelf.items.count == 3 && !panel.isKeyWindow && panel.canBecomeKey)
+
+        // After the system has asked about a paste, only a click gives the shelf the keyboard.
+        panel.canTakeKeyboard = false
+        panel.makeKeyAndOrderFront(nil)
+        #expect(!panel.isKeyWindow)
+        #expect(try takesKeyboard(at: NSPoint(x: 5, y: center.y)))
 
         // The closing animation leaves the panel key until it is gone.
         #expect(try takesKeyboard(at: NSPoint(x: 5, y: center.y)))
