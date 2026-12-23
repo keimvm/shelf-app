@@ -27,7 +27,6 @@ final class ShelfController {
     var layout = ShelfLayout() {
         didSet {
             guard layout != oldValue, let panel, isVisible, let screen = panel.screen else { return }
-            motion.finish()
             viewController?.shelfLayout = layout.fitting(width: screen.visibleFrame.width)
         }
     }
@@ -39,7 +38,7 @@ final class ShelfController {
     var onChange: (() -> Void)?
 
     private var panel: ShelfPanel?
-    private lazy var motion = CatPunchPanel()
+    private(set) lazy var motion = CatPunchPanel()
     private(set) var viewController: ShelfViewController?
     /// The shelf was emptied while promised files were still arriving; hide it if they leave it empty.
     private var emptiedWhileReceiving = false
@@ -81,7 +80,6 @@ final class ShelfController {
     func show(near point: CGPoint) {
         delayedHide = nil
         if contains(point) { return }
-        motion.finish()
         let screen = NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) } ?? NSScreen.main
         let visibleFrame = screen?.visibleFrame ?? CGRect(origin: .zero, size: ShelfLayout.defaultSize)
         let room = max(visibleFrame.maxX - point.x, point.x - visibleFrame.minX) - Self.gap
@@ -89,19 +87,23 @@ final class ShelfController {
         let panel = panel ?? makePanel(layout: fitted)
         viewController?.shelfLayout = fitted
         let size = viewController?.panelSize ?? fitted.size
-        panel.setFrame(Self.frame(for: size, beside: point, gap: Self.gap, in: visibleFrame), display: true)
+        motion.place(panel, at: Self.frame(for: size, beside: point, gap: Self.gap, in: visibleFrame))
         motion.mirrored = point.x > panel.frame.midX
-        if !panel.isVisible {
-            motion.play(.opening, on: panel)
-            onChange?()
-        }
+        open()
+    }
+
+    private func open() {
+        guard let panel, !isVisible else { return }
+        // A shelf that is still closing is shown again without the keyboard.
+        if panel.isKeyWindow { panel.orderOut(nil) }
+        motion.play(.opening, on: panel)
+        onChange?()
     }
 
     func hide() {
         delayedHide = nil
         guard let panel, isVisible else { return }
         viewController?.quickLookPanel?.close()
-        motion.finish()
         motion.play(.closing, on: panel)
         onChange?()
     }
@@ -191,11 +193,11 @@ final class ShelfController {
         controller.onClear = { [weak self] in self?.clear() }
         controller.onUndo = { [weak self] in self?.undoRemoval() }
         let panel = ShelfPanel(contentRect: controller.view.frame)
-        controller.onSizeChange = { [weak controller, weak panel] in
-            guard let controller, let panel, let screen = panel.screen else { return }
+        controller.onSizeChange = { [weak self, weak controller, weak panel] in
+            guard let self, let controller, let panel, let screen = panel.screen else { return }
             let size = controller.panelSize
-            let origin = CGPoint(x: panel.frame.minX, y: panel.frame.maxY - size.height)
-            panel.setFrame(Self.frame(for: size, at: origin, in: screen.visibleFrame), display: true)
+            let origin = CGPoint(x: panel.frame.minX, y: panel.frame.maxY - motion.lift - size.height)
+            motion.place(panel, at: Self.frame(for: size, at: origin, in: screen.visibleFrame))
         }
         panel.contentViewController = controller
         self.panel = panel
