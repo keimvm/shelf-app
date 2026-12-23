@@ -88,8 +88,7 @@ final class ShelfController {
     /// already on screen comes over to `point` unless it is under it. The app is not activated (F4).
     func show(near point: CGPoint) {
         delayedHide = nil
-        isForDrag = false
-        viewController?.resetDrag()
+        resetDrag()
         if contains(point) { return }
         let visibleFrame = screens().containing(point)?.visibleFrame ?? CGRect(origin: .zero, size: ShelfLayout.defaultSize)
         let room = max(visibleFrame.maxX - point.x, point.x - visibleFrame.minX) - Self.gap
@@ -114,12 +113,16 @@ final class ShelfController {
 
     func hide() {
         delayedHide = nil
-        isForDrag = false
-        viewController?.resetDrag()
+        resetDrag()
         guard let panel, isVisible else { return }
-        viewController?.quickLookPanel?.close()
+        viewController?.prepareToHide()
         motion.play(.closing, on: panel)
         onChange?()
+    }
+
+    func resetDrag() {
+        isForDrag = false
+        viewController?.resetDrag()
     }
 
     /// Shows the shelf for a shaken drag, which ends with `dragEnded(at:)` (F3).
@@ -252,7 +255,7 @@ final class ShelfController {
         motion.finish()
         guard let panel, isVisible, let area else { return }
         placedLayout = placedLayout.fitting(width: area.width)
-        fitCards(in: area.height)
+        fitCards(in: area.height, allowGrowth: false)
         resizePanel(in: area)
         viewController?.quickLookPanel?.follow(panel, in: area)
     }
@@ -265,13 +268,15 @@ final class ShelfController {
 
     /// Uses the largest cards with which the panel is no taller than `height`. Open tools can need more than a small
     /// screen has, and the cards would be cut off. Narrower tools can also be taller, so smaller cards do not always help.
-    private func fitCards(in height: CGFloat) {
+    private func fitCards(in height: CGFloat, allowGrowth: Bool = true) {
         guard !isFittingCards, let viewController else { return }
         isFittingCards = true
         defer { isFittingCards = false }
+        let current = viewController.shelfLayout.cardSize
         var best = placedLayout
         var least = CGFloat.infinity
         for cardSize in ShelfLayout.CardSize.allCases.reversed().drop(while: { $0 != placedLayout.cardSize }) {
+            if !allowGrowth, cardSize.size.height > current.size.height { continue }
             let candidate = ShelfLayout(columns: placedLayout.columns, cardSize: cardSize)
             viewController.shelfLayout = candidate
             let excess = viewController.panelSize.height - height

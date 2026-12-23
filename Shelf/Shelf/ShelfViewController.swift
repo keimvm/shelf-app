@@ -367,11 +367,19 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         redraw(view)
     }
 
-    override func viewWillDisappear() {
-        super.viewWillDisappear()
+    /// Closing can reverse before AppKit orders the window out. End the interaction as soon as hiding starts.
+    func prepareToHide() {
+        dragAll.cancelPress()
+        tools.resultOrigin?.cancelPress()
+        for case let card as ShelfItemView in collectionView.visibleItems() { card.cancelPress() }
         quickLookPanel?.close()
         beginOperation()
         pointed = nil
+    }
+
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        prepareToHide()
         let shown = selection?.body.result?.id
         transferFailures.removeAll { $0.resultID != shown }
     }

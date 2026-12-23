@@ -6,7 +6,7 @@ import Carbon.HIToolbox
 @main @MainActor
 enum Driver {
     static let arguments = CommandLine.arguments
-    static let record = URL(fileURLWithPath: arguments[4], isDirectory: true)
+    static let record = URL(fileURLWithPath: arguments[1] == "release" ? arguments[2] : arguments[4], isDirectory: true)
     static let product = App(URL(fileURLWithPath: arguments[1]), name: "product")
     static let source = App(URL(fileURLWithPath: arguments[2]), name: "source")
     static let receiver = App(URL(fileURLWithPath: arguments[3]), name: "receiver")
@@ -24,7 +24,10 @@ enum Driver {
 
     static func main() async throws {
         setlinebuf(stdout)
-        if arguments[1] == "release" { return Input.releaseButton() }
+        if arguments[1] == "release" {
+            guard arguments.count == 3 else { exit(2) }
+            return Input.releaseButton()
+        }
         try FileManager.default.createDirectory(at: record, withIntermediateDirectories: true)
         for number in [SIGINT, SIGTERM, SIGHUP] {
             signal(number, SIG_IGN)
@@ -83,7 +86,7 @@ enum Driver {
 
     /// Ends early, without leaving the button down or the apps running.
     static func stop() {
-        Input.releaseButton()
+        if usesInput { Input.releaseButton() }
         for app in [product, source, receiver] { app.running?.terminate() }
         failures += 1
         try? save(["stopped": true])
@@ -437,11 +440,37 @@ enum Driver {
 @MainActor
 enum Input {
     private static let origin = CGEventSource(stateID: .hidSystemState)
+    // The shell can finish an interrupted press even if the driver crashed. Each run has its own folder.
+    private static let press = Driver.record.appendingPathComponent("left-button-down")
     private(set) static var position = CGPoint.zero
 
     static func mouse(_ type: CGEventType, at point: CGPoint) {
+        guard let event = CGEvent(mouseEventSource: origin, mouseType: type, mouseCursorPosition: point, mouseButton: .left) else {
+            fatalError("マウスイベントを作成できません")
+        }
+        if type == .leftMouseDown {
+            guard !CGEventSource.buttonState(.combinedSessionState, button: .left) else {
+                print("FAIL 左ボタンがすでに押されています")
+                exit(1)
+            }
+            markPressed(true)
+        }
         position = point
-        CGEvent(mouseEventSource: origin, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+        event.post(tap: .cghidEventTap)
+        if type == .leftMouseUp { markPressed(false) }
+    }
+
+    private static func markPressed(_ down: Bool) {
+        do {
+            if down {
+                try Data().write(to: press, options: .withoutOverwriting)
+            } else {
+                try FileManager.default.removeItem(at: press)
+            }
+        } catch {
+            print("FAIL 左ボタンの状態を記録できません。\(error.localizedDescription)")
+            exit(1)
+        }
     }
 
     static func move(to point: CGPoint) async {
@@ -479,7 +508,10 @@ enum Input {
     }
 
     static func releaseButton() {
-        guard CGEventSource.buttonState(.combinedSessionState, button: .left) else { return }
+        guard FileManager.default.fileExists(atPath: press.path) else { return }
+        guard CGEventSource.buttonState(.combinedSessionState, button: .left) else {
+            return markPressed(false)
+        }
         // Esc first, so that nothing is dropped where the pointer happens to be.
         key(kVK_Escape)
         usleep(200_000)

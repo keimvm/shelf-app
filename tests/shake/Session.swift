@@ -50,8 +50,7 @@ final class Session {
 
     func record(_ movement: Movement) throws {
         guard let operation else { return }
-        trials.append(Trial(device: device, operation: operation, movement: movement))
-        try save()
+        try save(trials + [Trial(device: device, operation: operation, movement: movement)])
         step += 1
     }
 
@@ -60,15 +59,15 @@ final class Session {
     /// Drops the last trial, so that it can be made again.
     func redo() throws {
         guard canRedo else { return }
-        trials.removeLast()
-        try save()
+        try save(Array(trials.dropLast()))
         step -= 1
     }
 
-    private func save() throws {
+    private func save(_ trials: [Trial]) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let lines = try trials.map { try encoder.encode($0) + Data("\n".utf8) }
         try Data(lines.joined()).write(to: file, options: .atomic)
+        self.trials = trials
     }
 }

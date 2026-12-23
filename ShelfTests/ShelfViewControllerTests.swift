@@ -1459,7 +1459,7 @@ final class ShelfViewControllerTests {
 }
 
 @MainActor
-private func event(
+func event(
     _ type: NSEvent.EventType, in view: NSView, x: CGFloat = 20, y: CGFloat = 20, flags: NSEvent.ModifierFlags = [],
     count: Int = 1
 ) throws -> NSEvent {

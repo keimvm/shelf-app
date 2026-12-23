@@ -8,18 +8,20 @@ final class ShelfDropView: NSView {
     var onPaste: (() -> Void)?
 
     var showsHint = false { didSet { needsDisplay = true } }
-    private var target: (sequence: Int, onCancel: (() -> Void)?)? {
-        didSet { needsDisplay = true }
+    private var target: Int? {
+        didSet { if target != oldValue { needsDisplay = true } }
     }
+    private var onCancel: (() -> Void)?
     private var dragWasCancelled = false
 
-    /// Esc can reach this view before or after the monitor sees the button come up (verification.md §50).
+    /// The monitor can see the button come up even before draggingEntered (verification.md §50).
     func ifDragCancelled(_ action: @escaping () -> Void) {
-        if dragWasCancelled { action() } else { target?.onCancel = action }
+        if dragWasCancelled { action() } else { onCancel = action }
     }
 
     func resetDrag() {
         target = nil
+        onCancel = nil
         dragWasCancelled = false
     }
 
@@ -44,7 +46,12 @@ final class ShelfDropView: NSView {
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         let operation = Self.operation(for: sender)
-        target = operation.isEmpty ? nil : (sender.draggingSequenceNumber, nil)
+        guard !operation.isEmpty else {
+            resetDrag()
+            return []
+        }
+        if let target, target != sender.draggingSequenceNumber { onCancel = nil }
+        target = sender.draggingSequenceNumber
         dragWasCancelled = false
         return operation
     }
@@ -64,10 +71,12 @@ final class ShelfDropView: NSView {
     private func noteEnd(of drag: NSDraggingInfo?) {
         guard let target else { return }
         guard let drag else { return resetDrag() }
-        guard target.sequence == drag.draggingSequenceNumber else { return }
+        guard target == drag.draggingSequenceNumber else { return }
         self.target = nil
+        let action = onCancel
+        onCancel = nil
         dragWasCancelled = bounds.contains(convert(drag.draggingLocation, from: nil))
-        if dragWasCancelled { target.onCancel?() }
+        if dragWasCancelled { action?() }
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {

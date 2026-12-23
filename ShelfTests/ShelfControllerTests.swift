@@ -1207,6 +1207,12 @@ extension ShelfControllerTests {
         changeScreens(to: [screen])
         #expect(view.shelfLayout == controller.layout)
         #expect(panel.frame.size == selected)
+        // A previous screen should not constrain tools opened for the first time on the taller one.
+        changeScreens(to: [tall])
+        try openMarkdown()
+        #expect(view.shelfLayout == controller.layout)
+        try view.press("キャンセル")
+        changeScreens(to: [screen])
         try openMarkdown()
         #expect(view.textPreview != nil)
         #expect(view.shelfLayout.columns == 3 && view.shelfLayout.cardSize != .large)
@@ -1215,6 +1221,14 @@ extension ShelfControllerTests {
         view.view.layoutSubtreeIfNeeded()
         let card = try view.cell(0).view
         #expect(card.visibleRect.contains(card.bounds))
+        let reduced = panel.frame.size
+        changeScreens(to: [tall])
+        #expect(panel.frame.size == reduced)
+        controller.show(near: CGPoint(x: tall.frame.minX, y: tall.frame.midY))
+        #expect(view.shelfLayout == controller.layout)
+        #expect(panel.frame.height == opened)
+        changeScreens(to: [screen])
+        #expect(panel.frame.size == reduced)
         try view.press("キャンセル")
         #expect(view.shelfLayout == controller.layout)
         #expect(panel.frame.size == selected)

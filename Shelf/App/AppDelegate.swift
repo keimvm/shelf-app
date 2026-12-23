@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let dragMonitor = GlobalDragMonitor(sensitivity: { preferences.shakeSensitivity })
         dragMonitor.onShake = { point in shelf.showForDrag(near: point) }
         dragMonitor.onShakenDragEnd = { point in shelf.dragEnded(at: point) }
+        dragMonitor.onReset = { shelf.resetDrag() }
         dragMonitor.isOverShelf = { point in shelf.contains(point) }
         if preferences.isShakeEnabled { dragMonitor.start() }
 

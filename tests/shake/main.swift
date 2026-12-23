@@ -69,6 +69,7 @@ func measure(into file: URL, rehearsing: Bool) {
 /// Follows made-up events through everything but AppKit, for the check that needs no display.
 @MainActor
 func exercise(_ file: URL) throws {
+    try retryAfterWriteFailure()
     let session = Session(file: file)
     var changeCount = 0
     let observer = Observer { changeCount }
@@ -104,6 +105,37 @@ func exercise(_ file: URL) throws {
             }
         }
     }
+}
+
+/// Make the destination unavailable for both a new trial and a redo, then retry each.
+@MainActor
+private func retryAfterWriteFailure() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let file = folder.appendingPathComponent("trials.jsonl")
+    let session = Session(file: file)
+    let movement = Movement(points: [], displays: [])
+    do {
+        try session.record(movement)
+        fatalError("saved to a missing folder")
+    } catch {
+        precondition(session.trials.isEmpty && !session.canRedo && session.step == 0)
+    }
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    try session.record(movement)
+    precondition(session.trials.count == 1 && session.step == 1)
+    let saved = folder.appendingPathExtension("saved")
+    try FileManager.default.moveItem(at: folder, to: saved)
+    do {
+        try session.redo()
+        fatalError("saved to a missing folder")
+    } catch {
+        precondition(session.trials.count == 1 && session.canRedo && session.step == 1)
+    }
+    try FileManager.default.moveItem(at: saved, to: folder)
+    try session.redo()
+    let data = try Data(contentsOf: file)
+    precondition(session.trials.isEmpty && session.step == 0 && data.isEmpty)
+    try FileManager.default.removeItem(at: folder)
 }
 
 /// Draws the window without showing it.

@@ -20,6 +20,9 @@ final class GlobalDragMonitor {
     /// before. It can come before or after the drop. If the release is not reported, neither is the end.
     var onShakenDragEnd: ((CGPoint) -> Void)?
 
+    /// A new press or stopping the monitor ends any wait for the previous drag's destination events.
+    var onReset: (() -> Void)?
+
     /// Whether a point is over an existing shelf. Movement there is not counted toward a shake.
     var isOverShelf: ((CGPoint) -> Bool)?
 
@@ -65,6 +68,7 @@ final class GlobalDragMonitor {
         monitors.forEach(NSEvent.removeMonitor)
         monitors.removeAll()
         press = nil
+        onReset?()
     }
 
     private func handle(_ event: NSEvent, inThisApp: Bool) {
@@ -98,6 +102,7 @@ final class GlobalDragMonitor {
     }
 
     private func begin(inThisApp: Bool) {
+        onReset?()
         let source: Source = inThisApp ? .local : .waiting(changeCount: dragChangeCount())
         press = (source, ShakeDetector(sensitivity: sensitivity()))
     }

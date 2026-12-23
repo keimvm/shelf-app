@@ -237,6 +237,10 @@ final class ShelfItemView: NSCollectionViewItem {
         textField = label
     }
 
+    func cancelPress() {
+        container.cancelPress()
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
         container.cancelPress()

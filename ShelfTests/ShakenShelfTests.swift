@@ -23,6 +23,7 @@ final class ShakenShelfTests {
         elsewhere = CGPoint(x: area.minX + 5, y: area.minY + 5)
         monitor.onShake = { [controller] in controller.showForDrag(near: $0) }
         monitor.onShakenDragEnd = { [controller] in controller.dragEnded(at: $0) }
+        monitor.onReset = { [controller] in controller.resetDrag() }
         monitor.isOverShelf = { [controller] in controller.contains($0) }
     }
 
@@ -214,6 +215,34 @@ final class ShakenShelfTests {
         dropView.draggingExited(drag)
         dropView.draggingEnded(drag)
         #expect(!controller.isVisible)
+    }
+
+    @Test(arguments: [true, false])
+    func releaseCanArriveBeforeTheDragEntersTheShelf(cancelled: Bool) {
+        beginDrag()
+        let drag = drag(over: overShelf)
+        release(at: overShelf)
+        #expect(controller.isVisible)
+        #expect(dropView.draggingEntered(drag) == .copy)
+        if cancelled {
+            dropView.draggingExited(drag)
+        } else {
+            #expect(dropView.performDragOperation(drag))
+        }
+        dropView.draggingEnded(drag)
+        #expect(controller.isVisible == !cancelled)
+        #expect(controller.shelf.items.isEmpty == cancelled)
+    }
+
+    @Test func aLaterUnshakenDragCannotCancelAnUnconfirmedDrop() {
+        beginDrag()
+        release(at: overShelf)
+        beginDrag(shaking: false)
+        let later = drag(over: overShelf, sequence: 2)
+        _ = dropView.draggingEntered(later)
+        dropView.draggingEnded(later)
+        release(at: overShelf)
+        #expect(controller.isVisible)
     }
 
     @Test func aLateCancellationDoesNotHideARecalledShelf() {

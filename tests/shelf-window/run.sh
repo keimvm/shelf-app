@@ -104,10 +104,13 @@ if [ "$1" = build ]; then
 fi
 
 driver_pid=
+record=
 clean_up() {
     trap - EXIT
     if [ -n "$driver_pid" ] && kill -TERM "$driver_pid" 2>/dev/null; then wait "$driver_pid" || true; fi
-    if [ "$mode" = run ]; then "$build/driver" release || true; fi
+    if [ "$mode" = run ] && [ -n "$record" ] && [ -f "$record/left-button-down" ]; then
+        "$build/driver" release "$record" || echo "左ボタンの解放を確認できませんでした。" >&2
+    fi
     for app in "$product" "$build/apps/Source.app" "$build/apps/Receiver.app"; do
         pkill -f "^$app/Contents/MacOS/" || true
     done
@@ -117,8 +120,8 @@ mode=$1
 trap clean_up EXIT
 trap 'exit 130' INT TERM HUP
 
-record=$build/results/$(date +%Y%m%d-%H%M%S)
-mkdir -p "$record"
+mkdir -p "$build/results"
+record=$(mktemp -d "$build/results/$(date +%Y%m%d-%H%M%S).XXXXXXXX")
 echo "記録  $record"
 set -- "$build/driver" "$product" "$build/apps/Source.app" "$build/apps/Receiver.app" "$record" "${2-}"
 if [ "$mode" = check ]; then set -- "$@" --without-input; fi

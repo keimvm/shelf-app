@@ -129,6 +129,63 @@ final class ShelfMotionTests {
         #expect(panel.frame == place)
     }
 
+    @Test(arguments: [0.1, 0.4], [true, false])
+    func hidingEndsAPressEvenWhenTheShelfReopensBeforeMouseUp(delay: Double, onCard: Bool) throws {
+        controller.show(near: point(0.15))
+        advance(1)
+        try dropText(1)
+        view.layoutSubtreeIfNeeded()
+        let content = try #require(controller.viewController)
+        let origin: NSView = onCard ? try content.cell(0).view : try #require(content.dragAllOrigin)
+        panel.sendEvent(try event(.leftMouseDown, in: origin))
+        controller.hide()
+        advance(delay)
+        controller.show(near: point(0.15))
+        advance(1)
+        panel.sendEvent(try event(.leftMouseUp, in: origin))
+        #expect(content.selectedIDs.isEmpty)
+        panel.sendEvent(try event(.leftMouseDown, in: origin))
+        panel.sendEvent(try event(.leftMouseUp, in: origin))
+        #expect(content.selectedIDs == shelf.items.map(\.id))
+    }
+
+    @Test func aPressBeforeHidingCannotStartADragOfTheResult() throws {
+        controller.show(near: point(0.15))
+        advance(1)
+        try dropText(1)
+        let content = try #require(controller.viewController)
+        try content.cell(0).onSelect?(shelf.items[0].id, true)
+        try content.press("HTML ファイルにする")
+        let result = try #require(content.htmlOrigin)
+        var drags = 0
+        result.onDragOut = { _ in drags += 1 }
+        result.mouseDown(with: try event(.leftMouseDown, in: result))
+        controller.hide()
+        advance(0.1)
+        controller.show(near: point(0.15))
+        advance(1)
+        #expect(content.htmlOrigin === result)
+        result.mouseDragged(with: try event(.leftMouseDragged, in: result, x: 40))
+        #expect(drags == 0)
+    }
+
+    @Test func reopeningWhileClosingDoesNotBringBackADropFailure() throws {
+        controller.show(near: point(0.15))
+        advance(1)
+        let content = try #require(controller.viewController)
+        let drop = try #require(view.subviews.compactMap { $0 as? ShelfDropView }.first)
+        clipboard.board.clearContents()
+        clipboard.board.setString("Note", forType: .string)
+        try Data().write(to: files.storage.root)
+        try #require(drop.onDrop?(clipboard.board) == false)
+        try #require(!content.isUnused && !panel.isKeyWindow)
+        controller.hide()
+        advance(0.1)
+        controller.show(near: point(0.15))
+        advance(1)
+        #expect(content.isUnused)
+    }
+
     @Test func callingTheShelfElsewhereMovesItWithoutRestartingTheAnimation() {
         controller.show(near: point(0.15))
         advance(0.05)
