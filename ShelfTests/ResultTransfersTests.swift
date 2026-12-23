@@ -97,18 +97,18 @@ final class ResultTransfersTests {
 
     @Test func terminationReceivesChangesInTheModalRunLoop() throws {
         var notified = false
-        let transfers = ResultTransfers { notified = true }
+        let transfers = ResultTransfers { _ in notified = true }
         let offer = transfers.offer(FileResult.html("page"))
         offer.end(.copy)
-        RunLoop.main.run(mode: .modalPanel, before: Date())
+        runMainLoopOnce(in: .modalPanel)
         #expect(notified)
 
         let url = try files.storage.directory().appendingPathComponent("index.html")
         try offer.provider.write(to: url) {
-            RunLoop.main.run(mode: .modalPanel, before: Date())
+            runMainLoopOnce(in: .modalPanel)
             notified = false
         }
-        RunLoop.main.run(mode: .modalPanel, before: Date())
+        runMainLoopOnce(in: .modalPanel)
         #expect(notified)
         #expect(transfers.counts == (waiting: 0, writing: 0))
     }
@@ -146,6 +146,92 @@ final class ResultTransfersTests {
         #expect(throws: CocoaError(.userCancelled)) { try waiting.provider.write(to: duplicate) }
         #expect(!manager.fileExists(atPath: duplicate.path))
         #expect(try Data(contentsOf: original) == Data("first".utf8))
+    }
+
+    @Test func onlyAStartedWriteReportsItsOutcome() throws {
+        let page = FileResult.html("page")
+        var outcomes: [ResultTransfers.Failure?] = []
+        func offer() -> ResultTransfers.Offer { transfers.offer(page) { outcomes.append($0) } }
+        let url = try files.storage.directory().appendingPathComponent("index.html")
+        let cancelled = offer()
+        cancelled.end([])
+        let unasked = offer()
+        unasked.end(.copy)
+        transfers.cancelWaiting()
+        for offer in [cancelled, unasked] {
+            #expect(throws: CocoaError(.userCancelled)) { try offer.provider.write(to: url) }
+        }
+        runMainLoopOnce()
+        #expect(outcomes.isEmpty)
+
+        try offer().provider.write(to: url)
+        let duplicate = offer()
+        #expect(throws: POSIXError(.EEXIST)) { try duplicate.provider.write(to: url) }
+        runMainLoopOnce()
+        try #require(outcomes.count == 2)
+        #expect(outcomes[0] == nil)
+        #expect(outcomes[1]?.resultID == page.id)
+        #expect(outcomes[1]?.name == "index.html")
+        #expect(outcomes[1]?.reason == .exists)
+    }
+
+    @Test func quittingWaitsForAnAnswerAfterAFailedWrite() throws {
+        var answers: [Bool] = []
+        let termination = ResultTermination { answers.append($0) }
+        func panel() -> NSWindow? { NSApp.windows.first { $0.title == "Okineko を終了" && $0.isVisible } }
+        func labels() throws -> [String] {
+            try #require(panel()?.contentView).descendants.compactMap { $0 as? NSTextField }.map(\.stringValue)
+        }
+        func press(_ title: String) throws {
+            let button = try #require(panel()?.contentView?.descendants.compactMap { $0 as? NSButton }.first { $0.title == title })
+            try #require(!button.isHidden)
+            button.performClick(nil)
+        }
+        let taken = try files.storage.directory().appendingPathComponent("index.html")
+        try Data("existing".utf8).write(to: taken)
+        for quits in [false, true] {
+            let failing = termination.transfers.offer(FileResult.html("page"))
+            let working = termination.transfers.offer(FileResult.html("page"))
+            #expect(termination.requestQuit() == .terminateLater)
+            #expect(throws: POSIXError(.EEXIST)) { try failing.provider.write(to: taken) }
+            runMainLoopOnce(in: .modalPanel)
+            #expect(try labels().first == "ファイルの転送　未開始 1 件・書き込み中 0 件")
+            try working.provider.write(to: try files.storage.makeFolder().appendingPathComponent("index.html"))
+            runMainLoopOnce(in: .modalPanel)
+            #expect(answers.count == (quits ? 1 : 0))
+            #expect(try labels() == ["渡せなかったファイルが 1 件あります",
+                                     "index.html：渡し先に同じ名前の項目があります。\n終了すると作成した結果は消えます。渡し直すには終了をやめてください。"])
+            let content = try #require(panel()?.contentView)
+            #expect(content.frame.height >= content.fittingSize.height)
+            // Dragging the result again while the panel is up waits for that transfer, too.
+            let again = termination.transfers.offer(FileResult.html("page"))
+            runMainLoopOnce(in: .modalPanel)
+            #expect(try labels().last?.hasPrefix("すべての転送が終わると") == true)
+            again.end([])
+            runMainLoopOnce(in: .modalPanel)
+            #expect(try labels().first == "渡せなかったファイルが 1 件あります")
+            try press(quits ? "終了" : "終了をやめる")
+            #expect(answers == (quits ? [false, true] : [false]))
+            #expect(panel() == nil)
+        }
+
+        let offer = termination.transfers.offer(FileResult.html("page"))
+        #expect(termination.requestQuit() == .terminateLater)
+        try offer.provider.write(to: try files.storage.makeFolder().appendingPathComponent("index.html"))
+        runMainLoopOnce(in: .modalPanel)
+        #expect(answers == [false, true, true])
+        #expect(try Data(contentsOf: taken) == Data("existing".utf8))
+    }
+
+    @Test(arguments: [
+        (POSIXError(.ENOSPC) as any Error, WriteFailure.full), (POSIXError(.EDQUOT), .full), (CocoaError(.fileWriteOutOfSpace), .full),
+        (CocoaError(.fileWriteUnknown, userInfo: [NSUnderlyingErrorKey: POSIXError(.ENOSPC)]), .full),
+        (POSIXError(.EACCES), .refused), (POSIXError(.EROFS), .refused), (CocoaError(.fileWriteVolumeReadOnly), .refused),
+        (POSIXError(.EEXIST), .exists), (CocoaError(.fileWriteFileExists), .exists),
+        (POSIXError(.EIO), .other), (NSError(domain: NSPOSIXErrorDomain, code: Int.max), .other),
+    ])
+    func writeErrorsAreToldApartByWhatHelps(error: any Error, reason: WriteFailure) {
+        #expect(WriteFailure(error) == reason)
     }
 
     @Test func existingFileAndSymbolicLinkSurviveFailedTransfers() throws {

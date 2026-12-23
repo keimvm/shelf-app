@@ -7,6 +7,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private static let toolbarInset: CGFloat = 17
     private static let handleGap: CGFloat = 6
     private static let hideButtonWidth: CGFloat = 30
+    private static let noticeInset = ShelfLayout.inset + 8
 
     /// Called when the hide button is clicked.
     var onHide: (() -> Void)?
@@ -47,7 +48,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private var selection: ShelfSelection? {
         willSet { zipTask?.cancel() }
         didSet {
-            showPasteError(nil)
+            updateNotices()
             if oldValue?.ids != selection?.ids {
                 updateToolbar()
                 for case let cell as ShelfItemView in collectionView.visibleItems() {
@@ -108,6 +109,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                     updateToolbar()
                     updatePager()
                     renderTools()
+                    updateNotices()
                     onSizeChange?()
                     view.layoutSubtreeIfNeeded()
                 }
@@ -115,18 +117,18 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
     }
     private lazy var pagerHeight = strip.pager.heightAnchor.constraint(equalToConstant: 0)
-    private var statusOverflow: CGFloat = 0
+    private let notices = ShelfNotices()
+    private var noticeOverflow: CGFloat = 0
+    /// Why the last paste or drop added nothing.
+    private var refusal: ShelfNotice? { didSet { updateNotices() } }
+    private var transferFailures: [ResultTransfers.Failure] = [] { didSet { updateNotices() } }
     var panelSize: CGSize {
         var size = shelfLayout.size
-        size.height += toolsHeight + pagerHeight.constant + statusOverflow
+        size.height += toolsHeight + pagerHeight.constant + noticeOverflow
         return size
     }
     private let dropView = ShelfDropView()
     private let emptyState = EmptyStateView()
-    private let promiseStatus = NSTextField(labelWithString: "")
-    private lazy var collapsedStatus = promiseStatus.heightAnchor.constraint(equalToConstant: 0)
-    private let pasteStatus = NSTextField(labelWithString: "")
-    private lazy var collapsedPasteStatus = pasteStatus.heightAnchor.constraint(equalToConstant: 0)
     private lazy var pasteButton = ShelfButton("ペースト", symbol: "list.clipboard", radius: 16,
                                                target: self, action: #selector(pasteItem(_:)))
     private let dragAllGrip = settingsIcon("circle.grid.3x3.fill", color: .labelColor, size: 11)
@@ -175,7 +177,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
 
         dropView.onDrop = { [weak self, reader, shelf, log] pasteboard in
-            reader.read(pasteboard) { [weak self] items in
+            self?.refusal = nil
+            return reader.read(pasteboard, onSaveFailure: { self?.refusal = ShelfNotice(refusedDrop: $0) }) { [weak self] items in
                 log.info("Received \(items.count) item(s): \(items.map(\.kindDescription).joined(separator: ","), privacy: .public)")
                 let result = shelf.append(items)
                 self?.confirm(result)
@@ -196,7 +199,12 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         tools.onAction = { [weak self] in self?.perform($0) }
         tools.onDragResult = { [weak self] result, preview, event in
             guard let self else { return }
-            let offer = transfers.offer(result)
+            // A drag that writes the file replaces the failures it was meant to make up for.
+            let earlier = Set(transferFailures.filter { $0.resultID == result.id }.map(\.id))
+            let offer = transfers.offer(result) { [weak self] failure in
+                guard let self else { return }
+                transferFailures = transferFailures.filter { !earlier.contains($0.id) } + [failure].compactMap { $0 }
+            }
             let item = NSDraggingItem(pasteboardWriter: offer.provider)
             beginDrag([item], preview: preview, event: event, onEnd: offer.end)
         }
@@ -225,17 +233,6 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         emptyState.addArrangedSubview(hint)
         emptyState.addArrangedSubview(settingsLabel("ファイル、テキスト、Web リンク", size: 12, color: .secondaryLabelColor))
 
-        promiseStatus.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
-        promiseStatus.textColor = .secondaryLabelColor
-        promiseStatus.alignment = .center
-        promiseStatus.setAccessibilityElement(true)
-        promiseStatus.setAccessibilityLabel("ファイルの受信状況")
-
-        pasteStatus.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
-        pasteStatus.alignment = .center
-        pasteStatus.setAccessibilityElement(true)
-        pasteStatus.setAccessibilityLabel("ペーストの結果")
-
         handle.addUndo(undoButton)
 
         dragAllGrip.unregisterDraggedTypes()
@@ -256,7 +253,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             subview.translatesAutoresizingMaskIntoConstraints = false
             background.addSubview(subview)
         }
-        for subview in [promiseStatus, pasteStatus, strip, emptyState, pager, tools] {
+        for subview in [notices, strip, emptyState, pager, tools] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             dropView.addSubview(subview)
         }
@@ -285,15 +282,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             dragAll.centerYAnchor.constraint(equalTo: handle.centerYAnchor),
             dragAll.heightAnchor.constraint(equalToConstant: 40),
 
-            promiseStatus.topAnchor.constraint(equalTo: handle.bottomAnchor),
-            promiseStatus.leadingAnchor.constraint(equalTo: dropView.leadingAnchor, constant: ShelfLayout.inset + 8),
-            promiseStatus.trailingAnchor.constraint(equalTo: dropView.trailingAnchor, constant: -ShelfLayout.inset - 8),
+            notices.topAnchor.constraint(equalTo: handle.bottomAnchor),
+            notices.leadingAnchor.constraint(equalTo: dropView.leadingAnchor, constant: Self.noticeInset),
+            notices.trailingAnchor.constraint(equalTo: dropView.trailingAnchor, constant: -Self.noticeInset),
 
-            pasteStatus.topAnchor.constraint(equalTo: promiseStatus.bottomAnchor),
-            pasteStatus.leadingAnchor.constraint(equalTo: dropView.leadingAnchor, constant: 8),
-            pasteStatus.trailingAnchor.constraint(equalTo: dropView.trailingAnchor, constant: -8),
-
-            strip.topAnchor.constraint(equalTo: pasteStatus.bottomAnchor),
+            strip.topAnchor.constraint(equalTo: notices.bottomAnchor),
             strip.bottomAnchor.constraint(equalTo: pager.topAnchor),
             pager.centerXAnchor.constraint(equalTo: dropView.centerXAnchor),
             pager.bottomAnchor.constraint(equalTo: tools.topAnchor),
@@ -316,7 +309,6 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         background.addTrackingArea(NSTrackingArea(
             rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
 
-        updatePromiseStatus()
         reload()
     }
 
@@ -345,7 +337,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     override func viewWillDisappear() {
         super.viewWillDisappear()
         quickLookPanel?.close()
-        showPasteError(nil)
+        refusal = nil
+        let shown = selection?.body.result?.id
+        transferFailures.removeAll { $0.resultID != shown }
     }
 
     @objc private func pasteItem(_ sender: NSButton) {
@@ -354,44 +348,33 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     private func paste() {
         switch reader.readPaste(clipboard) {
-        case .success(let item): confirm(shelf.append([item]))
-        case .failure(let error): showPasteError(error)
+        case .success(let item):
+            refusal = nil
+            confirm(shelf.append([item]))
+        case .failure(let error):
+            refusal = ShelfNotice(error)
         }
     }
 
-    private func showPasteError(_ error: InboundReader.PasteError?) {
-        pasteStatus.stringValue = switch error {
-        case .empty: "ペーストする内容がありません"
-        case .unsupported: "テキストか Web リンクを1件コピーしてください"
-        case .concealed: "コピー元が保護した内容は追加できません"
-        case .unavailable: "クリップボードを読み取れませんでした"
-        case .saveFailed: "ペーストした内容を保存できませんでした"
-        case nil: ""
-        }
-        pasteStatus.isHidden = error == nil
-        collapsedPasteStatus.isActive = pasteStatus.isHidden
-        updateHint()
-    }
-
-    func updatePromiseStatus() {
+    func updateNotices() {
+        guard isViewLoaded else { return }
         let status = reader.promiseStatus
-        promiseStatus.stringValue = switch (status.pending, status.failed) {
+        let reception = switch (status.pending, status.failed) {
         case (0, 0): ""
         case (0, let failed): "受信完了・失敗 \(failed)件"
         case (let pending, 0): "受信待ち \(pending)件"
         case (let pending, let failed): "受信待ち \(pending)件・失敗 \(failed)件"
         }
-        promiseStatus.isHidden = promiseStatus.stringValue.isEmpty
-        collapsedStatus.isActive = promiseStatus.isHidden
-        updateHint()
-    }
-
-    private func updateHint() {
-        dropView.showsHint = shelf.items.isEmpty && promiseStatus.isHidden && pasteStatus.isHidden
+        let shown = selection?.body.result?.id
+        let failures = transferFailures.map { ShelfNotice($0, canRetry: $0.resultID == shown) }
+        // The same result can fail in the same way at several places.
+        let distinct = failures.enumerated().filter { failures.firstIndex(of: $1) == $0 }.map(\.element)
+        notices.show(reception: reception, notices: status.failures.map(ShelfNotice.init) + [refusal].compactMap { $0 } + distinct,
+                     width: shelfLayout.size.width - Self.noticeInset * 2)
+        dropView.showsHint = shelf.items.isEmpty && notices.isHidden
         emptyState.isHidden = !dropView.showsHint
-        let overflow = promiseStatus.isHidden || pasteStatus.isHidden ? 0 : pasteStatus.intrinsicContentSize.height
-        if statusOverflow != overflow {
-            statusOverflow = overflow
+        if noticeOverflow != notices.overflow {
+            noticeOverflow = notices.overflow
             onSizeChange?()
         }
     }
@@ -423,6 +406,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         dragAll.setAccessibilityHelp("ドラッグでは選択に関係なく一覧順にコピーします")
         dragAll.onClick = { [weak self] _ in
             guard let self else { return }
+            dismissNotices()
             selection = clear ? nil : ShelfSelection(ids, in: shelf.items, showsOrder: selection?.showsOrder == true)
         }
         handleEndsAtDragAll.isActive = !dragAll.isHidden
@@ -463,7 +447,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                 self.selection = current
             }
         }
-        showPasteError(nil)
+        updateNotices()
         updateToolbar()
         if oldPagerHeight != pagerHeight.constant { onSizeChange?() }
         view.layoutSubtreeIfNeeded()
@@ -475,7 +459,6 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         if added > 0 {
             handle.confirm(shelfLayout.narrowTools ? "\(added)件追加" : "\(added)件追加しました")
         } else if let id = result.firstDuplicateID, let index = shelf.items.firstIndex(where: { $0.id == id }) {
-            showPasteError(nil)
             handle.dismiss()
             strip.revealDuplicate(at: index)
         }
@@ -489,6 +472,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     private func select(_ id: ShelfItem.ID, command: Bool) {
         guard shelf.items.contains(where: { $0.id == id }) else { return }
+        dismissNotices()
         var ids = command ? selectedIDs : []
         if let index = ids.firstIndex(of: id) {
             ids.remove(at: index)
@@ -557,7 +541,17 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         takeKeyboard()
     }
 
+    /// The next step on the selection answers what the last one brought up. Arriving files do not.
+    private func dismissNotices() {
+        refusal = nil
+        transferFailures = []
+    }
+
     private func perform(_ action: ToolPane.Action) {
+        switch action {
+        case .toggleContents, .toggleOrder, .copyPreview: refusal = nil
+        case .tool, .cancel, .moveUp, .clearSelection: dismissNotices()
+        }
         switch action {
         case .tool(.text): previewText()
         case .tool(.html): makeHTML()

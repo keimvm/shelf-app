@@ -296,6 +296,34 @@ final class ZIPSelectionTests {
         #expect(view.selectedIDs == [shelf.items[0].id, shelf.items[3].id])
     }
 
+    @Test func aZIPThatCouldNotBeWrittenCanBeDraggedAgain() async throws {
+        try select([1, 0])
+        let ids = view.selectedIDs
+        await (try start()).value
+        let taken = try files.storage.makeFolder().appendingPathComponent("Okineko.zip")
+        try Data("existing".utf8).write(to: taken)
+        let failed = try view.dragResult(named: "Okineko.zip")
+        failed.end(.copy)
+        #expect(throws: POSIXError(.EEXIST)) { try failed.provider.write(to: taken) }
+        runMainLoopOnce()
+        func labels() -> [String] { view.view.descendants.compactMap { ($0 as? NSTextField)?.stringValue } }
+        let reason = "渡し先に同じ名前の項目があります。別のフォルダにドラッグしてください"
+        #expect(labels().contains(reason))
+        // Listing the contents shows the same archive again.
+        try view.press("中身")
+        #expect(labels().contains(reason))
+        let retry = try view.dragResult(named: "Okineko.zip")
+        retry.end(.copy)
+        let copy = try files.storage.makeFolder().appendingPathComponent("Okineko.zip")
+        try retry.provider.write(to: copy)
+        runMainLoopOnce()
+        #expect(!labels().contains(reason))
+        #expect(view.selectedIDs == ids)
+        #expect(shelf.items.count == 3)
+        #expect(try Data(contentsOf: taken) == Data("existing".utf8))
+        try files.storage.checkZIP(at: copy, contents: ["地図.pdf": Data("map".utf8), "湖.png": Data("photo".utf8)])
+    }
+
     @Test func onlyChangesToTheSelectedItemsDiscardAnExistingResult() async throws {
         try select([0, 1])
         await (try start()).value

@@ -2,6 +2,7 @@ import Foundation
 import zlib
 
 struct ZIPArchive: Sendable {
+    let id = UUID()
     let data: Data
     let names: [String]
 
@@ -10,13 +11,17 @@ struct ZIPArchive: Sendable {
         let reason: String
     }
 
+    static let sizeLimit = 64 * 1024 * 1024
+    /// Finder counts in decimal megabytes, so both units are given.
+    static let sizeLimitDescription = "64 MiB（約 67 MB）"
+
     static func make(_ items: [ShelfItem]) throws -> ZIPArchive {
         try Task.checkCancellation()
         guard items.count < UInt16.max else {
             throw Failure(index: 65_534, reason: "65,534 件までまとめられます")
         }
 
-        var remaining = 64 * 1024 * 1024
+        var remaining = sizeLimit
         var names = Names()
         var entries: [String] = []
         var archive = Data()
@@ -32,7 +37,7 @@ struct ZIPArchive: Sendable {
             do {
                 try identity.withVerifiedFile(at: item.url) { handle, size in
                     guard (0...remaining).contains(size) else {
-                        throw Failure(index: index, reason: "合計 64 MiB を超えます")
+                        throw Failure(index: index, reason: "ここまでの合計が \(sizeLimitDescription)を超えるため、ZIP を作れません。選ぶ項目を減らしてください")
                     }
                     remaining -= size
                     try append(handle, size: size, name: Data(name.utf8), to: &archive, directory: &directory)

@@ -8,6 +8,7 @@ final class FilePromiseTests {
     private let controller: ShelfController
     private var reader: InboundReader { controller.reader }
     private var shelf: Shelf { controller.shelf }
+    private let notReceived = "届きませんでした。元のアプリからもう一度ドラッグしてください"
 
     init() {
         controller = ShelfController(storage: files.storage)
@@ -30,9 +31,13 @@ final class FilePromiseTests {
         return try #require(view.subviews.compactMap { $0 as? ShelfDropView }.first)
     }
 
+    private func notices() throws -> ShelfNotices {
+        try #require(try dropView().subviews.compactMap { $0 as? ShelfNotices }.first)
+    }
+
     private func messages() throws -> [String] {
         let drop = try dropView()
-        let labels = drop.subviews.compactMap { $0 as? NSTextField }
+        let labels = try notices().descendants.compactMap { $0 as? NSTextField }
         let hint = drop.descendants.compactMap { $0 as? NSTextField }.filter { $0.stringValue == "ここにドロップ" }
         return (labels + hint).filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.stringValue)
     }
@@ -50,12 +55,12 @@ final class FilePromiseTests {
         try view.press("本文を確認")
         #expect(try messages() == ["受信待ち 1件・失敗 1件"])
         #expect(grid.frame.size == gridSize)
-        let status = try #require(try dropView().subviews.compactMap { $0 as? NSTextField }.first { !$0.isHidden })
+        let status = try notices()
         #expect(!status.frame.intersects(grid.frame))
-        #expect(status.frame.height >= status.intrinsicContentSize.height)
+        #expect(status.frame.height >= status.fittingSize.height)
         _ = try receiver.writeNextFile()
         await receiver.deliver(to: reader)
-        #expect(try messages() == ["受信完了・失敗 1件"])
+        #expect(try messages() == ["受信完了・失敗 1件", "bad.txt", notReceived])
         #expect(shelf.items.count == 2)
         #expect(view.selectedIDs == [text.id])
         #expect(try view.cell(0).showsSelection)
@@ -112,7 +117,7 @@ final class FilePromiseTests {
         _ = try receiver.writeNextFile()
         await receiver.deliver(to: reader)
         controller.show(near: CGPoint(x: screen.minX, y: screen.maxY))
-        #expect(try messages() == ["受信完了・失敗 1件"])
+        #expect(try messages() == ["受信完了・失敗 1件", "failed.html", notReceived])
         #expect(view.selectedIDs == ids)
         #expect(view.button("1件のみコピー") === copy)
         #expect(last.visibleRect.contains(last.bounds))
@@ -134,17 +139,17 @@ final class FilePromiseTests {
         #expect(try messages() == ["受信待ち 2件"])
         await failed.deliver(to: reader, error: CocoaError(.fileWriteUnknown))
         #expect(try messages() == ["受信待ち 1件・失敗 1件"])
-        let status = try #require(drop.subviews.compactMap { $0 as? NSTextField }.first { !$0.isHidden })
+        let status = try #require(try notices().descendants.compactMap { $0 as? NSTextField }.first { !$0.isHidden })
         #expect(drop.bounds.size == ShelfLayout.defaultSize)
         #expect(status.isAccessibilityElement())
         #expect(status.accessibilityValue() == "受信待ち 1件・失敗 1件")
         #expect(status.frame.width >= status.intrinsicContentSize.width)
         #expect(status.frame.height >= status.intrinsicContentSize.height)
-        #expect(idleFrame.contains(status.frame))
-        #expect(!grid.frame.intersects(status.frame))
+        #expect(idleFrame.contains(try notices().frame))
+        #expect(!grid.frame.intersects(try notices().frame))
 
         await failed.deliver(to: reader, error: CocoaError(.fileWriteUnknown))
-        #expect(try messages() == ["受信完了・失敗 2件"])
+        #expect(try messages() == ["受信完了・失敗 2件", "a.txt、b.txt", notReceived])
         #expect(controller.isVisible)
         #expect(shelf.items.isEmpty)
 
@@ -191,7 +196,7 @@ final class FilePromiseTests {
         await first.deliver(to: reader)
         #expect(!controller.isVisible)
         controller.show(near: .zero)
-        #expect(try messages() == ["受信完了・失敗 1件"])
+        #expect(try messages() == ["受信完了・失敗 1件", "a.txt", notReceived])
         #expect(count.stringValue == "渡せる全2件をドラッグ")
         #expect(dragAll.accessibilityLabel() == "クリックで全選択。ドラッグで渡せる全2件をコピー")
     }
@@ -254,12 +259,12 @@ final class FilePromiseTests {
 
         await first.deliver(file, to: reader)
         #expect(shelf.items.isEmpty)
-        #expect(try messages() == ["受信待ち 1件・失敗 1件"])
+        #expect(try messages() == ["受信待ち 1件・失敗 1件", "note.txt", notReceived])
 
         await second.deliver(to: reader)
         #expect(shelf.items.map(\.url) == [file])
         #expect(try String(contentsOf: file, encoding: .utf8) == "promised contents")
-        #expect(try messages() == ["受信完了・失敗 1件"])
+        #expect(try messages() == ["受信完了・失敗 1件", "note.txt", notReceived])
     }
 
     @Test func clearingDuringDeliveryKeepsTheFolderUntilTheLastFailure() async throws {
@@ -328,7 +333,7 @@ final class FilePromiseTests {
         #expect(shelf.items.isEmpty)
         #expect(!controller.isVisible)
         controller.show(near: .zero)
-        #expect(try messages() == ["受信完了・失敗 2件"])
+        #expect(try messages() == ["受信完了・失敗 2件", "first.txt、second.txt", notReceived])
     }
 
     @Test(arguments: [true, false])
@@ -347,8 +352,96 @@ final class FilePromiseTests {
     @Test func unverifiedDeliveryCountsAsAFailure() async throws {
         let receiver = try reader.receive(["missing.png"], into: shelf)
         await receiver.deliver(to: reader)
-        #expect(try messages() == ["受信完了・失敗 1件"])
+        #expect(try messages() == ["受信完了・失敗 1件", "missing.png", notReceived])
         #expect(shelf.items.isEmpty)
+    }
+
+    @Test func aFailedFileIsNamedOnlyOnceNoOtherCanBeMeant() async throws {
+        let receiver = try reader.receive(["a.txt", "b.txt", "c.txt"], into: shelf)
+        _ = try receiver.writeNextFile()
+        await receiver.deliver(to: reader)
+        await receiver.deliver(to: reader, error: CocoaError(.fileWriteUnknown))
+        #expect(try messages() == ["受信待ち 1件・失敗 1件"])
+        _ = try receiver.writeNextFile()
+        await receiver.deliver(to: reader)
+        #expect(try messages() == ["受信完了・失敗 1件", "b.txt", notReceived])
+        #expect(shelf.items.map(\.name) == ["a.txt", "c.txt"])
+        // The URL that came with the error names the folder.
+        let folder = try #require(receiver.folder)
+        #expect(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    @Test func aFailedFileStaysUnnamedWhenAnotherCameUnderAnUnannouncedName() async throws {
+        let receiver = try reader.receive(["a.txt", "b.txt"], into: shelf)
+        let renamed = try #require(receiver.folder).appendingPathComponent("a 2.txt")
+        try Data("renamed".utf8).write(to: renamed)
+        await receiver.deliver(renamed, to: reader)
+        await receiver.deliver(to: reader, error: CocoaError(.fileWriteUnknown))
+        #expect(shelf.items.map(\.name) == ["a 2.txt"])
+        #expect(try messages() == ["受信完了・失敗 1件", "名前を確認できないファイル 1件", notReceived])
+    }
+
+    @Test func failuresWithDifferentCausesAreToldApart() async throws {
+        let full = "Mac の空き容量が足りず、保存できませんでした。空きを作り、もう一度ドラッグしてください"
+        let first = try reader.receive(["a.txt", "b.txt"], into: shelf)
+        await first.deliver(to: reader, error: CocoaError(.fileWriteUnknown, userInfo: [NSUnderlyingErrorKey: POSIXError(.ENOSPC)]))
+        await first.deliver(to: reader, error: CocoaError(.userCancelled))
+        #expect(try messages() == ["受信完了・失敗 2件", "名前を確認できないファイル 1件", full, "名前を確認できないファイル 1件", notReceived])
+
+        let second = try reader.receive(["c.txt"], into: shelf)
+        #expect(try messages() == ["受信待ち 1件"])
+        await second.deliver(to: reader, error: CocoaError(.fileWriteOutOfSpace))
+        #expect(try messages() == ["受信完了・失敗 1件", "c.txt", full])
+        #expect(shelf.items.isEmpty)
+    }
+
+    @Test func aFileThatCannotBeRecordedIsNamedAndRemoved() async throws {
+        let receiver = try reader.receive(["kept.txt", "lost.txt"], into: shelf)
+        _ = try receiver.writeNextFile()
+        await receiver.deliver(to: reader)
+        let lost = try receiver.writeNextFile()
+        let root = files.storage.root.path
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: root)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root) }
+        await receiver.deliver(to: reader)
+        #expect(!FileManager.default.fileExists(atPath: lost.path))
+        #expect(shelf.items.map(\.name) == ["kept.txt"])
+        #expect(try messages() == ["受信完了・失敗 1件", "lost.txt", "保存できませんでした。もう一度ドラッグしてください"])
+    }
+
+    /// The longest messages at the narrowest width push the cards down instead of covering them.
+    @Test(arguments: [ShelfLayout(columns: 2, cardSize: .tiny), ShelfLayout()])
+    func noticesFitAboveTheCards(layout: ShelfLayout) async throws {
+        controller.layout = layout
+        controller.show(near: .zero)
+        let drop = try dropView()
+        let grid = try #require(drop.subviews.compactMap { $0 as? NSScrollView }.first)
+        let cards = grid.frame.size
+        let name = String(repeating: "長い名前", count: 12) + ".png"
+        let receiver = try reader.receive([name], into: shelf)
+        await receiver.deliver(to: reader, error: CocoaError(.fileWriteOutOfSpace))
+        let view = try #require(controller.viewController)
+        view.view.layoutSubtreeIfNeeded()
+        let notices = try notices()
+        #expect(view.view.frame.size == view.panelSize)
+        #expect(view.view.bounds.width == layout.size.width)
+        #expect(!notices.frame.intersects(grid.frame))
+        #expect(abs(grid.frame.height - cards.height) <= 15)
+        #expect(notices.frame.height >= notices.fittingSize.height)
+        let labels = notices.descendants.compactMap { $0 as? NSTextField }
+        #expect(labels.count == 3)
+        for label in labels {
+            let row = try #require(label.superview)
+            #expect(notices.bounds.contains(row.convert(label.alignmentRect(forFrame: label.frame), to: notices)))
+        }
+        let message = try #require(labels.last)
+        let needed = message.sizeThatFits(NSSize(width: message.frame.width, height: .greatestFiniteMagnitude))
+        #expect(message.frame.height >= needed.height)
+        #expect(labels[1].toolTip == name)
+        let next = try reader.receive(["next.txt"], into: shelf)
+        _ = try next.writeNextFile()
+        await next.deliver(to: reader)
+        #expect(view.panelSize == layout.size)
     }
 
     @Test(arguments: [["failed.txt"], []])

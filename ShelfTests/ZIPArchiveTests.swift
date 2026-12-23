@@ -73,7 +73,8 @@ struct ZIPArchiveTests {
         #expect {
             _ = try ZIPArchive.make(items)
         } throws: { error in
-            (error as? ZIPArchive.Failure)?.index == 1
+            guard let failure = error as? ZIPArchive.Failure else { return false }
+            return failure.index == 1 && failure.reason.contains("合計が 64 MiB（約 67 MB）を超える")
         }
     }
 

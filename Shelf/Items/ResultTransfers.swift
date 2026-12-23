@@ -9,6 +9,8 @@ enum HTMLFilename: String, CaseIterable, Sendable {
 }
 
 struct FileResult: Sendable {
+    /// Tells results apart that were made one after the other under the same name.
+    var id = UUID()
     let name: String
     let type: UTType
     let data: Data
@@ -19,8 +21,8 @@ struct FileResult: Sendable {
 
     static let zipName = "Okineko.zip"
 
-    static func zip(_ data: Data) -> Self {
-        Self(name: zipName, type: .zip, data: data)
+    static func zip(_ archive: ZIPArchive) -> Self {
+        Self(id: archive.id, name: zipName, type: .zip, data: archive.data)
     }
 
     fileprivate func write(to url: URL) throws {
@@ -47,11 +49,20 @@ final class ResultTransfers: Sendable {
         let end: @Sendable (NSDragOperation) -> Void
     }
 
+    /// A write that the receiver asked for and that did not finish. A cancelled drag or request is none.
+    struct Failure: Identifiable, Sendable {
+        let id = UUID()
+        let resultID: UUID
+        let name: String
+        let reason: WriteFailure
+    }
+
     private enum Phase { case waiting, writing }
     private let phases = OSAllocatedUnfairLock(initialState: [UUID: Phase]())
-    private let onChange: @MainActor @Sendable () -> Void
+    private let onChange: @MainActor @Sendable (Failure?) -> Void
 
-    init(onChange: @escaping @MainActor @Sendable () -> Void = {}) {
+    /// `onChange` runs whenever `counts` changed, with the failure if a write ended in one.
+    init(onChange: @escaping @MainActor @Sendable (Failure?) -> Void = { _ in }) {
         self.onChange = onChange
     }
 
@@ -62,8 +73,9 @@ final class ResultTransfers: Sendable {
         }
     }
 
-    @MainActor func offer(_ result: FileResult) -> Offer {
-        let promise = Promise(result: result, transfers: self)
+    /// `onWrite` runs on the main thread after each write that was started, with its failure or nil.
+    @MainActor func offer(_ result: FileResult, onWrite: @escaping @MainActor @Sendable (Failure?) -> Void = { _ in }) -> Offer {
+        let promise = Promise(result: result, transfers: self, onWrite: onWrite)
         let provider = NSFilePromiseProvider(fileType: result.type.identifier, delegate: promise)
         provider.userInfo = promise // AppKit holds the delegate weakly.
         phases.withLock { $0[promise.id] = .waiting }
@@ -94,22 +106,33 @@ final class ResultTransfers: Sendable {
         return changed
     }
 
-    private func notify() {
+    private func finishWriting(_ promise: Promise, _ failure: Failure?) {
+        phases.withLock { $0[promise.id] = nil }
+        notify(failure, before: promise.onWrite)
+    }
+
+    private func notify(_ failure: Failure? = nil, before onWrite: (@MainActor @Sendable (Failure?) -> Void)? = nil) {
         // terminate(_:) can be waiting for a reply inside its modal run loop.
         RunLoop.main.perform(inModes: [.default, .modalPanel]) { [onChange] in
-            MainActor.assumeIsolated { onChange() }
+            MainActor.assumeIsolated {
+                onWrite?(failure)
+                onChange(failure)
+            }
         }
     }
 
     private final class Promise: NSObject, NSFilePromiseProviderDelegate, Sendable {
         private static let writes = OperationQueue()
+        private static let log = Logger(subsystem: "dev.keimvm.Shelf", category: "transfers")
         let id = UUID()
         let result: FileResult
         let transfers: ResultTransfers
+        let onWrite: @MainActor @Sendable (Failure?) -> Void
 
-        init(result: FileResult, transfers: ResultTransfers) {
+        init(result: FileResult, transfers: ResultTransfers, onWrite: @escaping @MainActor @Sendable (Failure?) -> Void) {
             self.result = result
             self.transfers = transfers
+            self.onWrite = onWrite
         }
 
         nonisolated func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType type: String) -> String {
@@ -127,11 +150,15 @@ final class ResultTransfers: Sendable {
             guard transfers.transition(id, from: .waiting, to: .writing) else {
                 return completionHandler(CocoaError(.userCancelled))
             }
-            defer { transfers.transition(id, from: .writing, to: nil) }
+            var failure: Failure?
+            defer { transfers.finishWriting(self, failure) }
             do {
                 try result.write(to: url)
                 completionHandler(nil)
             } catch {
+                let cause = error as NSError
+                Self.log.error("Could not write a result: \(cause.domain, privacy: .public) \(cause.code)")
+                failure = Failure(resultID: result.id, name: result.name, reason: WriteFailure(error))
                 completionHandler(error)
             }
         }

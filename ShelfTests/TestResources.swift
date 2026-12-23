@@ -80,3 +80,9 @@ extension InboundReader {
         return receiver
     }
 }
+
+/// Runs what a finished transfer left for the main run loop.
+@MainActor
+func runMainLoopOnce(in mode: RunLoop.Mode = .default) {
+    RunLoop.main.run(mode: mode, before: Date())
+}
