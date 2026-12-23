@@ -31,7 +31,7 @@ enum Report {
             }
         }
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
-            line("key", ["code": Int($0.keyCode), "sent": isSent($0)])
+            line("key", isSent($0) ? ["code": Int($0.keyCode)] : [:])
             return $0
         }
         let center = NotificationCenter.default

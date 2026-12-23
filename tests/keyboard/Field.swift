@@ -30,7 +30,9 @@ enum Field {
         app.mainMenu = menu
 
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
-            line("key", ["code": Int($0.keyCode)])
+            // What the user types is not written down.
+            let isSent = $0.cgEvent?.getIntegerValueField(.eventSourceUserData) == 0x4F4B_4944
+            line("key", isSent ? ["code": Int($0.keyCode)] : [:])
             return $0
         }
         DistributedNotificationCenter.default().addObserver(

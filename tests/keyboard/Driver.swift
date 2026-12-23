@@ -16,6 +16,7 @@ enum Driver {
 
     static var results: [[String: Any]] = []
     static var failures = 0
+    static var untried = 0
     static var trial = ""
     static var began: ContinuousClock.Instant?
     static var isStopping = false
@@ -23,6 +24,8 @@ enum Driver {
 
     static func main() async {
         setlinebuf(stdout)
+        // Whoever reads the output can end first, which must not keep the clipboard from being put back.
+        signal(SIGPIPE, SIG_IGN)
         // Connects to the window server, which `Focus.keys` asks.
         _ = NSApplication.shared
         switch arguments[1] {
@@ -107,8 +110,8 @@ enum Driver {
         Input.restorePointer()
         cleanUp()
         save()
-        print(failures == 0 ? "PASS" : "FAIL \(failures) 件")
-        exit(failures == 0 ? 0 : 1)
+        print((failures == 0 ? "PASS" : "FAIL \(failures) 件") + (untried == 0 ? "" : "、未確認 \(untried) 件"))
+        exit(failures > 0 ? 1 : untried > 0 ? 4 : 0)
     }
 
     // MARK: Start and end
@@ -186,8 +189,8 @@ enum Driver {
         let seconds = began.map { Int((ContinuousClock.now - $0) / .seconds(1)) } ?? 0
         print("占有した時間：\(seconds) 秒")
         let result: [String: Any] = [
-            "macOS": ProcessInfo.processInfo.operatingSystemVersionString, "seconds": seconds, "failures": failures, "trials": results,
-            "sent": Input.sent, "seen": Touch.keys,
+            "macOS": ProcessInfo.processInfo.operatingSystemVersionString, "seconds": seconds, "failures": failures, "untried": untried,
+            "sent": Input.sent, "seen": Touch.keys, "trials": results,
         ]
         try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
             .write(to: record.appendingPathComponent("result.json"))
@@ -208,6 +211,7 @@ enum Driver {
     }
 
     static func unverified(_ message: String) {
+        untried += 1
         print("  未確認 \(message)")
         results.append(["trial": trial, "unverified": message])
     }
@@ -537,7 +541,6 @@ enum Driver {
         expect(state["text"] as? String == held["text"] as? String, "操作中のキーが元の文章に混ざらない")
         await goOn("終えた後", from: state)
 
-        unverified("かな入力の配列（有効な入力ソースにない）")
         await field.command("source " + InputSource.latin)
         await pause(0.3)
     }
@@ -625,7 +628,8 @@ enum Driver {
 
     static func offer(_ index: Int) async -> String? {
         let count = product.events.count
-        await Clipboard.receiveFile("検証用の Okineko が項目 \(index + 1) の URL を書き込む", nil) { await product.command("offer \(index)") }
+        guard await Clipboard.receiveFile("検証用の Okineko が項目 \(index + 1) の URL を書き込む", nil, from: { await product.command("offer \(index)") })
+        else { return nil }
         return product.last("offered", from: count)?["path"] as? String
     }
 
@@ -636,7 +640,7 @@ enum Driver {
         try? FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
         run("/usr/bin/open", [target.path])
         guard await Finder.shows(target) else { return unverified("\(name)：Finder のウインドウを確かめられない") }
-        await Finder.press(kVK_ANSI_V, modifiers, in: target)
+        await Finder.paste(modifiers, in: target)
         let copy = target.appendingPathComponent(source.lastPathComponent)
         let deadline = ContinuousClock.now + .seconds(6)
         while !FileManager.default.fileExists(atPath: copy.path), ContinuousClock.now < deadline { await pause(0.1) }
@@ -645,7 +649,7 @@ enum Driver {
         // The system would ask before this process looks into the container of another app. The product can tell.
         let exists = await product.command("state")["offered"] as? Bool == true
         note(name, "保存先に\(arrived ? "同じ内容が届く" : "届かない")、元の場所\(exists ? "に残る" : "から消える")")
-        note("Finder がクリップボードを変えた", Clipboard.settle(on: path) ? "はい" : "いいえ")
+        note("Finder がクリップボードを変えた", Clipboard.settle() ? "はい" : "いいえ")
         await Finder.press(kVK_ANSI_W, [.command], in: target)
     }
 }

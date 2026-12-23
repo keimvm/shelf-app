@@ -21,12 +21,13 @@ enum Preflight {
         let isOpen = session != nil && session?["CGSSessionScreenIsLocked"] as? Bool != true && CGDisplayIsAsleep(CGMainDisplayID()) == 0
         let running = NSWorkspace.shared.runningApplications.compactMap { $0.executableURL?.lastPathComponent }.filter(["Okineko", "Shelf"].contains)
         let clipboard = Clipboard.obstacle
+        let isTrusted = AXIsProcessTrusted() && CGPreflightPostEventAccess() && CGPreflightListenEventAccess()
+        let isSecure = IsSecureEventInputEnabled()
         return [
             (isOpen, isOpen ? "画面のロックが解除されている" : "画面がロックされているか、スリープしている"),
-            (AXIsProcessTrusted() && CGPreflightPostEventAccess() && CGPreflightListenEventAccess(),
-             "実行するアプリ（ターミナルなど）にアクセシビリティの許可がある"),
+            (isTrusted, "実行するアプリ（ターミナルなど）にアクセシビリティの許可が\(isTrusted ? "ある" : "ない")"),
             (running.isEmpty, running.isEmpty ? "ほかの Okineko と Shelf が起動していない" : "起動中：\(running.joined(separator: "、"))。終了してから始める"),
-            (!IsSecureEventInputEnabled(), "パスワード欄などがキー入力を保護していない"),
+            (!isSecure, "パスワード欄などがキー入力を保護して\(isSecure ? "いる" : "いない")"),
             (Focus.keys != nil, "キー入力の届き先を調べられる"),
             (InputSource.latin != "", "英字の入力ソース：\(InputSource.latin == "" ? "なし" : InputSource.latin)"),
             (clipboard == nil, clipboard ?? "クリップボードを後で元に戻せる"),
@@ -91,6 +92,12 @@ enum Finder {
 
     static func press(_ code: Int, _ modifiers: [Input.Modifier], in folder: URL) async {
         await Input.press(code, modifiers) { isFront(folder) }
+        await Driver.pause(0.4)
+    }
+
+    /// Finder can move away what it pastes, so that has to be the file of this test up to the last moment.
+    static func paste(_ modifiers: [Input.Modifier], in folder: URL) async {
+        await Input.press(kVK_ANSI_V, modifiers) { isFront(folder) && Clipboard.allowChange() }
         await Driver.pause(0.4)
     }
 }
@@ -267,8 +274,9 @@ enum Clipboard {
     private static var saved: [[(type: NSPasteboard.PasteboardType, data: Data)]] = []
     /// The last change that this test knows about.
     private static var known: Int?
-    /// Tells whether a change is the one that was just asked for.
-    private static var isExpected: (() -> Bool)?
+    /// From a key that makes an app copy or paste until the result was right. A change in between is the test's own, even
+    /// a wrong or a late one.
+    private static var isChanging = false
 
     /// Why the clipboard could not be put back. Looks at the types alone.
     static var obstacle: String? {
@@ -301,14 +309,14 @@ enum Clipboard {
     static func restore() -> String {
         guard let known else { return "触れていません" }
         defer { saved = [] }
-        guard board.changeCount == known || isExpected?() == true else { return "検証中に別のコピーが入ったため、新しいほうを残しました" }
+        guard board.changeCount == known || isOwn else { return "検証中に別のコピーが入ったため、新しいほうを残しました" }
         let items = saved.map { values in
             let item = NSPasteboardItem()
             for (type, data) in values { item.setData(data, forType: type) }
             return item
         }
         board.clearContents()
-        guard items.isEmpty || board.writeObjects(items) else { return "元に戻せませんでした" }
+        guard items.isEmpty || board.writeObjects(items) else { return "元に戻せませんでした。必要なものをもう一度コピーしてください" }
         let now = (board.pasteboardItems ?? []).map { item in item.types.map { (type: $0, data: item.data(forType: $0) ?? Data()) } }
         let isSame = now.count == saved.count && zip(now, saved).allSatisfy { new, old in
             old.allSatisfy { value in new.contains { $0.type == value.type && $0.data == value.data } }
@@ -318,7 +326,24 @@ enum Clipboard {
 
     /// Stops when somebody else has copied something.
     private static func checkOwner() {
-        if board.changeCount != known { Driver.stop("検証中に別のコピーが入りました") }
+        guard board.changeCount != known else { return }
+        guard isOwn else { Driver.stop("検証中に別のコピーが入りました") }
+        known = board.changeCount
+        isChanging = false
+    }
+
+    /// Whether this test has caused the last change. Finder can write more than once for a copy.
+    private static var isOwn: Bool { isChanging || file.map(isOfTest) == true }
+
+    private static func isOfTest(_ file: URL) -> Bool {
+        file.path.contains(Driver.product.id) || file.path.contains(Driver.record.lastPathComponent)
+    }
+
+    /// Stops unless the clipboard still holds exactly what this test put there. From then on Finder may change it.
+    static func allowChange() -> Bool {
+        isChanging = board.changeCount == known
+        if !isChanging { Driver.stop("貼り付ける前に、クリップボードの内容が変わりました") }
+        return true
     }
 
     static func write(_ text: String) -> Bool {
@@ -333,39 +358,42 @@ enum Clipboard {
         (board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])?.first
     }
 
-    /// Finder may empty the clipboard after moving a file away. True if it has changed something.
-    static func settle(on path: String) -> Bool {
-        guard board.changeCount != known else { return false }
-        if board.pasteboardItems?.isEmpty != false || file?.path == path { known = board.changeCount }
+    /// Finder may empty the clipboard after moving a file away, or name its new place. True if it has changed something.
+    static func settle() -> Bool {
+        let isChanged = board.changeCount != known
+        if board.pasteboardItems?.isEmpty != false { known = board.changeCount }
+        isChanging = false
         checkOwner()
-        return true
+        return isChanged
     }
 
-    static func receive(_ what: String, _ matches: @escaping (String) -> Bool, from action: () async -> Void) async {
+    static func receive(_ what: String, _ matches: (String) -> Bool, from action: () async -> Void) async {
         await receive(what, from: action) { board.string(forType: .string).map(matches) == true }
     }
 
     /// Any file of the test, if none is named.
-    static func receiveFile(_ what: String, _ url: URL?, from action: () async -> Void) async {
+    @discardableResult
+    static func receiveFile(_ what: String, _ url: URL?, from action: () async -> Void) async -> Bool {
         await receive(what, from: action) {
             guard let file, board.pasteboardItems?.count == 1 else { return false }
-            return url.map { $0.resolvingSymlinksInPath() == file.resolvingSymlinksInPath() }
-                ?? (file.path.contains(Driver.product.id) || file.path.contains(Driver.record.lastPathComponent))
+            return url.map { $0.resolvingSymlinksInPath() == file.resolvingSymlinksInPath() } ?? isOfTest(file)
         }
     }
 
-    private static func receive(_ what: String, from action: () async -> Void, _ matches: @escaping () -> Bool) async {
+    @discardableResult
+    private static func receive(_ what: String, from action: () async -> Void, _ matches: () -> Bool) async -> Bool {
         checkOwner()
         let before = board.changeCount
-        isExpected = matches
+        isChanging = true
         await action()
         let deadline = ContinuousClock.now + .seconds(3)
         while board.changeCount == before || !matches(), ContinuousClock.now < deadline { await Driver.pause(0.02) }
+        // An app can write in more than one step.
+        await Driver.pause(0.1)
         let isRight = board.changeCount != before && matches()
-        if isRight { known = board.changeCount }
-        isExpected = nil
+        if isRight { checkOwner() }
         Driver.expect(isRight, what)
-        checkOwner()
+        return isRight
     }
 }
 
@@ -407,7 +435,8 @@ enum InputSource {
 
     static func restore() -> Bool {
         guard let original else { return true }
-        if id(TISCopyCurrentKeyboardInputSource().takeRetainedValue()) != id(original) { TISSelectInputSource(original) }
+        // Even if it seems to be selected: this process can be late in seeing what another one has selected.
+        TISSelectInputSource(original)
         return id(TISCopyCurrentKeyboardInputSource().takeRetainedValue()) == id(original)
     }
 }
