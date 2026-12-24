@@ -438,7 +438,7 @@ private extension Shelf {
     }
 }
 
-private extension ShelfItem {
+extension ShelfItem {
     var original: FileReference? {
         if case .file(let reference) = self { reference } else { nil }
     }

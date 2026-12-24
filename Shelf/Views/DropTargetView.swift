@@ -12,6 +12,8 @@ class DropTargetView: NSView {
     var onPaste: (() -> Void)?
     /// The same for ⌘A.
     var onSelectAll: (() -> Void)?
+    /// The same for ⌘O.
+    var onOpen: (() -> Void)?
 
     /// A drop is over the view.
     var isTargeted = false
@@ -44,6 +46,7 @@ class DropTargetView: NSView {
         let action = switch event.characters {
         case "v": onPaste
         case "a": onSelectAll
+        case "o": onOpen
         default: nil as (() -> Void)?
         }
         guard let action, event.modifierFlags.intersection([.command, .shift, .control, .option]) == .command else {

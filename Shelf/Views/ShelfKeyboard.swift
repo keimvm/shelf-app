@@ -1,7 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// What a key does while the shelf has the keyboard (F30). ⌘A and ⌘V come to `ShelfDropView`.
+/// What a key does while the shelf has the keyboard (F30). ⌘A, ⌘O and ⌘V come to `ShelfDropView`.
 enum ShelfKey {
     case previousCard, nextCard, previousControl, nextControl
     case pick, look, menu, leave
@@ -81,7 +81,8 @@ extension ShelfViewController {
         guard view.window?.isKeyWindow == true else { return }
         view.layoutSubtreeIfNeeded()
         let shown = cardsInView
-        focus.mark(shown.first { $0 == focus.card } ?? shown.first)
+        let place = quickLookPanel?.item.id ?? focus.card
+        focus.mark(shown.first { $0 == place } ?? shown.first)
         settleFocus()
     }
 
@@ -147,11 +148,25 @@ extension ShelfViewController {
     }
 
     private func moveCard(by step: Int) {
+        if let quickLookPanel { return movePreview(from: quickLookPanel.item.id, by: step) }
         let ids = shelf.items.map(\.id)
         let next = focus.card.flatMap(ids.firstIndex).map { min(max(0, $0 + step), ids.count - 1) }
         guard let index = next ?? ids.firstIndex(where: { $0 == cardsInView.first }) else { return }
         strip.reveal(at: index)
         focus.mark(ids[index])
+    }
+
+    /// Looks at the next card and marks it (F29). Cards without a preview are passed over, and so are originals that turn out
+    /// to be gone only now.
+    private func movePreview(from id: ShelfItem.ID, by step: Int) {
+        let items = shelf.items
+        guard let start = items.firstIndex(where: { $0.id == id }) else { return }
+        let others = step < 0 ? Array((0..<start).reversed()) : Array(items.indices.dropFirst(start + 1))
+        let next = others.first { items[$0].canQuickLook && showQuickLook(items[$0].id) }
+        if next != nil { beginOperation() }
+        let index = next ?? start
+        strip.reveal(at: index)
+        focus.mark(items[index].id)
     }
 
     private func moveControl(by step: Int) {
@@ -176,13 +191,21 @@ extension ShelfViewController {
         return true
     }
 
+    /// The card that Space and ⌘O are about. A file in the preview comes first, as that is what the user looks at.
+    private var cardForKeys: ShelfItem.ID? {
+        quickLookPanel?.item.id ?? markedCard ?? (selectedIDs.count == 1 ? selectedIDs[0] : nil)
+    }
+
     private func look() {
-        let id = markedCard ?? quickLookPanel?.item.id ?? (selectedIDs.count == 1 ? selectedIDs[0] : nil)
-        if let id, shelf.items.first(where: { $0.id == id })?.canQuickLook == true {
-            toggleQuickLook(id)
-        } else {
-            quickLookPanel?.close()
-        }
+        guard let id = cardForKeys, shelf.items.first(where: { $0.id == id })?.canQuickLook == true else { return }
+        toggleQuickLook(id)
+    }
+
+    /// ⌘O does not come to `keyDown` either.
+    func openWithKeys() {
+        // The cards cannot be seen then.
+        guard cover == nil, let id = cardForKeys else { return }
+        openOriginal(id)
     }
 
     private func showCardMenu() -> Bool {
