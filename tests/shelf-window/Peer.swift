@@ -38,6 +38,10 @@ private enum Window {
             // Without a text field the key would beep.
             return nil
         }
+        NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) {
+            Peer.line("click")
+            return $0
+        }
         let blank = NSRect(x: 0, y: 0, width: 280, height: 40)
         report("blank", blank, in: window)
         window.makeKeyAndOrderFront(nil)
