@@ -289,7 +289,7 @@ enum Driver {
     static func paste(_ name: String?, inShelf: Bool = false, byKey: Bool = false, expects outcome: String?, adds: Int? = nil, answer: Prompt.Answer? = nil) async {
         if let name {
             await sample(name)
-            if inShelf { await click(card: 3) }
+            if inShelf { await click(card: nil) }
         }
         let title = (name ?? (asks ? "同じ内容" : "コピーした Markdown")) + (byKey ? "（⌘V）" : inShelf ? "（シェルフの操作中）" : "")
         let start = shelf.lines.count
@@ -352,11 +352,12 @@ enum Driver {
         expect(arrived == (toSource ? 1 : 0), "\(step)：次のキーを \(toSource ? "Source" : "シェルフ") が受け取る")
     }
 
-    /// `index` counts the cards in view.
-    static func click(card index: Int, command: Bool = false) async {
-        guard let frame = shelf.element("ペースト")?.window?.frame else { return expect(false, "シェルフがない") }
-        // Tiny cards are 108 pt wide and 4 pt apart, and start 74 pt below the top when no notice pushes them down.
-        await click(CGPoint(x: frame.minX + 16 + CGFloat(index) * 112 + 54, y: frame.minY + 80), command: command)
+    /// `index` counts visible cards. The left margin gives the shelf the keyboard without changing the selection.
+    static func click(card index: Int?, command: Bool = false) async {
+        guard let frame = shelf.element("カード一覧")?.frame else { return expect(false, "カード一覧がない") }
+        // This fixture uses four tiny cards, 108 pt wide and 4 pt apart. The tools above them change height.
+        let offset = index.map { 16 + CGFloat($0) * 112 + 54 } ?? 8
+        await click(CGPoint(x: frame.minX + offset, y: frame.midY), command: command)
     }
 
     static func click(_ element: Element?, _ name: String) async {

@@ -341,11 +341,12 @@ final class ShelfController {
             if !allowGrowth, cardSize.size.height > current.size.height { continue }
             let candidate = ShelfLayout(columns: placedLayout.columns, cardSize: cardSize)
             viewController.shelfLayout = candidate
-            let excess = viewController.panelSize.height + PocketView.shelfLine - height
+            let excess = viewController.preferredPanelHeight + PocketView.shelfLine - height
             if excess < least { (best, least) = (candidate, excess) }
             if excess <= 0 { break }
         }
         viewController.shelfLayout = best
+        viewController.fitTools(in: height - PocketView.shelfLine)
     }
 
     /// A frame of `size` vertically centered on `point`, `gap` to its right, or to its left when the right

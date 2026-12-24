@@ -3,6 +3,8 @@ import UniformTypeIdentifiers
 
 /// The tools for the selection, above the cards. It shows what it is given and reports what was pressed.
 final class ToolPane: BackedStack {
+    override var isFlipped: Bool { true }
+
     enum Action: Equatable {
         case tool(ShelfTool), copyPreview, cancel, toggleContents
         case toggleOrder, moveUp(Int), clearSelection

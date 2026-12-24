@@ -179,7 +179,22 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private lazy var footerEndsAtSelectAll = footer.content.trailingAnchor.constraint(
         lessThanOrEqualTo: selectAllButton.leadingAnchor, constant: -Self.footerGap)
     let tools = ToolPane()
-    var toolsHeight: CGFloat { tools.fittingSize.height }
+    private let toolScroll = NSScrollView()
+    private lazy var toolHeight = toolScroll.heightAnchor.constraint(equalToConstant: 0)
+    var toolsHeight: CGFloat { toolHeight.constant }
+    private var pickingOriginal = false
+    private var pendingExpansion: DispatchWorkItem? {
+        willSet { pendingExpansion?.cancel() }
+    }
+
+    var preferredPanelHeight: CGFloat { panelSize.height - toolsHeight + tools.fittingSize.height }
+
+    /// If even the smallest cards leave too little room, scroll just the tools, keeping the pager above the cat.
+    func fitTools(in height: CGFloat) {
+        let fixed = panelSize.height - toolsHeight
+        toolHeight.constant = min(tools.fittingSize.height, max(0, height - fixed))
+    }
+
     /// The drag in progress, kept alive until it ends.
     private var dragSource: ShelfDragSource?
     /// A promised file can arrive long after its drop. Another word keeps it from looking like the result of what was
@@ -285,7 +300,12 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             subview.translatesAutoresizingMaskIntoConstraints = false
             background.addSubview(subview)
         }
-        for subview in [notices, strip, emptyState, pager, tools] {
+        toolScroll.drawsBackground = false
+        toolScroll.hasVerticalScroller = true
+        toolScroll.autohidesScrollers = true
+        tools.translatesAutoresizingMaskIntoConstraints = false
+        toolScroll.documentView = tools
+        for subview in [notices, strip, emptyState, pager, toolScroll] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             dropView.addSubview(subview)
         }
@@ -314,11 +334,15 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             selectAllButton.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -Self.footerInset),
             selectAllButton.centerYAnchor.constraint(equalTo: hideButton.centerYAnchor),
 
-            tools.topAnchor.constraint(equalTo: dropView.topAnchor),
-            tools.leadingAnchor.constraint(equalTo: dropView.leadingAnchor),
-            tools.trailingAnchor.constraint(equalTo: dropView.trailingAnchor),
+            toolHeight,
+            toolScroll.topAnchor.constraint(equalTo: dropView.topAnchor),
+            toolScroll.leadingAnchor.constraint(equalTo: dropView.leadingAnchor),
+            toolScroll.trailingAnchor.constraint(equalTo: dropView.trailingAnchor),
+            tools.topAnchor.constraint(equalTo: toolScroll.contentView.topAnchor),
+            tools.leadingAnchor.constraint(equalTo: toolScroll.contentView.leadingAnchor),
+            tools.widthAnchor.constraint(equalTo: toolScroll.contentView.widthAnchor),
 
-            notices.topAnchor.constraint(equalTo: tools.bottomAnchor, constant: Self.topInset),
+            notices.topAnchor.constraint(equalTo: toolScroll.bottomAnchor, constant: Self.topInset),
             notices.leadingAnchor.constraint(equalTo: dropView.leadingAnchor, constant: Self.noticeInset),
             notices.trailingAnchor.constraint(equalTo: dropView.trailingAnchor, constant: -Self.noticeInset),
 
@@ -398,6 +422,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     private func endInteraction() {
+        pendingExpansion = nil
         tools.resultOrigin?.cancelPress()
         for case let card as ShelfItemView in collectionView.visibleItems() { card.cancelPress() }
         quickLookPanel?.close()
@@ -810,14 +835,30 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     private func renderTools() {
         let focused = focus.button.flatMap(tools.action)
+        pendingExpansion = nil
         tools.show(selection, settings: toolSettings, layout: shelfLayout)
+        toolHeight.constant = tools.fittingSize.height
         if let focused, let button = tools.button(after: focused) { focus.mark(button) }
     }
 
     private func updateTools() {
         let oldHeight = toolsHeight
         renderTools()
-        if toolsHeight != oldHeight { onSizeChange?() }
+        // The second click must still hit the same card. Only delay growth that would push the shelf down.
+        if pickingOriginal, toolsHeight > oldHeight, let window = view.window, let screen = window.screen,
+           window.frame.minY + panelSize.height > screen.visibleFrame.maxY {
+            toolHeight.constant = oldHeight
+            let expand = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                toolHeight.constant = tools.fittingSize.height
+                onSizeChange?()
+                updateHoverAfterLayout()
+            }
+            pendingExpansion = expand
+            DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: expand)
+        } else if toolsHeight != oldHeight {
+            onSizeChange?()
+        }
         updateHoverAfterLayout()
     }
 
@@ -1002,9 +1043,12 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             let item = shelf.items[indexPath.item]
             itemView.show(item, hint: cardHints[item.id])
             showSelection(in: itemView)
-            itemView.onSelect = { [weak self] id, command in
-                self?.focus.remember(id)
-                self?.select(id, command: command)
+            itemView.onSelect = { [weak self, weak itemView] id, command in
+                guard let self else { return }
+                focus.remember(id)
+                pickingOriginal = itemView?.awaitsOpen == true
+                defer { pickingOriginal = false }
+                select(id, command: command)
             }
             itemView.onOpen = { [weak self] id in self?.openOriginal(id) }
             itemView.onQuickLook = { [weak self] id in self?.toggleQuickLook(id) }

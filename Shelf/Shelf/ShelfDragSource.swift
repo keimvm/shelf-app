@@ -54,6 +54,7 @@ final class ShelfDragOriginView: NSView, PointedView {
     var onMenu: (() -> NSMenu?)?
     private var press: NSEvent? { didSet { if drawsPlate { needsDisplay = true } } }
     private var firstClickTime: TimeInterval?
+    var awaitsSecondClick: Bool { firstClickTime != nil }
     var drawsPlate = false
     var isPointed = false { didSet { if drawsPlate, isPointed != oldValue { needsDisplay = true } } }
 

@@ -128,6 +128,9 @@ final class PocketTests {
         await receiver.deliver(to: controller.reader, error: CocoaError(.fileWriteUnknown))
         #expect(!controller.isOpen && pocket.face.hasProblem && pocket.face.showsBell && shownTexts.isEmpty)
         #expect(pocket.face.accessibilityHelp()?.contains("確認が必要") == true)
+        #expect(pocket.hitTest(CGPoint(x: 74, y: 20)) === pocket.face)
+        try click(pocket.face, at: NSPoint(x: 74, y: 20))
+        #expect(controller.isOpen)
     }
 
     @Test func dropsOnTheCatAreConfirmedThereAndCanBeUndone() throws {
@@ -190,5 +193,96 @@ final class PocketTests {
             #expect(content.selectedIDs == [items[1].id])
         }
         #expect(opened == items.map(\.url))
+    }
+
+    @Test(arguments: [false, true])
+    func aDoubleClickAtTheSameScreenPointOpensTheOriginal(nearTop: Bool) throws {
+        let items = try add("original.txt")
+        let area = try #require(NSScreen.main?.visibleFrame)
+        controller.unfold(near: CGPoint(x: area.midX - 100, y: nearTop ? area.maxY - 30 : area.minY + 120))
+        let panel = try #require(content.view.window)
+        let card = try content.cell(0).view
+        var opened: [URL] = []
+        content.openFile = { opened.append($0); return true }
+        let frame = panel.convertToScreen(card.convert(card.bounds, to: nil))
+        let at = NSPoint(x: frame.midX, y: frame.maxY - 48)
+        func target() -> NSView? {
+            content.view.hitTest(content.view.superview!.convert(panel.convertPoint(fromScreen: at), from: nil))
+        }
+        try #require(target() === card)
+        func clickAtOriginalPoint(_ count: Int) throws {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let here = content.view.convert(panel.convertPoint(fromScreen: at), from: nil)
+                panel.sendEvent(try event(type, in: content.view, x: here.x, y: here.y, count: count))
+            }
+            content.view.layoutSubtreeIfNeeded()
+        }
+        try clickAtOriginalPoint(1)
+        try #require(content.selectedIDs == [items[0].id])
+        try #require(target() === card)
+        try clickAtOriginalPoint(2)
+        #expect(opened == [items[0].url])
+        #expect(content.selectedIDs.isEmpty)
+    }
+
+    @Test func aSingleClickAtTheTopStillRevealsTheTools() async throws {
+        let items = try add("single.txt")
+        let area = try #require(NSScreen.main?.visibleFrame)
+        controller.unfold(near: CGPoint(x: area.midX - 100, y: area.maxY - 30))
+        let panel = try #require(content.view.window)
+        let card = try content.cell(0).view
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            panel.sendEvent(try event(type, in: card, x: card.bounds.midX, y: card.bounds.midY, count: 1))
+        }
+        #expect(content.selectedIDs == [items[0].id])
+        try await Task.sleep(for: .seconds(NSEvent.doubleClickInterval + 0.1))
+        #expect(content.toolsHeight > 0 && area.contains(panel.frame))
+    }
+
+    @Test func theClipboardDriverCanClickTheThirdCardWithTheToolsOpen() throws {
+        controller.layout = ShelfLayout(columns: 4, cardSize: .tiny)
+        controller.unfold(near: point)
+        let one = try clipboard.dropText("test", into: shelf, using: controller.reader)
+        _ = try clipboard.dropText("test", into: shelf, using: controller.reader)
+        clipboard.board.clearContents()
+        try #require(clipboard.board.setString("https://example.invalid", forType: .URL))
+        let accepted = controller.reader.read(clipboard.board) { self.shelf.append($0) }
+        try #require(accepted && shelf.items.last?.url.pathExtension == "webloc")
+        _ = try clipboard.dropText("test", into: shelf, using: controller.reader)
+        content.select(one.id, command: true)
+        content.view.layoutSubtreeIfNeeded()
+        let strip = content.strip
+        #expect(strip.accessibilityLabel() == "カード一覧")
+        let card = try content.cell(2).view
+        // tests/clipboard/Driver.swift, click(card: 2, command: true), at the middle of the card strip.
+        let place = strip.convert(NSPoint(x: 16 + 2 * 112 + 54, y: strip.bounds.midY), to: nil)
+        let hit = content.view.hitTest(content.view.superview!.convert(place, from: nil))
+        #expect(hit === card, "tools \(content.toolsHeight)pt, hit \(String(describing: (hit as? NSButton)?.title))")
+    }
+
+    @Test(arguments: [600, 620, 640, 660, 700, 750])
+    func thePagerStaysAboveTheCatOnShortScreens(height: Int) throws {
+        let bounds = CGRect(x: -10000, y: -10000, width: 1280, height: CGFloat(height))
+        controller.screens = { [ScreenArea(frame: bounds, visibleFrame: bounds)] }
+        for i in 0...5 { _ = try clipboard.dropText("sample \(i)", into: shelf, using: controller.reader) }
+        controller.unfold(near: CGPoint(x: bounds.midX - 106, y: bounds.midY))
+        content.selectAllButton.performClick(nil)
+        try content.press("Markdown にまとめる")
+        content.view.layoutSubtreeIfNeeded()
+        let panel = try #require(content.view.window)
+        let cat = try #require(pocket.window)
+        #expect(bounds.contains(panel.frame) && bounds.contains(cat.frame))
+        #expect(panel.frame.minY == cat.frame.minY + PocketView.shelfLine)
+        let copy = try #require(content.tools.button(for: .copyPreview))
+        copy.scrollToVisible(copy.bounds)
+        #expect(copy.visibleRect.contains(copy.bounds))
+        let buttons = content.strip.pager.arrangedSubviews.compactMap { $0 as? NSButton }
+        try #require(buttons.count == 2)
+        for button in buttons {
+            let point = panel.convertPoint(toScreen: button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil))
+            let pt = cat.convertPoint(fromScreen: point)
+            let hit = pocket.hitTest(pt)
+            #expect(hit == nil, "height \(height) \(button.accessibilityLabel() ?? button.title) \(pt) panel=\(panel.frame) cat=\(cat.frame)")
+        }
     }
 }

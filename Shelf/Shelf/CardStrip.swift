@@ -26,6 +26,7 @@ final class CardStrip: NSScrollView {
 
     init(cardSize: CGSize) {
         super.init(frame: .zero)
+        setAccessibilityLabel("カード一覧")
         flow.scrollDirection = .horizontal
         flow.itemSize = cardSize
         flow.sectionInset = NSEdgeInsets(top: 0, left: ShelfLayout.inset, bottom: 0, right: ShelfLayout.inset)

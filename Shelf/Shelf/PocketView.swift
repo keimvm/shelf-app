@@ -240,7 +240,7 @@ final class CatFaceView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, let superview else { return nil }
         let point = convert(point, from: superview)
-        return head.contains(point) || showsBell && count > 0 && bell.contains(point) ? self : nil
+        return head.contains(point) || bellIsVisible && bell.contains(point) ? self : nil
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -293,6 +293,8 @@ final class CatFaceView: NSView {
         return path
     }
 
+    private var bellIsVisible: Bool { showsBell && (count > 0 || hasProblem) }
+
     private var bell: NSRect {
         let width = max(28, ceil(bellText.size().width) + 14)
         return NSRect(x: center.x - width / 2, y: center.y - 66, width: width, height: 28)
@@ -339,7 +341,7 @@ final class CatFaceView: NSView {
         Self.color(0xc9d3f3).setStroke()
         mouth.stroke()
 
-        guard showsBell, count > 0 || hasProblem else { return }
+        guard bellIsVisible else { return }
         let bell = bell
         let shape = NSBezierPath(roundedRect: bell.insetBy(dx: 0.5, dy: 0.5), xRadius: 13.5, yRadius: 13.5)
         let colors = hasProblem ? (Self.color(0xd42a35), Self.color(0xb3121f)) : (Self.color(0xffe28a), Self.color(0xf7a823))

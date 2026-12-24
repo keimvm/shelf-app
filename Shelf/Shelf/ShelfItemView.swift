@@ -64,6 +64,10 @@ final class ShelfItemView: NSCollectionViewItem {
     }
 
     private(set) var item: ShelfItem?
+    var awaitsOpen: Bool {
+        guard case .file = item else { return false }
+        return container.awaitsSecondClick
+    }
 
     static func duplicateHints(for items: [ShelfItem]) -> [ShelfItem.ID: String] {
         var originals: [String: [ShelfItem]] = [:]
