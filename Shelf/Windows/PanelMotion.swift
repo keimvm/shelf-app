@@ -30,8 +30,8 @@ final class PanelMotion: NSObject {
         }
     }
 
-    static let openingTime = 0.32
-    static let closingTime = 0.22
+    static let openingTime = 0.135
+    static let closingTime = 0.09
     private var animations: [ObjectIdentifier: Animation] = [:]
     private var link: CADisplayLink?
 
@@ -60,7 +60,7 @@ final class PanelMotion: NSObject {
         let share = opens ? 1 - from : from
         animations[id] = Animation(
             panel: panel, opens: opens, from: from, start: clock?() ?? CACurrentMediaTime(),
-            duration: max(0.08, (opens ? Self.openingTime : Self.closingTime) * Double(share)), shown: from)
+            duration: max(0.04, (opens ? Self.openingTime : Self.closingTime) * Double(share)), shown: from)
         panel.draw(openness: from)
         if opens {
             panel.appear()

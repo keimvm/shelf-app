@@ -40,6 +40,11 @@ final class ShelfMotionTests {
         motion.advance(to: time)
     }
 
+    private func advanceHalfwayThroughClosing() {
+        advance(PanelMotion.closingTime / 2)
+        #expect(motion.isRunning)
+    }
+
     /// Shows the cat and opens the shelf, both without any motion left.
     private func unfold(near point: CGPoint) {
         controller.unfold(near: point)
@@ -95,8 +100,32 @@ final class ShelfMotionTests {
         #expect(look(of: content.view) == before)
     }
 
-    @Test(arguments: Array(stride(from: 0.01, to: 0.32, by: 0.03)), [false, true])
-    func turningBackStartsFromWhatIsShown(seconds: Double, opensShelf: Bool) {
+    @Test func theCatAndShelfFinishOpeningAndClosingOnTime() {
+        controller.unfold(near: point(0.3))
+        advance(0.135 - Self.frame)
+        #expect(look(of: pocket).scale < 1 && look(of: content.view).scale < 1)
+        advance(2 * Self.frame)
+        expectAtRest(visible: true, open: true)
+
+        controller.hide()
+        advance(0.09 - Self.frame)
+        #expect(cat.isVisible && panel.isVisible)
+        advance(2 * Self.frame)
+        expectAtRest(visible: false)
+    }
+
+    @Test func hidingAfterOneFrameTakesOnlyTheMinimumTime() {
+        controller.show(near: point(0.3))
+        advance(Self.frame)
+        controller.hide()
+        advance(0.04 - Self.frame)
+        #expect(cat.isVisible)
+        advance(2 * Self.frame)
+        expectAtRest(visible: false)
+    }
+
+    @Test(arguments: Array(stride(from: 5, to: 100, by: 5)), [false, true])
+    func turningBackStartsFromWhatIsShown(percent: Int, opensShelf: Bool) {
         controller.show(near: point(0.3))
         if opensShelf {
             advance(1)
@@ -105,7 +134,7 @@ final class ShelfMotionTests {
         let view = opensShelf ? content.view : pocket
         let window = opensShelf ? panel : cat
         let frame = window.frame
-        advance(seconds)
+        advance(PanelMotion.openingTime * Double(percent) / 100)
         var last = look(of: view)
         opensShelf ? controller.fold() : controller.hide()
         #expect(look(of: view) == last)
@@ -145,7 +174,7 @@ final class ShelfMotionTests {
         unfold(near: point(0.3))
         controller.hide()
         #expect(panel.isVisible && cat.isVisible && panel.ignoresMouseEvents && !controller.isVisible)
-        advance(0.1)
+        advanceHalfwayThroughClosing()
         // Called back it is folded.
         controller.show(near: point(0.3))
         advance(1)
@@ -155,15 +184,15 @@ final class ShelfMotionTests {
         expectAtRest(visible: false)
     }
 
-    @Test(arguments: [0.1, 0.4], [true, false])
-    func foldingEndsAPressEvenWhenTheShelfReopensBeforeMouseUp(delay: Double, hides: Bool) throws {
+    @Test(arguments: [true, false], [true, false])
+    func foldingEndsAPressEvenWhenTheShelfReopensBeforeMouseUp(whileClosing: Bool, hides: Bool) throws {
         unfold(near: point(0.3))
         try dropText(1)
         content.view.layoutSubtreeIfNeeded()
         let card = try content.cell(0).view
         panel.sendEvent(try event(.leftMouseDown, in: card, y: 70))
         hides ? controller.hide() : controller.fold()
-        advance(delay)
+        if whileClosing { advanceHalfwayThroughClosing() } else { advance(1) }
         unfold(near: point(0.3))
         panel.sendEvent(try event(.leftMouseUp, in: card, y: 70))
         #expect(content.selectedIDs.isEmpty)
@@ -180,7 +209,7 @@ final class ShelfMotionTests {
         pocket.papers.onDragOut = { _ in drags += 1 }
         pocket.papers.mouseDown(with: try event(.leftMouseDown, in: pocket.papers))
         controller.hide()
-        advance(0.1)
+        advanceHalfwayThroughClosing()
         controller.show(near: point(0.3))
         advance(1)
         pocket.papers.mouseDragged(with: try event(.leftMouseDragged, in: pocket.papers, x: 60))
@@ -200,7 +229,7 @@ final class ShelfMotionTests {
         result.onDragOut = { _ in drags += 1 }
         result.mouseDown(with: try event(.leftMouseDown, in: result))
         controller.hide()
-        advance(0.1)
+        advanceHalfwayThroughClosing()
         unfold(near: point(0.3))
         #expect(content.htmlOrigin === result)
         result.mouseDragged(with: try event(.leftMouseDragged, in: result, x: 40))
@@ -216,8 +245,9 @@ final class ShelfMotionTests {
         try #require(pocket.onDrop?(clipboard.board) == false)
         // The cat has no room for the reason.
         #expect(controller.isOpen && !content.cat.status.isUnused && !panel.isKeyWindow)
+        advance(1)
         controller.hide()
-        advance(0.1)
+        advanceHalfwayThroughClosing()
         unfold(near: point(0.3))
         #expect(content.cat.status.isUnused)
     }
@@ -256,7 +286,7 @@ final class ShelfMotionTests {
         controller.show(near: point(0.3))
         advance(1)
         controller.hide()
-        advance(0.1)
+        advanceHalfwayThroughClosing()
         motion.reducesMotion = { true }
         controller.show(near: point(0.3))
         expectAtRest(visible: true)
@@ -264,7 +294,7 @@ final class ShelfMotionTests {
         expectAtRest(visible: true, open: true)
         motion.reducesMotion = { false }
         controller.fold()
-        advance(0.1)
+        advanceHalfwayThroughClosing()
         motion.reducesMotion = { true }
         controller.hide()
         expectAtRest(visible: false)
