@@ -1,7 +1,7 @@
 import AppKit
 import ScreenCaptureKit
 
-/// Saves the shelf of the product over bright and dark backgrounds, in every look and display option.
+/// Saves the shelf of the product and its cat over bright and dark backgrounds, in every look and display option.
 @MainActor
 final class Gallery: NSObject, NSApplicationDelegate {
     enum Mode: String {
@@ -21,10 +21,12 @@ final class Gallery: NSObject, NSApplicationDelegate {
         var options: Set<DisplayOption> = []
         var background = Background.photo
         var layout = ShelfLayout()
+        /// Only the cat, which has the items in it.
+        var isFolded = false
 
         var name: String {
             ([isDark ? "dark" : "light"] + options.map(\.name).sorted()
-                + [background.rawValue, state.rawValue, "\(layout.columns)-\(layout.cardSize)"]).joined(separator: "_")
+                + [background.rawValue, state.rawValue, isFolded ? "folded" : "\(layout.columns)-\(layout.cardSize)"]).joined(separator: "_")
         }
     }
 
@@ -70,6 +72,13 @@ final class Gallery: NSObject, NSApplicationDelegate {
                 }
             }
         }
+        for isDark in [false, true] {
+            for background in Background.allCases {
+                for state in [ShelfState.empty, .single, .cards, .receiving, .failedTransfer, .added, .undo] {
+                    try await save(Shot(state: state, isDark: isDark, background: background, isFolded: true))
+                }
+            }
+        }
         for layout in [ShelfLayout(columns: 2, cardSize: .tiny), ShelfLayout(columns: 6, cardSize: .large)] {
             for state in ShelfState.allCases {
                 let shot = Shot(state: state, layout: layout)
@@ -106,7 +115,7 @@ final class Gallery: NSObject, NSApplicationDelegate {
     // MARK: One image
 
     /// Shows `shot`. The display options change only once it is there, as they can while the app runs.
-    private func withShelf<Value>(_ shot: Shot, _ body: (ShelfSample, NSWindow, NSWindow) async throws -> Value) async throws -> Value {
+    private func withShelf<Value>(_ shot: Shot, _ body: (ShelfSample, [NSWindow], NSWindow) async throws -> Value) async throws -> Value {
         DisplayOption.simulate(mode == .actual ? nil : [])
         let panel = ShelfPanel(contentRect: NSRect(origin: .zero, size: shot.layout.size))
         panel.appearance = NSAppearance(named: shot.isDark ? .darkAqua : .aqua)
@@ -119,20 +128,31 @@ final class Gallery: NSObject, NSApplicationDelegate {
         }
         sample.view.shelfLayout = shot.layout
         panel.setContentSize(sample.view.panelSize)
+        let cat = PocketPanel(sample.view.pocket)
+        cat.appearance = panel.appearance
+        cat.ignoresMouseEvents = true
+        sample.view.pocket.isOpen = !shot.isFolded
+        cat.setContentSize(NSSize(width: PocketView.size.width, height: shot.isFolded ? PocketView.size.height : PocketView.openHeight))
         let screens = NSScreen.screens
-        let size = panel.frame.size
+        // The shelf stands on the head of the cat.
+        let size = shot.isFolded ? cat.frame.size
+            : NSSize(width: panel.frame.width, height: panel.frame.height + PocketView.shelfLine)
         guard let (index, screen) = screens.enumerated().first(where: { _, screen in
             let area = screen.visibleFrame
             return size.width <= area.width && size.height <= area.height
         }) else {
             await sample.close()
             panel.close()
+            cat.close()
             if screens.isEmpty { throw Failure(message: "画面がありません") }
             throw TooLarge(size: size)
         }
         let area = screen.visibleFrame
-        panel.setFrameOrigin(NSPoint(x: (area.midX - panel.frame.width / 2).rounded(), y: (area.midY - panel.frame.height / 2).rounded()))
-        let backdrop = NSWindow(contentRect: panel.frame.insetBy(dx: -40, dy: -40).intersection(screen.frame), styleMask: .borderless,
+        cat.setFrameOrigin(NSPoint(x: (area.midX - cat.frame.width / 2).rounded(), y: (area.midY - size.height / 2).rounded()))
+        panel.setFrameOrigin(NSPoint(x: (area.midX - panel.frame.width / 2).rounded(), y: cat.frame.minY + PocketView.shelfLine))
+        // From the back to the front.
+        let shown = shot.isFolded ? [cat] : [panel, cat]
+        let backdrop = NSWindow(contentRect: shown.reduce(NSRect.null) { $0.union($1.frame) }.insetBy(dx: -40, dy: -40).intersection(screen.frame), styleMask: .borderless,
                                 backing: .buffered, defer: true)
         backdrop.isReleasedWhenClosed = false
         backdrop.level = panel.level
@@ -140,24 +160,25 @@ final class Gallery: NSObject, NSApplicationDelegate {
         backdrop.contentView = BackdropView(shot.background)
         if mode != .draw {
             backdrop.orderFrontRegardless()
-            panel.orderFrontRegardless()
+            shown.forEach { $0.orderFrontRegardless() }
         }
         if mode != .actual { DisplayOption.simulate(shot.options) }
         // The covers of the cards load, and the glass settles.
         try await Task.sleep(for: .milliseconds(mode == .draw ? 60 : 400))
         sample.view.view.layoutSubtreeIfNeeded()
-        let value = try await body(sample, panel, backdrop)
-        let placement = "\(shot.layout.columns)-\(shot.layout.cardSize)  画面 \(index + 1)  作業領域 \(Int(area.width))×\(Int(area.height)) pt  \(screen.backingScaleFactor) 倍"
+        let value = try await body(sample, shown, backdrop)
+        let placement = shot.isFolded ? "たたんだ状態" : "\(shot.layout.columns)-\(shot.layout.cardSize)  画面 \(index + 1)  作業領域 \(Int(area.width))×\(Int(area.height)) pt  \(screen.backingScaleFactor) 倍"
         if !report.contains(placement) { note(placement) }
         backdrop.close()
         await sample.close()
         panel.close()
+        cat.close()
         return value
     }
 
     private func save(_ shot: Shot) async throws {
-        try await withShelf(shot) { sample, panel, backdrop in
-            let image = try await image(of: panel, over: backdrop)
+        try await withShelf(shot) { sample, shown, backdrop in
+            let image = try await image(of: shown, over: backdrop)
             guard let png = image.representation(using: .png, properties: [:]) else { throw Failure(message: "PNG を作れません") }
             try png.write(to: output.appendingPathComponent(shot.name + ".png"))
             var worst = Double.infinity
@@ -172,19 +193,19 @@ final class Gallery: NSObject, NSApplicationDelegate {
     }
 
     private func moves(_ shot: Shot) async throws -> Bool {
-        try await withShelf(shot) { _, panel, backdrop in
-            let first = try await image(of: panel, over: backdrop)
+        try await withShelf(shot) { _, shown, backdrop in
+            let first = try await image(of: shown, over: backdrop)
             try await Task.sleep(for: .milliseconds(250))
-            let second = try await image(of: panel, over: backdrop)
+            let second = try await image(of: shown, over: backdrop)
             return first.tiffRepresentation != second.tiffRepresentation
         }
     }
 
-    private func image(of panel: NSWindow, over backdrop: NSWindow) async throws -> NSBitmapImageRep {
-        mode == .draw ? try drawn(panel, over: backdrop) : try await captured([panel, backdrop], backdrop.frame)
+    private func image(of shown: [NSWindow], over backdrop: NSWindow) async throws -> NSBitmapImageRep {
+        mode == .draw ? try drawn(shown, over: backdrop) : try await captured(shown + [backdrop], backdrop.frame)
     }
 
-    private func drawn(_ panel: NSWindow, over backdrop: NSWindow) throws -> NSBitmapImageRep {
+    private func drawn(_ shown: [NSWindow], over backdrop: NSWindow) throws -> NSBitmapImageRep {
         func draw(_ view: NSView) throws -> NSBitmapImageRep {
             let size = view.bounds.size
             guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2),
@@ -199,12 +220,21 @@ final class Gallery: NSObject, NSApplicationDelegate {
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: result)
-        let origin = NSPoint(x: panel.frame.minX - backdrop.frame.minX, y: panel.frame.minY - backdrop.frame.minY)
-        NSBezierPath(roundedRect: NSRect(origin: origin, size: panel.frame.size), xRadius: 30, yRadius: 30).addClip()
-        // The first is the glass. The content view as a whole would be drawn on the opaque color of a window.
-        for part in panel.contentView!.subviews.dropFirst() where !part.isHidden {
-            try draw(part).draw(in: part.frame.offsetBy(dx: origin.x, dy: origin.y), from: .zero, operation: .sourceOver, fraction: 1,
-                                respectFlipped: true, hints: nil)
+        for window in shown {
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            let origin = NSPoint(x: window.frame.minX - backdrop.frame.minX, y: window.frame.minY - backdrop.frame.minY)
+            var parts = window.contentView!.subviews
+            if window is ShelfPanel {
+                NSBezierPath(roundedRect: NSRect(origin: origin, size: window.frame.size), xRadius: 28, yRadius: 28).addClip()
+                // The glass.
+                parts.removeFirst()
+            }
+            // The content view as a whole would be drawn on the opaque color of a window.
+            for part in parts where !part.isHidden {
+                try draw(part).draw(in: part.frame.offsetBy(dx: origin.x, dy: origin.y), from: .zero, operation: .sourceOver, fraction: 1,
+                                    respectFlipped: true, hints: nil)
+            }
         }
         return result
     }
@@ -254,9 +284,15 @@ final class Gallery: NSObject, NSApplicationDelegate {
             let behind = pixels.sorted { Legibility.luminance($0) < Legibility.luminance($1) }[pixels.count / 2]
             return Legibility.contrast(Legibility.over(behind, Legibility.resolved(color, in: part.effectiveAppearance)), behind)
         }
-        let fields = sample.descendants(NSTextField.self).filter { !$0.stringValue.isEmpty }
+        // Only the windows of the shot are on the screen. The other one has parts of its own.
+        let pocket = sample.view.pocket
+        func descendants<View: NSView>(_ type: View.Type) -> [View] {
+            func all(_ view: NSView) -> [View] { ((view as? View).map { [$0] } ?? []) + view.subviews.flatMap(all) }
+            return (pocket.isOpen ? all(sample.view.view) : []) + all(pocket)
+        }
+        let fields = descendants(NSTextField.self).filter { !$0.stringValue.isEmpty }
             .map { ($0.stringValue, contrast($0, $0.textColor ?? .labelColor)) }
-        let buttons = sample.descendants(ShelfButton.self).filter { $0.isEnabled && $0.imagePosition != .imageOnly && !$0.title.isEmpty }
+        let buttons = descendants(ShelfButton.self).filter { $0.isEnabled && $0.imagePosition != .imageOnly && !$0.title.isEmpty }
             .map { ($0.title, contrast($0, $0.contentTintColor ?? .labelColor)) }
         return (fields + buttons).compactMap { text, contrast in contrast.map { (text, $0) } }
     }
@@ -266,6 +302,7 @@ final class Gallery: NSObject, NSApplicationDelegate {
     private func writeIndex() throws {
         let groups = Dictionary(grouping: images) { image in
             let shot = image.shot
+            if shot.isFolded { return "folded \(shot.isDark ? "dark" : "light")" }
             return shot.layout == ShelfLayout() ? "\(shot.isDark ? "dark" : "light") \(shot.state)" : "\(shot.layout.columns)-\(shot.layout.cardSize)"
         }
         let sections = groups.sorted { $0.key < $1.key }.map { title, images in

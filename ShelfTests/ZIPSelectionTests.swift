@@ -127,10 +127,9 @@ final class ZIPSelectionTests {
         window.setContentSize(view.panelSize)
         view.view.layoutSubtreeIfNeeded()
         let paste = try #require(view.button("ペースト"))
-        let dragAll = try #require(view.dragAllOrigin)
         #expect(paste.accessibilityLabel() == "ペースト")
         #expect(paste.frame.maxX < 126 - 18)
-        #expect(dragAll.frame.minX > 126 + 18)
+        #expect(view.selectAllButton.frame.minX > 126 + 18)
         try view.press("Markdown にまとめる")
         window.setContentSize(view.panelSize)
         view.view.layoutSubtreeIfNeeded()
@@ -146,39 +145,25 @@ final class ZIPSelectionTests {
         }
     }
 
-    @Test(arguments: [ShelfLayout(columns: 2, cardSize: .tiny), ShelfLayout(columns: 2, cardSize: .small), ShelfLayout()])
-    func toolbarExplainsBothGesturesBeforeAndAfterSelectingAll(layout: ShelfLayout) throws {
+    @Test func theButtonAndThePapersTellWhatTheyTakeBeforeAndAfterSelectingAll() throws {
         try select([2, 1])
-        view.shelfLayout = layout
-        window.setContentSize(view.panelSize)
-        view.view.layoutSubtreeIfNeeded()
-        let all = try #require(view.dragAllOrigin)
-        let labels = all.descendants.compactMap { $0 as? NSTextField }
-        func check(_ click: String, available: Int = 3) {
-            view.view.layoutSubtreeIfNeeded()
-            let title = available == 3 ? "全3件をドラッグ" : "渡せる全2件"
-            #expect(labels.contains { $0.stringValue.hasPrefix(title) })
-            #expect(labels.map(\.stringValue).contains(click))
-            #expect(all.accessibilityLabel() == "\(click)。ドラッグで渡せる全\(available)件をコピー")
-            for label in labels {
-                #expect(!label.isHiddenOrHasHiddenAncestor)
-                #expect(label.frame.width >= label.intrinsicContentSize.width)
-                #expect(all.bounds.contains(label.convert(label.bounds, to: all)))
-            }
-            #expect(all.frame.minX > layout.size.width / 2 + 18)
+        let papers = try #require(view.dragAllOrigin)
+        func check(_ title: String, available: Int = 3) {
+            #expect(view.selectAllButton.title == title && view.selectAllButton.accessibilityLabel() == title)
+            #expect(papers.accessibilityLabel() == "ドラッグで渡せる全\(available)件をコピー")
         }
-        check("クリックで全選択")
-        #expect(all.accessibilityPerformPress())
+        check("全選択")
+        try view.press("全選択")
         #expect(view.selectedIDs == shelf.items.map(\.id))
-        check("クリックで全解除")
-        #expect(all.accessibilityPerformPress())
+        check("全解除")
+        try view.press("全解除")
         #expect(view.selectedIDs.isEmpty)
-        check("クリックで全選択")
+        check("全選択")
         try FileManager.default.removeItem(at: shelf.items[0].url)
         shelf.refreshFiles()
-        check("クリックで全選択", available: 2)
-        #expect(all.accessibilityPerformPress())
-        check("クリックで全解除", available: 2)
+        check("全選択", available: 2)
+        try view.press("全選択")
+        check("全解除", available: 2)
     }
 
     @Test(arguments: [ShelfLayout(columns: 2, cardSize: .tiny), ShelfLayout()])
@@ -276,6 +261,8 @@ final class ZIPSelectionTests {
         shelf.append([.file(FileReference(url: missing))])
         try select([0, 3])
         try FileManager.default.removeItem(at: missing)
+        // Too narrow for the reason to fit on one line.
+        view.shelfLayout = ShelfLayout(columns: 2, cardSize: .small)
         let reason = "ファイルを読み込めません。元のファイルが移動または削除されていないか確認してください。"
         view.makeArchive = { items in
             #expect(items.map(\.isAvailable) == [true, false])
@@ -391,6 +378,6 @@ final class ZIPSelectionTests {
         drag.end(.copy)
         #expect(shelf.items.isEmpty)
         #expect(view.selectedIDs.isEmpty)
-        #expect(view.dragAllOrigin?.isHidden == true)
+        #expect(view.dragAllOrigin?.isHidden == true && view.selectAllButton.isHidden)
     }
 }

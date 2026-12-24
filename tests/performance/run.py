@@ -30,7 +30,7 @@ RESULTS = BUILD / "results"
 
 # Reference Mac, measurement boundaries and exclusions: docs/verification.md §44.
 # (worst first use, repeated P95 in ms or P5 in fps)
-FRAME_OPS = ("open frames", "scroll 100", "close frames")
+FRAME_OPS = ("show frames", "open frames", "scroll 100", "close frames")
 LIMITS = {
     ("show", "ms"): (None, 50),
     **{(op, "ms"): (100, 100) for op in ("add 1", "add 10", "add 1 to 100")},

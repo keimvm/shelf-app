@@ -305,10 +305,11 @@ enum Driver {
     static func isShown(_ state: [String: Any]) -> Bool { state["visible"] as? Bool == true }
     static func selected(_ state: [String: Any]) -> [Int] { state["selected"] as? [Int] ?? [] }
 
-    /// Shows the shelf with its shortcut and waits until it is at rest.
+    /// Shows the shelf with its shortcut, opens it and waits until it is at rest.
     static func show() async {
         await toggleShelf()
         await expectShelf("シェルフが出る", isShown)
+        await product.command("open")
         await pause(0.4)
     }
 
@@ -360,9 +361,8 @@ enum Driver {
         await expectShelf("Esc の後もシェルフと選択が残る") { isShown($0) && !isKey($0) && selected($0) == [0] }
         await click(card: 1, [.command])
         await expectType(.field, "⌘クリックの後")
-        await click(button: "を選択に追加")
-        await expectShelf("＋ で 3 件目が加わる") { selected($0) == [0, 1, 2] }
-        await expectType(.field, "＋ の後")
+        await click(card: 2, [.command])
+        await expectShelf("⌘クリックで 3 件目が加わる") { selected($0) == [0, 1, 2] }
         await click(button: "選択順")
         await expectType(.field, "操作欄のボタンの後")
         await click(card: 0)

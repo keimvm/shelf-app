@@ -71,8 +71,7 @@ final class ShakeToDropTests {
         #expect(controller.isVisible)
         #expect(provider.requests.isEmpty)
 
-        let view = try #require(controller.viewController?.view)
-        let shelf = try #require(view.subviews.compactMap { $0 as? ShelfDropView }.first)
+        let shelf = try #require(controller.viewController?.pocket)
         let drag = FakeDrag(board)
         for _ in 0..<2 {
             #expect(shelf.draggingEntered(drag) == .copy)

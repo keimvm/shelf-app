@@ -1,7 +1,7 @@
 import AppKit
 
-/// Drop target covering a shelf (F5). Highlights while a drop is over it.
-final class ShelfDropView: NSView {
+/// Something that takes drops (F5): the cat and the open shelf.
+class DropTargetView: NSView {
     /// Handles a drop. Returns whether anything was accepted.
     var onDrop: ((NSPasteboard) -> Bool)?
     /// Called once for each ⌘V, which arrives only while the shelf is the key window.
@@ -9,10 +9,9 @@ final class ShelfDropView: NSView {
     /// The same for ⌘A.
     var onSelectAll: (() -> Void)?
 
-    var showsHint = false { didSet { needsDisplay = true } }
-    private var target: Int? {
-        didSet { if target != oldValue { needsDisplay = true } }
-    }
+    /// A drop is over the view.
+    var isTargeted = false
+    private var target: Int? { didSet { if (target != nil) != isTargeted { isTargeted = target != nil } } }
     private var onCancel: (() -> Void)?
     private var dragWasCancelled = false
 
@@ -99,28 +98,29 @@ final class ShelfDropView: NSView {
         if mask.contains(.generic) { return .generic }
         return []
     }
+}
 
-    /// The colors over the glass. With reduced transparency or increased contrast nothing shows through.
+/// The ground of the open shelf. It highlights while a drop is over it.
+final class ShelfDropView: DropTargetView {
+    var showsHint = false { didSet { needsDisplay = true } }
+    override var isTargeted: Bool { didSet { needsDisplay = true } }
+
+    /// The colors over the glass. So little shows through that text can be put on them. With reduced transparency or
+    /// increased contrast nothing does.
     static func tint(for appearance: NSAppearance) -> [NSColor] {
-        let colors: [NSColor] = appearance.isDark
-            ? [.init(srgbRed: 0.04, green: 0.08, blue: 0.18, alpha: 0.74),
-               .init(srgbRed: 0.09, green: 0.14, blue: 0.29, alpha: 0.64)]
-            : [.init(srgbRed: 0.51, green: 0.65, blue: 0.92, alpha: 0.33),
-               .init(srgbRed: 0.81, green: 0.82, blue: 0.98, alpha: 0.26),
-               .init(srgbRed: 1, green: 0.94, blue: 0.85, alpha: 0.28)]
-        guard NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency || increasesContrast else { return colors }
-        let paper = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
-        return colors.map { color in
-            appearance.isDark ? color.withAlphaComponent(1)
-                : paper.blended(withFraction: color.alphaComponent, of: color.withAlphaComponent(1)) ?? paper
-        }
+        let alpha: CGFloat = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency || increasesContrast ? 1 : 0.94
+        return appearance.isDark
+            ? [.init(srgbRed: 0.06, green: 0.09, blue: 0.16, alpha: alpha),
+               .init(srgbRed: 0.1, green: 0.13, blue: 0.22, alpha: alpha)]
+            : [.init(srgbRed: 0.94, green: 0.96, blue: 1, alpha: alpha),
+               .init(srgbRed: 0.98, green: 0.99, blue: 1, alpha: alpha)]
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSGradient(colors: Self.tint(for: effectiveAppearance))?.draw(in: bounds, angle: 65)
+        NSGradient(colors: Self.tint(for: effectiveAppearance))?.draw(in: bounds, angle: 90)
         if showsHint {
-            let area = bounds.insetBy(dx: 16, dy: 16)
-            let rect = NSRect(x: area.minX, y: area.minY, width: area.width, height: max(0, area.height - 42))
+            let bottom = ShelfViewController.footerHeight + 4
+            let rect = NSRect(x: 16, y: bottom, width: bounds.width - 32, height: max(0, bounds.height - bottom - 16))
             let dash = NSBezierPath(roundedRect: rect, xRadius: 18, yRadius: 18)
             dash.setLineDash([5, 4], count: 2, phase: 0)
             NSColor.shelfBacking.setFill()
@@ -128,10 +128,10 @@ final class ShelfDropView: NSView {
             NSColor.labelColor.withAlphaComponent(increasesContrast ? 0.8 : 0.4).setStroke()
             dash.stroke()
         }
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 29, yRadius: 29)
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 27, yRadius: 27)
         (increasesContrast ? NSColor.shelfLine : .white.withAlphaComponent(effectiveAppearance.isDark ? 0.25 : 0.7)).setStroke()
         path.stroke()
-        guard target != nil else { return }
+        guard isTargeted else { return }
         path.lineWidth = increasesContrast ? 4 : 2
         NSColor.controlAccentColor.setStroke()
         path.stroke()

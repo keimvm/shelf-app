@@ -268,13 +268,13 @@ final class ShelfKeyboardTests {
         try press(kVK_Return)
         view.undoCount = 1
         func stops(_ flags: NSEvent.ModifierFlags) throws -> [String?] {
-            try (1...7).map { _ in
+            try (1...8).map { _ in
                 try press(kVK_Tab, flags, repeating: true)
                 #expect(focusedButtons.count + marked.count == 1)
                 return focusedTitle
             }
         }
-        let forward = ["選択解除", "本文を確認", "HTML ファイルにする", "隠す", "ペースト", "1件を元に戻す", nil]
+        let forward = ["選択解除", "本文を確認", "HTML ファイルにする", "隠す", "ペースト", "1件を元に戻す", "全選択", nil]
         let stopped = try stops([])
         #expect(stopped == forward)
         #expect(marked == [ids[0]] && view.selectedIDs == [ids[0]])
@@ -289,6 +289,7 @@ final class ShelfKeyboardTests {
         try press(kVK_RightArrow)
         #expect(focusedButtons.isEmpty && marked == [ids[1]])
         // A button that is no longer there leaves the focus to the cards.
+        try press(kVK_Tab, .shift)
         try press(kVK_Tab, .shift)
         #expect(focusedTitle == "1件を元に戻す")
         view.undoCount = 0
@@ -461,9 +462,9 @@ final class ShelfKeyboardTests {
         for options in [Set<DisplayOption>(), [.contrast]] {
             DisplayOption.simulate(options)
             var looks: Set<Data> = []
-            for (isMarked, selectionWidth) in [(false, nil), (true, nil), (false, 26), (true, 26)] as [(Bool, CGFloat?)] {
+            for (isMarked, isSelected) in [(false, false), (true, false), (false, true), (true, true)] {
                 card.isMarked = isMarked
-                card.selectionWidth = selectionWidth
+                card.isSelected = isSelected
                 looks.insert(try pixels())
             }
             #expect(looks.count == 4)

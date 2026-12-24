@@ -23,9 +23,7 @@ final class Measurement {
     private var view: NSView { viewController.view }
     private var window: NSWindow { view.window! }
     private var strip: CardStrip { descendants(CardStrip.self)[0] }
-    private var dragAll: ShelfDragOriginView {
-        descendants(ShelfDragOriginView.self).first { $0.accessibilityLabel()?.contains("ドラッグで渡せる") == true }!
-    }
+    private var cat: PocketView { viewController.pocket }
 
     /// Called by the app once the shelf exists. `mode` is `timing N`, `idle hidden|visible` or `soak SECONDS PAUSE`.
     static func start(_ mode: String, _ controller: ShelfController) {
@@ -88,11 +86,14 @@ final class Measurement {
             emit(name, run.merging(values) { $1 }.merging(memory()) { $1 })
         }
 
-        // record() waits 100 ms. Keep the first display link running through the opening animation.
-        let opening = showByShaking()
-        let frames = opening.log.measure(for: CatPunch.opening.duration)
-        record("show", opening.timing)
-        record("open frames", frames)
+        // record() waits 100 ms. Keep the first display link running through the animation.
+        let showing = showByShaking()
+        let shown = showing.log.measure(for: PanelMotion.openingTime)
+        record("show", showing.timing)
+        record("show frames", shown)
+        wait(seconds: 0.3)
+        controller.open()
+        record("open frames", FrameLog(window).measure(for: PanelMotion.openingTime))
         wait(seconds: 0.3)
 
         record("add 1", drop("files1"))
@@ -104,7 +105,11 @@ final class Measurement {
         record("add 100", drop("files100"))
         record("scroll 100", scroll())
         record("take 1 of 100", take(from: card(0), expecting: 0..<1))
-        record("take 100 of 100", take(from: dragAll, expecting: 0..<100))
+        controller.fold()
+        wait(seconds: 0.3)
+        record("take 100 of 100", take(from: cat.papers, expecting: 0..<100))
+        controller.open()
+        wait(seconds: 0.4)
         record("add 1 to 100", drop("files1"))
         record("remove 101", removeAll())
         precondition(shelf.items.isEmpty)
@@ -124,7 +129,7 @@ final class Measurement {
 
         for (name, board) in [("zip 100", "files100"), ("zip 60 MiB", "large")] {
             drop(board)
-            dragAll.onClick!(.select)
+            press("全選択")
             record(name, makeZIP(board))
             press("戻る")
             if board == "large" { record("cancel zip", cancelZIP()) }
@@ -136,7 +141,7 @@ final class Measurement {
         precondition(shelf.items.isEmpty)
 
         controller.hide()
-        record("close frames", FrameLog(window).measure(for: CatPunch.closing.duration))
+        record("close frames", FrameLog(window).measure(for: PanelMotion.closingTime))
         wait(seconds: 0.3)
         precondition(!controller.isVisible && !window.isVisible)
     }
@@ -168,14 +173,15 @@ final class Measurement {
         monitor.handle(.dragged, at: CGPoint(x: point.x + 60, y: point.y), time: 0.25, inThisApp: false)
         commit()
         let returned = CACurrentMediaTime()
-        precondition(controller.isVisible && window.isVisible)
-        let log = FrameLog(window)
+        precondition(controller.isVisible && cat.window!.isVisible)
+        let log = FrameLog(cat.window!)
         wait { !log.frames.isEmpty }
         return (["ms": (log.frames[0].target - start) * 1000, "call": (returned - start) * 1000], log)
     }
 
     private func show() {
         controller.show(near: point)
+        controller.open()
         wait(seconds: 0.6)
     }
 
@@ -210,13 +216,14 @@ final class Measurement {
         var started: (time: CFTimeInterval, items: [NSDraggingItem], source: ShelfDragSource)?
         viewController.startDragging = { _, items, _, source in started = (CACurrentMediaTime(), items, source) }
         let ids = shelf.items.map(\.id)
+        let number = origin.window!.windowNumber
         let enter = NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0,
-                                           windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                           windowNumber: number, context: nil, eventNumber: 0,
                                            trackingNumber: 0, userData: nil)!
         let center = origin.convert(NSPoint(x: origin.bounds.midX, y: origin.bounds.midY), to: nil)
         func mouse(_ type: NSEvent.EventType, dx: CGFloat) -> NSEvent {
             NSEvent.mouseEvent(with: type, location: NSPoint(x: center.x + dx, y: center.y), modifierFlags: [], timestamp: 0,
-                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                               windowNumber: number, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
         }
         let down = mouse(.leftMouseDown, dx: 0), dragged = mouse(.leftMouseDragged, dx: 4)
         let start = CACurrentMediaTime()
@@ -239,10 +246,10 @@ final class Measurement {
         let start = CACurrentMediaTime()
         let ms = drop(name)["ms"]!
         let cell = strip.cards.item(at: IndexPath(item: 0, section: 0)) as! ShelfItemView
-        let stall = wait { cell.dragThumbnail != nil }
+        let stall = wait { cell.paper.picture != nil }
         commit()
         let end = CACurrentMediaTime()
-        let image = NSBitmapImageRep(cgImage: cell.dragThumbnail!.cgImage(forProposedRect: nil, context: nil, hints: nil)!)
+        let image = NSBitmapImageRep(cgImage: cell.paper.picture!)
         let color = image.colorAt(x: image.pixelsWide / 2, y: image.pixelsHigh / 2)!.usingColorSpace(.sRGB)!
         precondition(abs(color.redComponent - red) < 0.15 && abs(color.blueComponent - blue) < 0.15 && color.greenComponent < 0.2)
         return ["ms": (end - start) * 1000, "stall": max(ms, stall)]
@@ -342,6 +349,8 @@ final class Measurement {
             let start = CACurrentMediaTime()
             showByShaking().log.stop()
             wait(seconds: 0.5)
+            controller.open()
+            wait(seconds: 0.4)
             drop("files10")
             scrollToEnds()
             drop("text")
@@ -354,15 +363,15 @@ final class Measurement {
             clear()
             _ = cover("pdf", red: 0, blue: 1)
             drop("files10")
-            dragAll.onClick!(.select)
+            press("全選択")
             press("ZIP にまとめる")
             wait { self.viewController.zipTask == nil }
             commit()
             press("戻る")
             var source: ShelfDragSource?
             viewController.startDragging = { source = $3 }
-            dragAll.onDragOut!(NSEvent.mouseEvent(with: .leftMouseDragged, location: .zero, modifierFlags: [], timestamp: 0,
-                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+            cat.papers.onDragOut!(NSEvent.mouseEvent(with: .leftMouseDragged, location: .zero, modifierFlags: [], timestamp: 0,
+                                                 windowNumber: cat.window!.windowNumber, context: nil, eventNumber: 0,
                                                  clickCount: 1, pressure: 1)!)
             source!.end(.copy)
             precondition(shelf.items.isEmpty)
@@ -524,5 +533,15 @@ private final class Archives: Sendable {
         }
         state.withLock { $0.result = result }
         return try result.get()
+    }
+}
+
+extension CardPaper {
+    /// What the card shows of an image, a movie or a PDF.
+    var picture: CGImage? {
+        switch cover {
+        case .image(let image), .video(let image), .pdf(let image): image
+        default: nil
+        }
     }
 }

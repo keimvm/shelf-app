@@ -12,17 +12,17 @@ struct ShelfPlacementTests {
     @Test func fitUsesWholeCardsAndOnlyShrinksThemWhenTwoDoNotFit() {
         let preferred = ShelfLayout(columns: 6, cardSize: .large)
         #expect(preferred.fitting(width: 1600) == preferred)
-        #expect(preferred.fitting(width: 724) == ShelfLayout(columns: 3, cardSize: .large))
-        #expect(preferred.fitting(width: 723) == ShelfLayout(columns: 2, cardSize: .large))
-        #expect(preferred.fitting(width: 491) == ShelfLayout(columns: 2, cardSize: .standard))
-        #expect(preferred.fitting(width: 400) == ShelfLayout(columns: 2, cardSize: .small))
+        #expect(preferred.fitting(width: 604) == ShelfLayout(columns: 3, cardSize: .large))
+        #expect(preferred.fitting(width: 603) == ShelfLayout(columns: 2, cardSize: .large))
+        #expect(preferred.fitting(width: 411) == ShelfLayout(columns: 2, cardSize: .standard))
+        #expect(preferred.fitting(width: 331) == ShelfLayout(columns: 2, cardSize: .small))
         let minimum = ShelfLayout(columns: 2, cardSize: .tiny)
-        #expect(preferred.fitting(width: 332) == ShelfLayout(columns: 2, cardSize: .small))
-        #expect(preferred.fitting(width: 331) == minimum)
+        #expect(preferred.fitting(width: 284) == ShelfLayout(columns: 2, cardSize: .small))
+        #expect(preferred.fitting(width: 283) == minimum)
         #expect(preferred.fitting(width: 252) == minimum)
         #expect(preferred.fitting(width: 251) == minimum)
         #expect(minimum.fitting(width: 251) == minimum)
-        #expect(preferred.size == CGSize(width: 1420, height: 310))
+        #expect(preferred.size == CGSize(width: 1180, height: 292))
     }
 
     @Test func besideCursorOnTheRightWhenItFits() {
@@ -92,8 +92,9 @@ final class ShelfControllerTests {
         CGPoint(x: cursor.x + ShelfController.gap + 1, y: cursor.y)
     }
 
+    /// Drops a text on the open shelf.
     private func putText(_ text: String) throws -> ShelfItem {
-        controller.show(near: point)
+        if !controller.isOpen { controller.unfold(near: point) }
         return try clipboard.dropText(text, into: controller.shelf, using: controller.reader)
     }
 
@@ -114,50 +115,38 @@ final class ShelfControllerTests {
         #expect(!controller.contains(beside(elsewhere)))
         controller.show(near: elsewhere)
         #expect(controller.contains(beside(elsewhere)))
-        #expect(controller.contains(point))
+        #expect(!controller.contains(beside(point)))
     }
 
     @Test func reopeningDuringHideLeavesOneInteractiveShelf() async throws {
         var visibility: [Bool] = []
         controller.onChange = { [unowned controller] in visibility.append(controller.isVisible) }
         controller.show(near: point)
-        let view = try #require(controller.viewController?.view)
-        let panel = try #require(view.window)
-        let frame = panel.frame
+        let pocket = try #require(controller.viewController?.pocket)
+        let cat = try #require(pocket.window)
+        let frame = cat.frame
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let paw = panel.childWindows?.first
         func waitForMotion() async throws {
             let deadline = ContinuousClock.now + .seconds(3)
-            while panel.childWindows?.isEmpty == false, ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            #expect(panel.childWindows?.isEmpty != false)
-            #expect(paw?.isVisible != true)
+            while controller.motion.isRunning, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(!controller.motion.isRunning)
         }
 
-        if reduced {
-            #expect(paw == nil)
-        } else {
-            let overlay = try #require(paw)
-            #expect(overlay.isVisible && overlay.ignoresMouseEvents)
-            #expect(!overlay.canBecomeKey)
-        }
         controller.hide()
         #expect(!controller.contains(beside(point)))
-        #expect(panel.isVisible == !reduced)
-        #expect(panel.ignoresMouseEvents == !reduced)
+        #expect(cat.isVisible == !reduced)
 
         controller.toggle(near: point)
         #expect(controller.contains(beside(point)))
         try await waitForMotion()
-        #expect(panel.isVisible && !panel.ignoresMouseEvents)
-        #expect(panel.frame == frame)
-        #expect(view.layer?.affineTransform().isIdentity == true)
-        #expect(view.layer?.opacity == 1)
+        #expect(cat.isVisible && !cat.ignoresMouseEvents)
+        #expect(cat.frame == frame)
+        #expect(pocket.layer?.affineTransform().isIdentity == true)
+        #expect(pocket.layer?.opacity == 1)
 
         controller.hide()
         try await waitForMotion()
-        #expect(!panel.isVisible)
+        #expect(!cat.isVisible)
         #expect(visibility == [true, false, true, false])
     }
 
@@ -186,8 +175,8 @@ final class ShelfControllerTests {
         try view.cell(0).onSelect?(text.id, true)
         try view.cell(1).onSelect?(file.id, true)
         #expect(!panel.isKeyWindow)
-        try view.cell(1).onSelect?(file.id, false)
-        try #require(panel.isKeyWindow)
+        try view.cell(0).onSelect?(text.id, false)
+        try #require(panel.isKeyWindow && view.selectedIDs == [file.id])
         try press(kVK_Space, flags: .shift)
         #expect(view.quickLookPanel == nil)
         try press(kVK_Space)
@@ -209,12 +198,13 @@ final class ShelfControllerTests {
         #expect(view.quickLookPanel == nil)
         try view.cell(0).onSelect?(text.id, true)
         controller.hide()
-        controller.show(near: point)
+        controller.unfold(near: point)
         #expect(!panel.isKeyWindow)
         try press(kVK_Space)
         #expect(view.quickLookPanel == nil)
         try view.cell(1).onSelect?(file.id, false)
-        try #require(panel.isKeyWindow)
+        try view.cell(1).onSelect?(file.id, false)
+        try #require(panel.isKeyWindow && view.selectedIDs == [file.id])
         try press(kVK_Space)
         #expect(view.quickLookPanel?.item.id == file.id)
     }
@@ -278,7 +268,7 @@ final class ShelfControllerTests {
         #expect(shelf.items.isEmpty && clipboard.metadataReads == 0)
 
         let bounds = view.view.bounds
-        let center = NSPoint(x: bounds.midX, y: (bounds.height - ShelfViewController.handleHeight) / 2)
+        let center = NSPoint(x: bounds.midX, y: (bounds.height - ShelfViewController.footerHeight) / 2 + ShelfViewController.footerHeight)
         #expect(try takesKeyboard(at: center))
         #expect(try takesKeyboard(at: NSPoint(x: 5, y: center.y)))
         #expect(clipboard.metadataReads == 0)
@@ -337,13 +327,14 @@ final class ShelfControllerTests {
             let card = try view.cell(index).view
             let center = card.convert(NSPoint(x: card.bounds.midX, y: card.bounds.midY), to: nil)
             let reads = clipboard.metadataReads
+            let earlier = view.selectedIDs
             try click(center, in: panel)
             #expect(panel.isKeyWindow)
             #expect(clipboard.metadataReads == reads)
-            #expect(view.selectedIDs == [item.id])
+            #expect(view.selectedIDs == earlier + [item.id])
             try commandV()
             #expect(shelf.items.count == 4 + index)
-            #expect(view.selectedIDs == [item.id])
+            #expect(view.selectedIDs == earlier + [item.id])
             let pasted = try #require(shelf.items.last)
             #expect(try Data(contentsOf: pasted.url) == Data("Pasted".utf8))
         }
@@ -365,7 +356,7 @@ final class ShelfControllerTests {
         let original = FileReference(url: try files.makeFile("original.txt"))
         let received = try files.storage.write(Data("received".utf8), named: "received.txt")
         controller.shelf.append([.file(original), .generated(received, .promise)])
-        controller.show(near: point)
+        controller.unfold(near: point)
         let view = try #require(controller.viewController)
         let file = try view.cell(0)
         file.onSelect?(original.id, false)
@@ -402,7 +393,7 @@ final class ShelfControllerTests {
         let panel = try #require(view.view.window as? ShelfPanel)
         let screen = try #require(panel.screen?.visibleFrame)
         let bottom = CGPoint(x: screen.minX, y: screen.minY)
-        controller.show(near: bottom)
+        controller.unfold(near: bottom)
         let cell = try view.cell(0)
         let grid = try #require(cell.view.enclosingScrollView)
         let original = grid.frame.size
@@ -431,7 +422,7 @@ final class ShelfControllerTests {
             #expect(!button.needsPanelToBecomeKey)
         }
         controller.hide()
-        controller.show(near: CGPoint(x: screen.minX, y: screen.maxY))
+        controller.unfold(near: CGPoint(x: screen.minX, y: screen.maxY))
         #expect(panel.frame.size == previewSize)
         #expect(screen.contains(panel.frame))
         #expect(view.selectedIDs == [item.id])
@@ -443,7 +434,7 @@ final class ShelfControllerTests {
     }
 
     @Test func addedCardsAreRevealedAndTheCornerButtonsToggleSelectionAcrossPages() throws {
-        controller.show(near: point)
+        controller.unfold(near: point)
         let view = try #require(controller.viewController)
         let items = try (0...view.shelfLayout.columns).map { index in
             try clipboard.dropText("資料 \(index)", into: controller.shelf, using: controller.reader)
@@ -451,14 +442,17 @@ final class ShelfControllerTests {
         let last = try view.cell(view.shelfLayout.columns)
         #expect(last.view.visibleRect.contains(last.view.bounds))
 
+        /// The card picks, and its number takes it back.
         func toggle(_ cell: ShelfItemView) throws {
-            let button = try #require(cell.view.subviews.compactMap { $0 as? NSButton }.first {
-                $0.toolTip == (cell.showsSelection ? "選択から外す" : "選択に追加")
-            })
-            let point = cell.view.convert(NSPoint(x: button.frame.midX, y: button.frame.midY), to: cell.view.superview)
-            #expect(cell.view.hitTest(point) === button)
-            #expect(button.acceptsFirstMouse(for: nil))
-            button.performClick(nil)
+            if cell.showsSelection {
+                let number = try #require(cell.view.subviews.compactMap { $0 as? NSButton }.first { $0.toolTip == "選択から外す" })
+                let point = cell.view.convert(NSPoint(x: number.frame.midX, y: number.frame.midY), to: cell.view.superview)
+                #expect(cell.view.hitTest(point) === number)
+                #expect(number.acceptsFirstMouse(for: nil))
+                number.performClick(nil)
+            } else {
+                try cell.onSelect?(#require(cell.item).id, true)
+            }
             view.view.layoutSubtreeIfNeeded()
         }
         func page(_ name: String) throws {
@@ -493,7 +487,7 @@ final class ShelfControllerTests {
             return ShelfItem.generated(try files.storage.write(Data(), named: name), .webURL)
         }
         controller.shelf.append(items)
-        controller.show(near: point)
+        controller.unfold(near: point)
         let view = try #require(controller.viewController)
         try view.cell(6).onSelect?(items[6].id, false)
         for size in ShelfLayout.CardSize.allCases {
@@ -516,8 +510,6 @@ final class ShelfControllerTests {
                 let point = cell.view.convert(NSPoint(x: button.frame.midX, y: button.frame.midY), to: cell.view.superview)
                 #expect(cell.view.hitTest(point) === button)
             }
-            #expect(buttons[0].frame.maxY == size.size.height)
-            #expect(buttons[1].frame.maxX == size.size.width - 15)
             #expect(view.view.descendants.contains { ($0 as? NSTextField)?.stringValue == "6〜7 / 7" })
             let caption = try #require(cell.textField?.stringValue)
             #expect(caption.replacingOccurrences(of: "\n", with: "") == "調べもの6.webloc")
@@ -538,7 +530,7 @@ final class ShelfControllerTests {
             return ShelfItem.generated(try files.storage.write(Data(text.utf8), named: "\(text).txt"), .text)
         }
         controller.shelf.append(items)
-        controller.show(near: point)
+        controller.unfold(near: point)
         let view = try #require(controller.viewController)
         let grid = try #require(view.view.descendants.compactMap { $0 as? NSCollectionView }.first)
         view.view.layoutSubtreeIfNeeded()
@@ -596,12 +588,12 @@ final class ShelfControllerTests {
         try view.press("本文を確認")
         let other = try putText("other")
         let dragAll = try #require(view.dragAllOrigin)
-        #expect(dragAll.accessibilityLabel() == "クリックで全選択。ドラッグで渡せる全2件をコピー")
+        #expect(dragAll.accessibilityLabel() == "ドラッグで渡せる全2件をコピー")
         view.onTakeOut?([other.id])
         #expect(controller.shelf.items == [first])
         #expect(view.selectedIDs == [first.id])
         #expect(view.button("コピー") != nil)
-        #expect(dragAll.accessibilityLabel() == "クリックで全解除。ドラッグで渡せる全1件をコピー")
+        #expect(dragAll.accessibilityLabel() == "ドラッグで渡せる全1件をコピー")
         let next = try putText("next")
         let selected = try view.cell(0)
         selected.isHovered = true
@@ -804,7 +796,7 @@ final class ShelfControllerTests {
                 #expect(undo.frame.width >= undo.intrinsicContentSize.width)
                 let frame = undo.convert(undo.bounds, to: view.view)
                 #expect(view.view.bounds.contains(frame))
-                for other in [view.button("ペースト"), view.dragAllOrigin].compactMap({ $0 }) where !other.isHidden {
+                for other in [view.button("ペースト"), view.selectAllButton].compactMap({ $0 }) where !other.isHidden {
                     #expect(!frame.intersects(other.convert(other.bounds, to: view.view)))
                 }
                 controller.undoRemoval()
@@ -942,7 +934,7 @@ extension ShelfControllerTests {
         #expect(view.selectedIDs == [input.id])
         #expect(view.htmlOrigin != nil)
         let all = try #require(view.dragAllOrigin)
-        #expect(all.accessibilityLabel() == "クリックで全解除。ドラッグで渡せる全1件をコピー")
+        #expect(all.accessibilityLabel() == "ドラッグで渡せる全1件をコピー")
         let direct = try view.drag(all)
         #expect(direct.writers as? [URL] == [input.url])
         direct.end([])
@@ -1020,7 +1012,7 @@ extension ShelfControllerTests {
         try view.cell(0).onSelect?(first.id, false)
         try view.press("HTML ファイルにする")
         let old = try view.dragResult()
-        try view.cell(1).onSelect?(second.id, false)
+        view.pickOnly(second.id)
         #expect(view.htmlOrigin == nil)
         try view.press("HTML ファイルにする")
         old.end(.copy)
@@ -1112,13 +1104,20 @@ extension ShelfControllerTests {
                 for pointer in xs.flatMap({ x in ys.map { CGPoint(x: x, y: $0) } }) {
                     controller.hide()
                     controller.show(near: pointer)
+                    let cat = try #require(controller.viewController?.pocket.window)
+                    #expect(screen.visibleFrame.contains(cat.frame), "\(pointer) \(cat.frame)")
+                    // The narrowest screen has no room beside a pointer in its middle.
+                    if frame.width >= 400 { #expect(!cat.frame.contains(pointer)) }
+                    controller.open()
                     let panel = try shelfPanel()
+                    #expect(screen.visibleFrame.contains(cat.frame), "\(pointer) \(cat.frame)")
                     #expect(screen.visibleFrame.contains(panel.frame), "\(pointer) \(panel.frame)")
                     let view = try #require(controller.viewController)
                     #expect(view.shelfLayout.columns <= layout.columns && view.shelfLayout.size.width <= layout.size.width)
                     if frame.width >= 600 {
                         #expect(panel.frame.size == view.panelSize)
-                        #expect(!panel.frame.contains(pointer))
+                        // On the head of the cat, whose ears reach over the edge.
+                        #expect(panel.frame.minY == cat.frame.minY + PocketView.shelfLine)
                     }
                 }
             }
@@ -1131,7 +1130,7 @@ extension ShelfControllerTests {
         let small = CGRect(origin: narrow.frame.origin, size: CGSize(width: 800, height: 600))
         controller.layout = ShelfLayout(columns: 4, cardSize: .large)
         controller.screens = { [narrow, wide] }
-        controller.show(near: CGPoint(x: wide.frame.minX, y: wide.frame.midY))
+        controller.unfold(near: CGPoint(x: wide.frame.minX, y: wide.frame.midY))
         let view = try #require(controller.viewController)
         let panel = try shelfPanel()
         #expect(wide.visibleFrame.contains(panel.frame))
@@ -1149,13 +1148,13 @@ extension ShelfControllerTests {
         changeScreens(to: [narrow])
         #expect(panel.frame == place)
 
-        // A lower resolution takes two cards off. Going back, or plugging the screen in again, does not enlarge the shelf.
+        // A lower resolution takes a card off and makes the others smaller. Going back, or plugging the screen in again, does not enlarge the shelf.
         changeScreens(to: [ScreenArea(frame: small, visibleFrame: small.insetBy(dx: 60, dy: 20))])
         #expect(small.insetBy(dx: 60, dy: 20).contains(panel.frame))
-        #expect(view.shelfLayout == ShelfLayout(columns: 2, cardSize: .large))
+        #expect(view.shelfLayout.columns == 3 && view.shelfLayout.cardSize != .large)
         #expect(panel.frame.size == view.panelSize)
         changeScreens(to: [narrow, wide])
-        #expect(view.shelfLayout.columns == 2)
+        #expect(view.shelfLayout.columns == 3)
         #expect(controller.isVisible && NSApp.keyWindow === front)
         #expect(view.selectedIDs == [item.id] && view.textPreview?.string == "first\nsecond")
 
@@ -1166,9 +1165,7 @@ extension ShelfControllerTests {
         changeScreens(to: [narrow, wide])
         #expect(panel.frame == last)
 
-        controller.show(near: CGPoint(x: wide.frame.midX, y: wide.frame.minY + 1))
-        #expect(view.shelfLayout == ShelfLayout(columns: 2, cardSize: .large))
-        controller.show(near: CGPoint(x: wide.frame.minX, y: wide.frame.midY))
+        controller.unfold(near: CGPoint(x: wide.frame.minX, y: wide.frame.midY))
         #expect(view.shelfLayout == controller.layout)
         #expect(controller.layout == ShelfLayout(columns: 4, cardSize: .large))
         #expect(view.selectedIDs == [item.id] && view.textPreview?.string == "first\nsecond")
@@ -1179,7 +1176,7 @@ extension ShelfControllerTests {
         let tall = ScreenArrangement.all[2].screens[1]
         controller.screens = { [tall] }
         controller.layout = ShelfLayout(columns: 3, cardSize: .large)
-        controller.show(near: CGPoint(x: tall.frame.minX, y: tall.frame.midY))
+        controller.unfold(near: CGPoint(x: tall.frame.minX, y: tall.frame.midY))
         let view = try #require(controller.viewController)
         let panel = try shelfPanel()
         for index in items.indices { try view.cell(index).onSelect?(items[index].id, true) }
@@ -1197,7 +1194,7 @@ extension ShelfControllerTests {
         // The shelf fits as long as the preview is closed.
         try #require(selected.height < opened)
         let screen = ScreenArea(frame: tall.frame, visibleFrame: CGRect(
-            origin: tall.frame.origin, size: CGSize(width: 1280, height: opened - 1)))
+            origin: tall.frame.origin, size: CGSize(width: 1280, height: opened + PocketView.shelfLine - 1)))
         changeScreens(to: [screen])
         #expect(view.shelfLayout == controller.layout)
         #expect(panel.frame.size == selected)
@@ -1218,7 +1215,8 @@ extension ShelfControllerTests {
         let reduced = panel.frame.size
         changeScreens(to: [tall])
         #expect(panel.frame.size == reduced)
-        controller.show(near: CGPoint(x: tall.frame.minX, y: tall.frame.midY))
+        controller.fold()
+        controller.unfold(near: CGPoint(x: tall.frame.minX, y: tall.frame.midY))
         #expect(view.shelfLayout == controller.layout)
         #expect(panel.frame.height == opened)
         changeScreens(to: [screen])
@@ -1228,28 +1226,32 @@ extension ShelfControllerTests {
         #expect(panel.frame.size == selected)
 
         // Wide tools are lower than narrow ones. Smaller cards would only make this shelf taller.
-        let low = ScreenArea(frame: screen.frame, visibleFrame: CGRect(origin: screen.frame.origin, size: CGSize(width: 1280, height: 420)))
-        controller.layout = ShelfLayout()
+        let wide = ShelfLayout(columns: 6, cardSize: .small)
+        try #require(wide.wideTools && !ShelfLayout(columns: 6, cardSize: .tiny).wideTools)
+        changeScreens(to: [tall])
+        controller.layout = wide
         try openMarkdown()
+        let low = ScreenArea(frame: screen.frame, visibleFrame: CGRect(
+            origin: screen.frame.origin, size: CGSize(width: 1280, height: panel.frame.height + PocketView.shelfLine - 10)))
         changeScreens(to: [low])
         #expect(low.visibleFrame.contains(panel.frame))
-        #expect(view.shelfLayout == ShelfLayout())
+        #expect(view.shelfLayout == wide)
     }
 
     @Test func aScreenChangeEndsTheMotionThatItsDisplayDrives() throws {
-        controller.show(near: point)
+        controller.unfold(near: point)
         let panel = try shelfPanel()
         changeScreens(to: ScreenArea.current)
-        #expect(panel.isVisible && panel.childWindows?.isEmpty != false && !panel.ignoresMouseEvents)
+        #expect(panel.isVisible && !controller.motion.isRunning && !panel.ignoresMouseEvents)
         controller.hide()
         changeScreens(to: ScreenArea.current)
-        #expect(!panel.isVisible && panel.childWindows?.isEmpty != false && !panel.ignoresMouseEvents)
+        #expect(!panel.isVisible && !controller.isVisible && !controller.motion.isRunning)
         // A hidden shelf stays hidden.
         changeScreens(to: ScreenArea.current)
         #expect(!panel.isVisible)
     }
 
-    @Test func thePreviewFollowsTheShelfToAnotherScreenOnly() throws {
+    @Test func thePreviewFollowsTheShelfWhenItsScreenGoesAway() throws {
         let real = try #require(NSScreen.main).visibleFrame
         let halves = [CGRect(x: real.minX, y: real.minY, width: (real.width / 2).rounded(.down), height: real.height),
                       CGRect(x: real.maxX - (real.width / 2).rounded(.down), y: real.minY,
@@ -1259,21 +1261,22 @@ extension ShelfControllerTests {
         controller.shelf.append([.file(original)])
         controller.layout = ShelfLayout(columns: 2, cardSize: .tiny)
         controller.screens = { screens }
-        controller.show(near: CGPoint(x: halves[0].minX, y: halves[0].midY))
+        controller.unfold(near: CGPoint(x: halves[0].minX, y: halves[0].midY))
         let view = try #require(controller.viewController)
         try #require(try view.cell(0).view as? ShelfDragOriginView).onQuickLook?()
         let preview = try #require(view.quickLookPanel)
         preview.setFrame(CGRect(x: halves[0].minX + 10, y: halves[0].minY + 10, width: 320, height: 240), display: false)
         let placed = preview.frame
-        controller.show(near: CGPoint(x: halves[0].minX, y: halves[0].maxY - 200))
+        changeScreens(to: screens)
         #expect(preview.frame == placed)
-        controller.show(near: CGPoint(x: halves[1].minX, y: halves[1].midY))
-        #expect(halves[1].contains(preview.frame))
         try #require(try shelfPanel().isKeyWindow)
-        changeScreens(to: [screens[0]])
-        #expect(halves[0].contains(preview.frame))
-        #expect(halves[0].contains(try shelfPanel().frame))
+        changeScreens(to: [screens[1]])
+        #expect(halves[1].contains(preview.frame))
+        #expect(halves[1].contains(try shelfPanel().frame))
         #expect(try shelfPanel().isKeyWindow && !preview.isKeyWindow)
         #expect(view.quickLookPanel === preview && preview.isVisible)
+        // Called up elsewhere, the shelf folds and the preview goes with it.
+        controller.show(near: CGPoint(x: halves[1].maxX - 1, y: halves[1].maxY - 1))
+        #expect(!controller.isOpen && view.quickLookPanel == nil)
     }
 }

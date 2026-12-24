@@ -23,7 +23,7 @@ extension SettingsWindow {
             option("シェルフの幅", icon: "arrow.left.and.right", control: columns),
             option("カードのサイズ", icon: "rectangle.expand.vertical", control: sizes),
         ])
-        note("ポインタの横に収まらないときは、表示枚数を減らします。2枚でも収まらない場合は、カードも一時的に小さくなります。")
+        note("開いたシェルフが画面に収まらないときは、表示枚数を減らします。2枚でも収まらない場合は、カードも一時的に小さくなります。")
     }
 
     private func applySize(_ layout: ShelfLayout) {
@@ -64,9 +64,6 @@ private final class ShelfSizeSample: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func draw(_ dirtyRect: NSRect) {
-        let grip = NSRect(x: bounds.midX - 9, y: bounds.maxY - 11, width: 18, height: 2)
-        NSColor.secondaryLabelColor.setFill()
-        NSBezierPath(roundedRect: grip, xRadius: 1, yRadius: 1).fill()
         let samples: [(String, NSColor)] = [
             ("photo.fill", .systemBlue), ("text.alignleft", .systemTeal), ("link", .systemIndigo),
             ("folder.fill", .systemOrange), ("doc.fill", .systemPink), ("photo.fill", .systemGreen),
@@ -74,14 +71,15 @@ private final class ShelfSizeSample: NSView {
         let size = shelfLayout.cardSize.size
         for (index, sample) in samples.prefix(shelfLayout.columns).enumerated() {
             let left = ShelfLayout.inset + CGFloat(index) * shelfLayout.step
-            let card = NSRect(x: (left + 5) * scale, y: 8, width: (size.width - 10) * scale, height: (size.height - 10) * scale)
-            NSGraphicsContext.saveGraphicsState()
-            NSBezierPath(roundedRect: card, xRadius: 6, yRadius: 6).addClip()
+            let paper = ShelfCardPreview.area(in: size).offsetBy(dx: left, dy: 0)
+            // A place for the name below each paper, and for the buttons below them all.
+            let cover = NSRect(x: paper.minX * scale, y: (ShelfViewController.footerHeight + ShelfCardPreview.captionHeight) * scale,
+                               width: paper.width * scale, height: paper.height * scale)
             NSColor.settingsCard.setFill()
-            card.fill()
-            let cover = NSRect(x: card.minX, y: card.minY + 13, width: card.width, height: card.height - 13)
+            let sheet = NSBezierPath(roundedRect: cover, xRadius: 4, yRadius: 4)
+            sheet.fill()
             sample.1.withAlphaComponent(0.2).setFill()
-            cover.fill()
+            sheet.fill()
             let icon = NSImage(systemSymbolName: sample.0, accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: size.width * 0.11, weight: .medium))?
                 .withSymbolConfiguration(.init(paletteColors: [sample.1]))
@@ -90,9 +88,8 @@ private final class ShelfSizeSample: NSView {
                           from: .zero, operation: .sourceOver, fraction: 1)
             }
             NSColor.tertiaryLabelColor.setFill()
-            let line = NSRect(x: card.minX + 6, y: card.minY + 5, width: card.width * 0.62, height: 3)
+            let line = NSRect(x: cover.midX - cover.width * 0.3, y: cover.minY - 8, width: cover.width * 0.6, height: 3)
             NSBezierPath(roundedRect: line, xRadius: 1.5, yRadius: 1.5).fill()
-            NSGraphicsContext.restoreGraphicsState()
         }
     }
 }

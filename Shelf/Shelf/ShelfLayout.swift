@@ -17,9 +17,9 @@ struct ShelfLayout: Equatable {
         var size: CGSize {
             switch self {
             case .tiny: CGSize(width: 108, height: 134)
-            case .small: CGSize(width: 148, height: 168)
-            case .standard: CGSize(width: 188, height: 202)
-            case .large: CGSize(width: 228, height: 236)
+            case .small: CGSize(width: 124, height: 150)
+            case .standard: CGSize(width: 148, height: 176)
+            case .large: CGSize(width: 188, height: 216)
             }
         }
     }
@@ -35,11 +35,11 @@ struct ShelfLayout: Equatable {
     var step: CGFloat { cardSize.size.width + Self.spacing }
     var size: CGSize {
         CGSize(width: Self.inset * 2 + CGFloat(columns) * step - Self.spacing,
-               height: cardSize.size.height + 74)
+               height: cardSize.size.height + 76)
     }
 
-    // Four small cards can leave less room for tools than three large ones.
-    var wideTools: Bool { size.width >= Self.defaultSize.width }
+    // Beside each other the two halves of the tools need this much, whatever the cards are.
+    var wideTools: Bool { size.width >= 796 }
     var compactTools: Bool { size.width < 520 }
     var toolWidth: CGFloat { size.width - (wideTools ? 340 : 36) }
     var narrowTools: Bool { toolWidth < 280 }

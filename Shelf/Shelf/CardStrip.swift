@@ -26,6 +26,7 @@ final class CardStrip: NSScrollView {
 
     init(cardSize: CGSize) {
         super.init(frame: .zero)
+        setAccessibilityLabel("カード一覧")
         flow.scrollDirection = .horizontal
         flow.itemSize = cardSize
         flow.sectionInset = NSEdgeInsets(top: 0, left: ShelfLayout.inset, bottom: 0, right: ShelfLayout.inset)
@@ -163,9 +164,9 @@ private final class DuplicateBadge: NSView {
     init(over card: NSRect) {
         let label = settingsLabel("追加済み", size: 11, weight: .semibold, color: .white)
         var frame = NSRect(origin: .zero, size: label.fittingSize).insetBy(dx: -6, dy: -4)
-        let quickLookMinX = card.maxX - ShelfItemView.cornerControlExtent
-        frame.origin.x = min(card.midX - frame.width / 2, quickLookMinX - 3 - frame.width)
-        frame.origin.y = card.midY - frame.height / 2
+        // Between the controls on the corners of the paper: × at the top and the eye at the bottom.
+        let paper = ShelfCardPreview.area(in: card.size).offsetBy(dx: card.minX, dy: card.minY)
+        frame.origin = NSPoint(x: paper.midX - frame.width / 2, y: paper.midY - 8 - frame.height / 2)
         super.init(frame: frame)
         wantsLayer = true
         layer?.cornerRadius = bounds.height / 2

@@ -15,7 +15,8 @@ if grep -rF 'NSPasteboard.general' Shelf; then exit 1; fi
 sed -i '' 's/statusItem.button?.title = .*/statusItem.button?.title = "検証"/' Shelf/App/StatusItemController.swift
 grep -qF 'title = "検証"' Shelf/App/StatusItemController.swift
 sed -i '' '/let shelf = ShelfController(/a\
-        shelf.show(near: NSEvent.mouseLocation)
+        shelf.show(near: NSEvent.mouseLocation)\
+        shelf.open()
 ' Shelf/App/AppDelegate.swift
 grep -qF 'shelf.show(near: NSEvent.mouseLocation)' Shelf/App/AppDelegate.swift
 xcodebuild -project Shelf.xcodeproj -scheme Shelf -configuration Release \

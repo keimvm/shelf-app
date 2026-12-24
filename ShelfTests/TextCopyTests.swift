@@ -101,7 +101,7 @@ final class TextCopyTests {
         let stale = try #require(controller.button("コピー"))
         let oldCancel = try #require(controller.button("キャンセル"))
         let oldClear = try #require(controller.button("選択解除"))
-        try controller.cell(1).onSelect?(second.id, false)
+        controller.pickOnly(second.id)
         oldPreview.performClick(nil)
         #expect(preview == nil)
         #expect(controller.button("コピー") == nil)
@@ -194,11 +194,10 @@ final class TextCopyTests {
         }
         try FileManager.default.removeItem(at: first.url)
         let reload = shelf.onChange
-        let select = try #require(try controller.cell(2).onSelect)
-        shelf.onChange = { [weak shelf] in
+        shelf.onChange = { [weak shelf, weak controller] in
             shelf?.onChange = reload
             reload?()
-            select(third.id, false)
+            controller?.pickOnly(third.id)
         }
         try controller.press(action == "Markdown をコピー" ? "コピー" : action)
         #expect(controller.selectedIDs == [third.id])
@@ -468,10 +467,9 @@ extension TextCopyTests {
         let second = try add("second")
         try select([0, 1])
         try controller.press("Markdown にまとめる")
-        let cell = try controller.cell(0)
         shelf.onChange = { [controller] in
             controller.reload()
-            cell.onSelect?(first.id, false)
+            controller.pickOnly(first.id)
         }
         defer { shelf.onChange = nil }
         try FileManager.default.removeItem(at: second.url)

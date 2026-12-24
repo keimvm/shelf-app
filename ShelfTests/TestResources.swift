@@ -72,6 +72,14 @@ final class TestClipboard: ShelfClipboard {
     }
 }
 
+extension ShelfController {
+    /// Shows the cat and opens the shelf on it, unless it already is.
+    func unfold(near point: CGPoint) {
+        show(near: point)
+        open()
+    }
+}
+
 extension InboundReader {
     func receive(_ names: [String], into shelf: Shelf) throws -> DeferredPromiseReceiver {
         let receiver = DeferredPromiseReceiver(names: names)

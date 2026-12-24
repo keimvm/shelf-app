@@ -1,8 +1,10 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// The tools for the selection, below the cards. It shows what it is given and reports what was pressed.
+/// The tools for the selection, above the cards. It shows what it is given and reports what was pressed.
 final class ToolPane: BackedStack {
+    override var isFlipped: Bool { true }
+
     enum Action: Equatable {
         case tool(ShelfTool), copyPreview, cancel, toggleContents
         case toggleOrder, moveUp(Int), clearSelection
@@ -96,7 +98,7 @@ final class ToolPane: BackedStack {
         buttonActions = [:]
         orderList = nil
         previewScroll = nil
-        edgeInsets.bottom = selection == nil ? 0 : 16
+        edgeInsets.top = selection == nil ? 0 : 16
         guard let selection else { return }
 
         let count = selection.ids.count
@@ -224,12 +226,6 @@ final class ToolPane: BackedStack {
             orderList = list
         }
 
-        let separator = NSBox()
-        separator.boxType = .custom
-        separator.borderWidth = 0
-        separator.fillColor = .shelfLine
-        separator.heightAnchor.constraint(equalToConstant: 1).isActive = true
-        addRow(separator)
         let content = NSStackView.row([], spacing: shelfLayout.wideTools ? 16 : 8)
         content.edgeInsets = NSEdgeInsets(top: 0, left: 18, bottom: 0, right: 18)
         addRow(content)
@@ -243,6 +239,12 @@ final class ToolPane: BackedStack {
             content.addRow(left)
             content.addRow(right)
         }
+        let separator = NSBox()
+        separator.boxType = .custom
+        separator.borderWidth = 0
+        separator.fillColor = .shelfLine
+        separator.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        addRow(separator)
     }
 
     private func copyButton(_ title: String) -> NSButton {
@@ -306,7 +308,7 @@ final class ToolPane: BackedStack {
         origin.setAccessibilityValue("\(format) 1件\(entries)")
         origin.onDragOut = { [weak self, weak origin] event in
             guard let self, let origin, origin.isDescendant(of: self) else { return }
-            onDragResult?(result, ShelfDragPreview(title: "\(format) 1件をコピー", detail: result.name + entries, icon: image), event)
+            onDragResult?(result, ShelfDragPreview(title: "\(format) 1件をコピー", detail: result.name + entries, papers: [CardPaper(icon: image)]), event)
         }
         return origin
     }

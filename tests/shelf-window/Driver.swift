@@ -55,12 +55,21 @@ enum Driver {
         guard await until("検証用の Okineko の起動", seconds: 20, { product.last("ready") != nil }) else {
             try await failedToStart()
         }
+        if usesInput, let blank = source.place("blank") {
+            await click(blank)
+            // Anything else would go to the app that the user has open.
+            guard source.events("click").count == 1, await isSourceInFront() else {
+                print("最初のクリックがドラッグ元に届きません")
+                stop()
+            }
+        }
         await command("at \(Int(shakePoint.x)) \(Int(shakePoint.y))")
         for reduced in [false, true] {
             let mode = reduced ? "視差効果を減らす" : "通常"
             await command("reduceMotion \(reduced ? "on" : "off")")
             await calls(mode, reduced: reduced)
             if usesInput {
+                if !reduced { await pocket(mode) }
                 await drags(mode, reduced: reduced)
                 await keyboard(mode)
             }
@@ -84,8 +93,16 @@ enum Driver {
             .write(to: record.appendingPathComponent("result.json"))
     }
 
+    static func isSourceInFront() async -> Bool {
+        for _ in 0..<20 {
+            if await command("report")["front"] as? String == source.id { return true }
+            await pause(0.05)
+        }
+        return false
+    }
+
     /// Ends early, without leaving the button down or the apps running.
-    static func stop() {
+    static func stop() -> Never {
         if usesInput { Input.releaseButton() }
         for app in [product, source, receiver] { app.running?.terminate() }
         failures += 1
@@ -125,6 +142,12 @@ enum Driver {
         print(name)
         await command("reset")
         await pause(0.1)
+        if usesInput {
+            guard await isSourceInFront() else {
+                print("ドラッグ元が前面から外れました")
+                stop()
+            }
+        }
         await command("at \(Int(shakePoint.x)) \(Int(shakePoint.y))")
     }
 
@@ -330,7 +353,17 @@ enum Driver {
         }
         let released = CACurrentMediaTime()
         Input.mouse(.leftMouseUp, at: at)
-        await until("ドラッグの終了", seconds: 15) { !source.events("ended", from: sourceCount).isEmpty }
+        func hasEnded() -> Bool { !source.events("ended", from: sourceCount).isEmpty }
+        while !hasEnded(), CACurrentMediaTime() - released < 4 { await pause(0.005) }
+        if !hasEnded() {
+            // Tells a drop that waits for the next event from one that is lost.
+            expect(false, "離した後にポインタが止まったままでも、4 秒以内にドラッグが終わる")
+            let nudged = CACurrentMediaTime()
+            Input.mouse(.mouseMoved, at: CGPoint(x: at.x + 1, y: at.y))
+            if await until("ドラッグの終了", seconds: 12, hasEnded) {
+                measure("ポインタを 1 pt 動かしてからドラッグの終了まで", (CACurrentMediaTime() - nudged) * 1000)
+            }
+        }
         await pause(1.2)
 
         let state = await command("report")
@@ -395,10 +428,10 @@ enum Driver {
         await command("add")
         await command("toggle 0")
         await pause(0.6)
-        guard let shelf = product.last("frame"), let x = shelf["x"] as? Double, let y = shelf["y"] as? Double else {
-            return expect(false, "シェルフがない")
+        guard let place = await command("open")["card"] as? [Double], place.count == 2 else {
+            return expect(false, "開いたシェルフがない")
         }
-        let card = CGPoint(x: x + 70, y: y + 110)
+        let card = CGPoint(x: place[0], y: place[1])
         await click(card)
         expect(await type() == (0, 1), "カードのクリック後はシェルフがキー入力を受ける")
         await command("toggle 0")
@@ -409,10 +442,105 @@ enum Driver {
         // Called back while it closes, the shelf does not take the keyboard again.
         await command("toggle 0")
         await pause(0.6)
+        await command("open")
         await click(card)
         await command("toggle 0 60")
         await pause(0.8)
         await checkFocus(await command("report"), "呼び戻した後、")
+    }
+
+    /// The lower left corner of the cat. Its window gets lower when the shelf opens.
+    static func corner() -> CGPoint? {
+        guard let frame = product.last("frame"), let x = frame["x"] as? Double, let y = frame["y"] as? Double,
+              let height = frame["height"] as? Double else { return nil }
+        return CGPoint(x: x, y: y + height)
+    }
+
+    /// The windows of the product from front to back.
+    static func widths() -> [Double] {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.filter { $0[kCGWindowOwnerPID as String] as? pid_t == product.running?.processIdentifier
+            && ($0[kCGWindowLayer as String] as? Int).map { $0 < 25 } == true
+        }.compactMap { ($0[kCGWindowBounds as String] as? [String: Double])?["Width"] }
+    }
+
+    /// Moves, opens and folds the cat by its face, clicks beside its head, and hands over what its papers stand for.
+    static func pocket(_ mode: String) async {
+        await begin("\(mode)：猫の顔と紙")
+        guard let blank = source.place("blank"), let drop = receiver.place("drop") else { return }
+        await click(blank)
+        await command("add")
+        await command("toggle 0")
+        await pause(0.6)
+        func face(_ corner: CGPoint) -> CGPoint { CGPoint(x: corner.x + 74, y: corner.y - 68) }
+        func dragFace(_ step: String) async {
+            guard let start = corner() else { return expect(false, "猫がない") }
+            let from = face(start), to = CGPoint(x: from.x + 120, y: from.y + 40)
+            await Input.move(to: from)
+            Input.mouse(.leftMouseDown, at: from)
+            Input.drag(from: from, to: to)
+            await pause(0.2)
+            Input.mouse(.leftMouseUp, at: to)
+            await pause(0.4)
+            await command("report")
+            guard let end = corner() else { return expect(false, "猫がない") }
+            measure("\(step)動いた距離（横）", end.x - start.x, "pt")
+            measure("\(step)動いた距離（縦）", end.y - start.y, "pt")
+            expect(abs(end.x - start.x - 120) <= 4 && abs(end.y - start.y - 40) <= 4, "\(step)顔のドラッグで猫が動く")
+        }
+        func card() async -> [Double] { await command("report")["card"] as? [Double] ?? [] }
+
+        await dragFace("たたんだ")
+        expect(await card().isEmpty, "顔のドラッグでは開かない")
+        guard let place = corner() else { return }
+        await click(face(place))
+        let opened = await card()
+        expect(opened.count == 2, "顔のクリックで開く")
+        expect(widths().first == 148, "開いたシェルフの手前に猫がある \(widths())")
+        await checkFocus(await command("report"), "開いた後、")
+        await dragFace("開いた")
+        let moved = await card()
+        expect(opened.count == 2 && moved.count == 2 && abs(moved[0] - opened[0] - 120) <= 4 && abs(moved[1] - opened[1] - 40) <= 4,
+               "開いたシェルフも一緒に動く")
+        if moved.count == 2 {
+            await click(CGPoint(x: moved[0], y: moved[1]))
+            expect(await type() == (0, 1), "カードのクリック後はシェルフがキー入力を受ける")
+            expect(widths().first == 148, "キー入力を受けても猫が手前にある \(widths())")
+        }
+        if let place = corner() { await click(face(place)) }
+        expect(await card().isEmpty, "もう一度のクリックでたたむ")
+        await checkFocus(await command("report"), "たたんだ後、")
+
+        // The upper left corner of the window is clear, and the window of the source is behind it.
+        await command("toggle 0")
+        await pause(0.5)
+        await command("at \(Int(blank.x) - 35) \(Int(blank.y) + 83)")
+        await command("toggle 0")
+        await pause(0.6)
+        let clicks = source.events("click").count
+        await click(blank)
+        expect(source.events("click").count == clicks + 1, "頭の外側の透明な部分のクリックが後ろのアプリに届く")
+        expect(await card().isEmpty, "そのクリックでは開かない")
+        await command("toggle 0")
+        await pause(0.5)
+
+        await command("at \(Int(shakePoint.x)) \(Int(shakePoint.y))")
+        await command("toggle 0")
+        await pause(0.6)
+        guard let last = corner() else { return expect(false, "猫がない") }
+        let paper = CGPoint(x: last.x + 74, y: last.y - 145)
+        let received = receiver.events("received").count
+        await Input.move(to: paper)
+        Input.mouse(.leftMouseDown, at: paper)
+        Input.drag(from: paper, to: drop)
+        await pause(0.3)
+        Input.mouse(.leftMouseUp, at: drop)
+        await pause(1.2)
+        let state = await command("report")
+        expect(receiver.events("received", from: 0).dropFirst(received).compactMap { $0["contents"] as? String }
+                   == [Data("Kept".utf8).base64EncodedString()], "紙のドラッグで受け取り先に届いた内容が一致する")
+        expect((state["items"] as? [String])?.isEmpty == true && state["visible"] as? Bool == false, "渡した項目が外れ、空になった猫が隠れる")
+        await checkFocus(state, "渡した後、")
     }
 
     static func click(_ point: CGPoint) async {

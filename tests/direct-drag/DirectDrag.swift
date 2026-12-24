@@ -203,7 +203,7 @@ private enum DirectDrag {
         private func drag(_ scenario: Scenario, from controller: ShelfController, to board: NSPasteboard) throws {
             controller.show(near: NSEvent.mouseLocation)
             let view = controller.viewController!
-            let window = view.view.window!
+            let window = view.pocket.window!
             window.orderOut(nil)
             var source: ShelfDragSource?
             view.startDragging = { _, items, _, dragSource in
@@ -211,8 +211,7 @@ private enum DirectDrag {
                 precondition(board.writeObjects(items.map { $0.item as! any NSPasteboardWriting }))
                 source = dragSource
             }
-            let all = view.view.subviews.compactMap { $0 as? ShelfDragOriginView }.first!
-            all.onDragOut!(NSEvent.mouseEvent(with: .leftMouseDragged, location: .zero, modifierFlags: [], timestamp: 0,
+            view.pocket.papers.onDragOut!(NSEvent.mouseEvent(with: .leftMouseDragged, location: .zero, modifierFlags: [], timestamp: 0,
                                               windowNumber: window.windowNumber, context: nil, eventNumber: 0,
                                               clickCount: 1, pressure: 1)!)
             source!.end(scenario.operation)

@@ -28,7 +28,7 @@ struct Legibility {
         add("押した主ボタン", [ShelfFace(style: .primary, isPressed: true).fills], [("文字", .white)])
         add("カードの × と目", [ShelfFace(style: .card).fills], [("記号", ShelfCardPreview.ink)])
         add("押したカードの × と目", marked(ShelfFace(style: .card, isPressed: true)), [("記号", ShelfCardPreview.ink)])
-        add("カード", [[ShelfCardPreview.paper(dark: appearance.isDark)]], [text, secondary, alert])
+        add("カードの名前", [[]], [text, secondary, alert])
     }
 
     /// A control is marked with the accent color, which the user can change.

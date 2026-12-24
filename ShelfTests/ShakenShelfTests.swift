@@ -32,9 +32,7 @@ final class ShakenShelfTests {
     }
 
     private var overShelf: CGPoint { CGPoint(x: point.x + ShelfController.gap + 60, y: point.y) }
-    private var dropView: ShelfDropView {
-        controller.viewController!.view.subviews.compactMap { $0 as? ShelfDropView }.first!
-    }
+    private var dropView: DropTargetView { controller.viewController!.pocket }
 
     /// Presses the button in another app and starts a drag there. The shake ends at `point`.
     private func beginDrag(shaking: Bool = true) {
@@ -52,7 +50,7 @@ final class ShakenShelfTests {
     private func drag(over point: CGPoint, sequence: Int = 1) -> FakeDrag {
         clipboard.board.clearContents()
         clipboard.board.setString("Dropped", forType: .string)
-        return FakeDrag(clipboard.board, at: controller.viewController!.view.window!.convertPoint(fromScreen: point), sequence: sequence)
+        return FakeDrag(clipboard.board, at: controller.viewController!.pocket.window!.convertPoint(fromScreen: point), sequence: sequence)
     }
 
     @Test func goesAwayWhenTheDragEndsElsewhere() {
@@ -165,7 +163,7 @@ final class ShakenShelfTests {
             }
             #expect(controller.isVisible)
             #expect(try controller.shelf.items.map { try String(contentsOf: $0.url, encoding: .utf8) } == ["Dropped"])
-            #expect(controller.viewController?.view.window?.ignoresMouseEvents == false)
+            #expect(controller.viewController?.pocket.window?.isVisible == true)
             controller.clear()
             controller.finishRemoval()
             controller.hide()
