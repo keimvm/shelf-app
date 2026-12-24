@@ -58,6 +58,11 @@ final class ShelfController {
     var hidesWhenEmpty = true
     /// Called after the items change or the shelf is shown or hidden.
     var onChange: (() -> Void)?
+    var announce: (String) -> Void = { text in
+        NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
+            .announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+        ])
+    }
 
     private(set) var panel: ShelfPanel?
     private(set) var pocketPanel: PocketPanel?
@@ -131,7 +136,12 @@ final class ShelfController {
                 if emptiedWhileReceiving { hideIfEmpty(cat) }
                 else if cat.reader.pendingFileCount > 0 { delayedHide = nil }
             case .notices(let failure):
-                if failure != nil, isVisible { use(cat) }
+                guard let failure else { return }
+                if let content = view?.content {
+                    content.cover = nil
+                    announce(failure)
+                }
+                if isVisible { use(cat) }
             case .removed:
                 guard cat === hand else { return }
                 delayedHide = nil
@@ -150,6 +160,10 @@ final class ShelfController {
                 if cat === current, viewController?.focus.isShown != true { fold() }
             }
         }
+    }
+
+    private func announce(_ failure: ShelfNotice) {
+        announce([failure.title, failure.message].compactMap(\.self).joined(separator: "、"))
     }
 
     private func showSaveProblem() {
@@ -352,6 +366,8 @@ final class ShelfController {
         views[cat.id, default: CatViews()].content = content
         // Its cat shows the items, too.
         content.loadViewIfNeeded()
+        // A refused drop or an unread workspace list can precede the first view of this cat.
+        if let failure = cat.failure { announce(failure) }
         return content
     }
 

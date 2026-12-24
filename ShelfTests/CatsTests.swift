@@ -16,6 +16,11 @@ final class CatsTests {
     private var hand: Cat { controller.hand }
     private var row: CatRowView { controller.rowPanel!.row }
     private var content: ShelfViewController { controller.viewController! }
+    private var announcements: [String] = []
+
+    private func recordAnnouncements() {
+        controller.announce = { [weak self] in self?.announcements.append($0) }
+    }
 
     init() {
         controller = Self.start(files.storage, in: folder)
@@ -461,6 +466,7 @@ final class CatsTests {
         controller.showForDrag(near: point)
         let other = try #require(controller.cats.first { $0.id == cat.id })
         try #require(controller.views[other.id]?.content == nil)
+        recordAnnouncements()
         try drop("追加", on: other)
         #expect(controller.views[other.id]?.content == nil)
         #expect(try other.shelf.items.last?.generatedFile?.readText() == "追加")
@@ -474,14 +480,19 @@ final class CatsTests {
         #expect(hand.shelf.items.isEmpty && other.shelf.items.count == 3)
         #expect(controller.views[other.id]?.content == nil)
         #expect(controller.current === hand && !controller.isOpen)
+        #expect(announcements == ["1件追加しました", "1件移動しました"])
     }
 
-    @Test func aFailedDropOpensAnUnusedShelfToExplainTheProblem() throws {
+    @Test(arguments: [false, true])
+    func aFailedDropOpensTheShelfAndExplainsTheProblemOnce(openedBefore: Bool) throws {
         let cat = try #require(controller.register())
+        if openedBefore { controller.unfold(near: point) }
         controller.use(hand)
+        controller.hide()
         controller.showForDrag(near: point)
         let target = controller.small(of: cat)
-        try #require(controller.views[cat.id]?.content == nil)
+        try #require((controller.views[cat.id]?.content != nil) == openedBefore)
+        recordAnnouncements()
         // No temporary folder can be made at the path occupied by this file.
         try FileManager.default.createDirectory(at: cat.storage.root.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data().write(to: URL(fileURLWithPath: cat.storage.root.path, isDirectory: false))
@@ -494,6 +505,8 @@ final class CatsTests {
         #expect(cat.shelf.items.isEmpty && cat.status.hasProblem)
         try #require(controller.current === cat && controller.isOpen)
         #expect(texts(in: content.view).contains { $0.contains("追加できませんでした") })
+        let failure = try #require(cat.failure)
+        #expect(announcements == [failure.message])
     }
 
     private func drop(_ text: String, on cat: Cat) throws {
@@ -518,7 +531,9 @@ final class CatsTests {
         setPointer(CGPoint(x: point.x, y: point.y + 600))
         controller.lookForPointer(at: ProcessInfo.processInfo.systemUptime + 100)
         #expect(seats.count == 3)
+        recordAnnouncements()
         try drop("追加", on: cats[0])
+        #expect(announcements == ["1件追加しました"])
         #expect(cats[0].shelf.items.count == 2 && cats[1].shelf.items.count == 1 && hand.shelf.items.isEmpty)
         #expect(texts(in: controller.small(of: cats[0])).contains("1件追加"))
         #expect(controller.current === cats[1] && controller.isVisible && !controller.isOpen)
@@ -758,9 +773,11 @@ final class CatsTests {
         controller.use(cats[0])
         controller.unfold(near: point)
         let there = cats[1].shelf.items.map(\.id)
+        recordAnnouncements()
         #expect(controller.move([cats[0].shelf.items[1]], to: cats[1]))
         #expect(cats[0].shelf.items.count == 1 && cats[1].shelf.items.map(\.id) == there)
         #expect(texts(in: controller.small(of: cats[1])).contains("追加済み"))
+        #expect(announcements == ["追加済み"])
     }
 
     @Test func aMoveThatFailsLeavesEverything() throws {
@@ -800,6 +817,23 @@ final class CatsTests {
     }
 
     // MARK: The box
+
+    @Test func restingClearsTheCardsBeforeTheOldShelfLaysOutAgain() throws {
+        let cat = try makeCat("書類")
+        cat.shelf.append(try (0..<12).map { try original("item\($0).txt") })
+        controller.unfold(near: point)
+        let old = content
+        let ids = cat.shelf.items.map(\.id)
+        try #require(old.strip.count == ids.count)
+        old.strip.reveal(at: 0)
+        old.collectionView.collectionViewLayout?.invalidateLayout()
+        controller.rest(cat)
+        try #require(old.strip.count == 0)
+        old.view.layoutSubtreeIfNeeded()
+        #expect(old.collectionView.numberOfItems(inSection: 0) == 0)
+        controller.wake(cat.id)
+        #expect(content.cat.shelf.items.map(\.id) == ids)
+    }
 
     @Test func droppingOnASleepingCatDoesNotMoveItemsToTheShelfBehindIt() throws {
         let resting = try makeCat("sleeping")
@@ -932,6 +966,21 @@ final class CatsTests {
     }
 
     // MARK: Until the next start
+
+    @Test func aFailedSaveAfterMovingItemsShowsTheNoticeAboveTheCards() throws {
+        let target = try makeCat("行き先")
+        hand.shelf.append([try original("a.txt")])
+        controller.unfold(near: point)
+        controller.toggleBox()
+        try #require(content.cover != nil && controller.current === target)
+        let manager = FileManager.default
+        try manager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        defer { try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        try #require(controller.move(hand.shelf.items, to: target))
+        let failure = try #require(controller.workspaces.saveProblem)
+        #expect(content.cover == nil && !row.box.isOpen)
+        #expect(target.failure == failure && texts(in: content.view).contains(failure.message))
+    }
 
     @Test func aMoveKeepsBothCopiesUntilTheNewListIsSafe() throws {
         let source = try makeCat("移動する本文")
@@ -1066,6 +1115,9 @@ final class CatsTests {
         try Data("{".utf8).write(to: folder.appendingPathComponent("Workspaces.json"))
         restart()
         try #require(controller.workspaces.store?.hasUnreadList == true)
+        recordAnnouncements()
+        controller.unfold(near: point)
+        #expect(announcements == [ShelfNotice.unreadWorkspaces.message])
         let cat = try makeCat("afterUnread")
         controller.show(near: point)
         let url = try #require(cat.shelf.items.first?.url)

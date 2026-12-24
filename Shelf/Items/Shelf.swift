@@ -217,7 +217,9 @@ private final class PendingAccess: Sendable {
     /// The cat has recorded its items and will look up its originals again when it wakes.
     func putAway() {
         releaseAccess()
+        guard !items.isEmpty else { return }
         items.removeAll()
+        onChange?()
     }
 
     /// Follows moved or renamed originals and marks those that cannot be used (F10), for display only.

@@ -304,11 +304,14 @@ extension ShelfController {
     private func confirm(_ result: Shelf.AppendResult, done: String, on cat: Cat) {
         if let content = views[cat.id]?.content {
             content.confirm(result, done: done)
-        } else if result.addedCount > 0 {
-            views[cat.id]?.small?.confirm("\(result.addedCount)件\(done)")
-        } else if result.firstDuplicateID != nil {
-            views[cat.id]?.small?.confirm("追加済み")
+        } else if let message = result.confirmation(done: done) {
+            confirm(message.text, short: message.short, on: cat)
         }
+    }
+
+    private func confirm(_ text: String, short: String, on cat: Cat) {
+        if cat !== current { views[cat.id]?.small?.confirm(short.replacingOccurrences(of: "\n", with: "")) }
+        announce(text)
     }
 
     // MARK: Workspaces (F33)
@@ -452,8 +455,8 @@ extension ShelfController {
     func connect(_ content: ShelfViewController, of cat: Cat) {
         content.workspaceMenuItems = { [weak self, weak cat] in cat.flatMap { self?.menuItems(for: $0) } ?? [] }
         if workspaces.store != nil { content.onSwitch = { [weak self] step in self?.switchCat(by: step) } }
-        content.onConfirm = { [weak self, weak cat] text in
-            if let cat, cat !== self?.current { self?.views[cat.id]?.small?.confirm(text) }
+        content.onConfirm = { [weak self, weak cat] text, short in
+            if let cat { self?.confirm(text, short: short, on: cat) }
         }
         for target in content.dropTargets { acceptMoves(on: target, to: cat) }
         content.otherCats = { [weak self, weak cat] in

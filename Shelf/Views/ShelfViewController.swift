@@ -1,5 +1,12 @@
 import AppKit
 
+extension Shelf.AppendResult {
+    func confirmation(done: String) -> (text: String, short: String)? {
+        if addedCount > 0 { return ("\(addedCount)件\(done)しました", "\(addedCount)件\n\(done)") }
+        return firstDuplicateID == nil ? nil : ("追加済み", "追加済み")
+    }
+}
+
 final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     static let footerHeight: CGFloat = 46
     /// From the lower edge to the middle of the buttons there.
@@ -26,8 +33,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     var onGrab: (() -> Void)?
     /// Called with the next (1) or the previous (-1) cat to use (F33).
     var onSwitch: ((Int) -> Void)?
-    /// Called with what was done, to show it on the cat beside the one in use as well.
-    var onConfirm: ((String) -> Void)?
+    /// The full announcement and the short text for a small cat.
+    var onConfirm: ((String, String) -> Void)?
     /// Called after `cover` has changed.
     var onCover: (() -> Void)?
     /// What the menus have for a workspace.
@@ -469,10 +476,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         guard isViewLoaded else { return }
         switch change {
         case .items: reload()
-        case .reception, .name: updateNotices()
-        case .notices(let failure):
-            updateNotices()
-            if let failure { announce([failure.title, failure.message].compactMap(\.self).joined(separator: "、")) }
+        case .reception, .name, .notices: updateNotices()
         case .keeping, .removed, .expired:
             if case .removed = change { beginOperation() }
             pocket.show(cat.status)
@@ -564,14 +568,14 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     func confirm(_ result: Shelf.AppendResult, done: String) {
-        let added = result.addedCount
-        if added > 0 {
-            confirm("\(added)件\(done)しました", short: "\(added)件\n\(done)")
+        guard let message = result.confirmation(done: done) else { return }
+        if result.addedCount > 0 {
+            confirm(message.text, short: message.short)
         } else if let id = result.firstDuplicateID, let index = shelf.items.firstIndex(where: { $0.id == id }) {
             footer.dismiss()
             strip.revealDuplicate(at: index)
-            pocket.confirm("追加済み")
-            onConfirm?("追加済み")
+            pocket.confirm(message.text)
+            onConfirm?(message.text, message.short)
         }
     }
 
@@ -585,14 +589,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private func confirm(_ text: String, short: String) {
         footer.confirm(text, short: short)
         pocket.confirm(text)
-        onConfirm?(short.replacingOccurrences(of: "\n", with: ""))
-        announce(text)
-    }
-
-    private func announce(_ text: String) {
-        NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
-            .announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue,
-        ])
+        onConfirm?(text, short)
     }
 
     /// Picks the card or leaves it out again (F15). A click with ⌘ leaves the keyboard to the other app.

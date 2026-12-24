@@ -28,10 +28,10 @@
 
 ## 変更前と比べる
 
-`--against` に付けた版の製品コードを、同じ手順で動かす。猫の形にする前の版（v0.3.1 まで）は部品の構成が違うため、その版の `tests/` で動かす。
+`--against` には作業場を導入した `dc91cc8` 以降の版を指定する。それより前の版は、その版の `tests/` で動かす。
 
 ```sh
-/usr/bin/python3 tests/originals/run.py swaps --against 213289c
+/usr/bin/python3 tests/originals/run.py swaps --against dc91cc8
 ```
 
 ## 仕組みと範囲
