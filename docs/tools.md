@@ -1,6 +1,6 @@
 # Okineko のカードとツールを使う
 
-[Okineko v0.3.0](https://github.com/keimvm/shelf-app/releases/tag/v0.3.0) では、選んだ資料を ZIP や Markdown にまとめたり、テキストを HTML ファイルとして渡したりできます。このページではリポジトリの開発版に合わせて操作を説明します。
+[Okineko v0.3.1](https://github.com/keimvm/shelf-app/releases/tag/v0.3.1) では、選んだカードだけをドラッグしたり、キーボードで ZIP や Markdown にまとめたりできます。このページはリポジトリの開発版に合わせて更新します。
 
 ## アプリを更新する
 
