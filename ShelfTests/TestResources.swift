@@ -73,6 +73,35 @@ final class TestClipboard: ShelfClipboard {
     }
 }
 
+/// A drag from another app, unless it has a source.
+@MainActor
+final class TestDrag: NSObject, NSDraggingInfo {
+    let draggingPasteboard: NSPasteboard
+    let draggingLocation: NSPoint
+    let draggingDestinationWindow: NSWindow? = nil
+    let draggingSourceOperationMask: NSDragOperation = .copy
+    var draggedImageLocation: NSPoint { draggingLocation }
+    let draggedImage: NSImage? = nil
+    var draggingSource: Any?
+    let draggingSequenceNumber: Int
+    var draggingFormation = NSDraggingFormation.default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    let springLoadingHighlight = NSSpringLoadingHighlight.none
+
+    init(_ pasteboard: NSPasteboard, at location: NSPoint, sequence: Int) {
+        draggingPasteboard = pasteboard
+        draggingLocation = location
+        draggingSequenceNumber = sequence
+    }
+
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(
+        options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
+        searchOptions: [NSPasteboard.ReadingOptionKey: Any], using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+}
+
 extension ShelfController {
     /// Shows the cat and opens the shelf on it, unless it already is.
     func unfold(near point: CGPoint) {

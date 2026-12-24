@@ -6,10 +6,10 @@ import Testing
 /// Sends a key press to whichever window of the app has the keyboard, as AppKit does. AppKit raises an exception for some
 /// keys that come without their character.
 @MainActor
-private func press(_ code: Int, _ flags: NSEvent.ModifierFlags = [], repeating: Bool = false) throws {
+func press(_ code: Int, _ flags: NSEvent.ModifierFlags = [], repeating: Bool = false) throws {
     let characters = [
         kVK_LeftArrow: "\u{F702}", kVK_RightArrow: "\u{F703}", kVK_ForwardDelete: "\u{F728}", kVK_Delete: "\u{7F}",
-        kVK_Return: "\r", kVK_ANSI_KeypadEnter: "\u{3}", kVK_Tab: flags == .shift ? "\u{19}" : "\t", kVK_Space: " ",
+        kVK_Return: "\r", kVK_ANSI_KeypadEnter: "\u{3}", kVK_Tab: flags.contains(.shift) ? "\u{19}" : "\t", kVK_Space: " ",
         kVK_Escape: "\u{1B}", kVK_ANSI_A: "a",
     ]
     let character = try #require(characters[code])

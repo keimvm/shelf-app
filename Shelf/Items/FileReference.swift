@@ -15,6 +15,8 @@ struct FileReference: Equatable, Sendable {
     private let volume: Volume?
     /// Whether anything has looked at the file yet.
     let isChecked: Bool
+    /// What an earlier run of the app knew about the file, until it is found again.
+    private let saved: Record?
 
     /// Looks at the file right away. Its disk or server can keep the caller waiting.
     init(url: URL) {
@@ -27,6 +29,7 @@ struct FileReference: Equatable, Sendable {
         url.removeAllCachedResourceValues()
         self.url = url
         isChecked = true
+        saved = nil
         identity = FileIdentity(url)
         fileReferenceURL = CFURLCreateFileReferenceURL(nil, url as CFURL, nil)?.takeRetainedValue() as NSURL?
         volume = Volume(containing: url)
@@ -39,6 +42,35 @@ struct FileReference: Equatable, Sendable {
         id = UUID()
         self.url = url
         isChecked = false
+        saved = nil
+        problem = .unanswered
+        fileReferenceURL = nil
+        volume = nil
+    }
+
+    /// What tells the file from all others after the app was quit (F34). Nothing of its contents.
+    struct Record: Codable, Equatable, Sendable {
+        let id: UUID
+        let path: String
+        let bookmark: Data?
+        let identity: FileIdentity.Record?
+        let volume: String?
+        let mountPoint: String?
+    }
+
+    var record: Record {
+        saved ?? Record(id: id, path: url.path, bookmark: bookmark, identity: identity?.record, volume: volume?.uuid,
+                        mountPoint: mountPoint)
+    }
+
+    /// Remembers a file from an earlier run without looking for it. `refreshed` does that.
+    init(_ record: Record) {
+        id = record.id
+        url = URL(fileURLWithPath: record.path, isDirectory: record.identity?.isDirectory == true)
+        isChecked = false
+        saved = record
+        identity = record.identity.map { FileIdentity($0) }
+        bookmark = record.bookmark
         problem = .unanswered
         fileReferenceURL = nil
         volume = nil
@@ -90,11 +122,19 @@ struct FileReference: Equatable, Sendable {
     }
 
     /// The caller stops any access it starts here.
-    func refreshed(startAccess: (URL) -> Void) -> FileReference {
+    ///
+    /// With `followingSaves`, a file that was put in the place of the original by saving it counts as the original.
+    func refreshed(followingSaves: Bool = false, startAccess: (URL) -> Void) -> FileReference {
+        if let saved { return foundAgain(saved, startAccess: startAccess) }
         guard isChecked else { return FileReference(url: url, id: id) }
         guard let fileReferenceURL else { return lost() }
         guard let found = fileReferenceURL.filePathURL else {
-            return volume?.isMounted == false ? reconnected(startAccess: startAccess) : lost()
+            if volume?.isMounted == false { return reconnected(startAccess: startAccess) }
+            if followingSaves {
+                let now = FileReference(url: url, id: id)
+                if now.isSaved(over: self, on: volume?.uuid) { return now }
+            }
+            return lost()
         }
 
         // A bookmark can resolve to a different file that took the original's old path.
@@ -152,6 +192,32 @@ struct FileReference: Equatable, Sendable {
         return volume.isBack ? lost() : with(.disconnected)
     }
 
+    /// The bookmark leads to whatever has the old path now, and only then to where the original has gone (verification.md
+    /// §57). So it has to be shown that this is the same file.
+    private func foundAgain(_ saved: Record, startAccess: (URL) -> Void) -> FileReference {
+        // A server without a UUID cannot be distinguished from another one at the same mount point.
+        guard let uuid = saved.volume else { return with(.unverified) }
+        let resolved = resolveBookmark()?.url
+        if let resolved { startAccess(resolved) }
+        for place in [resolved, url].compactMap(\.self) {
+            let found = FileReference(url: place, id: id)
+            // FAT32 can reuse both the number and the creation time for a different file (§46).
+            guard let identity, let seen = found.identity, let volume = found.volume, volume.uuid == uuid,
+                  volume.hasPersistentIDs else { continue }
+            if seen.isSameAfterRemount(as: identity) || found.isSaved(over: self, on: uuid) { return found }
+        }
+        if let mountPoint = saved.mountPoint, VolumeQueues.mountPoint(of: url) != mountPoint { return with(.disconnected) }
+        return lost()
+    }
+
+    /// Most apps save by putting a new file in the place of the old one. It has another number, but the creation time of
+    /// the document stays (verification.md §57). So it does in a copy that Finder puts there.
+    private func isSaved(over original: FileReference, on originalVolume: String?) -> Bool {
+        guard let identity, let earlier = original.identity, !identity.isDirectory, isAvailable, let volume, let originalVolume else { return false }
+        return volume.hasPersistentIDs && volume.uuid == originalVolume && url.path == original.url.path
+            && identity.wasCreated(with: earlier)
+    }
+
     private static func problem(at url: URL) -> ItemProblem? {
         if url.pathComponents.contains(where: { $0 == ".Trash" || $0 == ".Trashes" }) { return .trashed }
         return FileManager.default.isReadableFile(atPath: url.path) ? nil : .unreadable
@@ -164,7 +230,7 @@ private extension FileReference {
         let root: URL
         private let rootReference: NSURL
         /// Network volumes have none.
-        private let uuid: String?
+        let uuid: String?
         let hasPersistentIDs: Bool
         let isLocal: Bool
 

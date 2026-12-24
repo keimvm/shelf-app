@@ -178,6 +178,42 @@ struct TemporaryStorageTests {
         #expect(try String(contentsOf: other, encoding: .utf8) == "old")
     }
 
+    @Test func whatIsKeptSurvivesTheCleanup() throws {
+        let folder = try storage.makeFolder()
+        let kept = [try storage.write(Data("1".utf8), named: "a.txt"), try write(folder.appendingPathComponent("b.txt"))]
+        let gone = [try storage.write(Data("2".utf8), named: "c.txt"), try write(folder.appendingPathComponent("d.txt")),
+                    GeneratedFile(url: try storage.makeFolder())]
+        let foreign = storage.root.appendingPathComponent("foreign.txt")
+        try Data("x".utf8).write(to: foreign)
+
+        let paths = kept.map { storage.path(of: $0.url) }
+        #expect(paths == ["a.txt", folder.lastPathComponent + "/b.txt"])
+        storage.removeAll(keeping: Set(paths))
+        #expect(kept.allSatisfy { exists($0.url) } && exists(foreign))
+        #expect(gone.allSatisfy { !exists($0.url) })
+        #expect(zip(paths, kept).allSatisfy { storage.recordedFile(at: $0).identity == $1.identity })
+        #expect(storage.recordedFile(at: "foreign.txt").identity == nil)
+        storage.removeAll()
+        #expect(kept.allSatisfy { !exists($0.url) } && exists(foreign))
+    }
+
+    @Test(arguments: [false, true])
+    func aCopyBelongsToTheOtherStorage(ownFolder: Bool) throws {
+        let other = TestFiles()
+        let file = try storage.write(Data("本文".utf8), named: "本文.txt")
+        _ = try other.makeFile("本文.txt")
+        let copy = try other.storage.copy(file, ownFolder: ownFolder)
+        #expect(copy.id == file.id && copy.identity != file.identity)
+        #expect(copy.url.lastPathComponent == (ownFolder ? "本文.txt" : "本文 2.txt"))
+        storage.removeAll()
+        #expect(!exists(file.url))
+        #expect(try copy.readText() == "本文")
+        #expect(throws: (any Error).self) { try other.storage.copy(file, ownFolder: ownFolder) }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: other.storage.root.path).count == 2)
+        other.storage.discard(copy)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: other.storage.root.path) == ["本文.txt"])
+    }
+
     @Test func uniqueURLNumbersTakenNames() throws {
         let directory = try storage.directory()
         let first = TemporaryStorage.uniqueURL(for: "note.txt", in: directory)

@@ -28,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let preferences = Preferences()
         NSApp.appearance = preferences.appearance.value
-        let shelf = ShelfController(storage: storage, transfers: resultTermination.transfers)
+        let shelf = ShelfController(storage: storage, transfers: resultTermination.transfers, store: makeWorkspaceStore(log))
         self.shelf = shelf
         shelf.layout = preferences.shelfLayout
         shelf.toolSettings = preferences.toolSettings
@@ -57,6 +57,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updater.controller.startUpdater()
     }
 
+    /// Without a place for them the app works as it does for someone who has no workspaces.
+    private func makeWorkspaceStore(_ log: DiagnosticLog) -> WorkspaceStore? {
+        do {
+            return try WorkspaceStore()
+        } catch {
+            log.error("Could not find a place for the workspaces", error)
+            return nil
+        }
+    }
+
     /// Opening the app again while it runs. This reaches the settings when the menu bar has no room for the cat (F19).
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         statusItemController?.showSettings()
@@ -68,11 +78,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let shelf, !updater.allowsQuit(with: shelf) {
             return .terminateCancel
         }
-        shelf?.viewController?.cancelZIPCreation()
+        shelf?.cats.forEach { $0.content?.cancelZIPCreation() }
         return resultTermination.requestQuit()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        shelf?.finishWorkspaces()
         storage?.removeAll()
     }
 }

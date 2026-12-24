@@ -23,6 +23,8 @@ final class ShelfCardPreview: NSView {
     var isMarked = false { didSet { if isMarked != oldValue { needsDisplay = true } } }
     /// The angle in degrees behind the cat, clockwise. The paper is in the middle there and has no caption.
     var tilt: CGFloat? { didSet { if tilt != oldValue { needsDisplay = true } } }
+    /// The size of the cat, which the paper behind it follows.
+    var tuckedScale: CGFloat = 1
 
     override var isFlipped: Bool { true }
 
@@ -92,6 +94,7 @@ final class ShelfCardPreview: NSView {
             let turn = NSAffineTransform()
             turn.translateX(by: bounds.midX, yBy: bounds.midY)
             turn.rotate(byDegrees: tilt)
+            turn.scale(by: tuckedScale)
             turn.translateX(by: -bounds.midX, yBy: -bounds.midY)
             turn.concat()
         }

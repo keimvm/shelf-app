@@ -1,16 +1,23 @@
 import Foundation
 
 struct GeneratedFile: Equatable, Sendable {
-    let id = UUID()
+    let id: UUID
     let url: URL
     let identity: FileIdentity?
     private(set) var isAvailable: Bool
     var cardPreview: String?
 
     init(url: URL, identity: FileIdentity? = nil) {
+        self.init(id: UUID(), url: url, identity: identity ?? FileIdentity(url))
+    }
+
+    /// The file that `id` already stands for. Without an identity it is gone.
+    init(id: UUID, url: URL, identity: FileIdentity?, cardPreview: String? = nil) {
+        self.id = id
         self.url = url
-        self.identity = identity ?? FileIdentity(url)
-        isAvailable = self.identity != nil
+        self.identity = identity
+        self.cardPreview = cardPreview
+        isAvailable = identity != nil
     }
 
     mutating func refresh() {
@@ -21,7 +28,7 @@ struct GeneratedFile: Equatable, Sendable {
 /// One entry on a shelf.
 enum ShelfItem: Identifiable, Equatable, Sendable {
     /// What a generated file was made from.
-    enum Kind: Equatable, Sendable {
+    enum Kind: String, Codable, Sendable {
         case promise, text, webURL
     }
 

@@ -1,4 +1,34 @@
 import Foundation
+import os
+
+/// A volume can finish looking up an original before the main thread accepts the answer. The cat must be able
+/// to release that access immediately as well as prevent later work from starting it again (F36).
+private final class PendingAccess: Sendable {
+    /// Nil once the cat has gone to sleep. Two overlapping checks can start access to the same URL.
+    private let urls = OSAllocatedUnfairLock<[UUID: URL]?>(initialState: [:])
+
+    func start(_ url: URL) -> UUID? {
+        urls.withLock { pending in
+            guard pending != nil, url.startAccessingSecurityScopedResource() else { return nil }
+            let token = UUID()
+            pending?[token] = url
+            return token
+        }
+    }
+
+    func take(_ token: UUID?) -> URL? {
+        guard let token else { return nil }
+        return urls.withLock { $0?.removeValue(forKey: token) }
+    }
+
+    func cancel() {
+        let remaining = urls.withLock { pending in
+            defer { pending = nil }
+            return pending
+        }
+        remaining?.values.forEach { $0.stopAccessingSecurityScopedResource() }
+    }
+}
 
 /// The items on the shelf, in the order they were put there.
 @MainActor final class Shelf {
@@ -9,9 +39,16 @@ import Foundation
 
     /// Security-scoped URLs resolved from bookmarks whose access is held while their item is on the shelf.
     private var accessedURLs: [ShelfItem.ID: URL] = [:]
+    private var pendingAccess = PendingAccess()
     private var openedDocuments: [ShelfItem.ID: OpenedDocument] = [:]
 
     private let volumes = VolumeQueues()
+    /// Items that stay for days outlive many saves of their originals, wherever those are made (F34).
+    private let followsSaves: Bool
+
+    init(followsSaves: Bool = false) {
+        self.followsSaves = followsSaves
+    }
 
     /// How long an answer can hold up the main thread: a look at the whole shelf, and something the user asked for.
     private static let glance = DispatchTimeInterval.milliseconds(250)
@@ -76,9 +113,9 @@ import Foundation
         removeForUndo(ids)?.items ?? []
     }
 
-    /// Items taken off together, with what putting them back needs. Their originals stay accessible while it lives.
+    /// Items taken off together, with what putting them back needs. Access lasts until undo expires or the cat sleeps.
     final class Removal {
-        let items: [ShelfItem]
+        private(set) var items: [ShelfItem]
         fileprivate let order: [ShelfItem.ID]
         fileprivate var accessedURLs: [ShelfItem.ID: URL] = [:]
         fileprivate var opened: Set<ShelfItem.ID> = []
@@ -90,6 +127,16 @@ import Foundation
 
         deinit {
             accessedURLs.values.forEach { $0.stopAccessingSecurityScopedResource() }
+        }
+
+        /// A sleeping workspace keeps its undo deadline but must reacquire access on undo.
+        func releaseAccess() {
+            accessedURLs.values.forEach { $0.stopAccessingSecurityScopedResource() }
+            accessedURLs.removeAll()
+            items = items.map { item in
+                guard case .file(let reference) = item else { return item }
+                return .file(FileReference(reference.record))
+            }
         }
     }
 
@@ -147,6 +194,31 @@ import Foundation
         return items.firstIndex { $0.id == restored.first?.id } ?? 0
     }
 
+    /// Takes over what another shelf gave up, with the access to the originals. `copies` replace files of this app.
+    func adopt(_ removal: Removal, replacing copies: [ShelfItem.ID: GeneratedFile]) {
+        accessedURLs.merge(removal.accessedURLs) { current, _ in current }
+        removal.accessedURLs.removeAll()
+        items += removal.items.map { item in
+            guard case .generated(let file, let kind) = item, let copy = copies[file.id] else { return item }
+            return .generated(copy, kind)
+        }
+        onChange?()
+        for case .file(let reference) in items where removal.opened.contains(reference.id) { observeSaves(of: reference) }
+    }
+
+    /// Puts back the items of an earlier run (F34). It does not wait for the originals, which are looked for meanwhile.
+    func load(_ saved: [ShelfItem]) {
+        items = saved
+        _ = refresh(saved.map(\.id)) { refreshed($0, within: .nanoseconds(0)) }
+    }
+
+    /// The cat has recorded its items and will look up its originals again when it wakes.
+    func putAway() {
+        onChange = nil
+        releaseAccess()
+        items.removeAll()
+    }
+
     /// Follows moved or renamed originals and marks those that cannot be used (F10), for display only.
     func refreshFiles() {
         _ = refresh(items.map(\.id), glanced(at:))
@@ -202,18 +274,18 @@ import Foundation
         let asked: FileReference
         let found: FileReference
         /// Access that was started for `found` and is not yet kept in `accessedURLs`.
-        let access: URL?
+        let access: UUID?
     }
 
     private func refreshed(_ current: [ShelfItem], within patience: DispatchTimeInterval) -> [ShelfItem] {
         let deadline = DispatchTime.now() + patience
         let checks = Dictionary(grouping: current.compactMap(\.original), by: volume(of:)).compactMap { volume, asked in
-            volumes.start(on: volume) { [accessedURLs] in
+            volumes.start(on: volume) { [accessedURLs, followsSaves, pendingAccess] in
                 asked.map { reference in
                     guard !reference.isAtKnownLocation else { return Answer(asked: reference, found: reference, access: nil) }
-                    var access: URL?
-                    let found = reference.refreshed { url in
-                        if accessedURLs[reference.id] != url, url.startAccessingSecurityScopedResource() { access = url }
+                    var access: UUID?
+                    let found = reference.refreshed(followingSaves: followsSaves) { url in
+                        if accessedURLs[reference.id] != url { access = pendingAccess.start(url) }
                     }
                     return Answer(asked: reference, found: found, access: access)
                 }
@@ -221,7 +293,12 @@ import Foundation
         }
         var found: [ShelfItem.ID: FileReference] = [:]
         for check in checks {
-            for answer in volumes.finish(check, by: deadline, otherwise: { [weak self] in self?.adopt($0) }) ?? [] {
+            let answers = volumes.finish(check, by: deadline) { [weak self, pendingAccess] answers in
+                guard let self else { return }
+                // After a quick sleep and wake, only retry items waiting for the volume.
+                adopt(self.pendingAccess === pendingAccess ? answers : [])
+            }
+            for answer in answers ?? [] {
                 keepAccess(of: answer)
                 found[answer.asked.id] = answer.found
             }
@@ -242,7 +319,11 @@ import Foundation
     }
 
     private func keepAccess(of answer: Answer) {
-        guard let access = answer.access else { return }
+        guard let access = pendingAccess.take(answer.access) else { return }
+        guard answer.found.isAvailable, answer.found.url == access else {
+            access.stopAccessingSecurityScopedResource()
+            return
+        }
         accessedURLs.updateValue(access, forKey: answer.asked.id)?.stopAccessingSecurityScopedResource()
     }
 
@@ -253,7 +334,7 @@ import Foundation
             // The item can have been removed or looked at again, or a save can have given it a newer reference.
             guard let index = current.firstIndex(where: { $0.id == answer.asked.id }),
                   [answer.asked, answer.asked.with(.unanswered)].contains(current[index].original) else {
-                answer.access?.stopAccessingSecurityScopedResource()
+                pendingAccess.take(answer.access)?.stopAccessingSecurityScopedResource()
                 continue
             }
             keepAccess(of: answer)
@@ -279,6 +360,8 @@ import Foundation
     }
 
     func releaseAccess() {
+        pendingAccess.cancel()
+        pendingAccess = PendingAccess()
         openedDocuments.values.forEach { NSFileCoordinator.removeFilePresenter($0) }
         openedDocuments.removeAll()
         accessedURLs.values.forEach { $0.stopAccessingSecurityScopedResource() }

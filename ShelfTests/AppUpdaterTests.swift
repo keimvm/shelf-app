@@ -59,4 +59,29 @@ struct AppUpdaterTests {
         updater.standardUserDriverWillFinishUpdateSession()
         #expect(updater.allowsQuit(with: shelf) { _ in .alertFirstButtonReturn })
     }
+    /// They are there again after the restart (F34).
+    @Test func whatTheWorkspacesHaveNeedsNoConfirmation() async throws {
+        let updater = AppUpdater()
+        let store = WorkspaceStore(folder: files.storage.root.appendingPathComponent("workspaces"))
+        let shelf = ShelfController(storage: files.storage, store: store)
+        shelf.show(near: .zero)
+        defer { shelf.hide() }
+        let cat = try #require(shelf.register())
+        cat.shelf.append([.generated(try cat.storage.write(Data("note".utf8), named: "note.txt"), .text)])
+        let sparkle = updater.controller.updater
+        #expect(updater.updaterShouldRelaunchApplication(sparkle))
+        #expect(updater.allowsQuit(with: shelf) { _ in .alertFirstButtonReturn })
+
+        // What is still on its way does not arrive any more.
+        let pending = try cat.reader.receive(["late.txt"], into: cat.shelf)
+        #expect(updater.updaterShouldRelaunchApplication(sparkle))
+        let cancelled = updater.allowsQuit(with: shelf) { alert in
+            #expect(alert.informativeText.contains("作業場の項目"))
+            return .alertFirstButtonReturn
+        }
+        #expect(!cancelled)
+        _ = try pending.writeNextFile()
+        await pending.deliver(to: cat.reader)
+        #expect(cat.shelf.items.count == 2)
+    }
 }

@@ -43,6 +43,24 @@ extension ShelfNotice {
             : "一時ファイルを保存できず、追加できませんでした。もう一度ドラッグしてください")
     }
 
+    /// Everything stays where it is then.
+    init(failedToRegister reason: WriteFailure) {
+        self.init(source: "作業場の登録の結果", message: reason == .full
+            ? "Mac の空き容量が足りず、作業場にできませんでした。空きを作り、もう一度試してください"
+            : "一時ファイルを移せず、作業場にできませんでした。もう一度試してください")
+    }
+
+    /// The app will try again before quitting.
+    init(failedToSaveWorkspaces reason: WriteFailure) {
+        self.init(source: "作業場の保存の結果", message: reason == .full
+            ? "Mac の空き容量が足りず、作業場の変更を保存できません。Okineko を終了する前に空きを作ってください"
+            : "作業場の変更を保存できません。このまま Okineko を終了すると、変更が失われることがあります")
+    }
+
+    static let unreadWorkspaces = ShelfNotice(
+        source: "作業場の読み込みの結果",
+        message: "前回までの作業場の一覧を読み込めませんでした。記録と中身は消さずに残してあります")
+
     init(failedToOpen name: String) {
         self.init(source: "原本を開く操作の結果", title: name, names: [name],
                   message: "開けませんでした。右クリックで Finder に表示し、そこから開いてください")

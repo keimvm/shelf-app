@@ -31,8 +31,7 @@ CHANGES = {
     "Shelf/App/AppDelegate.swift": [
         ("GlobalDragMonitor(sensitivity: { preferences.shakeSensitivity }", ", dragChangeCount: { Trial.dragChanges }"),
         ("        updater.controller.startUpdater()\n", "        Trial.start(shelf, dragMonitor)\n")],
-    "Shelf/Shelf/ShelfPanel.swift": [TRANSPARENT],
-    "Shelf/Shelf/PocketPanel.swift": [TRANSPARENT],
+    "Shelf/Shelf/OverlayPanel.swift": [TRANSPARENT],
     "Shelf/Shelf/ShelfQuickLookPanel.swift": [TRANSPARENT],
 }
 # What the product logs, by step of Trial.swift. Without these lines, finding nothing in the log would mean nothing.

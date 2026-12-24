@@ -139,6 +139,42 @@ struct FileReferenceTests {
         #expect(!time.isSame(as: timespec(tv_sec: 0, tv_nsec: 0)))
     }
 
+    /// What a shelf keeps for days is saved many times. At hand, a file in the place of another is still not the one that
+    /// was dropped (F10).
+    @Test func aSavedDocumentIsFollowedOnlyWhenAsked() throws {
+        let original = try files.makeFile("a.txt")
+        let reference = FileReference(url: original)
+        let draft = try files.makeFile("draft.txt", contents: "saved")
+        _ = try FileManager.default.replaceItemAt(original, withItemAt: draft)
+        #expect(refresh(reference).problem == .unverified)
+        let saved = reference.refreshed(followingSaves: true) { _ in }
+        #expect(saved.isAvailable && saved.id == reference.id && saved.identity != reference.identity)
+        #expect(try String(contentsOf: saved.url, encoding: .utf8) == "saved")
+
+        try FileManager.default.removeItem(at: original)
+        try Data("OTHER".utf8).write(to: original)
+        #expect(saved.refreshed(followingSaves: true) { _ in }.problem == .unverified)
+    }
+
+    @Test func aRecordLeadsBackToTheFileOnly() throws {
+        let original = try files.makeFile("a.txt")
+        let record = FileReference(url: original).record
+        let data = try JSONEncoder().encode(record)
+        let back = FileReference(try JSONDecoder().decode(FileReference.Record.self, from: data))
+        #expect(back.problem == .unanswered && back.record == record)
+        #expect(refresh(back).isAvailable && refresh(back).id == record.id)
+
+        // The bookmark leads to the file that has the place now.
+        let moved = directory.appendingPathComponent("moved.txt")
+        try FileManager.default.moveItem(at: original, to: moved)
+        Thread.sleep(forTimeInterval: 0.01)
+        try Data("OTHER".utf8).write(to: original)
+        let lost = refresh(back)
+        #expect(lost.problem == .unverified && lost.record == record)
+        try FileManager.default.removeItem(at: original)
+        #expect(refresh(lost).url.lastPathComponent == "moved.txt")
+    }
+
     @Test func accessIsStartedOnTheResolvedURL() throws {
         let reference = FileReference(url: try files.makeFile("a.txt"))
         var accessed: [URL] = []
