@@ -175,7 +175,76 @@ final class WorkspaceTests {
         #expect(restart().contents.entries == [entry])
     }
 
+    /// The app can quit between replacing the list and removing its recovery copy.
+    @Test func anOlderRecoveryNeverReplacesANewerList() throws {
+        let manager = FileManager.default
+        let store = WorkspaceStore(folder: folder)
+        let cat = cat("会社案内", in: store)
+        try save([cat], in: store)
+        let directory = try cat.storage.directory().deletingLastPathComponent()
+        let recovery = directory.appendingPathComponent("Recovery.json")
+        try manager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        defer { try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        cat.rename("途中")
+        #expect(throws: (any Error).self) { try save([cat], in: store) }
+        let pending = try Data(contentsOf: recovery)
+        try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        cat.rename("完了")
+        try save([cat], in: store)
+        #expect(!exists(recovery))
+        try pending.write(to: recovery)
+        let (next, contents) = restart()
+        #expect(contents.entries.map(\.workspace.name) == ["完了"])
+        try next.save(contents)
+        #expect(!exists(recovery))
+    }
+
+    @Test func aCrashAfterDeletionCleansOnlyWorkspacesCreatedAfterTheUnreadList() throws {
+        let store = WorkspaceStore(folder: folder)
+        let old = cat("会社案内", in: store)
+        let protected = try old.storage.write(Data("old".utf8), named: "old.txt")
+        try Data("{".utf8).write(to: list)
+        let next = restart().store
+        let later = cat("見積", in: next)
+        let disposable = try later.storage.write(Data("new".utf8), named: "new.txt")
+        later.shelf.append([.generated(disposable, .text)])
+        try save([later], in: next)
+        let restarted = restart().store
+        try save([], in: restarted)
+        #expect(exists(disposable.url))
+        _ = restart()
+        #expect(!exists(disposable.url))
+        #expect(try String(contentsOf: protected.url, encoding: .utf8) == "old")
+    }
+
+    @Test func aReplacementAtTheRecoveryPathIsNeitherOverwrittenNorRemoved() throws {
+        let manager = FileManager.default
+        let store = WorkspaceStore(folder: folder)
+        let cat = cat("会社案内", in: store)
+        try save([cat], in: store)
+        let directory = try cat.storage.directory().deletingLastPathComponent()
+        let recovery = directory.appendingPathComponent("Recovery.json")
+        try manager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        defer { try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        cat.rename("見積")
+        #expect(throws: (any Error).self) { try save([cat], in: store) }
+        try manager.removeItem(at: recovery)
+        try Data("OTHER".utf8).write(to: recovery)
+        #expect(throws: (any Error).self) { try save([cat], in: store) }
+        try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        #expect(throws: (any Error).self) { try save([cat], in: store) }
+        #expect(try String(contentsOf: recovery, encoding: .utf8) == "OTHER")
+    }
+
     // MARK: Originals
+
+    @Test func anOriginalWithoutAVolumeIDMustBeDroppedAgain() throws {
+        let record = FileReference(url: try files.makeFile("本文.md")).record
+        let unknown = FileReference.Record(id: record.id, path: record.path, bookmark: record.bookmark, identity: record.identity,
+                                           volume: nil, mountPoint: record.mountPoint)
+        let restored = FileReference(unknown).refreshed(followingSaves: true) { _ in Issue.record("unexpected access") }
+        #expect(restored.problem == .unverified)
+    }
 
     @Test func anOriginalThatWasMovedOrSavedMeanwhileIsFound() throws {
         let store = WorkspaceStore(folder: folder)

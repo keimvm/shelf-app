@@ -195,12 +195,16 @@ struct FileReference: Equatable, Sendable {
     /// The bookmark leads to whatever has the old path now, and only then to where the original has gone (verification.md
     /// §57). So it has to be shown that this is the same file.
     private func foundAgain(_ saved: Record, startAccess: (URL) -> Void) -> FileReference {
+        // A server without a UUID cannot be distinguished from another one at the same mount point.
+        guard let uuid = saved.volume else { return with(.unverified) }
         let resolved = resolveBookmark()?.url
         if let resolved { startAccess(resolved) }
         for place in [resolved, url].compactMap(\.self) {
             let found = FileReference(url: place, id: id)
-            guard let identity, let seen = found.identity, found.volume?.uuid == saved.volume else { continue }
-            if seen.isSameAfterRemount(as: identity) || found.isSaved(over: self, on: saved.volume) { return found }
+            // FAT32 can reuse both the number and the creation time for a different file (§46).
+            guard let identity, let seen = found.identity, let volume = found.volume, volume.uuid == uuid,
+                  volume.hasPersistentIDs else { continue }
+            if seen.isSameAfterRemount(as: identity) || found.isSaved(over: self, on: uuid) { return found }
         }
         if let mountPoint = saved.mountPoint, VolumeQueues.mountPoint(of: url) != mountPoint { return with(.disconnected) }
         return lost()
@@ -209,7 +213,7 @@ struct FileReference: Equatable, Sendable {
     /// Most apps save by putting a new file in the place of the old one. It has another number, but the creation time of
     /// the document stays (verification.md §57). So it does in a copy that Finder puts there.
     private func isSaved(over original: FileReference, on originalVolume: String?) -> Bool {
-        guard let identity, let earlier = original.identity, !identity.isDirectory, isAvailable, let volume else { return false }
+        guard let identity, let earlier = original.identity, !identity.isDirectory, isAvailable, let volume, let originalVolume else { return false }
         return volume.hasPersistentIDs && volume.uuid == originalVolume && url.path == original.url.path
             && identity.wasCreated(with: earlier)
     }

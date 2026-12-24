@@ -29,6 +29,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     var onUndo: (() -> Void)?
     /// Called when a drop arrives, before it is read.
     var onDrop: (() -> Void)?
+    /// Called after a successful drop, including the start of a File Promise.
+    var onAcceptedDrop: (() -> Void)?
     /// Called with the next (1) or the previous (-1) cat to use (F33).
     var onSwitch: ((Int) -> Void)?
     /// Called with what was done, to show it on the cat beside the one in use as well.
@@ -408,11 +410,13 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         beginOperation()
         isDropping = true
         defer { isDropping = false }
-        return reader.read(pasteboard, onSaveFailure: { failure = ShelfNotice(refusedDrop: $0) }) { [weak self, shelf, log] items in
+        let accepted = reader.read(pasteboard, onSaveFailure: { failure = ShelfNotice(refusedDrop: $0) }) { [weak self, shelf, log] items in
             log.info("Received", items.map(\.logName))
             let result = shelf.append(items)
             self?.confirm(result, done: self?.isDropping == true ? "追加" : "受信")
         }
+        if accepted { onAcceptedDrop?() }
+        return accepted
     }
 
     /// Drags all that can be handed over out of a picture of the cat (F6).

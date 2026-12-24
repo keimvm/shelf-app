@@ -16,7 +16,7 @@ extension ShelfController {
     private var others: [UUID] { cats.filter { $0 !== current }.map(\.id) }
 
     private var extras: [CatRow.Member] {
-        store == nil ? [] : cats.count > 1 || !resting.isEmpty ? [.newcomer, .box] : [.newcomer]
+        store == nil ? [] : cats.count > 1 || !sleeping.isEmpty ? [.newcomer, .box] : [.newcomer]
     }
 
     /// Beside `point`, on the side where all cats have room.
@@ -115,7 +115,7 @@ extension ShelfController {
         view.newcomer.isEnabled = canRegister
         view.newcomer.toolTip = canRegister
             ? takesOver ? "いま広げている項目を作業場に移す" : "空の作業場を作る" : "受信が終わると、作業場にできます"
-        view.box.sleepers = resting.map(\.workspace.coat)
+        view.box.sleepers = sleeping.map(\.coat)
     }
 
     func resetCompanyDrag() { cats.forEach { $0.resetDrag() } }
@@ -153,7 +153,7 @@ extension ShelfController {
         small.onPress = { [weak self, weak cat] in if let cat { self?.use(cat) } }
         small.onDrop = { [weak self, weak cat] board in
             guard let self, let cat else { return false }
-            return receive(board, on: cat)
+            return content(of: cat).receive(board)
         }
         small.papers.onDragOut = { [weak self, weak cat, weak small] event in
             guard let self, let cat, let small else { return }
@@ -213,11 +213,10 @@ extension ShelfController {
 
     // MARK: Sorting (F35)
 
-    /// Takes a drop on a cat that is not in use. That cat stays small, as the next thing can be for another one.
-    private func receive(_ board: NSPasteboard, on cat: Cat) -> Bool {
-        guard content(of: cat).receive(board) else { return false }
+    /// A shaken row goes after showing the result, whichever cat took the drop.
+    func didReceive(on cat: Cat) {
         isForDrag = false
-        guard case .called = company, cat !== current else { return true }
+        guard case .called = company else { return }
         delivery = Task { [weak self, weak cat, waits] in
             while let cat, cat.reader.pendingFileCount > 0 {
                 try? await Task.sleep(for: .milliseconds(200))
@@ -228,16 +227,15 @@ extension ShelfController {
             delivery = nil
             if case .called = company, cameForDrag, hasNothingToShow { hide() }
         }
-        return true
     }
 
     // MARK: Workspaces (F33)
 
     /// What lies on the open shelf becomes the workspace. Without anything there, or beside another workspace, it is empty.
     private var takesOver: Bool { current === hand && !hand.shelf.items.isEmpty }
-    private var canRegister: Bool { store != nil && (!takesOver || hand.reader.pendingFileCount == 0) }
+    private var canRegister: Bool { store != nil && current.reader.pendingFileCount == 0 }
 
-    private var names: [String] { cats.compactMap(\.workspace?.name) + resting.map(\.workspace.name) }
+    private var names: [String] { cats.compactMap(\.workspace?.name) + sleeping.map(\.name) }
 
     /// Makes a workspace and lets the user give it another name.
     @discardableResult
@@ -245,7 +243,7 @@ extension ShelfController {
         guard let store, canRegister else { return nil }
         // A file that is gone stays at hand, with what there is to say about it.
         let items = takesOver ? hand.shelf.refreshedItems(hand.shelf.items.map(\.id)).filter { $0.generatedFile?.isAvailable != false } : []
-        let taken = cats.compactMap(\.workspace?.coat) + resting.map(\.workspace.coat)
+        let taken = cats.compactMap(\.workspace?.coat) + sleeping.map(\.coat)
         let workspace = Workspace(name: Workspace.suggestedName(for: items, besides: names), coat: .next(besides: taken))
         let cat = Cat(workspace, storage: store.storage(for: workspace.id), grace: waits.handedOut)
         connect(cat)
@@ -358,27 +356,23 @@ extension ShelfController {
 
     /// Lets the cat of finished work sleep. It remembers what it has, but holds on to no original.
     func rest(_ cat: Cat) {
-        guard cat.isWorkspace, cat.reader.pendingFileCount == 0 else { return }
-        finishRemoval(of: cat)
+        guard cat.isWorkspace, cat.reader.pendingFileCount == 0, cats.contains(where: { $0 === cat }) else { return }
         cat.content?.cancelZIPCreation()
-        guard var entry = cat.entry else { return }
-        entry.workspace.restingSince = .now
-        resting.append(entry)
+        sleeping.append(cat)
         leave(cat)
+        cat.rest()
         updateCompany()
-        cat.shelf.onChange = nil
-        cat.shelf.releaseAccess()
+        if let content = viewController, content.cover != nil { showBox(in: content) }
         save()
     }
 
     /// Wakes a cat, which comes last in the row.
     func wake(_ id: UUID) {
-        guard let store, let index = resting.firstIndex(where: { $0.workspace.id == id }) else { return }
+        guard let index = sleeping.firstIndex(where: { $0.id == id }) else { return }
         var before = spots
         before[.cat(id)] = before[.box]
-        var entry = resting.remove(at: index)
-        entry.workspace.restingSince = nil
-        let cat = Cat(entry, storage: store.storage(for: id), grace: waits.handedOut)
+        let cat = sleeping.remove(at: index)
+        cat.wake()
         connect(cat)
         cats.append(cat)
         use(cat, from: before)
@@ -389,6 +383,10 @@ extension ShelfController {
         guard let content = viewController, isOpen else { return }
         finishNaming()
         guard content.cover == nil else { return content.cover = nil }
+        showBox(in: content)
+    }
+
+    private func showBox(in content: ShelfViewController) {
         let view = SleepingCatsView(resting.map { entry in
             SleepingCatsView.Sleeper(id: entry.workspace.id, name: entry.workspace.name, coat: entry.workspace.coat,
                                      count: entry.items.count, since: entry.workspace.restingSince ?? .now)
@@ -437,15 +435,16 @@ extension ShelfController {
         let contents = store.load()
         store.cleanUp(keeping: contents)
         for entry in contents.entries {
+            let cat = Cat(entry, storage: store.storage(for: entry.workspace.id), grace: waits.handedOut)
             guard entry.workspace.restingSince == nil else {
-                resting.append(entry)
+                sleeping.append(cat)
                 continue
             }
-            let cat = Cat(entry, storage: store.storage(for: entry.workspace.id), grace: waits.handedOut)
             connect(cat)
             cats.append(cat)
         }
         current = cats.first { $0.id == contents.current } ?? hand
+        if store.needsRecovery { saveLater() }
     }
 
     private var contents: WorkspaceStore.Contents {
@@ -463,24 +462,33 @@ extension ShelfController {
 
     /// Returns whether the disk has everything.
     @discardableResult
-    func save() -> Bool {
+    func save(reporting: Bool = true) -> Bool {
         savesLater = false
         guard let store else { return true }
         do {
             try store.save(contents)
+            if let saveProblem {
+                for cat in cats where cat.content?.failure == saveProblem { cat.content?.failure = nil }
+            }
+            saveProblem = nil
             hasToldSaveProblem = false
             return true
         } catch {
-            if !hasToldSaveProblem, isVisible, let viewController {
-                hasToldSaveProblem = true
-                viewController.failure = ShelfNotice(failedToSaveWorkspaces: WriteFailure(error))
-            }
+            saveProblem = ShelfNotice(failedToSaveWorkspaces: WriteFailure(error))
+            if reporting { showSaveProblem() }
             return false
         }
     }
 
+    /// A delayed write can fail after the user has put the shelf away.
+    func showSaveProblem() {
+        guard let saveProblem, !hasToldSaveProblem, isVisible, let viewController else { return }
+        hasToldSaveProblem = true
+        viewController.failure = saveProblem
+    }
+
     /// Writes down what is left to write, and deletes the files that no workspace has any more.
     func finishWorkspaces() {
-        if save() { store?.cleanUp(keeping: contents) }
+        if save(reporting: false) { store?.cleanUp(keeping: contents) }
     }
 }

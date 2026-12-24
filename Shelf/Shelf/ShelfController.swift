@@ -27,7 +27,8 @@ final class ShelfController {
     /// All cats that are awake, in their order. The black one is the first.
     var cats: [Cat]
     /// The workspaces in the box, as they were when they went to sleep (F36).
-    var resting: [WorkspaceStore.Entry] = []
+    var sleeping: [Cat] = []
+    var resting: [WorkspaceStore.Entry] { sleeping.compactMap(\.entry) }
     /// The cat that was used last. It is the big one, and the shelf shows what it has.
     var current: Cat
     /// Nil when there is no place for workspaces.
@@ -81,7 +82,7 @@ final class ShelfController {
     var isForDrag = false
     /// The same, until someone uses the shelf. A cat beside the one in use can get something after the drag.
     var cameForDrag = false
-    /// Waits until the user has seen that a small cat got something.
+    /// Waits until the user has seen which cat got something.
     var delivery: Task<Void, Never>? { willSet { delivery?.cancel() } }
     /// Looks whether the pointer is still at the called cats.
     var watch: Timer? { willSet { watch?.invalidate() } }
@@ -90,6 +91,7 @@ final class ShelfController {
     /// The cat on its way to the box.
     var carrying: CatDragSource?
     var savesLater = false
+    var saveProblem: ShelfNotice?
     var hasToldSaveProblem = false
     /// Hides a shelf that was emptied by hand and stayed up to offer the undo.
     private var delayedHide: DispatchWorkItem? {
@@ -153,6 +155,11 @@ final class ShelfController {
     /// screen comes over to `point`, folded, unless it or its open shelf is under it. The app is not activated (F4).
     /// The cats of the workspaces come along, behind it (F33).
     func show(near point: CGPoint) {
+        call(near: point)
+        showSaveProblem()
+    }
+
+    private func call(near point: CGPoint) {
         delayedHide = nil
         resetDrag()
         cameForDrag = false
@@ -207,6 +214,7 @@ final class ShelfController {
         // Under the shelf, which comes after it.
         showCompany(from: before)
         motion.open(panel)
+        showSaveProblem()
     }
 
     /// Puts the items back into the cat, which stays.
@@ -232,7 +240,7 @@ final class ShelfController {
     /// Shows the shelf for a shaken drag, which ends with `dragEnded(at:)` (F3).
     func showForDrag(near point: CGPoint) {
         let opens = !isVisible
-        show(near: point)
+        call(near: point)
         isForDrag = opens
         cameForDrag = opens
     }
@@ -373,6 +381,9 @@ final class ShelfController {
         content.onUndo = { [weak self, weak cat] in if let cat { self?.undoRemoval(on: cat) } }
         // A drop can still arrive after its drag has ended and the shelf has begun to close.
         content.onDrop = { [weak self] in self?.appear() }
+        content.onAcceptedDrop = { [weak self, weak cat] in
+            if let cat { self?.didReceive(on: cat) }
+        }
         content.onSizeChange = { [weak self, weak cat] in
             guard let self, let cat, cat === current, let area else { return }
             if isOpen { fitCards(in: area.height) }

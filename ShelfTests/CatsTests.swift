@@ -189,15 +189,16 @@ final class CatsTests {
         #expect(texts(in: content.view).contains { $0.contains("作業場") })
     }
 
-    @Test func filesOnTheirWayComeFirst() async throws {
+    @Test(arguments: [false, true])
+    func filesOnTheirWayComeFirst(alreadyHasItems: Bool) async throws {
         controller.unfold(near: point)
-        hand.shelf.append([try original("a.txt")])
+        if alreadyHasItems { hand.shelf.append([try original("a.txt")]) }
         let pending = try hand.reader.receive(["late.txt"], into: hand.shelf)
         #expect(!row.newcomer.isEnabled && controller.register() == nil)
         _ = try pending.writeNextFile()
         await pending.deliver(to: hand.reader)
         #expect(row.newcomer.isEnabled)
-        #expect(controller.register()?.shelf.items.count == 2)
+        #expect(controller.register()?.shelf.items.count == (alreadyHasItems ? 2 : 1))
     }
 
     // MARK: Calling and switching
@@ -316,6 +317,24 @@ final class CatsTests {
         #expect(cat.shelf.items.count == 2 && controller.current === hand)
     }
 
+    @Test func aReceiverCanReadAfterTheCatHasSleptAndTheCardIsGone() throws {
+        let cat = try makeCat("first")
+        controller.show(near: point)
+        let drag = try content.drag(content.pocket.papers)
+        let url = try #require((drag.writers.first as? NSURL) as URL?)
+        drag.end(.copy)
+        controller.rest(cat)
+        controller.wake(cat.id)
+        try #require(controller.current.id == cat.id)
+        try #require(controller.shelf.items.first?.url == url)
+        try #require(FileManager.default.fileExists(atPath: url.path))
+        controller.clear()
+        controller.finishRemoval()
+        #expect(try String(contentsOf: url, encoding: .utf8) == "first")
+        controller.finishWorkspaces()
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+
     // MARK: Sorting
 
     private func drop(_ text: String, on cat: Cat) throws {
@@ -345,6 +364,23 @@ final class CatsTests {
         #expect(texts(in: cats[0].small).contains("1件追加"))
         #expect(controller.current === cats[1] && controller.isVisible && !controller.isOpen)
         // They go when it has been seen where the text went.
+        await controller.delivery?.value
+        #expect(!controller.isVisible)
+    }
+
+    @Test func aDropOnTheBigWorkspaceAlsoEndsTheShake() async throws {
+        let cat = try makeCat("first")
+        controller.showForDrag(near: point)
+        let target = content.pocket
+        clipboard.board.clearContents()
+        clipboard.board.setString("note", forType: .string)
+        let drag = TestDrag(clipboard.board, at: target.face.center, sequence: 1)
+        try #require(target.draggingEntered(drag) == .copy)
+        try #require(target.performDragOperation(drag))
+        target.draggingEnded(drag)
+        controller.dragEnded(at: try middle(of: target))
+        try #require(cat.shelf.items.count == 2)
+        #expect(controller.isVisible)
         await controller.delivery?.value
         #expect(!controller.isVisible)
     }
@@ -404,17 +440,53 @@ final class CatsTests {
         #expect(try controller.shelf.items.first?.generatedFile?.readText() == "会社案内")
     }
 
+    @Test func theOpenBoxShowsAnotherCatAsSoonAsItArrives() async throws {
+        let first = try makeCat("first")
+        try makeCat("second")
+        controller.unfold(near: point)
+        controller.toggleBox()
+        try #require(content.cover != nil)
+        let drag = TestDrag(clipboard.board, at: .zero, sequence: 1)
+        drag.draggingSource = CatDragSource(id: first.id) {}
+        try #require(row.box.draggingEntered(drag) == .move && row.box.performDragOperation(drag))
+        try await Task.sleep(for: .milliseconds(50))
+        try #require(controller.resting.first?.workspace.id == first.id)
+        let cover = try #require(content.cover)
+        #expect(cover.descendants.contains { $0.accessibilityLabel()?.hasPrefix("first、") == true })
+        #expect(!texts(in: cover).contains("箱は空です"))
+    }
+
     @Test func aCatWaitsForItsFilesBeforeItSleeps() async throws {
         let cat = try makeCat("会社案内")
         let pending = try cat.reader.receive(["late.txt"], into: cat.shelf)
         controller.unfold(near: point)
         #expect(!row.box.accepts(cat.id) && !row.box.accepts(hand.id))
+        #expect(!row.newcomer.isEnabled && controller.register() == nil)
         controller.rest(cat)
         controller.delete(cat)
         #expect(controller.cats.count == 2)
         _ = try pending.writeNextFile()
         await pending.deliver(to: cat.reader)
-        #expect(row.box.accepts(cat.id) && cat.shelf.items.count == 2)
+        #expect(row.box.accepts(cat.id) && row.newcomer.isEnabled && cat.shelf.items.count == 2)
+    }
+
+    @Test func puttingTheCatInTheBoxKeepsTheUndo() throws {
+        let cat = try makeCat("restoreLater")
+        controller.unfold(near: point)
+        let url = try #require(cat.shelf.items.first?.url)
+        controller.clear()
+        try #require(controller.undoCount == 1)
+        controller.rest(cat)
+        controller.wake(cat.id)
+        #expect(controller.undoCount == 1)
+        controller.undoRemoval()
+        #expect(controller.shelf.items.first?.url == url)
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        controller.clear()
+        controller.rest(cat)
+        controller.finishRemoval(of: cat)
+        controller.wake(cat.id)
+        #expect(controller.undoCount == 0 && !FileManager.default.fileExists(atPath: url.path))
     }
 
     @Test func onlyAnEmptyWorkspaceCanBeDoneAwayWith() throws {
@@ -464,6 +536,29 @@ final class CatsTests {
         #expect(controller.cats.last?.shelf.items.isEmpty == true && !FileManager.default.fileExists(atPath: url.path))
     }
 
+    @Test func aNewTextWithTheSameNameBelongsOnlyToItsOwnCard() throws {
+        controller.unfold(near: point)
+        let cat = try #require(controller.register())
+        controller.finishNaming()
+        let original = try clipboard.dropText("header\nBEFORE", into: cat.shelf, using: cat.reader)
+        try #require(controller.save())
+        try FileManager.default.removeItem(at: original.url)
+        let later = try clipboard.dropText("header\nDIFFERENT", into: cat.shelf, using: cat.reader)
+        try #require(original.url == later.url)
+        try #require(cat.shelf.items[0].isAvailable == false)
+        restart()
+        try #require(controller.current.id == cat.id)
+        let restored = controller.shelf.items
+        try #require(restored.count == 2 && restored[0].id == original.id && restored[1].id == later.id)
+        #expect(!restored[0].isAvailable)
+        #expect(throws: (any Error).self) { try restored[0].generatedFile?.readText() }
+        controller.remove([original.id])
+        controller.finishRemoval()
+        let remaining = try #require(controller.shelf.refreshedItem(id: later.id))
+        #expect(remaining.isAvailable)
+        #expect(try remaining.generatedFile?.readText() == "header\nDIFFERENT")
+    }
+
     @Test func aFullDiskIsToldOnce() throws {
         let cat = try makeCat("会社案内")
         controller.show(near: point)
@@ -475,6 +570,64 @@ final class CatsTests {
         #expect(!controller.save() && content.failure == nil)
         try FileManager.default.removeItem(at: folder)
         #expect(controller.save())
+    }
+
+    @Test func aHiddenSaveFailureIsReportedAndRecovered() async throws {
+        let cat = try makeCat("persisted")
+        try #require(controller.save())
+        controller.unfold(near: point)
+        let note = try clipboard.dropText("not saved", into: cat.shelf, using: cat.reader)
+        let url = note.url
+        let manager = FileManager.default
+        try manager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        defer { try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        controller.hide()
+        try await Task.sleep(for: .milliseconds(800))
+        try #require(controller.saveProblem != nil)
+        controller.unfold(near: point)
+        #expect(content.failure == controller.saveProblem)
+        controller.hide()
+        let updater = AppUpdater()
+        for updating in [false, true] {
+            if updating { try #require(updater.updaterShouldRelaunchApplication(updater.controller.updater)) }
+            let allows = updater.allowsQuit(with: controller) { alert in
+                #expect(alert.messageText.contains("保存できません"))
+                #expect(alert.buttons.first?.title == "キャンセル" && alert.buttons.first?.keyEquivalent == "\r")
+                #expect(alert.buttons.last?.title == (updating ? "再起動してアップデート" : "このまま終了"))
+                return .alertFirstButtonReturn
+            }
+            #expect(!allows)
+        }
+        // A forced termination can still happen. Only the directory with the files was writable.
+        controller.finishWorkspaces()
+        try #require(manager.fileExists(atPath: url.path))
+        try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        let loaded = Self.start(files.storage, in: folder)
+        #expect(loaded.shelf.items.contains(where: { $0.id == note.id }))
+        #expect(try String(contentsOf: url, encoding: .utf8) == "not saved")
+        #expect(loaded.save())
+        #expect(loaded.store?.needsRecovery == false)
+        #expect(Self.start(files.storage, in: folder).shelf.items.map(\.id) == cat.shelf.items.map(\.id))
+    }
+
+    @Test func aListPutAsideDoesNotPreventCleaningUpLaterWorkspaces() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("{".utf8).write(to: folder.appendingPathComponent("Workspaces.json"))
+        restart()
+        try #require(controller.store?.hasUnreadList == true)
+        let cat = try makeCat("afterUnread")
+        controller.show(near: point)
+        let url = try #require(cat.shelf.items.first?.url)
+        let drag = try content.drag(content.pocket.papers)
+        drag.end(.copy)
+        controller.clear()
+        controller.delete(cat)
+        try #require(controller.cats.count == 1)
+        try #require(FileManager.default.fileExists(atPath: url.path))
+        restart()
+        #expect(!FileManager.default.fileExists(atPath: url.path), "known disposable file should be cleaned at quit")
+        restart()
+        #expect(!FileManager.default.fileExists(atPath: url.path), "still present two launches after deletion")
     }
 
     /// The menu bar shows and empties what is at hand, whichever cat is in use.

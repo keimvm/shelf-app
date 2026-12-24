@@ -75,6 +75,8 @@ extension GeneratedFile {
         let id: UUID
         /// In the folder of the workspace.
         let path: String
+        /// A later text or link can have the same file name.
+        let identity: FileIdentity.Record?
         let kind: ShelfItem.Kind
         let cardPreview: String?
     }

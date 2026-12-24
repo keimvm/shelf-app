@@ -16,6 +16,8 @@ enum Workspaces {
             fflush(stdout)
             // Once its writer has quit, a pasteboard cannot extend sandbox access (verification.md §44).
             _ = readLine()
+        case "date":
+            try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: arguments[1])
         case "save":
             // As NSDocument and most editors do it.
             let url = URL(fileURLWithPath: arguments[1])
@@ -33,6 +35,7 @@ enum Workspaces {
         struct Item: Encodable { let name: String, problem: String?, text: String? }
         struct Cat: Encodable { let name: String, items: [Item], path: String }
         let current: String, cats: [Cat], resting: [String]
+        var couldReadWhileResting: Bool?
     }
 
     @MainActor
@@ -42,6 +45,7 @@ enum Workspaces {
         let storage = try TemporaryStorage()
         storage.removeAll()
         let controller = ShelfController(storage: storage, store: try WorkspaceStore())
+        var couldReadWhileResting: Bool?
         switch arguments[0] {
         case "register":
             for name in arguments.dropFirst() {
@@ -59,6 +63,18 @@ enum Workspaces {
             // Left at hand, this one does not come back.
             controller.hand.shelf.append([.generated(try storage.write(Data("手元".utf8), named: "手元.txt"), .text)])
         case "rest": controller.rest(controller.cats[1])
+        case "undo":
+            let cat = controller.current
+            let url = URL(fileURLWithPath: arguments[1])
+            // Remove an original whose bookmark has already granted access.
+            let item = cat.shelf.items[0]
+            guard cat.shelf.refreshedItem(id: item.id)?.isAvailable == true, (try? Data(contentsOf: url)) != nil
+            else { fatalError("原本を読み取れません") }
+            controller.remove([item.id])
+            controller.rest(cat)
+            couldReadWhileResting = (try? Data(contentsOf: url)) != nil
+            controller.wake(cat.id)
+            controller.undoRemoval()
         case "wake": controller.wake(controller.resting[0].workspace.id)
         case "forget":
             for cat in controller.cats.dropFirst() {
@@ -75,7 +91,11 @@ enum Workspaces {
                            text: item.isAvailable ? try? String(contentsOf: item.url, encoding: .utf8) : nil)
             }, path: cat.storage.root.path)
         }
-        let shown = Shown(current: controller.current.name, cats: cats, resting: controller.resting.map(\.workspace.name))
+        if arguments[0] == "rest" {
+            couldReadWhileResting = (try? Data(contentsOf: URL(fileURLWithPath: arguments[1]))) != nil
+        }
+        let shown = Shown(current: controller.current.name, cats: cats, resting: controller.resting.map(\.workspace.name),
+                          couldReadWhileResting: couldReadWhileResting)
         FileHandle.standardOutput.write(try JSONEncoder().encode(shown) + Data("\n".utf8))
         guard readLine() != nil else { return }
         controller.finishWorkspaces()

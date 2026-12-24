@@ -119,17 +119,48 @@ with running(app, "show") as shown:
 update = application("2")
 with running(update, "show", crash=True) as shown:
     check("更新した版でも読める", contents(shown)[first], after)
-with running(update, "rest", crash=True) as shown:
+with running(update, "rest", originals / "そのまま.txt", crash=True) as shown:
+    check("起動直後に箱に入れると遅れて届いた原本へのアクセス権も手放す", shown["couldReadWhileResting"], False)
     check("箱に入れる", (list(contents(shown)), shown["resting"]), (["手元", second], [first]))
 with running(update, "wake") as shown:
     check("強制終了の後に箱から起こす", (list(contents(shown)), shown["resting"], shown["current"]), (["手元", second, first], [], first))
     check("起こした猫の中身", contents(shown)[first], after)
+with running(update, "undo", originals / "そのまま.txt") as shown:
+    check("取り消し待ちの原本も箱に入れると読めない", shown["couldReadWhileResting"], False)
+    check("起こして元に戻すと原本を再び読める", contents(shown)[first], after)
 with running(update, "forget") as shown:
     check("なくす", list(contents(shown)), ["手元"])
 check("なくした作業場のフォルダ", [str(folders[name]) for name in (first, second) if folders[name].exists()], [])
 check("原本", {file.name: file.read_text() for file in originals.rglob("*.txt")},
       {"そのまま.txt": "そのまま", "改名後.txt": "改名", "移動.txt": "移動", "保存.txt": "保存後", "上書き.txt": "上書き後",
        "差し替え.txt": "別のファイル", "見積.txt": "見積"})
+
+# Give the two files the same creation time. FAT32 also reuses the file number.
+volume = work / "volume"
+volume.mkdir()
+image = work / "trial.dmg"
+subprocess.run(["hdiutil", "create", "-quiet", "-size", "64m", "-fs", "MS-DOS FAT32",
+                "-volname", "OKN" + uuid.uuid4().hex[:6], image], check=True)
+subprocess.run(["hdiutil", "attach", "-nobrowse", "-mountpoint", volume, image], check=True)
+try:
+    sample = volume / "sample.txt"
+    sample.write_text("ORIGINAL")
+    subprocess.run([binary, "date", sample], check=True)
+    old = sample.stat()
+    with handing(first, sample), running(update, "register", first) as shown:
+        check("FAT32 の原本を登録", contents(shown)[first][0][2], "ORIGINAL")
+    sample.unlink()
+    sample.write_text("REPLACEMENT")
+    subprocess.run([binary, "date", sample], check=True)
+    new = sample.stat()
+    check("FAT32 でファイル番号と作成日時が一致", (new.st_ino, new.st_birthtime), (old.st_ino, old.st_birthtime))
+    with running(update, "show") as shown:
+        check("FAT32 の別ファイルを読まず置き直しを求める", contents(shown)[first][0], ("sample.txt", "unverified", None))
+    with running(update, "forget") as shown:
+        check("試験用の作業場を片付ける", list(contents(shown)), ["手元"])
+    check("差し替えたファイルの中身", sample.read_text(), "REPLACEMENT")
+finally:
+    subprocess.run(["hdiutil", "detach", volume], check=True)
 
 if failures:
     raise SystemExit("\n".join(failures))

@@ -51,20 +51,30 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, @MainActor SPUStandardUser
     func allowsQuit(
         with shelf: ShelfController, present: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
     ) -> Bool {
-        guard restart == .requested else { return restart == .idle }
+        guard restart != .confirming else { return false }
+        let updating = restart == .requested
         defer { restart = .idle }
-        // The workspaces are there again after the restart, except for what is still on its way to them (F34).
-        guard !shelf.hand.shelf.items.isEmpty || shelf.cats.contains(where: { $0.reader.pendingFileCount > 0 }) else { return true }
+        shelf.finishNaming()
+        let saved = shelf.save(reporting: false)
+        let temporary = !shelf.hand.shelf.items.isEmpty || shelf.cats.contains(where: { $0.reader.pendingFileCount > 0 })
+        guard !saved || updating && temporary else { return true }
 
         restart = .confirming
         let alert = NSAlert()
-        let hasWorkspaces = shelf.cats.count > 1
-        alert.messageText = hasWorkspaces ? "手元を空にして Okineko を再起動しますか？" : "シェルフを空にして Okineko を再起動しますか？"
-        alert.informativeText = hasWorkspaces
-            ? "アップデートのために再起動すると、手元の項目と受信中のファイルは失われます。作業場の項目と元のファイルは残ります。"
-            : "アップデートのために再起動すると、シェルフの項目と受信中のファイルは失われます。元のファイルは残ります。"
+        if !saved {
+            alert.messageText = "作業場の変更を保存できませんでした"
+            alert.informativeText = "このまま終了すると、保存できなかった変更が失われることがあります。"
+                + (temporary ? "手元の項目と受信中のファイルも失われます。" : "")
+                + "キャンセルして保存先や Mac の空き容量を確認してください。"
+        } else {
+            let hasWorkspaces = shelf.cats.count > 1
+            alert.messageText = hasWorkspaces ? "手元を空にして Okineko を再起動しますか？" : "シェルフを空にして Okineko を再起動しますか？"
+            alert.informativeText = hasWorkspaces
+                ? "アップデートのために再起動すると、手元の項目と受信中のファイルは失われます。作業場の項目と元のファイルは残ります。"
+                : "アップデートのために再起動すると、シェルフの項目と受信中のファイルは失われます。元のファイルは残ります。"
+        }
         alert.addButton(withTitle: "キャンセル").keyEquivalent = "\r"
-        alert.addButton(withTitle: "再起動してアップデート")
+        alert.addButton(withTitle: updating ? "再起動してアップデート" : "このまま終了")
         return present(alert) == .alertSecondButtonReturn
     }
 }

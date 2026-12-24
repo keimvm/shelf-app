@@ -10,6 +10,8 @@ final class Cat {
     /// Nil for what is at hand.
     private(set) var workspace: Workspace?
     let id: UUID
+    /// While asleep only the record, undo and protection of handed-out files are needed.
+    private var sleepingItems: [SavedItem]?
 
     /// The open shelf and the big picture of the cat. It is made only for a cat that is used or gets something.
     var content: ShelfViewController?
@@ -76,23 +78,43 @@ final class Cat {
     /// Brings back a workspace from an earlier run. Its originals are looked for meanwhile.
     convenience init(_ entry: WorkspaceStore.Entry, storage: TemporaryStorage, grace: TimeInterval) {
         self.init(entry.workspace, storage: storage, grace: grace)
-        shelf.load(entry.items.map { item in
+        sleepingItems = entry.items
+        if entry.workspace.restingSince == nil { wake() }
+    }
+
+    func rest() {
+        sleepingItems = entry?.items
+        workspace?.restingSince = .now
+        shelf.putAway()
+        removal?.releaseAccess()
+        content = nil
+        updateSmall()
+    }
+
+    func wake() {
+        guard let sleepingItems else { return }
+        self.sleepingItems = nil
+        workspace?.restingSince = nil
+        shelf.load(sleepingItems.map { item in
             switch item {
             case .original(let record): return .file(FileReference(record))
             case .generated(let record):
-                let (url, identity) = storage.recordedFile(at: record.path)
+                let (url, owned) = storage.recordedFile(at: record.path)
+                let identity = owned?.record == record.identity ? owned : nil
                 return .generated(GeneratedFile(id: record.id, url: url, identity: identity, cardPreview: record.cardPreview), record.kind)
             }
         })
+        updateSmall()
     }
 
     var entry: WorkspaceStore.Entry? {
         guard let workspace else { return nil }
-        return WorkspaceStore.Entry(workspace: workspace, items: shelf.items.map { item in
+        return WorkspaceStore.Entry(workspace: workspace, items: sleepingItems ?? shelf.items.map { item in
             switch item {
             case .file(let reference): .original(reference.record)
             case .generated(let file, let kind):
-                .generated(GeneratedFile.Record(id: file.id, path: storage.path(of: file.url), kind: kind, cardPreview: file.cardPreview))
+                .generated(GeneratedFile.Record(id: file.id, path: storage.path(of: file.url), identity: file.identity?.record,
+                                                kind: kind, cardPreview: file.cardPreview))
             }
         })
     }
