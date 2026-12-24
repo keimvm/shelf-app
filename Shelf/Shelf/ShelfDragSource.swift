@@ -5,15 +5,17 @@ import AppKit
 final class ShelfDragSource: NSObject, NSDraggingSource {
     let announcement: String
     /// The items of the shelf that the drag carries. The result of a tool has none.
+    let items: [ShelfItem]
     let ids: [ShelfItem.ID]
     /// Another cat has taken the items, so nothing has left the app.
     var wentToCat = false
     /// Called when the session ends with the operation the destination performed (empty if none).
     private let onEnd: (ShelfDragSource, NSDragOperation) -> Void
 
-    init(announcement: String, ids: [ShelfItem.ID] = [], onEnd: @escaping (ShelfDragSource, NSDragOperation) -> Void) {
+    init(announcement: String, items: [ShelfItem] = [], onEnd: @escaping (ShelfDragSource, NSDragOperation) -> Void) {
         self.announcement = announcement
-        self.ids = ids
+        self.items = items
+        ids = items.map(\.id)
         self.onEnd = onEnd
     }
 
@@ -26,7 +28,7 @@ final class ShelfDragSource: NSObject, NSDraggingSource {
 
     func operationMask(for context: NSDraggingContext) -> NSDragOperation {
         // Text fields of this app take files, but not with an operation that they do not know.
-        context == .outsideApplication ? .copy : ids.isEmpty ? [] : .private
+        context == .outsideApplication ? .copy : items.isEmpty ? [] : .private
     }
 
     func end(_ operation: NSDragOperation) {

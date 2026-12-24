@@ -95,9 +95,9 @@ final class ShelfController {
     var savesLater = false
     var saveProblem: ShelfNotice?
     var hasToldSaveProblem = false
-    /// Hides a shelf that was emptied by hand and stayed up to offer the undo.
-    private var delayedHide: DispatchWorkItem? {
-        willSet { delayedHide?.cancel() }
+    /// An earlier undo expiring must not cut short the confirmation of a move.
+    private var delayedHide: (work: DispatchWorkItem, forUndo: Bool)? {
+        willSet { delayedHide?.work.cancel() }
     }
 
     init(storage: TemporaryStorage, transfers: ResultTransfers = ResultTransfers(), waits: Waits = Waits(),
@@ -300,14 +300,14 @@ final class ShelfController {
             DispatchQueue.main.asyncAfter(deadline: .now() + waits.undo) { [weak self, weak cat, weak next] in
                 if let next, let cat, cat.removal === next { self?.finishRemoval(of: cat) }
             }
-            if next.items.contains(where: { $0.generatedFile != nil }) { hideLaterIfEmpty(cat) }
+            if next.items.contains(where: { $0.generatedFile != nil }) { hideLaterIfEmpty(cat, forUndo: true) }
         }
         hideIfEmpty(cat)
     }
 
     /// Hides an emptied shelf after a while, as there is something to see or to press on it.
-    func hideLaterIfEmpty(_ cat: Cat) {
-        if hidesWhenEmpty, cat === hand, cat === current, cat.shelf.items.isEmpty, isVisible { hideLater() }
+    func hideLaterIfEmpty(_ cat: Cat, forUndo: Bool) {
+        if hidesWhenEmpty, cat === hand, cat === current, cat.shelf.items.isEmpty, isVisible { hideLater(forUndo: forUndo) }
     }
 
     func clear() { clear(current) }
@@ -329,21 +329,21 @@ final class ShelfController {
     func finishRemoval(of cat: Cat) {
         if let removal = cat.removal { cat.handedOut.discard(removal.items.compactMap(\.generatedFile)) }
         cat.removal = nil
-        if cat === hand, delayedHide != nil {
+        if cat === hand, delayedHide?.forUndo == true {
             delayedHide = nil
             hideIfEmpty(cat)
         }
     }
 
-    private func hideLater() {
+    private func hideLater(forUndo: Bool) {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             // Hidden under someone's hands, the shelf would leave the next click or key to the app behind it (P2).
-            if contains(pointer()) || viewController?.focus.isShown == true { return hideLater() }
+            if contains(pointer()) || viewController?.focus.isShown == true { return hideLater(forUndo: forUndo) }
             delayedHide = nil
             hideIfEmpty(hand)
         }
-        delayedHide = work
+        delayedHide = (work, forUndo)
         DispatchQueue.main.asyncAfter(deadline: .now() + waits.emptied, execute: work)
     }
 

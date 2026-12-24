@@ -188,7 +188,7 @@ extension ShelfController {
             return content(of: cat).receive(board)
         }
         small.acceptsItems = { [weak self, weak cat] ids in cat.map { self?.canMove(ids, to: $0) == true } ?? false }
-        small.onItems = { [weak self, weak cat] ids in cat.map { self?.move(ids, to: $0) == true } ?? false }
+        small.onItems = { [weak self, weak cat] items in cat.map { self?.move(items, to: $0) == true } ?? false }
         small.onTargeted = { [weak self] in self?.spreadLater() }
         small.papers.onDragOut = { [weak self, weak cat, weak small] event in
             guard let self, let cat, let small else { return }
@@ -279,9 +279,15 @@ extension ShelfController {
 
     /// Lets another cat have the items, after the ones that it has. Returns whether it got any.
     @discardableResult
-    func move(_ ids: [ShelfItem.ID], to cat: Cat) -> Bool {
+    func move(_ offered: [ShelfItem], to cat: Cat) -> Bool {
+        let ids = offered.map(\.id)
         guard let source = owner(of: ids), source !== cat, cats.contains(where: { $0 === cat }) else { return false }
-        let items = movable(ids, of: source)
+        // A save can give the same card a different file while the drag or menu is in progress.
+        let current = source.shelf.refreshedItems(ids).byID
+        let items = offered.compactMap { item -> ShelfItem? in
+            guard item.isAvailable, let now = current[item.id], now.isAvailable, now.identity == item.identity else { return nil }
+            return now
+        }
         guard !items.isEmpty else { return false }
         let result: Shelf.AppendResult
         do {
@@ -294,15 +300,9 @@ extension ShelfController {
         content(of: cat).confirmMove(result)
         // Until the list on the disk has the copies, only the files before them would be found after a crash.
         if save() { source.handedOut.discard(items.compactMap(\.generatedFile)) }
-        hideLaterIfEmpty(source)
+        hideLaterIfEmpty(source, forUndo: false)
         didReceive(on: cat)
         return true
-    }
-
-    /// The items in the order of `ids`. A file that is gone stays where it was, with what there is to say about it.
-    private func movable(_ ids: [ShelfItem.ID], of cat: Cat) -> [ShelfItem] {
-        let byID = cat.shelf.refreshedItems(ids).byID
-        return ids.compactMap { byID[$0] }.filter { $0.generatedFile?.isAvailable != false }
     }
 
     /// The items with copies of the files that Okineko made. Nothing has changed if that does not work, and a receiver can
@@ -326,7 +326,7 @@ extension ShelfController {
 
     private func take(_ items: [ShelfItem], as copies: [ShelfItem], from source: Cat, to cat: Cat) -> Shelf.AppendResult {
         guard let removal = source.shelf.removeForUndo(items.map(\.id)) else { return .init() }
-        return cat.shelf.adopt(removal, as: copies)
+        return cat.shelf.append(copies, takingOver: removal)
     }
 
     // MARK: Workspaces (F33)
@@ -341,7 +341,10 @@ extension ShelfController {
     @discardableResult
     func register() -> Cat? {
         guard let store, canRegister else { return nil }
-        let items = takesOver ? movable(hand.shelf.items.map(\.id), of: hand) : []
+        // Registering the whole shelf also keeps the cards of originals that cannot be reached (F33).
+        let items = takesOver ? hand.shelf.refreshedItems(hand.shelf.items.map(\.id)).filter {
+            $0.generatedFile?.isAvailable != false
+        } : []
         let taken = cats.compactMap(\.workspace?.coat) + sleeping.map(\.coat)
         let workspace = Workspace(name: Workspace.suggestedName(for: items, besides: names), coat: .next(besides: taken))
         let cat = Cat(workspace, storage: store.storage(for: workspace.id), grace: waits.handedOut)
@@ -512,11 +515,15 @@ extension ShelfController {
         }
         content.onStatus = { [weak cat] in cat?.updateSmall() }
         content.acceptsItems = { [weak self, weak cat] ids in cat.map { self?.canMove(ids, to: $0) == true } ?? false }
-        content.onItems = { [weak self, weak cat] ids in cat.map { self?.move(ids, to: $0) == true } ?? false }
+        content.onItems = { [weak self, weak cat] items in cat.map { self?.move(items, to: $0) == true } ?? false }
         content.otherCats = { [weak self, weak cat] in
             guard let self, let cat else { return [] }
-            return cats.filter { $0 !== cat }.map { other in
-                (other.name, { [weak self, weak other] ids in if let other { self?.move(ids, to: other) } })
+            // The open row keeps the hand first, then the workspaces in this order.
+            let numberWorkspaces = Set(cats.map(\.name)).count != cats.count
+            return cats.enumerated().compactMap { index, other in
+                guard other !== cat else { return nil }
+                let name = numberWorkspaces && other.isWorkspace ? "作業場\(index)「\(other.name)」" : other.name
+                return (name, { [weak self, weak other] items in if let other { self?.move(items, to: other) } })
             }
         }
         content.pocket.onTargeted = { [weak self] in self?.spreadLater() }

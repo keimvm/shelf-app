@@ -33,9 +33,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     var onAcceptedDrop: (() -> Void)?
     /// Whether the items of another cat can come here, and what takes them (F37).
     var acceptsItems: ([ShelfItem.ID]) -> Bool = { _ in false }
-    var onItems: (([ShelfItem.ID]) -> Bool)?
+    var onItems: (([ShelfItem]) -> Bool)?
     /// The cats that items can go to, by their names.
-    var otherCats: () -> [(name: String, take: ([ShelfItem.ID]) -> Void)] = { [] }
+    var otherCats: () -> [(name: String, take: ([ShelfItem]) -> Void)] = { [] }
     /// Called when a drag of items has begun.
     var onGrab: (() -> Void)?
     /// Called with the next (1) or the previous (-1) cat to use (F33).
@@ -444,7 +444,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             oldValue?.removeFromSuperview()
             if let cover {
                 endInteraction()
-                takeDrops(on: cover)
+                // An external drop can close the box. A move must land on a visible cat.
+                cover.onDrop = { [weak self] in self?.receive($0) ?? false }
                 view.embed(cover)
             }
             onCover?()
@@ -1024,12 +1025,14 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         beginDragOut(ids, scope: scope, from: view, event: event)
     }
 
+    /// Both the menu and a drag offer the available cards in selection order.
+    private func refreshedInOrder(_ ids: [ShelfItem.ID]) -> [ShelfItem] {
+        let byID = shelf.refreshedItems(ids).byID
+        return ids.compactMap { byID[$0] }
+    }
+
     private func beginDragOut(_ idsAtDragStart: [ShelfItem.ID], scope: ShelfDragPreview.Scope, from source: NSView, event: NSEvent) {
-        let byID = shelf.refreshedItems(idsAtDragStart).byID
-        let available = idsAtDragStart.compactMap { id -> ShelfItem? in
-            guard let item = byID[id], item.isAvailable else { return nil }
-            return item
-        }
+        let available = refreshedInOrder(idsAtDragStart).filter(\.isAvailable)
         guard let first = available.first else { return }
         beginOperation()
         let cards = collectionView.visibleItems().compactMap { $0 as? ShelfItemView }
@@ -1041,7 +1044,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         // The setting at the start determines what happens when this drag ends.
         let keeps = keepsItems
         if !keeps { onOffer?(available) }
-        beginDrag(draggingItems, ids: available.map(\.id), preview: preview, from: source, event: event) { [weak self] operation in
+        beginDrag(draggingItems, carrying: available, preview: preview, from: source, event: event) { [weak self] operation in
             if !operation.isEmpty { self?.finishTakingOut(available, keeping: keeps) }
         }
         onGrab?()
@@ -1063,8 +1066,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         if !left.isEmpty { failure = ShelfNotice(unconfirmed: left.map(\.name)) }
     }
 
-    private func beginDrag(_ items: [NSDraggingItem], ids: [ShelfItem.ID] = [], preview: ShelfDragPreview, from sourceView: NSView,
-                           event: NSEvent, onEnd: @escaping (NSDragOperation) -> Void) {
+    private func beginDrag(_ items: [NSDraggingItem], carrying: [ShelfItem] = [], preview: ShelfDragPreview,
+                           from sourceView: NSView, event: NSEvent, onEnd: @escaping (NSDragOperation) -> Void) {
         let image = preview.image()
         let point = sourceView.convert(event.locationInWindow, from: nil)
         let grip = ShelfDragPreview.grip(in: image.size)
@@ -1072,7 +1075,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         for (index, item) in items.enumerated() {
             item.setDraggingFrame(frame, contents: index == 0 ? image : nil)
         }
-        let source = ShelfDragSource(announcement: preview.announcement, ids: ids) { [weak self] source, operation in
+        let source = ShelfDragSource(announcement: preview.announcement, items: carrying) { [weak self] source, operation in
             if self?.dragSource === source { self?.dragSource = nil }
             self?.log.info("Drag out ended with operation", operation.rawValue)
             onEnd(operation)
@@ -1083,7 +1086,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     /// The menu of one item (F14). A missing original cannot be shown in Finder.
     func menu(for id: ShelfItem.ID) -> NSMenu? {
-        guard let item = shelf.refreshedItem(id: id) else { return nil }
+        let cats = otherCats()
+        let items = refreshedInOrder(cats.isEmpty ? [id] : dragTarget(from: id).ids)
+        guard let item = items.first(where: { $0.id == id }) else { return nil }
         let menu = NSMenu()
         let reveal = ActionMenuItem(title: "Finder に表示") { [shelf] in
             guard let current = shelf.refreshedItem(id: id), current.isAvailable else { return }
@@ -1097,7 +1102,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             menu.addItem(preview)
         }
         menu.addItem(reveal)
-        if let move = makeMoveItem(for: item) { menu.addItem(move) }
+        if !cats.isEmpty { menu.addItem(makeMoveItem(for: items.filter(\.isAvailable), to: cats)) }
         menu.addItem(ActionMenuItem(title: "シェルフから外す") { [weak self] in self?.onRemove?([id]) })
         menu.addItem(.separator())
         if !isWorkspace { menu.addItem(makeKeepItem()) }
@@ -1106,20 +1111,18 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     /// Moves what a drag from the card would take (F37). It is also the way without a pointer.
-    private func makeMoveItem(for item: ShelfItem) -> NSMenuItem? {
-        let cats = otherCats()
-        guard !cats.isEmpty else { return nil }
-        let ids = dragTarget(from: item.id).ids
-        let move = NSMenuItem(title: ids.count > 1 ? "選択分\(ids.count)件を別の作業場に移す" : "別の作業場に移す", action: nil, keyEquivalent: "")
+    private func makeMoveItem(for items: [ShelfItem], to cats: [(name: String, take: ([ShelfItem]) -> Void)]) -> NSMenuItem {
+        let title = items.count > 1 ? "選択分\(items.count)件を別の作業場に移す" : "別の作業場に移す"
+        let move = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         let menu = NSMenu()
         for cat in cats {
             menu.addItem(ActionMenuItem(title: cat.name) { [weak self] in
                 self?.dismissNotices()
-                cat.take(ids)
+                cat.take(items)
             })
         }
         move.submenu = menu
-        move.isEnabled = ids.count > 1 || item.generatedFile?.isAvailable != false
+        move.isEnabled = !items.isEmpty
         return move
     }
 

@@ -78,11 +78,12 @@ private final class PendingAccess: Sendable {
         var firstDuplicateID: ShelfItem.ID?
     }
 
+    /// When moving between cats, take over access and save observation on the card that stays here.
     @discardableResult
-    func append(_ newItems: [ShelfItem]) -> AppendResult {
+    func append(_ newItems: [ShelfItem], takingOver removal: Removal? = nil) -> AppendResult {
         var result = AppendResult()
         guard !newItems.isEmpty else { return result }
-        let checkDuplicates = items.count + newItems.count > 1
+        let checkOriginals = removal != nil || items.count + newItems.count > 1
         lazy var addingOriginals = newItems.contains { $0.original != nil }
         lazy var incomingURLs = Set(newItems.map(\.url))
         var originals: [FileReference.Location: ShelfItem.ID] = [:]
@@ -92,19 +93,32 @@ private final class PendingAccess: Sendable {
         let itemsChanged = current != items
         items = current
         for case .file(let original) in current { originals[original.location] = original.id }
+        var opened: Set<ShelfItem.ID> = []
         for item in newItems.map({ looked[$0.id] ?? $0 }) {
-            if checkDuplicates, let original = item.original {
+            if checkOriginals, let original = item.original {
                 let location = original.location
-                if let id = originals[location] {
-                    result.firstDuplicateID = result.firstDuplicateID ?? id
+                let duplicate = originals[location]
+                if let removal {
+                    let retained = duplicate ?? item.id
+                    if accessedURLs[retained] == nil {
+                        accessedURLs[retained] = removal.accessedURLs.removeValue(forKey: item.id)
+                    }
+                    if removal.opened.contains(item.id) { opened.insert(retained) }
+                }
+                if let duplicate {
+                    result.firstDuplicateID = result.firstDuplicateID ?? duplicate
                     continue
                 }
-                originals[location] = original.id
+                // Only deduplicate within a fresh drop. Distinct cards of a shelf can share a last known path.
+                if removal == nil { originals[location] = original.id }
             }
             items.append(item)
             result.addedCount += 1
         }
         if itemsChanged || result.addedCount > 0 { onChange?() }
+        if !opened.isEmpty {
+            for case .file(let reference) in items where opened.contains(reference.id) { observeSaves(of: reference) }
+        }
         return result
     }
 
@@ -192,20 +206,6 @@ private final class PendingAccess: Sendable {
             observeSaves(of: reference)
         }
         return items.firstIndex { $0.id == restored.first?.id } ?? 0
-    }
-
-    /// Takes over what another shelf gave up, with the access to the originals. `newItems` are the same items in the order
-    /// to add them, with files of this app that belong here. An original that is here already stays one item.
-    func adopt(_ removal: Removal, as newItems: [ShelfItem]) -> AppendResult {
-        accessedURLs.merge(removal.accessedURLs) { current, _ in current }
-        removal.accessedURLs.removeAll()
-        let result = append(newItems)
-        let added = Set(items.map(\.id))
-        for item in newItems where !added.contains(item.id) {
-            accessedURLs.removeValue(forKey: item.id)?.stopAccessingSecurityScopedResource()
-        }
-        for case .file(let reference) in items where removal.opened.contains(reference.id) { observeSaves(of: reference) }
-        return result
     }
 
     /// Puts back the items of an earlier run (F34). It does not wait for the originals, which are looked for meanwhile.

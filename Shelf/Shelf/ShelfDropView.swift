@@ -7,7 +7,7 @@ class DropTargetView: NSView {
     /// Whether items of another shelf of this app can come here (F37).
     var acceptsItems: ([ShelfItem.ID]) -> Bool = { _ in false }
     /// Takes them. Returns whether any came.
-    var onItems: (([ShelfItem.ID]) -> Bool)?
+    var onItems: (([ShelfItem]) -> Bool)?
     /// Called once for each ⌘V, which arrives only while the shelf is the key window.
     var onPaste: (() -> Void)?
     /// The same for ⌘A.
@@ -91,7 +91,7 @@ class DropTargetView: NSView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         resetDrag()
         guard let source = sender.draggingSource as? ShelfDragSource else { return onDrop?(sender.draggingPasteboard) ?? false }
-        source.wentToCat = onItems?(source.ids) ?? false
+        source.wentToCat = onItems?(source.items) ?? false
         return source.wentToCat
     }
 

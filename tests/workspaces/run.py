@@ -111,8 +111,10 @@ with open(originals / "上書き.txt", "r+") as file:
 (originals / "削除.txt").unlink()
 (originals / "差し替え.txt").unlink()
 (originals / "差し替え.txt").write_text("別のファイル")
-after = [("そのまま.txt", None, "そのまま"), ("改名後.txt", None, "改名"), ("移動.txt", None, "移動"), ("保存.txt", None, "保存後"),
-         ("上書き.txt", None, "上書き後"), ("削除.txt", "missing", None), ("差し替え.txt", "unverified", None)] + note
+available = [("そのまま.txt", None, "そのまま"), ("改名後.txt", None, "改名"), ("移動.txt", None, "移動"), ("保存.txt", None, "保存後"),
+             ("上書き.txt", None, "上書き後")]
+left = [("削除.txt", "missing", None), ("差し替え.txt", "unverified", None)]
+after = available + left + note
 with running(app, "show") as shown:
     check("終了中に変えた原本", contents(shown)[first], after)
 
@@ -128,12 +130,12 @@ with running(update, "wake") as shown:
 with running(update, "undo", originals / "そのまま.txt") as shown:
     check("取り消し待ちの原本も箱に入れると読めない", shown["couldReadWhileResting"], False)
     check("起こして元に戻すと原本を再び読める", contents(shown)[first], after)
-moved = [("見積.txt", None, "見積")] + note + after[:-1] + [("メモ 2.txt", None, "メモ")]
+moved = [("見積.txt", None, "見積")] + note + available + [("メモ 2.txt", None, "メモ")]
 with running(update, "move", crash=True) as shown:
-    check("手元を経て別の作業場に移す", contents(shown), {"手元": [], second: moved, first: []})
+    check("使えない原本を残して手元を経て別の作業場に移す", contents(shown), {"手元": [], second: moved, first: left})
     check("移した一時ファイルは元の作業場から消える", [file.name for file in folders[first].rglob("*") if file.is_file()], [])
 with running(update, "show") as shown:
-    check("移した直後に強制終了しても移した先で読める", contents(shown), {"手元": [], second: moved, first: []})
+    check("移した直後に強制終了しても移した先で読める", contents(shown), {"手元": [], second: moved, first: left})
 with running(update, "forget") as shown:
     check("なくす", list(contents(shown)), ["手元"])
 check("なくした作業場のフォルダ", [str(folders[name]) for name in (first, second) if folders[name].exists()], [])

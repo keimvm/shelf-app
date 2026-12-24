@@ -80,7 +80,9 @@ enum Workspaces {
             // By way of the hand, where nothing is written down.
             let source = controller.current
             for (from, to) in [(source, controller.hand), (controller.hand, controller.cats[1])] {
-                guard controller.move(from.shelf.items.map(\.id), to: to), from.shelf.items.isEmpty
+                let items = from.shelf.refreshedItems(from.shelf.items.map(\.id))
+                let left = items.filter { !$0.isAvailable }.map(\.id)
+                guard controller.move(items.filter(\.isAvailable), to: to), from.shelf.items.map(\.id) == left
                 else { fatalError("\(from.name) から \(to.name) へ移せません") }
             }
         case "forget":
