@@ -15,6 +15,9 @@ final class Gallery: NSObject, NSApplicationDelegate {
 
     enum Background: String, CaseIterable { case document, photo, black }
 
+    /// The cats of the workspaces: called up beside the folded cat, under the open shelf, or asleep on it.
+    enum Company: String, CaseIterable { case called, open, asleep }
+
     struct Shot {
         var state: ShelfState
         var isDark = false
@@ -23,10 +26,12 @@ final class Gallery: NSObject, NSApplicationDelegate {
         var layout = ShelfLayout()
         /// Only the cat, which has the items in it.
         var isFolded = false
+        var company: Company?
 
         var name: String {
             ([isDark ? "dark" : "light"] + options.map(\.name).sorted()
-                + [background.rawValue, state.rawValue, isFolded ? "folded" : "\(layout.columns)-\(layout.cardSize)"]).joined(separator: "_")
+                + [background.rawValue, state.rawValue, isFolded ? "folded" : "\(layout.columns)-\(layout.cardSize)"]
+                + [company.map { "cats-\($0.rawValue)" }].compactMap(\.self)).joined(separator: "_")
         }
     }
 
@@ -68,6 +73,10 @@ final class Gallery: NSObject, NSApplicationDelegate {
                 for background in Background.allCases {
                     for state in [ShelfState.several, .preview, .zipping, .failedTransfer, .copied, .undo] {
                         try await save(Shot(state: state, isDark: isDark, options: options, background: background))
+                    }
+                    for company in Company.allCases {
+                        try await save(Shot(state: .single, isDark: isDark, options: options, background: background,
+                                            isFolded: company == .called, company: company))
                     }
                 }
             }
@@ -150,8 +159,11 @@ final class Gallery: NSObject, NSApplicationDelegate {
         let area = screen.visibleFrame
         cat.setFrameOrigin(NSPoint(x: (area.midX - cat.frame.width / 2).rounded(), y: (area.midY - size.height / 2).rounded()))
         panel.setFrameOrigin(NSPoint(x: (area.midX - panel.frame.width / 2).rounded(), y: cat.frame.minY + PocketView.shelfLine))
+        let row = try shot.company.map { try companions($0, of: sample, beside: cat) }
+        row?.appearance = panel.appearance
+        if let row, !shot.isFolded { panel.setFrameOrigin(NSPoint(x: panel.frame.minX + row.row.row.middle, y: panel.frame.minY)) }
         // From the back to the front.
-        let shown = shot.isFolded ? [cat] : [panel, cat]
+        let shown = [row, shot.isFolded ? nil : panel, cat].compactMap(\.self)
         let backdrop = NSWindow(contentRect: shown.reduce(NSRect.null) { $0.union($1.frame) }.insetBy(dx: -40, dy: -40).intersection(screen.frame), styleMask: .borderless,
                                 backing: .buffered, defer: true)
         backdrop.isReleasedWhenClosed = false
@@ -173,7 +185,39 @@ final class Gallery: NSObject, NSApplicationDelegate {
         await sample.close()
         panel.close()
         cat.close()
+        row?.close()
         return value
+    }
+
+    /// The other cats, placed as the controller does it.
+    private func companions(_ company: Company, of sample: ShelfSample, beside cat: PocketPanel) throws -> CatRowPanel {
+        let storage = TemporaryStorage(root: files.appendingPathComponent(UUID().uuidString, isDirectory: true))
+        let cats = try zip(["会社案内のパンフレット", "見積", "撮影", "写真"], [Coat.chatora, .mike, .hachiware, .shiro]).map { name, coat in
+            let cat = Cat(Workspace(name: name, coat: coat), storage: storage, grace: 0)
+            let small = cat.small
+            cat.shelf.append([.generated(try storage.write(Data("\(name)の本文".utf8), named: "\(name).txt"), .text)])
+            cat.updateSmall()
+            if company == .called, coat == .mike { small.confirm("1件追加") }
+            return cat
+        }
+        let hand = UUID()
+        let row: CatRow = company == .called ? .called(cats.map(\.id), toRight: true, room: 1000)
+            : .open([hand] + cats.map(\.id), using: hand, extras: [.newcomer, .box], onLeft: false, width: 1400)
+        let panel = CatRowPanel(pocket: cat)
+        panel.ignoresMouseEvents = true
+        panel.row.box.sleepers = [.saba, .chatora]
+        panel.row.arrange(row, [CatRowView.Resident(id: hand, tag: NameTag("手元"))]
+            + cats.map { CatRowView.Resident(id: $0.id, small: $0.small, tag: $0.tag) })
+        panel.row.draw(openness: 1)
+        panel.setFrame(CGRect(origin: CGPoint(x: cat.frame.midX + row.left.rounded() - CatRowView.margin, y: cat.frame.minY - CatRowView.below),
+                              size: CatRowView.size(for: row)), display: false)
+        if company == .asleep {
+            panel.row.box.isOpen = true
+            sample.view.cover = SleepingCatsView([("サイトの改修", Coat.saba, 12), ("引っ越し", .chatora, 3)].map { name, coat, count in
+                SleepingCatsView.Sleeper(id: UUID(), name: name, coat: coat, count: count, since: Date(timeIntervalSince1970: 1_790_000_000))
+            }) {}
+        }
+        return panel
     }
 
     private func save(_ shot: Shot) async throws {
@@ -182,7 +226,7 @@ final class Gallery: NSObject, NSApplicationDelegate {
             guard let png = image.representation(using: .png, properties: [:]) else { throw Failure(message: "PNG を作れません") }
             try png.write(to: output.appendingPathComponent(shot.name + ".png"))
             var worst = Double.infinity
-            for (text, contrast) in contrasts(of: sample, in: image, area: backdrop.frame) {
+            for (text, contrast) in contrasts(of: sample, beside: shown.first as? CatRowPanel, in: image, area: backdrop.frame) {
                 worst = min(worst, contrast)
                 guard contrast < 4.5 else { continue }
                 problems += 1
@@ -266,7 +310,8 @@ final class Gallery: NSObject, NSApplicationDelegate {
 
     /// Every text against what is behind it in `image`. Letters cover less than half of its area, so the pixel of median
     /// luminance belongs to the background.
-    private func contrasts(of sample: ShelfSample, in image: NSBitmapImageRep, area: NSRect) -> [(text: String, contrast: Double)] {
+    private func contrasts(of sample: ShelfSample, beside row: CatRowPanel?, in image: NSBitmapImageRep,
+                           area: NSRect) -> [(text: String, contrast: Double)] {
         let scale = CGFloat(image.pixelsWide) / area.width
         func contrast(_ part: NSView, _ color: NSColor) -> Double? {
             // The outline of a button is not behind its title.
@@ -288,7 +333,7 @@ final class Gallery: NSObject, NSApplicationDelegate {
         let pocket = sample.view.pocket
         func descendants<View: NSView>(_ type: View.Type) -> [View] {
             func all(_ view: NSView) -> [View] { ((view as? View).map { [$0] } ?? []) + view.subviews.flatMap(all) }
-            return (pocket.isOpen ? all(sample.view.view) : []) + all(pocket)
+            return (pocket.isOpen ? all(sample.view.cover ?? sample.view.view) : []) + all(pocket) + (row.map { all($0.row) } ?? [])
         }
         let fields = descendants(NSTextField.self).filter { !$0.stringValue.isEmpty }
             .map { ($0.stringValue, contrast($0, $0.textColor ?? .labelColor)) }
@@ -302,6 +347,7 @@ final class Gallery: NSObject, NSApplicationDelegate {
     private func writeIndex() throws {
         let groups = Dictionary(grouping: images) { image in
             let shot = image.shot
+            if let company = shot.company { return "cats \(shot.isDark ? "dark" : "light") \(company)" }
             if shot.isFolded { return "folded \(shot.isDark ? "dark" : "light")" }
             return shot.layout == ShelfLayout() ? "\(shot.isDark ? "dark" : "light") \(shot.state)" : "\(shot.layout.columns)-\(shot.layout.cardSize)"
         }

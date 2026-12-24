@@ -2,8 +2,9 @@ import AppKit
 import ServiceManagement
 import Sparkle
 
-/// Menu bar item (F1). Its icon shows whether the shelf holds anything and how many items, so hidden
+/// Menu bar item (F1). Its icon shows whether anything is at hand and how many items, so hidden
 /// items are not forgotten. The menu shows or hides the shelf, empties it, and holds the settings.
+/// What the workspaces keep is not counted, as it is meant to stay (F33).
 @MainActor
 final class StatusItemController: NSObject, NSMenuDelegate {
     /// Called with the new value when shaking is turned on or off.
@@ -42,9 +43,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         update()
     }
 
-    /// Shows the number of items on the shelf. Call after it changes.
+    /// Shows the number of items at hand. Call after it changes.
     func update() {
-        let count = shelf.shelf.items.count
+        let count = shelf.hand.shelf.items.count
         let isEmpty = count == 0
         statusItem.button?.image = NSImage(resource: isEmpty ? .statusCatSleeping : .statusCatAwake)
         let version = updater.availableVersion
@@ -108,10 +109,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         toggleItem.title = shelf.isVisible ? "シェルフを隠す" : "シェルフを表示"
         toggleItem.image = NSImage(systemSymbolName: shelf.isVisible ? "minus.circle" : "tray", accessibilityDescription: nil)
-        let count = shelf.shelf.items.count
+        // With workspaces it has to be clear that they are not meant.
+        let hasWorkspaces = shelf.cats.count > 1
+        clearItem.title = hasWorkspaces ? "手元を空にする" : "シェルフを空にする"
+        undoItem.title = hasWorkspaces ? "手元から外した項目を元に戻す" : "外した項目を元に戻す"
+        let count = shelf.hand.shelf.items.count
         clearItem.badge = count == 0 ? nil : NSMenuItemBadge(string: "\(count)件")
-        undoItem.isHidden = shelf.undoCount == 0
-        undoItem.badge = NSMenuItemBadge(string: "\(shelf.undoCount)件")
+        undoItem.isHidden = shelf.hand.undoCount == 0
+        undoItem.badge = NSMenuItemBadge(string: "\(shelf.hand.undoCount)件")
         // Shown only; the global shortcut is what toggles the shelf. Only a registered one is shown.
         let hotKey = shelfHotKey.hotKey
         toggleItem.keyEquivalent = hotKey?.keyEquivalent ?? ""
@@ -135,11 +140,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     @objc private func clearShelf(_ sender: NSMenuItem) {
-        shelf.clear()
+        shelf.clear(shelf.hand)
     }
 
     @objc private func undoRemoval(_ sender: NSMenuItem) {
-        shelf.undoRemoval()
+        shelf.undoRemoval(on: shelf.hand)
     }
 
     @objc func showSettings() {
@@ -230,7 +235,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 extension StatusItemController: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(clearShelf(_:)) {
-            return !shelf.shelf.items.isEmpty
+            return !shelf.hand.shelf.items.isEmpty
         }
         if menuItem.action == #selector(selectSensitivity(_:)) {
             return preferences.isShakeEnabled

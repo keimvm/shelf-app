@@ -63,9 +63,9 @@ if text.count("private var selection: ") != 1:
 controller.write_text(text.replace("private var selection: ", "var selection: "))
 add("App/AppDelegate.swift",
     ("        self.statusItemController = statusItemController\n", "        Report.start(shelf, [shelfHotKey, keyboardHotKey])\n"),
-    ("    func applicationWillTerminate(_ notification: Notification) {\n        storage?.removeAll()\n    }\n",
+    ("    func applicationWillTerminate(_ notification: Notification) {\n        shelf?.finishWorkspaces()\n        storage?.removeAll()\n    }\n",
      "\n    func application(_ application: NSApplication, open urls: [URL]) { Report.open(urls) }\n"))
-add("Shelf/ShelfPanel.swift",
+add("Shelf/OverlayPanel.swift",
     ("        canTakeKeyboard = false\n", "        if Report.keepsKeyboard { return }\n"))
 add("Shelf/ShelfKeyboard.swift",
     ("    override func showContextMenuForSelection(_ sender: Any?) {\n",

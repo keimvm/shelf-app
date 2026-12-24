@@ -1,0 +1,136 @@
+#!/usr/bin/python3
+"""Quit and start the cats of the product in one disposable App Sandbox container, and change their originals in between."""
+from contextlib import contextmanager
+from pathlib import Path
+import json
+import os
+import plistlib
+import subprocess
+import tempfile
+import uuid
+
+os.chdir(Path(__file__).resolve().parents[2])
+root = Path.cwd()
+Path("build/workspaces").mkdir(parents=True, exist_ok=True)
+trial = tempfile.TemporaryDirectory(prefix="run.", dir=root / "build/workspaces")
+work = Path(trial.name)
+bundle_id = "dev.keimvm.WorkspaceTrial." + uuid.uuid4().hex
+failures = []
+
+(work / "bin").mkdir()
+binary = work / "bin/Workspaces"
+sources = sorted(root.glob("Shelf/Items/*.swift")) + sorted(root.glob("Shelf/Shelf/*.swift"))
+subprocess.run(["sh", root / "scripts/build-check.sh", binary, root / "tests/workspaces/run.py",
+                "-O", "-target", os.uname().machine + "-apple-macos14.0", "--", *sources, root / "tests/workspaces/Workspaces.swift"],
+               cwd=work, check=True)
+# Without entitlements it is another app.
+subprocess.run(["codesign", "--force", "--sign", "-", binary], check=True)
+
+
+def application(version):
+    """An update has another signature, but the same identifier."""
+    app = work / f"{version}.app"
+    executable = app / "Contents/MacOS/Workspaces"
+    executable.parent.mkdir(parents=True)
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps(dict(
+        CFBundleIdentifier=bundle_id, CFBundleExecutable="Workspaces", CFBundlePackageType="APPL", CFBundleVersion=version, LSUIElement=True)))
+    executable.write_bytes(binary.read_bytes())
+    executable.chmod(0o755)
+    subprocess.run(["codesign", "--force", "--sign", "-", "--entitlements", "tests/Local.entitlements", app], check=True)
+    return executable
+
+
+@contextmanager
+def running(app, *command, crash=False):
+    with subprocess.Popen([app, *command], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
+        try:
+            line = process.stdout.readline()
+            if not line:
+                raise SystemExit(f"{command} が終了コード {process.wait()} で終わりました")
+            yield json.loads(line)
+            if crash:
+                process.kill()
+            else:
+                process.stdin.write("\n")
+                process.stdin.close()
+                if process.wait(timeout=10):
+                    failures.append(f"{command}: 終了コード {process.returncode}")
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
+@contextmanager
+def handing(board, *files):
+    """Offers the files for as long as Finder would run."""
+    with subprocess.Popen([binary, "hand", board, *files], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as finder:
+        if finder.stdout.readline() != "ready\n":
+            raise SystemExit("原本を渡せませんでした")
+        yield
+        finder.stdin.close()
+
+
+def check(step, actual, expected):
+    print(("  ok    " if actual == expected else "  FAIL  ") + step, flush=True)
+    if actual != expected:
+        failures.append(f"{step}: {expected!r} のはずが {actual!r}")
+
+
+def contents(shown):
+    return {cat["name"]: [(item["name"], item.get("problem"), item.get("text")) for item in cat["items"]] for cat in shown["cats"]}
+
+
+originals = work / "originals"
+originals.mkdir()
+names = ["そのまま", "改名", "移動", "保存", "上書き", "削除", "差し替え"]
+for name in names:
+    (originals / f"{name}.txt").write_text(name)
+(originals / "見積.txt").write_text("見積")
+boards = {name: name + "-" + uuid.uuid4().hex for name in ("会社案内", "見積")}
+first, second = boards.values()
+note = [("メモ.txt", None, "メモ")]
+app = application("1")
+with handing(first, *(originals / f"{name}.txt" for name in names)), handing(second, originals / "見積.txt"), \
+        running(app, "register", first, second) as shown:
+    before = contents(shown)
+    folders = {cat["name"]: Path(cat["path"]) for cat in shown["cats"]}
+    check("登録すると手元から移る", (before[first], before[second]),
+          ([(f"{name}.txt", None, name) for name in names] + note, [("見積.txt", None, "見積")] + note))
+    check("手元に置いたもの", [name for name, _, _ in before["手元"]], ["手元.txt"])
+
+with running(app, "show") as shown:
+    check("開き直しても作業場だけが同じ中身で並ぶ", contents(shown), before | {"手元": []})
+    check("最後に使った猫", shown["current"], second)
+
+(originals / "改名.txt").rename(originals / "改名後.txt")
+(originals / "別の場所").mkdir()
+(originals / "移動.txt").rename(originals / "別の場所/移動.txt")
+subprocess.run([binary, "save", originals / "保存.txt", "保存後"], check=True)
+with open(originals / "上書き.txt", "r+") as file:
+    file.write("上書き後")
+(originals / "削除.txt").unlink()
+(originals / "差し替え.txt").unlink()
+(originals / "差し替え.txt").write_text("別のファイル")
+after = [("そのまま.txt", None, "そのまま"), ("改名後.txt", None, "改名"), ("移動.txt", None, "移動"), ("保存.txt", None, "保存後"),
+         ("上書き.txt", None, "上書き後"), ("削除.txt", "missing", None), ("差し替え.txt", "unverified", None)] + note
+with running(app, "show") as shown:
+    check("終了中に変えた原本", contents(shown)[first], after)
+
+update = application("2")
+with running(update, "show", crash=True) as shown:
+    check("更新した版でも読める", contents(shown)[first], after)
+with running(update, "rest", crash=True) as shown:
+    check("箱に入れる", (list(contents(shown)), shown["resting"]), (["手元", second], [first]))
+with running(update, "wake") as shown:
+    check("強制終了の後に箱から起こす", (list(contents(shown)), shown["resting"], shown["current"]), (["手元", second, first], [], first))
+    check("起こした猫の中身", contents(shown)[first], after)
+with running(update, "forget") as shown:
+    check("なくす", list(contents(shown)), ["手元"])
+check("なくした作業場のフォルダ", [str(folders[name]) for name in (first, second) if folders[name].exists()], [])
+check("原本", {file.name: file.read_text() for file in originals.rglob("*.txt")},
+      {"そのまま.txt": "そのまま", "改名後.txt": "改名", "移動.txt": "移動", "保存.txt": "保存後", "上書き.txt": "上書き後",
+       "差し替え.txt": "別のファイル", "見積.txt": "見積"})
+
+if failures:
+    raise SystemExit("\n".join(failures))
+print("PASS")

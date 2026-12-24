@@ -1,0 +1,229 @@
+import AppKit
+
+/// The cats beside the one in use, the names under all of them, and the outline and the box at the end (F33).
+final class CatRowView: NSView {
+    /// How far the names reach below the window of the cat in use.
+    static let below: CGFloat = 14
+    static let height = below + PocketView.openHeight
+    /// Room at both ends, for cats that move and for names that are typed.
+    static let margin: CGFloat = 48
+    /// Where all of them sit.
+    private static let floor = below + 78 - CatFaceView.chin
+    private static let nameLine = floor - 25
+
+    struct Resident {
+        let id: UUID
+        /// Nil for the one in use, which has a window of its own.
+        var small: PocketView?
+        var tag: NameTag?
+    }
+
+    let newcomer = NewcomerView()
+    let box = CatBoxView()
+    private var residents: [Resident] = []
+    /// From the left edge of this view to the middle of the cat in use.
+    private var origin: CGFloat = 0
+    private(set) var row = CatRow()
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    static func size(for row: CatRow) -> CGSize {
+        CGSize(width: (row.right - row.left + margin * 2).rounded(.up), height: height)
+    }
+
+    /// Every picture that can come from another place, with the middle of the floor under it.
+    func pictures(of member: CatRow.Member) -> [(view: NSView, anchor: NSPoint)] {
+        let views: [NSView?] = switch member {
+        case .cat(let id): residents.first { $0.id == id }.map { [$0.small, $0.tag] } ?? []
+        case .newcomer: [newcomer, newcomer.label]
+        case .box: [box, box.label]
+        }
+        return views.compactMap(\.self).filter { $0.superview === self }
+            .map { ($0, NSPoint(x: $0.frame.width / 2, y: Self.floor - $0.frame.minY)) }
+    }
+
+    /// Puts everything where `row` says. Whatever is not in it goes.
+    func arrange(_ row: CatRow, _ residents: [Resident]) {
+        self.row = row
+        self.residents = residents
+        origin = (Self.margin - row.left).rounded()
+        var shown: [NSView] = []
+        for resident in residents {
+            let x = origin + (row.places[.cat(resident.id)] ?? 0)
+            if let small = resident.small {
+                small.setFrameOrigin(NSPoint(x: x - PocketView.smallSize.width / 2, y: Self.floor - small.floor))
+                shown.append(small)
+            }
+            if let tag = resident.tag {
+                tag.spot = (NSPoint(x: x, y: Self.nameLine), (resident.small == nil ? CatRow.bigWidth : row.step) - 6)
+                shown.append(tag)
+            }
+        }
+        for (member, view, tag) in [(CatRow.Member.newcomer, newcomer as NSView, newcomer.label), (.box, box, box.label)] {
+            guard let place = row.places[member] else { continue }
+            view.setFrameOrigin(NSPoint(x: origin + place - view.frame.width / 2, y: Self.floor - NewcomerView.floor))
+            tag.spot = (NSPoint(x: origin + place, y: Self.nameLine), CatRow.smallWidth - 4)
+            shown += [view, tag]
+        }
+        for view in subviews where !shown.contains(view) {
+            view.layer?.removeAllAnimations()
+            view.removeFromSuperview()
+        }
+        for view in shown where view.superview !== self { addSubview(view) }
+    }
+
+    /// The cats come out from behind the one in use.
+    func draw(openness: CGFloat) {
+        let size = 0.3 + 0.7 * openness
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for view in subviews {
+            let start = origin - view.frame.minX
+            view.layer?.setAffineTransform(CGAffineTransform(a: size, b: 0, c: 0, d: size, tx: start * (1 - size),
+                                                             ty: (Self.floor - view.frame.minY) * (1 - size)))
+            view.layer?.opacity = Float(min(1, openness * (view is NameTag ? 1.5 : 2.5) - (view is NameTag ? 0.5 : 0)))
+        }
+        CATransaction.commit()
+    }
+
+    /// Clicks beside the cats go to what is behind.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === self ? nil : hit
+    }
+
+    /// The cat at `point` on the screen.
+    func cat(at point: CGPoint) -> UUID? {
+        guard let hit = view(at: point) else { return nil }
+        return residents.first { $0.small.map(hit.isDescendant) == true || $0.tag.map(hit.isDescendant) == true }?.id
+    }
+
+    func view(at point: CGPoint) -> NSView? {
+        guard let window, let superview else { return nil }
+        return hitTest(superview.convert(window.convertPoint(fromScreen: point), from: nil))
+    }
+}
+
+/// The window of the row, a child of the cat in use. It takes the keyboard only for a name.
+final class CatRowPanel: OverlayPanel, FoldingPanel {
+    let row = CatRowView()
+    private weak var pocket: PocketPanel?
+
+    init(pocket: PocketPanel) {
+        self.pocket = pocket
+        super.init(contentRect: NSRect(origin: .zero, size: CGSize(width: CatRow.bigWidth, height: CatRowView.height)))
+        contentView = row
+    }
+
+    func appear() {
+        guard parent == nil else { return }
+        pocket?.addChildWindow(self, ordered: .below)
+    }
+
+    func disappear() {
+        parent?.removeChildWindow(self)
+        orderOut(nil)
+    }
+
+    func draw(openness: CGFloat) { row.draw(openness: openness) }
+
+    /// Called when the keys go somewhere else.
+    var onResign: (() -> Void)?
+
+    override func resignKey() {
+        super.resignKey()
+        onResign?()
+    }
+}
+
+extension NSView {
+    /// Lets the picture of the view come from `dx` beside its place, `size` times as large around `anchor`.
+    func glide(from dx: CGFloat, size: CGFloat = 1, around anchor: NSPoint = .zero) {
+        guard dx != 0 || size != 1, window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let move = CABasicAnimation(keyPath: "transform")
+        move.fromValue = NSValue(caTransform3D: CATransform3DMakeAffineTransform(CGAffineTransform(
+            a: size, b: 0, c: 0, d: size, tx: dx + anchor.x * (1 - size), ty: anchor.y * (1 - size))))
+        move.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        move.duration = 0.3
+        move.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1)
+        layer?.add(move, forKey: "glide")
+    }
+}
+
+/// The place for a cat that is not there yet. A click makes a workspace (F33).
+final class NewcomerView: NSView {
+    fileprivate static let floor: CGFloat = 14
+    let label = NameTag("作業場にする")
+    var onPress: (() -> Void)?
+    /// What a click does, or why there is nothing to do.
+    var title: String { get { label.text } set { label.text = newValue; setAccessibilityLabel(newValue) } }
+    var isEnabled = true { didSet { if isEnabled != oldValue { update() } } }
+    private var isPointed = false { didSet { if isPointed != oldValue { update() } } }
+
+    init() {
+        super.init(frame: NSRect(origin: .zero, size: PocketView.smallSize))
+        wantsLayer = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(label.text)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        label.onPress = { [weak self] in self?.press() }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    private func update() {
+        label.isPointed = isPointed && isEnabled
+        alphaValue = isEnabled ? 1 : 0.5
+        setAccessibilityEnabled(isEnabled)
+        needsDisplay = true
+    }
+
+    private func press() { if isEnabled { onPress?() } }
+
+    private var outline: NSBezierPath {
+        CatShape.head.placed(CatShape.placed(chin: NSPoint(x: bounds.midX, y: Self.floor), unit: CatShape.unit * PocketView.smallScale))
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, let superview, outline.contains(convert(point, from: superview)) else { return nil }
+        return self
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseEntered(with event: NSEvent) { isPointed = true }
+    override func mouseExited(with event: NSEvent) { isPointed = false }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        if outline.contains(convert(event.locationInWindow, from: nil)) { press() }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        press()
+        return isEnabled
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let unit = CatShape.unit * PocketView.smallScale
+        let line: NSColor = isPointed && isEnabled ? .shelfAccent : effectiveAppearance.isDark ? .white : ShelfCardPreview.ink
+        NSColor.shelfBacking.withAlphaComponent(isPointed && isEnabled ? 0.95 : 0.7).setFill()
+        let outline = outline
+        outline.fill()
+        outline.setLineDash([1.25 * unit, 0.95 * unit], count: 2, phase: 0)
+        outline.lineWidth = increasesContrast ? 2.2 : 1.6
+        outline.lineCapStyle = .round
+        outline.lineJoinStyle = .round
+        line.withAlphaComponent(increasesContrast ? 1 : 0.8).setStroke()
+        outline.stroke()
+        let plus = CatShape.plus.placed(CatShape.placed(chin: NSPoint(x: bounds.midX, y: Self.floor), unit: unit))
+        plus.lineWidth = 2.6
+        plus.lineCapStyle = .round
+        line.setStroke()
+        plus.stroke()
+    }
+}

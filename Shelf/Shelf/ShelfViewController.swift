@@ -29,6 +29,14 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     var onUndo: (() -> Void)?
     /// Called when a drop arrives, before it is read.
     var onDrop: (() -> Void)?
+    /// Called with the next (1) or the previous (-1) cat to use (F33).
+    var onSwitch: ((Int) -> Void)?
+    /// Called with what was done, to show it on the cat beside the one in use as well.
+    var onConfirm: ((String) -> Void)?
+    /// Called after `hasProblem` or the reception may have changed.
+    var onStatus: (() -> Void)?
+    /// Called after `cover` has changed.
+    var onCover: (() -> Void)?
     /// How many items the undo button puts back. 0 hides it (F14).
     var undoCount = 0 {
         didSet {
@@ -45,6 +53,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             updateToolbar()
         }
     }
+    /// The items of a workspace always stay, so it has no switch for that (F33).
+    let isWorkspace: Bool
+    /// What the menus have for a workspace.
+    var workspaceMenuItems: () -> [NSMenuItem] = { [] }
     var onSizeChange: (() -> Void)?
     var startDragging: (NSView, [NSDraggingItem], NSEvent, ShelfDragSource) -> Void = { view, items, event, source in
         view.beginDraggingSession(with: items, event: event, source: source)
@@ -131,7 +143,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private var clipboard: any ShelfClipboard { suppliedClipboard ?? NSPasteboard.general }
     private let log = DiagnosticLog("shelf")
     /// The cat, which has a window of its own. It shows the same items while the shelf is folded.
-    private(set) lazy var pocket = PocketView(target: self, undo: #selector(undo(_:)))
+    let pocket: PocketView
     /// Where the cat is, from the left edge of the shelf. The shelf unfolds from there.
     var pocketX: CGFloat = 0
     private let footer = ShelfFooterView()
@@ -161,8 +173,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private lazy var pagerHeight = strip.pager.heightAnchor.constraint(equalToConstant: 0)
     private let notices = ShelfNotices()
     private var noticeOverflow: CGFloat = 0
+    /// There is something to read about what did not work.
+    private(set) var hasProblem = false
     /// Why the last operation did not work. The failures of the tools are shown with them.
-    private var failure: ShelfNotice? {
+    var failure: ShelfNotice? {
         didSet {
             guard failure != oldValue else { return }
             updateNotices()
@@ -217,8 +231,12 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     init(
         shelf: Shelf, reader: InboundReader, transfers: ResultTransfers = ResultTransfers(),
-        clipboard: (any ShelfClipboard)? = nil
+        clipboard: (any ShelfClipboard)? = nil, workspace coat: Coat? = nil
     ) {
+        isWorkspace = coat != nil
+        keepsItems = coat != nil
+        pocket = PocketView(coat: coat ?? .kuro)
+        pocket.showsPin = coat == nil
         self.shelf = shelf
         self.reader = reader
         self.transfers = transfers
@@ -249,23 +267,13 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             background.embed(material)
         }
 
-        let onDrop: (NSPasteboard) -> Bool = { [weak self, reader, shelf, log] pasteboard in
-            self?.onDrop?()
-            self?.beginOperation()
-            self?.isDropping = true
-            defer { self?.isDropping = false }
-            return reader.read(pasteboard, onSaveFailure: { self?.failure = ShelfNotice(refusedDrop: $0) }) { [weak self] items in
-                log.info("Received", items.map(\.logName))
-                let result = shelf.append(items)
-                self?.confirm(result, done: self?.isDropping == true ? "追加" : "受信")
-            }
-        }
-        dropView.onDrop = onDrop
-        pocket.onDrop = onDrop
+        dropView.onDrop = { [weak self] in self?.receive($0) ?? false }
+        pocket.onDrop = { [weak self] in self?.receive($0) ?? false }
         pocket.onPress = { [weak self] in self?.onPocketPress?() }
+        pocket.onUndo = { [weak self] in self?.onUndo?() }
         pocket.papers.onDragOut = { [weak self] event in
             guard let self else { return }
-            beginDragOut(shelf.items.map(\.id), scope: .all, from: pocket, event: event)
+            dragEverything(from: pocket, event: event)
         }
         pocket.menu = makePocketMenu()
 
@@ -394,6 +402,38 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         reload()
     }
 
+    /// Takes a drop on the shelf or on a picture of its cat.
+    func receive(_ pasteboard: NSPasteboard) -> Bool {
+        onDrop?()
+        beginOperation()
+        isDropping = true
+        defer { isDropping = false }
+        return reader.read(pasteboard, onSaveFailure: { failure = ShelfNotice(refusedDrop: $0) }) { [weak self, shelf, log] items in
+            log.info("Received", items.map(\.logName))
+            let result = shelf.append(items)
+            self?.confirm(result, done: self?.isDropping == true ? "追加" : "受信")
+        }
+    }
+
+    /// Drags all that can be handed over out of a picture of the cat (F6).
+    func dragEverything(from pocket: PocketView, event: NSEvent) {
+        beginDragOut(shelf.items.map(\.id), scope: .all, from: pocket, event: event)
+    }
+
+    /// Something over the cards until the next operation. They stay as they are under it.
+    var cover: DropTargetView? {
+        didSet {
+            guard cover !== oldValue else { return }
+            oldValue?.removeFromSuperview()
+            if let cover {
+                endInteraction()
+                cover.onDrop = { [weak self] in self?.receive($0) ?? false }
+                view.embed(cover)
+            }
+            onCover?()
+        }
+    }
+
     /// The shelf grows out of the cat, from its lower edge.
     func draw(openness: CGFloat) {
         let scale = 0.3 + 0.7 * openness
@@ -517,8 +557,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                      width: shelfLayout.size.width - Self.noticeInset * 2)
         dropView.showsHint = shelf.items.isEmpty && notices.isHidden
         emptyState.isHidden = !dropView.showsHint
+        hasProblem = !status.failures.isEmpty || failure != nil || !distinct.isEmpty
         pocket.show(shelf.items, available: availableIDs.count, reception: status.pending > 0 ? "受信待ち \(status.pending)件" : "",
-                    hasProblem: !status.failures.isEmpty || failure != nil || !distinct.isEmpty)
+                    hasProblem: hasProblem)
+        onStatus?()
         let overflow = notices.overflow(besides: strip)
         if noticeOverflow != overflow {
             noticeOverflow = overflow
@@ -534,7 +576,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private func updateToolbar() {
         pasteButton.imagePosition = shelfLayout.narrowTools ? .imageOnly : .imageLeading
         // The menu and the pin on the bell work even where the button will not fit.
-        keepButton.isHidden = shelfLayout.compactTools
+        keepButton.isHidden = shelfLayout.compactTools || isWorkspace
         footerStartsAtKeep.isActive = !keepButton.isHidden
         keepButton.isOn = keepsItems
         keepButton.image = NSImage(systemSymbolName: keepsItems ? "pin.fill" : "pin", accessibilityDescription: nil)
@@ -613,6 +655,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             footer.dismiss()
             strip.revealDuplicate(at: index)
             pocket.confirm("追加済み")
+            onConfirm?("追加済み")
         }
     }
 
@@ -626,6 +669,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private func confirm(_ text: String, short: String) {
         footer.confirm(text, short: short)
         pocket.confirm(text)
+        onConfirm?(short.replacingOccurrences(of: "\n", with: ""))
         announce(text)
     }
 
@@ -706,6 +750,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     /// What the shelf shows about the last operation ends where the next one starts. Arriving files are not one.
     private func beginOperation() {
+        cover = nil
         footer.dismiss()
         pocket.dismiss()
         strip.dismissDuplicate()
@@ -1030,7 +1075,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         menu.addItem(reveal)
         menu.addItem(ActionMenuItem(title: "シェルフから外す") { [weak self] in self?.onRemove?([id]) })
         menu.addItem(.separator())
-        menu.addItem(makeKeepItem())
+        if !isWorkspace { menu.addItem(makeKeepItem()) }
         menu.addItem(makeClearItem())
         return menu
     }
@@ -1040,7 +1085,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
-        menu.addItem(makeKeepItem())
+        if !isWorkspace { menu.addItem(makeKeepItem()) }
+        for item in workspaceMenuItems() { menu.addItem(item) }
+        if isWorkspace { menu.addItem(.separator()) }
         menu.addItem(makeClearItem())
         return menu
     }
@@ -1116,6 +1163,7 @@ extension ShelfViewController: NSWindowDelegate {
 extension ShelfViewController: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.item(withTitle: Self.keepTitle)?.state = keepsItems ? .on : .off
+        for case let item as ActionMenuItem in menu.items { item.update() }
         menu.items.last?.isEnabled = !shelf.items.isEmpty
     }
 }
@@ -1204,13 +1252,21 @@ private final class ShelfFooterView: NSView {
 }
 
 /// A menu item that runs a closure.
-private final class ActionMenuItem: NSMenuItem {
+final class ActionMenuItem: NSMenuItem {
     private let handler: () -> Void
+    /// Asked again each time the menu opens.
+    private let isAvailable: (() -> Bool)?
 
-    init(title: String, handler: @escaping () -> Void) {
+    init(title: String, isAvailable: (() -> Bool)? = nil, handler: @escaping () -> Void) {
         self.handler = handler
+        self.isAvailable = isAvailable
         super.init(title: title, action: #selector(run(_:)), keyEquivalent: "")
         target = self
+        update()
+    }
+
+    func update() {
+        if let isAvailable { isEnabled = isAvailable() }
     }
 
     required init(coder: NSCoder) {
@@ -1219,5 +1275,13 @@ private final class ActionMenuItem: NSMenuItem {
 
     @objc private func run(_ sender: NSMenuItem) {
         handler()
+    }
+}
+
+/// For the menus that let AppKit ask.
+extension ActionMenuItem: NSMenuItemValidation {
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        update()
+        return isEnabled
     }
 }

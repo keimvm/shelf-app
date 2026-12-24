@@ -1,0 +1,84 @@
+import AppKit
+
+/// Starts and quits like the product, with its cats and its storage, but without any window. Without the sandbox it stands
+/// for the other apps: the Finder that hands over originals, and an editor that saves one.
+@main
+enum Workspaces {
+    @MainActor
+    static func main() async throws {
+        let arguments = Array(CommandLine.arguments.dropFirst())
+        switch arguments[0] {
+        case "hand":
+            let board = NSPasteboard(name: .init(arguments[1]))
+            board.clearContents()
+            guard board.writeObjects(arguments.dropFirst(2).map { URL(fileURLWithPath: $0) as NSURL }) else { exit(1) }
+            print("ready")
+            fflush(stdout)
+            // Once its writer has quit, a pasteboard cannot extend sandbox access (verification.md §44).
+            _ = readLine()
+        case "save":
+            // As NSDocument and most editors do it.
+            let url = URL(fileURLWithPath: arguments[1])
+            let folder = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
+            let draft = folder.appendingPathComponent(url.lastPathComponent)
+            try Data(arguments[2].utf8).write(to: draft)
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: draft)
+            try FileManager.default.removeItem(at: folder)
+        default:
+            try await run(arguments)
+        }
+    }
+
+    private struct Shown: Encodable {
+        struct Item: Encodable { let name: String, problem: String?, text: String? }
+        struct Cat: Encodable { let name: String, items: [Item], path: String }
+        let current: String, cats: [Cat], resting: [String]
+    }
+
+    @MainActor
+    private static func run(_ arguments: [String]) async throws {
+        guard let container = ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"], container == Bundle.main.bundleIdentifier
+        else { fatalError("専用のコンテナで動かしてください") }
+        let storage = try TemporaryStorage()
+        storage.removeAll()
+        let controller = ShelfController(storage: storage, store: try WorkspaceStore())
+        switch arguments[0] {
+        case "register":
+            for name in arguments.dropFirst() {
+                let board = NSPasteboard(name: .init(name))
+                controller.use(controller.hand)
+                guard controller.hand.reader.read(board, completion: { controller.hand.shelf.append($0) }) else { fatalError("\(name) を置けません") }
+                let text = NSPasteboard.withUniqueName()
+                text.setString("メモ", forType: .string)
+                _ = controller.hand.reader.read(text) { controller.hand.shelf.append($0) }
+                text.releaseGlobally()
+                _ = controller.hand.shelf.refreshedItems(controller.hand.shelf.items.map(\.id))
+                guard let cat = controller.register() else { fatalError("\(name) を作業場にできません") }
+                cat.rename(name)
+            }
+            // Left at hand, this one does not come back.
+            controller.hand.shelf.append([.generated(try storage.write(Data("手元".utf8), named: "手元.txt"), .text)])
+        case "rest": controller.rest(controller.cats[1])
+        case "wake": controller.wake(controller.resting[0].workspace.id)
+        case "forget":
+            for cat in controller.cats.dropFirst() {
+                controller.clear(cat)
+                controller.delete(cat)
+            }
+        default: break
+        }
+        // Several changes are written together a moment later.
+        try await Task.sleep(for: .seconds(1))
+        let cats = controller.cats.map { cat in
+            Shown.Cat(name: cat.name, items: cat.shelf.refreshedItems(cat.shelf.items.map(\.id)).map { item in
+                Shown.Item(name: item.url.lastPathComponent, problem: item.problem.map { "\($0)" },
+                           text: item.isAvailable ? try? String(contentsOf: item.url, encoding: .utf8) : nil)
+            }, path: cat.storage.root.path)
+        }
+        let shown = Shown(current: controller.current.name, cats: cats, resting: controller.resting.map(\.workspace.name))
+        FileHandle.standardOutput.write(try JSONEncoder().encode(shown) + Data("\n".utf8))
+        guard readLine() != nil else { return }
+        controller.finishWorkspaces()
+        storage.removeAll()
+    }
+}

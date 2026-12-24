@@ -33,6 +33,27 @@ struct FileIdentity: Equatable, Sendable {
         created = info.st_birthtimespec
     }
 
+    /// What stays with the file, whatever device number its volume gets.
+    struct Record: Codable, Equatable, Sendable {
+        let isDirectory: Bool
+        let number: UInt64
+        let created: Int
+        let createdNanoseconds: Int
+    }
+
+    var record: Record {
+        Record(isDirectory: isDirectory, number: number, created: created.tv_sec, createdNanoseconds: created.tv_nsec)
+    }
+
+    /// Only for `isSameAfterRemount` and `wasCreated`, as the device is not known.
+    init(_ record: Record) {
+        isDirectory = record.isDirectory
+        sizeHint = 0
+        device = 0
+        number = record.number
+        created = timespec(tv_sec: record.created, tv_nsec: record.createdNanoseconds)
+    }
+
     static func == (one: FileIdentity, other: FileIdentity) -> Bool {
         one.device == other.device && one.isSameAfterRemount(as: other)
     }
@@ -269,13 +290,55 @@ final class TemporaryStorage {
         removeEntry(folder, identity: identity, path: path, attribute: attribute)
     }
 
-    func removeAll() {
+    /// Deletes what this app has written, except for the files at `kept`, as `path(of:)` gives them.
+    func removeAll(keeping kept: Set<String> = []) {
         guard ownsParent, let base = FileIdentity(root), base.isDirectory,
               let contents = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return }
-        for url in contents {
-            discardTree(GeneratedFile(url: url), path: url.lastPathComponent)
+        let folders = Set(kept.compactMap { $0.contains("/") ? $0.prefix { $0 != "/" }.description : nil })
+        for url in contents where !kept.contains(url.lastPathComponent) {
+            guard folders.contains(url.lastPathComponent) else {
+                discardTree(GeneratedFile(url: url), path: url.lastPathComponent)
+                continue
+            }
+            let inside = try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)
+            for child in inside ?? [] where !kept.contains(path(of: child)) {
+                discardTree(GeneratedFile(url: child), path: path(of: child))
+            }
         }
-        if matchingAttribute(base, path: ".") != nil, FileIdentity(root) == base { rmdir(root.path) }
+        if kept.isEmpty, matchingAttribute(base, path: ".") != nil, FileIdentity(root) == base { rmdir(root.path) }
+    }
+
+    // MARK: Files that outlive the app (F34)
+
+    /// The name of a file in here. A received one has a folder of its own.
+    func path(of url: URL) -> String {
+        let folder = url.deletingLastPathComponent()
+        guard folder.lastPathComponent != root.lastPathComponent else { return url.lastPathComponent }
+        return folder.lastPathComponent + "/" + url.lastPathComponent
+    }
+
+    /// The file that this app has written to `path`, unless it is gone or another one has taken its place.
+    func recordedFile(at path: String) -> (url: URL, identity: FileIdentity?) {
+        let url = root.appendingPathComponent(path)
+        guard let identity = FileIdentity(url), matchingAttribute(identity, path: path) != nil else { return (url, nil) }
+        return (url, identity)
+    }
+
+    /// Copies a file of another storage here. On APFS both share their blocks, so even a large one takes no time.
+    func copy(_ file: GeneratedFile, ownFolder: Bool) throws -> GeneratedFile {
+        guard let source = file.identity, FileIdentity(file.url) == source else { throw CocoaError(.fileReadNoSuchFile) }
+        let folder = ownFolder ? try makeFolder() : try directory()
+        let url = Self.uniqueURL(for: file.url.lastPathComponent, in: folder)
+        do {
+            try FileManager.default.copyItem(at: file.url, to: url)
+            let copy = GeneratedFile(id: file.id, url: url, identity: FileIdentity(url), cardPreview: file.cardPreview)
+            try record(copy)
+            return copy
+        } catch {
+            if let identity = FileIdentity(url) { deleteUnrecorded(url, identity) }
+            if ownFolder { discard(GeneratedFile(url: folder)) }
+            throw error
+        }
     }
 
     /// A URL for `name` in `directory` that does not exist yet: "name.ext", "name 2.ext", …

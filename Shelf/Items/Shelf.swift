@@ -12,6 +12,12 @@ import Foundation
     private var openedDocuments: [ShelfItem.ID: OpenedDocument] = [:]
 
     private let volumes = VolumeQueues()
+    /// Items that stay for days outlive many saves of their originals, wherever those are made (F34).
+    private let followsSaves: Bool
+
+    init(followsSaves: Bool = false) {
+        self.followsSaves = followsSaves
+    }
 
     /// How long an answer can hold up the main thread: a look at the whole shelf, and something the user asked for.
     private static let glance = DispatchTimeInterval.milliseconds(250)
@@ -147,6 +153,24 @@ import Foundation
         return items.firstIndex { $0.id == restored.first?.id } ?? 0
     }
 
+    /// Takes over what another shelf gave up, with the access to the originals. `copies` replace files of this app.
+    func adopt(_ removal: Removal, replacing copies: [ShelfItem.ID: GeneratedFile]) {
+        accessedURLs.merge(removal.accessedURLs) { current, _ in current }
+        removal.accessedURLs.removeAll()
+        items += removal.items.map { item in
+            guard case .generated(let file, let kind) = item, let copy = copies[file.id] else { return item }
+            return .generated(copy, kind)
+        }
+        onChange?()
+        for case .file(let reference) in items where removal.opened.contains(reference.id) { observeSaves(of: reference) }
+    }
+
+    /// Puts back the items of an earlier run (F34). It does not wait for the originals, which are looked for meanwhile.
+    func load(_ saved: [ShelfItem]) {
+        items = saved
+        _ = refresh(saved.map(\.id)) { refreshed($0, within: .nanoseconds(0)) }
+    }
+
     /// Follows moved or renamed originals and marks those that cannot be used (F10), for display only.
     func refreshFiles() {
         _ = refresh(items.map(\.id), glanced(at:))
@@ -208,11 +232,11 @@ import Foundation
     private func refreshed(_ current: [ShelfItem], within patience: DispatchTimeInterval) -> [ShelfItem] {
         let deadline = DispatchTime.now() + patience
         let checks = Dictionary(grouping: current.compactMap(\.original), by: volume(of:)).compactMap { volume, asked in
-            volumes.start(on: volume) { [accessedURLs] in
+            volumes.start(on: volume) { [accessedURLs, followsSaves] in
                 asked.map { reference in
                     guard !reference.isAtKnownLocation else { return Answer(asked: reference, found: reference, access: nil) }
                     var access: URL?
-                    let found = reference.refreshed { url in
+                    let found = reference.refreshed(followingSaves: followsSaves) { url in
                         if accessedURLs[reference.id] != url, url.startAccessingSecurityScopedResource() { access = url }
                     }
                     return Answer(asked: reference, found: found, access: access)

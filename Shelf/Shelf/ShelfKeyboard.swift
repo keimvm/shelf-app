@@ -92,6 +92,14 @@ extension ShelfViewController {
         settleFocus()
     }
 
+    /// ⌃Tab does not come to `keyDown`. AppKit looks for something that it could be the shortcut of (verification.md §57).
+    func switchCat(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift, .function])
+        guard let onSwitch, Int(event.keyCode) == kVK_Tab, modifiers.subtracting(.shift) == .control else { return false }
+        onSwitch(modifiers.contains(.shift) ? -1 : 1)
+        return true
+    }
+
     /// The context menu key of macOS 15 and later. It is ⌃Return unless the user chose another one.
     @available(macOS 15.0, *)
     override func showContextMenuForSelection(_ sender: Any?) {
@@ -99,6 +107,8 @@ extension ShelfViewController {
     }
 
     private func perform(_ key: ShelfKey) -> Bool {
+        // The cards and buttons cannot be seen then.
+        if cover != nil, key != .leave { return true }
         switch key {
         case .previousCard: moveCard(by: -1)
         case .nextCard: moveCard(by: 1)
@@ -115,6 +125,8 @@ extension ShelfViewController {
         case .leave:
             if let quickLookPanel {
                 quickLookPanel.close()
+            } else if cover != nil {
+                cover = nil
             } else if tools.button(for: .cancel) != nil {
                 perform(.cancel)
             } else {

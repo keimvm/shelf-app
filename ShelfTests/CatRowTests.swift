@@ -1,0 +1,64 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import Shelf
+
+/// Where the cats sit (F33).
+@MainActor
+struct CatRowTests {
+    private let cats = (0..<4).map { _ in UUID() }
+
+    private func order(_ row: CatRow, using current: UUID) -> [CatRow.Member] {
+        var places = row.places
+        places[.cat(current)] = 0
+        return places.sorted { $0.value < $1.value }.map(\.key)
+    }
+
+    @Test func theOrderStaysWhicheverCatIsInUse() {
+        for current in cats {
+            let row = CatRow.open(cats, using: current, extras: [.newcomer, .box], onLeft: false, width: 1600)
+            #expect(order(row, using: current) == cats.map { .cat($0) } + [.newcomer, .box])
+            #expect(row.places.count == cats.count + 1)
+            #expect(row.right - row.left == CatRow.bigWidth + 5 * CatRow.smallWidth)
+            #expect(row.middle == (row.left + row.right) / 2)
+        }
+        let left = CatRow.open(cats, using: cats[1], extras: [.newcomer, .box], onLeft: true, width: 1600)
+        #expect(order(left, using: cats[1]) == [.box, .newcomer] + cats.map { .cat($0) })
+    }
+
+    @Test func aCatAloneStandsInTheMiddleOfItsShelf() {
+        #expect(CatRow.open([cats[0]], using: cats[0], extras: [], onLeft: false, width: 1600) == CatRow())
+        let row = CatRow.open([cats[0]], using: cats[0], extras: [.newcomer], onLeft: false, width: 1600)
+        #expect(row.middle == 0 && row.places == [.newcomer: 120])
+    }
+
+    @Test func manyCatsMoveTogetherButStayLargeEnoughToPress() {
+        let many = (0..<12).map { _ in UUID() }
+        let row = CatRow.open(many, using: many[5], extras: [.newcomer, .box], onLeft: false, width: 1000)
+        #expect(row.step < CatRow.smallWidth && row.step >= CatRow.leastWidth)
+        #expect(row.right - row.left <= 1000)
+        #expect(CatRow.open(many, using: many[5], extras: [.newcomer, .box], onLeft: false, width: 400).step == CatRow.leastWidth)
+    }
+
+    @Test(arguments: [false, true])
+    func calledCatsSitBehindTheOneInUse(toRight: Bool) {
+        let others = Array(cats.dropFirst())
+        let row = CatRow.called(others, toRight: toRight, room: 1000)
+        let side: CGFloat = toRight ? 1 : -1
+        #expect(others.map { row.places[.cat($0)] } == [120, 216, 312].map { $0 * side })
+        #expect((toRight ? row.right : -row.left) == CatRow.reach(of: 3))
+        let narrow = CatRow.called(others, toRight: toRight, room: 280)
+        #expect((toRight ? narrow.right : -narrow.left) <= 280)
+    }
+
+    /// The pointer has the cat in use beside it, and the others come on the side that has room for all of them.
+    @Test func theCatsComeOnTheSideWithRoom() {
+        let screen = CGRect(x: 0, y: 0, width: 1400, height: 900)
+        let start = ShelfController.frame(besides: 3, at: CGPoint(x: 200, y: 450), in: screen)
+        #expect(start.toRight && start.frame.minX == 200 + ShelfController.gap)
+        // One cat has room on the right, but four do not.
+        let end = ShelfController.frame(besides: 3, at: CGPoint(x: 1100, y: 450), in: screen)
+        #expect(!end.toRight && end.frame.maxX == 1100 - ShelfController.gap)
+        #expect(ShelfController.frame(besides: 0, at: CGPoint(x: 1100, y: 450), in: screen).frame.minX == 1100 + ShelfController.gap)
+    }
+}
