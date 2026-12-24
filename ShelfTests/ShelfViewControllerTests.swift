@@ -1414,6 +1414,32 @@ final class ShelfViewControllerTests {
         #expect(clipboard.metadataReads == 0)
     }
 
+    @Test func openInTheMenuFollowsRenamesAndLeavesTheSelection() throws {
+        startEmpty()
+        let file = FileReference(url: try files.makeFile("before.txt"))
+        let other = FileReference(url: try files.makeFile("other.txt"))
+        let received = try files.storage.write(Data("x".utf8), named: "received.txt")
+        shelf.append([.file(file), .file(other), .generated(received, .promise)])
+        try controller.cell(1).onSelect?(other.id, true)
+        let menu = try #require(try itemView(named: "before.txt").onMenu?())
+        #expect(menu.items.prefix(3).map(\.title) == ["開く", "クイックルック", "Finder に表示"])
+        let moved = files.storage.root.appendingPathComponent("after.txt")
+        try FileManager.default.moveItem(at: file.url, to: moved)
+        _ = try files.makeFile("before.txt", contents: "OTHER")
+        menu.performActionForItem(at: 0)
+        #expect(opened == [moved] && controller.selectedIDs == [other.id])
+        try FileManager.default.removeItem(at: moved)
+        _ = try files.makeFile("after.txt", contents: "OTHER")
+        menu.performActionForItem(at: 0)
+        #expect(opened == [moved])
+        #expect(controller.menu(for: received.id)?.item(withTitle: "開く") == nil)
+    }
+
+    @Test func theOpenButtonNamesTheApp() {
+        #expect(ShelfQuickLookPanel.openTitle(for: URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")) == "Finder で開く")
+        #expect(ShelfQuickLookPanel.openTitle(for: nil) == "開く")
+    }
+
     @Test func quickLookGestureCancelsThePressAndReuseClearsTheAction() throws {
         startEmpty()
         let file = FileReference(url: try files.makeFile("sample.txt"))
@@ -1448,6 +1474,7 @@ final class ShelfViewControllerTests {
         #expect(!reveal.isEnabled)
         let preview = try #require(menu.item(withTitle: "クイックルック"))
         #expect(!preview.isEnabled)
+        #expect(menu.item(withTitle: "開く")?.isEnabled == false)
     }
 
     @Test func oldMenuLeavesANewItemAtTheSamePathOnTheShelf() throws {

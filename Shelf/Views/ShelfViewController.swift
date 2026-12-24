@@ -227,10 +227,14 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
         dropView.onPaste = { [weak self] in self?.paste() }
         dropView.onSelectAll = { [weak self] in self?.toggleAll() }
+        dropView.onOpen = { [weak self] in self?.openWithKeys() }
 
         collectionView.dataSource = self
         strip.onBackgroundPress = { [weak self] in self?.takeKeyboard() }
-        strip.onScroll = { [weak self] in self?.updateHover() }
+        strip.onScroll = { [weak self] in
+            self?.clearOffscreenMark()
+            self?.updateHover()
+        }
         let pager = strip.pager
 
         tools.onAction = { [weak self] in self?.perform($0) }
@@ -617,11 +621,16 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private var lastPick: (id: ShelfItem.ID, from: [ShelfItem.ID], to: [ShelfItem.ID])?
 
     /// The second click of a double click. The first one has picked the card or left it out, which was not meant.
-    private func openOriginal(_ id: ShelfItem.ID) {
+    private func openAfterDoubleClick(_ id: ShelfItem.ID) {
         if let lastPick, lastPick.id == id, lastPick.to == selectedIDs {
             workbench.select(lastPick.from)
         }
         lastPick = nil
+        openOriginal(id)
+    }
+
+    /// Opens the original of a card with its app (F28). Files that Okineko made or received are left alone.
+    func openOriginal(_ id: ShelfItem.ID) {
         let ids = selectedIDs
         guard case .file = shelf.items.first(where: { $0.id == id }),
               case .file(let reference) = shelf.refreshedItem(id: id), reference.isAvailable, reference.identity != nil,
@@ -632,6 +641,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             return
         }
         shelf.observeSaves(of: reference)
+        // The preview would float above the window that the app opens.
+        if let quickLookPanel, quickLookPanel.item.id == id { quickLookPanel.close() }
+        // An app that is in front already does not take the keys back by itself (verification.md §60).
+        (view.window as? ShelfPanel)?.releaseKeyboard()
     }
 
     func toggleQuickLook(_ id: ShelfItem.ID) {
@@ -650,6 +663,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                 return
             }
             panel.delegate = self
+            panel.onOpen = { [weak self] in self?.openOriginal($0) }
             quickLookPanel = panel
         }
         takeKeyboard()
@@ -819,6 +833,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
         reveal.isEnabled = item.isAvailable
         menu.autoenablesItems = false
+        if item.original != nil {
+            let open = ActionMenuItem(title: "開く") { [weak self] in self?.openOriginal(id) }
+            open.isEnabled = item.isAvailable && item.identity != nil
+            menu.addItem(open)
+        }
         if item.supportsQuickLook {
             let preview = ActionMenuItem(title: "クイックルック") { [weak self] in self?.toggleQuickLook(id) }
             preview.isEnabled = item.canQuickLook
@@ -913,7 +932,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                 defer { pickingOriginal = false }
                 select(id, command: command)
             }
-            itemView.onOpen = { [weak self] id in self?.openOriginal(id) }
+            itemView.onOpen = { [weak self] id in self?.openAfterDoubleClick(id) }
             itemView.onQuickLook = { [weak self] id in self?.toggleQuickLook(id) }
             itemView.onDragOut = { [weak self] id, event in self?.dragOut(id, event: event) }
             itemView.onMenu = { [weak self] id in self?.menu(for: id) }

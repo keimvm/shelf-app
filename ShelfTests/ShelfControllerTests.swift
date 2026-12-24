@@ -386,6 +386,11 @@ final class ShelfControllerTests {
         #expect(panel.isVisible && !panel.canBecomeKey && !panel.canBecomeMain)
         #expect(panel.styleMask.contains(.nonactivatingPanel) && panel.becomesKeyOnlyIfNeeded)
         #expect(preview.previewItem?.previewItemURL == original.url)
+        // The title bar with the button is part of the height that was planned.
+        let place = ShelfQuickLookPanel.placement(
+            near: try #require(controller.pocketPanel).frame.union(try #require(view.view.window).frame),
+            in: try #require(panel.screen).visibleFrame)
+        #expect(panel.frame.size == place.size && place.insetBy(dx: -1, dy: -1).contains(panel.frame))
         let menu = try #require(try view.cell(1).onMenu?(received.id))
         let action = try #require(menu.item(withTitle: "クイックルック"))
         menu.performActionForItem(at: menu.index(of: action))

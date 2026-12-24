@@ -8,12 +8,12 @@ final class CardStrip: NSScrollView {
     let cards = NSCollectionView()
     var interactiveCardArea: NSRect { contentView.bounds.insetBy(dx: ShelfLayout.inset, dy: 0) }
     /// The cards that can be seen as a whole.
-    var indexesInView: [Int] {
+    var indexesInView: [Int] { (0..<count).filter(isInView) }
+
+    func isInView(_ index: Int) -> Bool {
+        guard index < count, let frame = cards.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame else { return false }
         let area = interactiveCardArea.insetBy(dx: -1, dy: 0)
-        return (0..<count).filter { index in
-            let frame = cards.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame
-            return frame.map { area.minX <= $0.minX && $0.maxX <= area.maxX } ?? false
-        }
+        return area.minX <= frame.minX && frame.maxX <= area.maxX
     }
     let pager = BackedStack()
     private let range = NSTextField(labelWithString: "")

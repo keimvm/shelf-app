@@ -6,8 +6,13 @@ final class ShelfQuickLookPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
+    /// Called with the item to open its original (F28).
+    var onOpen: ((ShelfItem.ID) -> Void)?
+
     private let preview: QLPreviewView
     private(set) var item: ShelfItem
+    private(set) lazy var openButton = ShelfButton("", radius: 7, target: self, action: #selector(open(_:)))
+    private let openAccessory = NSTitlebarAccessoryViewController()
 
     init?(item: ShelfItem, near shelf: NSWindow) {
         guard let screen = shelf.screen ?? NSScreen.main else { return nil }
@@ -25,17 +30,70 @@ final class ShelfQuickLookPanel: NSPanel {
         hidesOnDeactivate = false
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        minSize = NSSize(width: 300, height: 220)
+        // Leaves room for the title beside the button.
+        minSize = NSSize(width: 360, height: 220)
         contentView = preview
         preview.autostarts = false
+        addOpenButton()
+        // The toolbar has made the panel taller.
+        setFrame(rect, display: false)
         show(item)
     }
 
+    private func addOpenButton() {
+        openButton.cell?.lineBreakMode = .byTruncatingMiddle
+        openButton.translatesAutoresizingMaskIntoConstraints = false
+        let view = NSView()
+        view.addSubview(openButton)
+        // The accessory has zero width until shown, so the button sizes itself independently.
+        NSLayoutConstraint.activate([
+            openButton.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            openButton.widthAnchor.constraint(lessThanOrEqualToConstant: 170),
+            openButton.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            openButton.heightAnchor.constraint(equalToConstant: 24),
+        ])
+        openAccessory.view = view
+        openAccessory.layoutAttribute = .trailing
+        // Without a toolbar, a long title runs on under the accessory (verification.md §60).
+        let toolbar = NSToolbar()
+        if #available(macOS 15.0, *) { toolbar.allowsDisplayModeCustomization = false }
+        self.toolbar = toolbar
+        toolbarStyle = .unifiedCompact
+        addTitlebarAccessoryViewController(openAccessory)
+    }
+
+    @objc private func open(_ sender: NSButton) { onOpen?(item.id) }
+
     func show(_ item: ShelfItem) {
         self.item = item
-        title = item.name.singleLineFilename
         preview.previewItem = item.url as NSURL
+        showOpenButton(for: item.original)
+        title = item.name.singleLineFilename
         orderFrontRegardless()
+    }
+
+    private func showOpenButton(for original: FileReference?) {
+        // The accessory itself does not go away when it is hidden later.
+        openButton.isHidden = original == nil
+        guard let original else {
+            openAccessory.view.frame.size.width = 0
+            return
+        }
+        // Asking about a file on a server could wait for the server.
+        let app = original.isOnNetwork ? nil : NSWorkspace.shared.urlForApplication(toOpen: original.url)
+        openButton.title = Self.openTitle(for: app)
+        openButton.setAccessibilityLabel(openButton.title)
+        openButton.toolTip = "\(openButton.title)（⌘O）"
+        openAccessory.view.frame.size.width = openButton.fittingSize.width + 8
+    }
+
+    /// Without an app that is known, macOS decides or the shelf says that the file did not open.
+    static func openTitle(for app: URL?) -> String {
+        guard let app else { return "開く" }
+        var name = FileManager.default.displayName(atPath: app.path)
+        // Finder can be set to show all extensions.
+        if name.hasSuffix(".app") { name.removeLast(4) }
+        return name + (name.last?.isASCII == true ? " " : "") + "で開く"
     }
 
     /// Moves the preview along when the shelf goes to another screen or the screen gets smaller.

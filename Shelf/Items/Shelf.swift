@@ -42,7 +42,11 @@ private final class PendingAccess: Sendable {
     private var pendingAccess = PendingAccess()
     private var openedDocuments: [ShelfItem.ID: OpenedDocument] = [:]
 
-    private let volumes = VolumeQueues()
+    let volumes = VolumeQueues()
+    var volumeOf: (FileReference) -> String = { reference in
+        reference.mountPoint ?? VolumeQueues.mountPoint(of: reference.url)
+    }
+
     /// Items that stay for days outlive many saves of their originals, wherever those are made (F34).
     private let followsSaves: Bool
 
@@ -211,7 +215,7 @@ private final class PendingAccess: Sendable {
     /// Puts back the items of an earlier run (F34). It does not wait for the originals, which are looked for meanwhile.
     func load(_ saved: [ShelfItem]) {
         items = saved
-        _ = refresh(saved.map(\.id)) { refreshed($0, within: .nanoseconds(0)) }
+        _ = refresh(saved.map(\.id)) { refreshed($0, by: .now()) }
     }
 
     /// The cat has recorded its items and will look up its originals again when it wakes.
@@ -233,7 +237,39 @@ private final class PendingAccess: Sendable {
 
     /// Refreshes the files of `ids` and returns the items, in the order of the shelf, to read or hand out right away.
     func refreshedItems(_ ids: [ShelfItem.ID]) -> [ShelfItem] {
-        refresh(ids) { refreshed($0, within: Self.patience) }
+        refresh(ids) { refreshed($0, by: .now() + Self.patience) }
+    }
+
+    /// One arrow press has one budget, including the check just before handing a URL to Quick Look.
+    func firstPreview(in candidates: [ShelfItem]) -> ShelfItem? {
+        let start = DispatchTime.now()
+        let deadline = start + Self.patience
+        var remaining = candidates[...]
+        var checked: [ShelfItem] = []
+        // Stop at the first file we can show, without asking about files further along the strip.
+        while let next = remaining.first {
+            let limit = remaining.count == 1 ? deadline : start + Self.glance
+            let item = refreshed([next], by: limit)[0]
+            if item.problem == .unanswered, remaining.count > 1 {
+                // A slow volume has had a head start. Check it and the others in parallel,
+                // reserving the last part of the wait for the final identity check.
+                checked += refreshed(Array(remaining), by: deadline - Self.glance)
+                break
+            }
+            if checked.isEmpty, item == next, item.canQuickLook { return item }
+            checked.append(item)
+            remaining.removeFirst()
+            if item.canQuickLook { break }
+        }
+        guard !checked.isEmpty else { return nil }
+        publish(checked)
+        // A path may have changed while another disk was slow or while the shelf was redrawn.
+        for candidate in checked where candidate.canQuickLook {
+            guard DispatchTime.now() < deadline else { break }
+            let current = refresh([candidate.id]) { refreshed($0, by: deadline) }
+            if let item = current.first, item.canQuickLook { return item }
+        }
+        return nil
     }
 
     /// The order of the selection at the start of the operation, even if refreshing it changes the selection.
@@ -249,20 +285,27 @@ private final class PendingAccess: Sendable {
         func look() -> [ShelfItem] { refreshed(items.filter { ids.contains($0.id) }) }
         for _ in 0..<2 {
             let found = look()
-            let byID = found.byID
-            let current = items.map { byID[$0.id] ?? $0 }
-            guard current != items else { return found }
-            items = current
-            guard let onChange else { return found }
-            onChange()
+            guard publish(found) else { return found }
         }
         return look()
+    }
+
+    /// Whether a change was sent to the shelf's observer.
+    @discardableResult
+    private func publish(_ found: [ShelfItem]) -> Bool {
+        let byID = found.byID
+        let current = items.map { byID[$0.id] ?? $0 }
+        guard current != items else { return false }
+        items = current
+        guard let onChange else { return false }
+        onChange()
+        return true
     }
 
     /// A server that is only slow would change its cards for a moment each time the pointer comes over the shelf.
     /// They stay as they were until it takes longer.
     private func glanced(at current: [ShelfItem]) -> [ShelfItem] {
-        let found = refreshed(current, within: Self.glance)
+        let found = refreshed(current, by: .now() + Self.glance)
         if zip(current, found).contains(where: { $0 != $1 && $1.problem == .unanswered }) {
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.patience) { [weak self] in self?.markUnanswered() }
         }
@@ -271,7 +314,7 @@ private final class PendingAccess: Sendable {
 
     private func markUnanswered() {
         let current = items.map { item in
-            guard let original = item.original, volumes.isLate(volume(of: original)) else { return item }
+            guard let original = item.original, volumes.isLate(volumeOf(original)) else { return item }
             return .file(original.with(.unanswered))
         }
         guard current != items else { return }
@@ -286,9 +329,8 @@ private final class PendingAccess: Sendable {
         let access: UUID?
     }
 
-    private func refreshed(_ current: [ShelfItem], within patience: DispatchTimeInterval) -> [ShelfItem] {
-        let deadline = DispatchTime.now() + patience
-        let checks = Dictionary(grouping: current.compactMap(\.original), by: volume(of:)).compactMap { volume, asked in
+    private func refreshed(_ current: [ShelfItem], by deadline: DispatchTime) -> [ShelfItem] {
+        let checks = Dictionary(grouping: current.compactMap(\.original), by: volumeOf).compactMap { volume, asked in
             volumes.start(on: volume) { [accessedURLs, followsSaves, pendingAccess] in
                 asked.map { reference in
                     guard !reference.isAtKnownLocation else { return Answer(asked: reference, found: reference, access: nil) }
@@ -321,10 +363,6 @@ private final class PendingAccess: Sendable {
                 return .file(found[reference.id] ?? reference.with(.unanswered))
             }
         }
-    }
-
-    private func volume(of reference: FileReference) -> String {
-        reference.mountPoint ?? VolumeQueues.mountPoint(of: reference.url)
     }
 
     private func keepAccess(of answer: Answer) {
@@ -438,7 +476,7 @@ private extension Shelf {
     }
 }
 
-private extension ShelfItem {
+extension ShelfItem {
     var original: FileReference? {
         if case .file(let reference) = self { reference } else { nil }
     }
