@@ -51,8 +51,8 @@ enum Panel {
             return
         }
         defer { board.releaseGlobally() }
-        let controller = ShelfController(storage: TemporaryStorage(root: root.appendingPathComponent("generated")))
-        let shelf = controller.shelf
+        let controller = ShelfController(storage: TemporaryStorage(root: root.appendingPathComponent("generated")), clipboard: { board })
+        let shelf = controller.current.shelf
         controller.show(near: CGPoint(x: 160, y: 460))
         controller.open()
         let panel = controller.viewController!
@@ -102,7 +102,7 @@ enum Panel {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
         precondition(controller.isVisible && view.window?.isKeyWindow == false)
         precondition(front != nil && NSWorkspace.shared.frontmostApplication?.processIdentifier == front)
-        controller.clear()
+        controller.current.clear()
         let original = try Data(contentsOf: moved)
         let replacement = try Data(contentsOf: files[0])
         precondition(original == Data(code.utf8) && replacement == Data("REPLACEMENT".utf8))
@@ -114,6 +114,8 @@ enum Panel {
         let view = panel.view
         reads.removeAll()
         let grid = descendants(view).compactMap { $0 as? NSCollectionView }.first!
+        // An ordinary click starts keyboard input. Command-click keeps it in the frontmost app (P2).
+        precondition(view.window?.isKeyWindow == false)
         for index in [98, 0, 99] {
             let path = IndexPath(item: index, section: 0)
             grid.scrollToItems(at: [path], scrollPosition: .centeredHorizontally)
@@ -121,12 +123,13 @@ enum Panel {
             let cell = grid.item(at: path)!.view
             let location = cell.convert(NSPoint(x: cell.bounds.midX, y: cell.bounds.midY), to: nil)
             func click(_ type: NSEvent.EventType) -> NSEvent {
-                NSEvent.mouseEvent(with: type, location: location, modifierFlags: index == 98 ? [] : .command,
+                NSEvent.mouseEvent(with: type, location: location, modifierFlags: .command,
                                   timestamp: 0, windowNumber: view.window!.windowNumber, context: nil,
                                   eventNumber: 0, clickCount: 1, pressure: 1)!
             }
             cell.mouseDown(with: click(.leftMouseDown))
             cell.mouseUp(with: click(.leftMouseUp))
+            precondition(view.window?.isKeyWindow == false)
         }
         precondition(panel.selectedIDs == [ids[0], ids[2], ids[1]], "Command-click order")
         descendants(view).compactMap { $0 as? NSButton }.first { $0.title == "選択順" }!.performClick(nil)

@@ -195,12 +195,12 @@ def build(work, ref):
         run("codesign", "--verify", "--strict", app)
 
     binary, reader, peer = bundle("Originals"), bundle("Reader", ".Reader"), work / "peer"
-    sources = [path for folder in ("Items", "Shelf") for path in sorted((source / "Shelf" / folder).glob("*.swift"))]
     target = ["-O", "-target", ARCH + "-apple-macos14.0", "--"]
-    for name, inputs, output in (("probe", [*sources, HERE / "Probe.swift"], binary), ("peer", [HERE / "Peer.swift"], peer)):
+    for name, inputs, output in (("probe", ["--comparison", source / "Shelf", *target, HERE / "Probe.swift"], binary),
+                                 ("peer", [*target, HERE / "Peer.swift"], peer)):
         folder = HERE / "build" / name
         folder.mkdir(parents=True, exist_ok=True)
-        run(ROOT / "scripts/build-check.sh", output, HERE / "run.py", *target, *inputs, cwd=folder)
+        run(ROOT / "scripts/build-check.sh", output, HERE / "run.py", *inputs, cwd=folder)
     shutil.copy(peer, reader)
     sign(binary)
     sign(reader)

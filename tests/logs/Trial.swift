@@ -63,9 +63,9 @@ enum Trial {
         try drop(on: controller) { $0.writeObjects([link]) }
         try drop(on: controller) { $0.writeObjects(originals as [NSURL]) }
         let receiver = DeferredPromiseReceiver(names: [word("promise") + ".txt"])
-        controller.reader.receivePromises([receiver]) { controller.shelf.append($0) }
+        controller.current.reader.receivePromises([receiver]) { controller.current.shelf.append($0) }
         _ = try receiver.writeNextFile()
-        await receiver.deliver(to: controller.reader)
+        await receiver.deliver(to: controller.current.reader)
 
         await step("取り出す")
         var source: ShelfDragSource?
@@ -79,13 +79,13 @@ enum Trial {
         controller.open()
         try drop(on: controller) { $0.writeObjects([originals[0] as NSURL]) }
         // The product opens it the same way, and then gives the shelf the keyboard.
-        let preview = ShelfQuickLookPanel(item: controller.shelf.items.last!, near: controller.viewController!.view.window!)
+        let preview = ShelfQuickLookPanel(item: controller.current.shelf.items.last!, near: controller.viewController!.view.window!)
         try await Task.sleep(for: .seconds(1))
         preview?.close()
 
         await step("原本がなくなる")
         try files.removeItem(at: originals[0])
-        controller.shelf.refreshFiles()
+        controller.current.shelf.refreshFiles()
 
         try await failToSave(near: point)
         try await failToHandOut(into: folder)
@@ -96,12 +96,12 @@ enum Trial {
         let parent = volume.appendingPathComponent(word("temporary"), isDirectory: true)
         let root = parent.appendingPathComponent("Items.noindex", isDirectory: true)
         let controller = ShelfController(storage: TemporaryStorage(root: root))
-        let reader = controller.reader
+        let reader = controller.current.reader
         controller.show(near: point)
         /// Requests a file that the source has announced, and that goes into the shelf's folder.
         func request() -> DeferredPromiseReceiver {
             let receiver = DeferredPromiseReceiver(names: [word("promise") + ".txt"])
-            reader.receivePromises([receiver]) { controller.shelf.append($0) }
+            reader.receivePromises([receiver]) { controller.current.shelf.append($0) }
             return receiver
         }
 

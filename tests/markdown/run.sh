@@ -19,16 +19,16 @@ cat > "$app/Contents/Info.plist" <<EOF
 </dict></plist>
 EOF
 
-cp -R "$src/Items" "$work/"
+cp -R "$src" "$work/"
 sed -i '' -e 's/\.read(upToCount:/\.tracedRead(upToCount:/g' \
-    -e 's/\.readToEnd()/\.tracedReadToEnd()/g' "$work"/Items/*.swift
-grep -qF '.tracedRead(upToCount:' "$work"/Items/*.swift
-grep -qF '.tracedReadToEnd()' "$work"/Items/*.swift
+    -e 's/\.readToEnd()/\.tracedReadToEnd()/g' "$work"/Shelf/Items/*.swift
+grep -qF '.tracedRead(upToCount:' "$work"/Shelf/Items/*.swift
+grep -qF '.tracedReadToEnd()' "$work"/Shelf/Items/*.swift
 (
     cd "$work"
-    "$root/scripts/build-check.sh" "$here/$app/Contents/MacOS/Markdown" "$here/run.sh" \
+    "$root/scripts/build-check.sh" "$here/$app/Contents/MacOS/Markdown" "$here/run.sh" --shelf Shelf \
         -O -target "$(uname -m)-apple-macos14.0" -- \
-        Items/*.swift "$src"/Shelf/*.swift "$here/Panel.swift"
+        "$here/Panel.swift"
 )
 codesign --force --sign - --entitlements "$root/tests/Local.entitlements" "$app"
 codesign --verify --strict "$app"

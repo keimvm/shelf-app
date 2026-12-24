@@ -44,17 +44,17 @@ enum Workspaces {
         else { fatalError("専用のコンテナで動かしてください") }
         let storage = try TemporaryStorage()
         storage.removeAll()
-        let controller = ShelfController(storage: storage, store: try WorkspaceStore())
+        let controller = WorkspaceController(storage: storage, store: try WorkspaceStore())
         var couldReadWhileResting: Bool?
         switch arguments[0] {
         case "register":
             for name in arguments.dropFirst() {
                 let board = NSPasteboard(name: .init(name))
                 controller.use(controller.hand)
-                guard controller.hand.reader.read(board, completion: { controller.hand.shelf.append($0) }) else { fatalError("\(name) を置けません") }
+                guard controller.hand.receive(board) else { fatalError("\(name) を置けません") }
                 let text = NSPasteboard.withUniqueName()
                 text.setString("メモ", forType: .string)
-                _ = controller.hand.reader.read(text) { controller.hand.shelf.append($0) }
+                guard controller.hand.receive(text) else { fatalError("メモを置けません") }
                 text.releaseGlobally()
                 _ = controller.hand.shelf.refreshedItems(controller.hand.shelf.items.map(\.id))
                 guard let cat = controller.register() else { fatalError("\(name) を作業場にできません") }
@@ -70,11 +70,11 @@ enum Workspaces {
             let item = cat.shelf.items[0]
             guard cat.shelf.refreshedItem(id: item.id)?.isAvailable == true, (try? Data(contentsOf: url)) != nil
             else { fatalError("原本を読み取れません") }
-            controller.remove([item.id])
+            cat.remove([item.id])
             controller.rest(cat)
             couldReadWhileResting = (try? Data(contentsOf: url)) != nil
             controller.wake(cat.id)
-            controller.undoRemoval()
+            cat.undoRemoval()
         case "wake": controller.wake(controller.resting[0].workspace.id)
         case "move":
             // By way of the hand, where nothing is written down.
@@ -82,12 +82,12 @@ enum Workspaces {
             for (from, to) in [(source, controller.hand), (controller.hand, controller.cats[1])] {
                 let items = from.shelf.refreshedItems(from.shelf.items.map(\.id))
                 let left = items.filter { !$0.isAvailable }.map(\.id)
-                guard controller.move(items.filter(\.isAvailable), to: to), from.shelf.items.map(\.id) == left
+                guard controller.move(items.filter(\.isAvailable), to: to) != nil, from.shelf.items.map(\.id) == left
                 else { fatalError("\(from.name) から \(to.name) へ移せません") }
             }
         case "forget":
             for cat in controller.cats.dropFirst() {
-                controller.clear(cat)
+                cat.clear()
                 controller.delete(cat)
             }
         default: break
@@ -107,7 +107,7 @@ enum Workspaces {
                           couldReadWhileResting: couldReadWhileResting)
         FileHandle.standardOutput.write(try JSONEncoder().encode(shown) + Data("\n".utf8))
         guard readLine() != nil else { return }
-        controller.finishWorkspaces()
+        controller.finish()
         storage.removeAll()
     }
 }

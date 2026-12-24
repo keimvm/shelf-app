@@ -55,6 +55,14 @@ final class Preferences {
         set { defaults.set(newValue.rawValue, forKey: Key.shakeSensitivity) }
     }
 
+    /// Apply the persisted values both at startup and when the settings window changes one.
+    @MainActor
+    func apply(to shelf: ShelfController) {
+        shelf.layout = shelfLayout
+        shelf.toolSettings = toolSettings
+        shelf.hidesWhenEmpty = hidesWhenEmpty
+    }
+
     var shelfLayout: ShelfLayout {
         get {
             var layout = ShelfLayout()

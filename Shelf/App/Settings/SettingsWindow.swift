@@ -172,6 +172,11 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         window.orderBack(nil)
     }
 
+    func updateShelf(_ change: (Preferences) -> Void) {
+        change(preferences)
+        preferences.apply(to: shelf)
+    }
+
     func refreshGeneral() {
         if page == .general { render() }
     }
@@ -354,8 +359,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func changeHiding(_ sender: NSSwitch) {
-        preferences.hidesWhenEmpty = sender.state == .on
-        shelf.hidesWhenEmpty = preferences.hidesWhenEmpty
+        updateShelf { $0.hidesWhenEmpty = sender.state == .on }
     }
 
     @objc private func changeAppearance(_ sender: NSSegmentedControl) {

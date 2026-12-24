@@ -1,49 +1,5 @@
 import AppKit
 
-/// Source of one drag out of a shelf (F6). Other apps are only offered `.copy`, so none can move an
-/// original (N1, verification.md U3). Inside this app only another cat can take the items (F37).
-final class ShelfDragSource: NSObject, NSDraggingSource {
-    let announcement: String
-    /// The items of the shelf that the drag carries. The result of a tool has none.
-    let items: [ShelfItem]
-    let ids: [ShelfItem.ID]
-    /// Another cat has taken the items, so nothing has left the app.
-    var wentToCat = false
-    /// Called when the session ends with the operation the destination performed (empty if none).
-    private let onEnd: (ShelfDragSource, NSDragOperation) -> Void
-
-    init(announcement: String, items: [ShelfItem] = [], onEnd: @escaping (ShelfDragSource, NSDragOperation) -> Void) {
-        self.announcement = announcement
-        self.items = items
-        ids = items.map(\.id)
-        self.onEnd = onEnd
-    }
-
-    func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
-        session.draggingLeaderIndex = 0
-        NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
-            .announcement: announcement, .priority: NSAccessibilityPriorityLevel.high.rawValue,
-        ])
-    }
-
-    func operationMask(for context: NSDraggingContext) -> NSDragOperation {
-        // Text fields of this app take files, but not with an operation that they do not know.
-        context == .outsideApplication ? .copy : items.isEmpty ? [] : .private
-    }
-
-    func end(_ operation: NSDragOperation) {
-        onEnd(self, wentToCat ? [] : operation)
-    }
-
-    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        operationMask(for: context)
-    }
-
-    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-        end(operation)
-    }
-}
-
 /// A view that can start a drag out of the shelf.
 ///
 /// Clicks on its subviews go to it, except on buttons. It takes the first click while another app is active

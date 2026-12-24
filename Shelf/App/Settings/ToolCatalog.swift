@@ -20,8 +20,7 @@ extension SettingsWindow: NSSearchFieldDelegate {
     var tools: ToolSettings {
         get { shelf.toolSettings }
         set {
-            preferences.toolSettings = newValue
-            shelf.toolSettings = newValue
+            updateShelf { $0.toolSettings = newValue }
             render()
         }
     }

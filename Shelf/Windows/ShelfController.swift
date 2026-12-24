@@ -1,9 +1,6 @@
 import AppKit
 
-/// Shows the cat in use, unfolds and hides its shelf, and takes items off it or empties it (F4, F6, F7, F14, F31).
-/// `ShelfController+Workspaces.swift` has the other cats.
-///
-/// Hiding the shelf keeps its items; only taking them out or removing them does away with them.
+/// Owns the windows and the pictures of awake cats. A cat needs no window to receive or keep its items.
 @MainActor
 final class ShelfController {
     /// Space between the cursor and the cat shown beside it, so the item under the cursor stays in view.
@@ -11,9 +8,9 @@ final class ShelfController {
 
     struct Waits {
         /// How long a dragged out generated file stays after its receiver last used it (F9).
-        var handedOut: TimeInterval = 30
+        var handedOut: TimeInterval = HandedOutFiles.grace
         /// How long the last removal can be undone. Its generated files stay until then (F14).
-        var undo: TimeInterval = 30
+        var undo: TimeInterval = Cat.defaultUndoInterval
         /// How long a shelf emptied of generated files stays up to offer that (F7).
         var emptied: TimeInterval = 10
         /// How long the other cats stay side by side after the pointer has left them (F33).
@@ -22,25 +19,21 @@ final class ShelfController {
         var delivered: TimeInterval = 1.6
     }
 
-    /// The black cat. What it has goes as soon as it is handed over, and with the app.
-    let hand: Cat
-    /// All cats that are awake, in their order. The black one is the first.
-    var cats: [Cat]
-    /// The workspaces in the box, as they were when they went to sleep (F36).
-    var sleeping: [Cat] = []
-    var resting: [WorkspaceStore.Entry] { sleeping.compactMap(\.entry) }
-    /// The cat that was used last. It is the big one, and the shelf shows what it has.
-    var current: Cat
-    /// Nil when there is no place for workspaces.
-    let store: WorkspaceStore?
+    let workspaces: WorkspaceController
+    var hand: Cat { workspaces.hand }
+    var cats: [Cat] { workspaces.cats }
+    var current: Cat { workspaces.current }
 
-    var shelf: Shelf { current.shelf }
-    var reader: InboundReader { current.reader }
-    var viewController: ShelfViewController? { current.content }
-    /// How many items `undoRemoval` puts back.
-    var undoCount: Int { current.undoCount }
-
+    struct CatViews {
+        var small: PocketView?
+        var tag: NameTag?
+        var content: ShelfViewController?
+    }
+    var views: [UUID: CatViews] = [:]
+    var viewController: ShelfViewController? { views[current.id]?.content }
+    let dragSession = ShelfDragSession()
     private let transfers: ResultTransfers
+    private let clipboard: () -> any ShelfClipboard
     let waits: Waits
     /// Where the pointer is. A shelf under it does not hide by itself.
     var pointer: () -> CGPoint = { NSEvent.mouseLocation }
@@ -57,11 +50,19 @@ final class ShelfController {
     private var placedLayout = ShelfLayout()
     private var isFittingCards = false
     var toolSettings = ToolSettings() {
-        didSet { for cat in cats { cat.content?.toolSettings = toolSettings } }
+        didSet {
+            guard oldValue != toolSettings else { return }
+            for view in views.values { view.content?.toolSettings = toolSettings }
+        }
     }
     var hidesWhenEmpty = true
     /// Called after the items change or the shelf is shown or hidden.
     var onChange: (() -> Void)?
+    var announce: (String) -> Void = { text in
+        NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
+            .announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+        ])
+    }
 
     private(set) var panel: ShelfPanel?
     private(set) var pocketPanel: PocketPanel?
@@ -92,24 +93,21 @@ final class ShelfController {
     var lastNear: TimeInterval = 0
     /// The cat on its way to the box.
     var carrying: CatDragSource?
-    var savesLater = false
-    var saveProblem: ShelfNotice?
-    var hasToldSaveProblem = false
+    /// Promised files may still arrive after the hand is emptied.
+    private var emptiedWhileReceiving = false
     /// An earlier undo expiring must not cut short the confirmation of a move.
     private var delayedHide: (work: DispatchWorkItem, forUndo: Bool)? {
         willSet { delayedHide?.work.cancel() }
     }
 
     init(storage: TemporaryStorage, transfers: ResultTransfers = ResultTransfers(), waits: Waits = Waits(),
-         store: WorkspaceStore? = nil) {
+         store: WorkspaceStore? = nil, clipboard: @escaping () -> any ShelfClipboard) {
         self.transfers = transfers
+        self.clipboard = clipboard
         self.waits = waits
-        self.store = store
-        hand = Cat(storage: storage, grace: waits.handedOut)
-        current = hand
-        cats = [hand]
-        connect(hand)
-        loadWorkspaces()
+        workspaces = WorkspaceController(storage: storage, store: store, grace: waits.handedOut, undo: waits.undo)
+        workspaces.onSaveFailure = { [weak self] in self?.showSaveProblem() }
+        cats.forEach(connect)
         NotificationCenter.default.addObserver(
             self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
@@ -121,25 +119,56 @@ final class ShelfController {
 
     /// Follows what a cat has, whether or not it is in use.
     func connect(_ cat: Cat) {
-        cat.shelf.onChange = { [weak self, weak cat] in
+        cat.onChange = { [weak self, weak cat] change in
             guard let self, let cat else { return }
-            if cat.content?.isViewLoaded == true { cat.content?.reload() }
-            cat.updateSmall()
-            updateCompany()
-            if cat.isWorkspace { saveLater() }
-            onChange?()
-        }
-        cat.reader.onPendingFilesChanged = { [weak self, weak cat] in
-            guard let self, let cat else { return }
-            if cat.content?.isViewLoaded == true { cat.content?.updateNotices() }
-            cat.updateSmall()
-            updateCompany()
-            if cat.emptiedWhileReceiving {
-                hideIfEmpty(cat)
-            } else if cat === hand, cat.reader.pendingFileCount > 0 {
+            let view = views[cat.id]
+            view?.content?.update(change)
+            view?.small?.show(cat.status)
+            switch change {
+            case .items:
+                updateCompany()
+                onChange?()
+            case .name: view?.tag?.text = cat.name
+            case .keeping: break
+            case .reception:
+                updateCompany()
+                guard cat === hand else { return }
+                if emptiedWhileReceiving { hideIfEmpty(cat) }
+                else if cat.reader.pendingFileCount > 0 { delayedHide = nil }
+            case .notices(let failure):
+                guard let failure else { return }
+                if let content = view?.content {
+                    content.cover = nil
+                    announce(failure)
+                }
+                if isVisible { use(cat) }
+            case .removed:
+                guard cat === hand else { return }
                 delayedHide = nil
+                if cat.canRestoreFiles { hideLaterIfEmpty(cat, forUndo: true) }
+                hideIfEmpty(cat)
+            case .expired:
+                if cat === hand, delayedHide?.forUndo == true {
+                    delayedHide = nil
+                    hideIfEmpty(cat)
+                }
+            case .restored:
+                if cat === current { delayedHide = nil }
+            case .handedOut:
+                delayedHide = nil
+                hideIfEmpty(cat)
+                if cat === current, viewController?.focus.isShown != true { fold() }
             }
         }
+    }
+
+    private func announce(_ failure: ShelfNotice) {
+        announce([failure.title, failure.message].compactMap(\.self).joined(separator: "、"))
+    }
+
+    private func showSaveProblem() {
+        guard isVisible, let viewController, viewController === panel?.contentViewController else { return }
+        workspaces.showSaveProblem()
     }
 
     /// The cat is there, with or without the open shelf.
@@ -179,7 +208,7 @@ final class ShelfController {
         appear()
     }
 
-    private func appear() {
+    func appear() {
         guard let pocketPanel, !isVisible else { return showCompany() }
         motion.open(pocketPanel)
         showCompany()
@@ -263,7 +292,7 @@ final class ShelfController {
 
     /// What is at hand is easily forgotten, so it stays in view. A workspace is there again whenever it is called (F35).
     var hasNothingToShow: Bool {
-        current.isWorkspace || hidesWhenEmpty && viewController?.isUnused == true
+        current.isWorkspace || hidesWhenEmpty && current.status.isUnused
     }
 
     func toggle(near point: CGPoint) {
@@ -278,61 +307,9 @@ final class ShelfController {
         viewController?.startKeyboard()
     }
 
-    /// Takes off items that a drag delivered. The shelf folds, as they were what it was opened for, unless the keys are
-    /// in use on it.
-    func takeOut(_ ids: [ShelfItem.ID]) { takeOut(ids, from: current) }
-
-    private func takeOut(_ ids: [ShelfItem.ID], from cat: Cat) {
-        delayedHide = nil
-        cat.handedOut.release(cat.shelf.remove(ids).compactMap(\.generatedFile))
-        hideIfEmpty(cat)
-        if cat === current, viewController?.focus.isShown != true { fold() }
-    }
-
-    /// Takes off items at the user's request. `undoRemoval` can put them back until the next one (F14).
-    func remove(_ ids: [ShelfItem.ID]) { remove(ids, from: current) }
-
-    private func remove(_ ids: [ShelfItem.ID], from cat: Cat) {
-        if let next = cat.shelf.removeForUndo(ids) {
-            delayedHide = nil
-            finishRemoval(of: cat)
-            cat.removal = next
-            DispatchQueue.main.asyncAfter(deadline: .now() + waits.undo) { [weak self, weak cat, weak next] in
-                if let next, let cat, cat.removal === next { self?.finishRemoval(of: cat) }
-            }
-            if next.items.contains(where: { $0.generatedFile != nil }) { hideLaterIfEmpty(cat, forUndo: true) }
-        }
-        hideIfEmpty(cat)
-    }
-
     /// Hides an emptied shelf after a while, as there is something to see or to press on it.
     func hideLaterIfEmpty(_ cat: Cat, forUndo: Bool) {
         if hidesWhenEmpty, cat === hand, cat === current, cat.shelf.items.isEmpty, isVisible { hideLater(forUndo: forUndo) }
-    }
-
-    func clear() { clear(current) }
-    func clear(_ cat: Cat) { remove(cat.shelf.items.map(\.id), from: cat) }
-
-    func undoRemoval() { undoRemoval(on: current) }
-
-    func undoRemoval(on cat: Cat) {
-        guard let removal = cat.removal else { return }
-        if cat === current { delayedHide = nil }
-        cat.removal = nil
-        let index = cat.shelf.restore(removal)
-        cat.content?.confirmUndo(count: removal.items.count, at: index)
-    }
-
-    /// Gives up the undo and releases files that were kept only for it.
-    func finishRemoval() { finishRemoval(of: current) }
-
-    func finishRemoval(of cat: Cat) {
-        if let removal = cat.removal { cat.handedOut.discard(removal.items.compactMap(\.generatedFile)) }
-        cat.removal = nil
-        if cat === hand, delayedHide?.forUndo == true {
-            delayedHide = nil
-            hideIfEmpty(cat)
-        }
     }
 
     private func hideLater(forUndo: Bool) {
@@ -357,34 +334,23 @@ final class ShelfController {
     /// Hides an empty shelf, waiting for promised files that are still arriving (F7). A workspace stays when it is empty.
     private func hideIfEmpty(_ cat: Cat) {
         guard cat === hand else { return }
-        cat.emptiedWhileReceiving = cat.shelf.items.isEmpty && cat.reader.pendingFileCount > 0
+        emptiedWhileReceiving = cat.shelf.items.isEmpty && cat.reader.pendingFileCount > 0
         guard cat === current else { return }
-        if hidesWhenEmpty && cat.shelf.items.isEmpty && !cat.emptiedWhileReceiving && delayedHide == nil { hide() }
+        if hidesWhenEmpty && cat.shelf.items.isEmpty && !emptiedWhileReceiving && delayedHide == nil { hide() }
     }
 
     /// Makes the shelf of a cat, which reports what is done on it.
     @discardableResult
     func content(of cat: Cat) -> ShelfViewController {
-        if let content = cat.content { return content }
-        let content = ShelfViewController(shelf: cat.shelf, reader: cat.reader, transfers: transfers, workspace: cat.workspace?.coat)
+        if let content = views[cat.id]?.content { return content }
+        let content = ShelfViewController(cat: cat, transfers: transfers, clipboard: clipboard, dragSession: dragSession)
         content.shelfLayout = layout
         content.toolSettings = toolSettings
-        content.undoCount = cat.undoCount
         content.onPocketPress = { [weak self] in
             guard let self else { return }
             isOpen ? fold() : open()
         }
-        content.onNeedsRoom = { [weak self, weak cat] in
-            guard let self, let cat, isVisible else { return }
-            use(cat)
-        }
         content.onHide = { [weak self] in self?.hide() }
-        content.onOffer = { [weak cat] items in cat?.handedOut.offer(items.compactMap(\.generatedFile)) }
-        content.onKeep = { [weak cat] items in cat?.handedOut.keep(items.compactMap(\.generatedFile)) }
-        content.onTakeOut = { [weak self, weak cat] ids in if let cat { self?.takeOut(ids, from: cat) } }
-        content.onRemove = { [weak self, weak cat] ids in if let cat { self?.remove(ids, from: cat) } }
-        content.onClear = { [weak self, weak cat] in if let cat { self?.clear(cat) } }
-        content.onUndo = { [weak self, weak cat] in if let cat { self?.undoRemoval(on: cat) } }
         // A drop can still arrive after its drag has ended and the shelf has begun to close.
         content.onDrop = { [weak self] in self?.appear() }
         content.onAcceptedDrop = { [weak self, weak cat] in
@@ -397,9 +363,11 @@ final class ShelfController {
             placeShelf(in: area)
         }
         connect(content, of: cat)
-        cat.content = content
+        views[cat.id, default: CatViews()].content = content
         // Its cat shows the items, too.
         content.loadViewIfNeeded()
+        // A refused drop or an unread workspace list can precede the first view of this cat.
+        if let failure = cat.failure { announce(failure) }
         return content
     }
 
@@ -417,13 +385,20 @@ final class ShelfController {
     /// Makes `cat` the big one and shows what it has on the open shelf (F33). `before` tells where the cats were.
     func use(_ cat: Cat, opening: Bool = true, from before: [CatRow.Member: CatSpot]? = nil) {
         finishNaming()
-        guard cat !== current else { return opening ? open() : () }
-        let before = before ?? spots
         let earlier = current
-        current = cat
+        let before = before ?? spots
+        guard workspaces.use(cat) else {
+            if cat === current, opening { open() }
+            return
+        }
+        showCurrent(insteadOf: earlier, opening: opening, from: before)
+    }
+
+    func showCurrent(insteadOf earlier: Cat, opening: Bool, from before: [CatRow.Member: CatSpot]) {
+        let cat = current
         defer {
-            saveLater()
             onChange?()
+            showSaveProblem()
         }
         guard let panel, let pocketPanel else { return }
         delayedHide = nil
@@ -431,8 +406,8 @@ final class ShelfController {
         let wasOpen = isOpen
         let middle = pocketPanel.frame.midX + row.middle
         let hadKeys = panel.isKeyWindow
-        let marked = earlier.content?.focus.isShown == true
-        if let left = earlier.content {
+        let marked = views[earlier.id]?.content?.focus.isShown == true
+        if let left = views[earlier.id]?.content {
             left.prepareToFold()
             left.focus.hide()
             left.pocket.cancelPress()
@@ -474,7 +449,7 @@ final class ShelfController {
 
     /// The part of the screen for the cat and its shelf. The names of the cats need some room below.
     private func usable(_ screen: ScreenArea) -> CGRect {
-        guard store != nil else { return screen.visibleFrame }
+        guard workspaces.store != nil else { return screen.visibleFrame }
         return screen.visibleFrame.divided(atDistance: CatRowView.below, from: .minYEdge).remainder
     }
 

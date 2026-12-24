@@ -94,10 +94,10 @@ enum Remote {
     }
 
     private static func fill() {
-        guard shelf.shelf.items.isEmpty else { return }
-        let storage = shelf.reader.storage
-        shelf.shelf.append((1...3).map { .generated(try! storage.write(Data("資料 \($0)\n本文".utf8), named: "資料 \($0).txt"), .text) })
-        shelf.shelf.append([.generated(try! storage.write(Data("受信".utf8), named: "受信.txt"), .promise)])
+        guard shelf.current.shelf.items.isEmpty else { return }
+        let storage = shelf.current.storage
+        shelf.current.shelf.append((1...3).map { .generated(try! storage.write(Data("資料 \($0)\n本文".utf8), named: "資料 \($0).txt"), .text) })
+        shelf.current.shelf.append([.generated(try! storage.write(Data("受信".utf8), named: "受信.txt"), .promise)])
     }
 
     private static func press(_ title: String) {

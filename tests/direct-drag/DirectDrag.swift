@@ -163,7 +163,7 @@ private enum DirectDrag {
                 let controller = ShelfController(storage: storage)
                 controller.hidesWhenEmpty = false
                 let files = try (0..<scenario.files).map { try Self.makeFile($0, isPackage: scenario.isPackage, in: storage) }
-                controller.shelf.append(files.map { .generated($0, .promise) })
+                controller.current.shelf.append(files.map { .generated($0, .promise) })
                 let urls = files.map(\.url)
                 print("sent", scenario.name, try urls.map(digest).joined(separator: " "))
                 try drag(scenario, from: controller, to: NSPasteboard(name: .init(run + "." + scenario.name)))
@@ -220,7 +220,7 @@ private enum DirectDrag {
                                               windowNumber: window.windowNumber, context: nil, eventNumber: 0,
                                               clickCount: 1, pressure: 1)!)
             source!.end(scenario.operation)
-            if scenario.name == "kept", let item = controller.shelf.items.first {
+            if scenario.name == "kept", let item = controller.current.shelf.items.first {
                 _ = try Data(contentsOf: item.url)
                 controller.clear()
                 controller.finishRemoval()
@@ -230,10 +230,10 @@ private enum DirectDrag {
         private func finish() {
             for item in sent {
                 let left = item.urls.count { FileManager.default.fileExists(atPath: $0.path) }
-                print("left", item.scenario.name, "cards=\(item.controller.shelf.items.count)", "files=\(left)")
-                item.controller.reader.storage.removeAll()
+                print("left", item.scenario.name, "cards=\(item.controller.current.shelf.items.count)", "files=\(left)")
+                item.controller.current.storage.removeAll()
             }
-            let remaining = sent.count { FileManager.default.fileExists(atPath: $0.controller.reader.storage.root.path) }
+            let remaining = sent.count { FileManager.default.fileExists(atPath: $0.controller.current.storage.root.path) }
             print("quit", remaining)
             exit(0)
         }

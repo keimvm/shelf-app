@@ -11,7 +11,7 @@ enum Probe {
     nonisolated static let gate = Gate()
 
     static var viewController: ShelfViewController { controller.viewController! }
-    static var shelf: Shelf { controller.shelf }
+    static var shelf: Shelf { controller.current.shelf }
 
     static func main() {
         setlinebuf(stdout)
@@ -32,11 +32,6 @@ enum Probe {
         controller.motion.reducesMotion = { true }
         controller.show(near: area.center)
         controller.open()
-        // The cards are looked at after a drag as well, which folds the shelf.
-        viewController.onTakeOut = { ids in
-            controller.takeOut(ids)
-            controller.open()
-        }
         viewController.openFile = { opened.append($0.path); return true }
         viewController.startDragging = { _, items, _, source in
             self.source = source
@@ -100,6 +95,8 @@ enum Probe {
         case "end":
             source?.end(words[1] == "copy" ? .copy : [])
             source = nil
+            // A delivery folds the shelf. Keep inspecting the cards after the drag.
+            controller.open()
         case "press":
             let button = descendants(viewController.view).compactMap { $0 as? NSButton }.first {
                 !$0.isHiddenOrHasHiddenAncestor && ($0.title.hasPrefix(words[1]) || $0.accessibilityLabel()?.hasPrefix(words[1]) == true)

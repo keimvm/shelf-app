@@ -25,40 +25,15 @@ import Foundation
 precondition(ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] == "{bundle_id}")
 precondition(FileManager.default.temporaryDirectory.path == "{tmp}")
 """
-probe = """
-@MainActor
-func exercise(_ storage: TemporaryStorage) throws {
-    let name = ProcessInfo.processInfo.environment["TRIAL_NAME"]!
-    let directory = try storage.directory()
-    #if SHELF_02
-    try Data(name.utf8).write(to: directory.appendingPathComponent(name))
-    #else
-    _ = try storage.write(Data(name.utf8), named: name)
-    #endif
-    FileHandle.standardOutput.write(Data((directory.path + "\\n").utf8))
-    _ = readLine()
-}
-"""
+probe = Path("tests/storage-lifetime/Exercise.swift").read_text()
 
 
 def build_current():
     for folder in ["Shelf", "Shelf.xcodeproj"]:
         shutil.copytree(folder, work / folder)
+    subprocess.run(["/usr/bin/python3", "tests/prepare.py", "storage-lifetime", work / "Shelf"], check=True)
     main = work / "Shelf/App/main.swift"
-    main.write_text(guard + probe + main.read_text())
-    # Keep both app lifecycle callbacks. Replace shortcut registration, UI and updates.
-    delegate = work / "Shelf/App/AppDelegate.swift"
-    anchor = "        let preferences = Preferences()"
-    source = delegate.read_text()
-    if source.count(anchor) != 1:
-        raise ValueError("AppDelegate の検証位置を確認してください")
-    delegate.write_text(source.replace(anchor, """
-        if ProcessInfo.processInfo.environment["TRIAL_NAME"] != nil {
-            try! exercise(storage)
-            NSApp.terminate(nil)
-            return
-        }
-""" + anchor))
+    main.write_text(guard + main.read_text())
     subprocess.run(["xcodebuild", "-quiet", "-project", work / "Shelf.xcodeproj", "-scheme", "Shelf",
                     "-configuration", "Debug", "-derivedDataPath", work / "dd",
                     "-destination", "platform=macOS,arch=" + os.uname().machine,

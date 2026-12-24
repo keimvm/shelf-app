@@ -6,21 +6,21 @@ import Testing
 final class GeneratedFileTests {
     private let files = TestFiles()
     private let clipboard = TestClipboard()
-    private let controller: ShelfController
+    private let cat: Cat
     private let manager = FileManager.default
-    private var shelf: Shelf { controller.shelf }
+    private var shelf: Shelf { cat.shelf }
 
     init() {
-        controller = ShelfController(storage: files.storage)
+        cat = Cat(storage: files.storage)
     }
 
     private func clear() {
-        controller.clear()
-        controller.finishRemoval()
+        cat.clear()
+        cat.finishRemoval()
     }
 
     private func put(_ text: String) throws -> URL {
-        try clipboard.dropText(text, into: shelf, using: controller.reader).url
+        try clipboard.dropText(text, into: shelf, using: cat.reader).url
     }
 
     @Test func removingMovedTextKeepsTheNewNote() throws {
@@ -31,17 +31,14 @@ final class GeneratedFileTests {
         try #require(old == new)
         #expect(shelf.items.map(\.isAvailable) == [false, true])
 
-        let view = ShelfViewController(shelf: shelf, reader: controller.reader)
+        let view = ShelfViewController(testing: cat, clipboard: TestClipboard())
         let window = view.makeTestWindow()
         defer { window.close() }
-        view.onRemove = { [controller] in
-            controller.remove($0)
-            controller.finishRemoval()
-        }
         let first = try #require(try view.cell(0).view as? ShelfDragOriginView)
         let menu = try #require(first.onMenu?())
         #expect(menu.item(withTitle: "Finder に表示")?.isEnabled == false)
         menu.performActionForItem(at: menu.indexOfItem(withTitle: "シェルフから外す"))
+        cat.finishRemoval()
 
         #expect(shelf.items.map(\.url) == [new])
         #expect(try String(contentsOf: new, encoding: .utf8) == "Note\nsecond")
@@ -57,11 +54,14 @@ final class GeneratedFileTests {
     }
 
     @Test func delayedCleanupLeavesANewFileAtTheOldPath() async throws {
-        let controller = ShelfController(storage: files.storage, waits: .init(undo: 0.02))
+        let timed = Cat(storage: files.storage, undo: 0.02)
+        func put(_ text: String) throws -> URL {
+            try clipboard.dropText(text, into: timed.shelf, using: timed.reader).url
+        }
         let old = try put("Note\nfirst")
         let control = try put("Control")
-        controller.shelf.append(shelf.items)
-        controller.clear()
+        timed.clear()
+        #expect(timed.undoCount == 2)
         #expect(manager.fileExists(atPath: control.path))
         try manager.moveItem(at: old, to: files.storage.root.appendingPathComponent("moved.txt"))
         let new = try put("Note\nsecond")
@@ -72,7 +72,9 @@ final class GeneratedFileTests {
         }
         #expect(!manager.fileExists(atPath: control.path))
         #expect(try String(contentsOf: new, encoding: .utf8) == "Note\nsecond")
-        clear()
+        #expect(timed.undoCount == 0)
+        timed.clear()
+        timed.finishRemoval()
         #expect(!manager.fileExists(atPath: new.path))
     }
 
@@ -92,15 +94,15 @@ final class GeneratedFileTests {
     }
 
     @Test func cleanupPreservesTheDestinationOfAnActiveDrop() async throws {
-        let receiver = try controller.reader.receive(["one.png", "two.png"], into: shelf)
+        let receiver = try cat.reader.receive(["one.png", "two.png"], into: shelf)
         let folder = try #require(receiver.folder)
         let first = try receiver.writeNextFile()
-        await receiver.deliver(to: controller.reader)
+        await receiver.deliver(to: cat.reader)
         files.storage.removeAll()
         #expect(!manager.fileExists(atPath: first.path))
         try #require(manager.fileExists(atPath: folder.path))
         let file = try receiver.writeNextFile()
-        await receiver.deliver(to: controller.reader)
+        await receiver.deliver(to: cat.reader)
         shelf.refreshFiles()
         #expect(shelf.items.filter(\.isAvailable).map(\.url) == [file])
         TemporaryStorage(root: files.storage.root).removeAll()
@@ -108,17 +110,17 @@ final class GeneratedFileTests {
     }
 
     @Test func failureCannotIdentifyAFileByItsAnnouncedName() async throws {
-        let receiver = try controller.reader.receive(["note.txt"], into: shelf)
+        let receiver = try cat.reader.receive(["note.txt"], into: shelf)
         let other = try #require(receiver.folder).appendingPathComponent("note.txt")
         try Data("foreign".utf8).write(to: other)
-        await receiver.deliver(to: controller.reader, error: CocoaError(.fileWriteUnknown))
+        await receiver.deliver(to: cat.reader, error: CocoaError(.fileWriteUnknown))
         files.storage.removeAll()
         #expect(try String(contentsOf: other, encoding: .utf8) == "foreign")
     }
 
     @Test(arguments: [false, true])
     func packageCleanupOnlyDeletesTheContentsAsDelivered(replace: Bool) async throws {
-        let receiver = try controller.reader.receive(["note.rtfd"], into: shelf)
+        let receiver = try cat.reader.receive(["note.rtfd"], into: shelf)
         let package = try #require(receiver.folder).appendingPathComponent("note.rtfd", isDirectory: true)
         let nested = package.appendingPathComponent("contents", isDirectory: true)
         try manager.createDirectory(at: nested, withIntermediateDirectories: true)
@@ -126,7 +128,7 @@ final class GeneratedFileTests {
         let picture = package.appendingPathComponent("picture.jpg")
         try Data("text".utf8).write(to: text)
         try Data("picture".utf8).write(to: picture)
-        await receiver.deliver(package, to: controller.reader)
+        await receiver.deliver(package, to: cat.reader)
         try #require(shelf.items.first?.isAvailable == true)
         if replace {
             try manager.removeItem(at: text)
@@ -144,7 +146,7 @@ final class GeneratedFileTests {
 
     @Test(arguments: [false, true])
     func packageCleanupRemovesOnlyDeliveredHardLinks(afterRestart: Bool) async throws {
-        let receiver = try controller.reader.receive(["note.rtfd"], into: shelf)
+        let receiver = try cat.reader.receive(["note.rtfd"], into: shelf)
         let package = try #require(receiver.folder).appendingPathComponent("note.rtfd", isDirectory: true)
         try manager.createDirectory(at: package, withIntermediateDirectories: false)
         let first = package.appendingPathComponent("first.txt")
@@ -152,7 +154,7 @@ final class GeneratedFileTests {
         let added = package.appendingPathComponent("added.txt")
         try Data("shared".utf8).write(to: first)
         try manager.linkItem(at: first, to: second)
-        await receiver.deliver(package, to: controller.reader)
+        await receiver.deliver(package, to: cat.reader)
         try #require(shelf.items.first?.isAvailable == true)
         try manager.linkItem(at: first, to: added)
 
@@ -168,7 +170,7 @@ final class GeneratedFileTests {
     }
 
     @Test func packageLinksNeverGrantOwnershipOfTheirTargets() async throws {
-        let receiver = try controller.reader.receive(["note.rtfd"], into: shelf)
+        let receiver = try cat.reader.receive(["note.rtfd"], into: shelf)
         let package = try #require(receiver.folder).appendingPathComponent("note.rtfd", isDirectory: true)
         try manager.createDirectory(at: package, withIntermediateDirectories: false)
         let original = files.storage.root.appendingPathComponent("original.txt")
@@ -177,7 +179,7 @@ final class GeneratedFileTests {
         try Data("original".utf8).write(to: original)
         try manager.createSymbolicLink(at: link, withDestinationURL: original)
         try Data("owned".utf8).write(to: text)
-        await receiver.deliver(package, to: controller.reader)
+        await receiver.deliver(package, to: cat.reader)
         #expect(shelf.items.filter(\.isAvailable).map(\.url) == [package])
         clear()
         #expect(!manager.fileExists(atPath: text.path))
@@ -186,19 +188,19 @@ final class GeneratedFileTests {
     }
 
     @Test func failedDropPreservesUnrelatedAndReplacedFiles() async throws {
-        let receiver = try controller.reader.receive(["partial", "second"], into: shelf)
+        let receiver = try cat.reader.receive(["partial", "second"], into: shelf)
         let partial = try receiver.writeNextFile()
         let folder = partial.deletingLastPathComponent()
         let extra = folder.appendingPathComponent("other")
         try Data("outside".utf8).write(to: extra)
-        await receiver.deliver(to: controller.reader, error: CocoaError(.fileWriteUnknown))
+        await receiver.deliver(to: cat.reader, error: CocoaError(.fileWriteUnknown))
         try manager.removeItem(at: partial)
         try Data("new".utf8).write(to: partial)
         let original = files.storage.root.appendingPathComponent("original")
         try Data("unrelated".utf8).write(to: original)
         let moved = folder.appendingPathComponent("second")
         try manager.moveItem(at: original, to: moved)
-        await receiver.deliver(to: controller.reader, error: CocoaError(.fileWriteUnknown))
+        await receiver.deliver(to: cat.reader, error: CocoaError(.fileWriteUnknown))
         files.storage.removeAll()
         #expect(try String(contentsOf: extra, encoding: .utf8) == "outside")
         #expect(try String(contentsOf: partial, encoding: .utf8) == "new")

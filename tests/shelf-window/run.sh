@@ -30,38 +30,7 @@ name=OkinekoShelfWindow
 rm -rf "$build/source" "$build/apps"
 mkdir -p "$build/source" "$build/apps"
 cp -R Shelf Shelf.xcodeproj "$build/source/"
-cp "$here/Report.swift" "$build/source/Shelf/App/"
-/usr/bin/python3 - "$build/source/Shelf" <<'PY'
-import sys
-from pathlib import Path
-
-def add(path, *lines):
-    """Adds each second line after the first one, which must be there once."""
-    path = Path(sys.argv[1], path)
-    text = path.read_text()
-    for anchor, line in lines:
-        if text.count(anchor) != 1:
-            sys.exit(f"{path.name} に記録を入れる箇所がありません: {anchor}")
-        text = text.replace(anchor, anchor + line)
-    path.write_text(text)
-
-add("App/AppDelegate.swift",
-    ("        if preferences.isShakeEnabled { dragMonitor.start() }\n", "        Report.start(shelf)\n"))
-add("Drag/ShakeDetector.swift",
-    ("        guard !hasFired else { return false }\n",
-     "        if Report.takeShake() {\n            hasFired = true\n            return true\n        }\n"))
-add("Drag/GlobalDragMonitor.swift",
-    ("        case .down:\n            begin(inThisApp: inThisApp)\n", '            Report.pointer("press", point, time, inThisApp: inThisApp)\n'),
-    ("        case .dragged:\n", '            Report.pointer("dragged", point, time, inThisApp: inThisApp)\n'),
-    ("            press?.source = .external\n", '            Report.pointer("external", point, time)\n'),
-    ("              let detector = press?.detector else { return }\n", '        Report.pointer("shake", point, time)\n'),
-    ("        case .up:\n", '            Report.pointer("release", point, time, inThisApp: inThisApp)\n'))
-add("Shelf/ShelfDropView.swift",
-    ("    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {\n", '        Report.drag("entered", sender, self)\n'),
-    ("    override func draggingExited(_ sender: NSDraggingInfo?) {\n", '        Report.drag("exited", sender, self)\n'),
-    ("    override func draggingEnded(_ sender: NSDraggingInfo) {\n", '        Report.drag("ended", sender, self)\n'),
-    ("    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {\n", '        Report.drag("perform", sender, self)\n'))
-PY
+/usr/bin/python3 tests/prepare.py shelf-window "$build/source/Shelf"
 xcodebuild -project "$build/source/Shelf.xcodeproj" -scheme Shelf -configuration Release \
     -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$build/dd" -clonedSourcePackagesDirPath "$build/packages" \
     -quiet build ONLY_ACTIVE_ARCH=YES PRODUCT_BUNDLE_IDENTIFIER="$id" PRODUCT_NAME="$name"

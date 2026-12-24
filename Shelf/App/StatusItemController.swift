@@ -140,11 +140,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     @objc private func clearShelf(_ sender: NSMenuItem) {
-        shelf.clear(shelf.hand)
+        shelf.hand.clear()
     }
 
     @objc private func undoRemoval(_ sender: NSMenuItem) {
-        shelf.undoRemoval(on: shelf.hand)
+        shelf.hand.undoRemoval()
     }
 
     @objc func showSettings() {

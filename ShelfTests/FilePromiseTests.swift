@@ -6,12 +6,12 @@ import Testing
 final class FilePromiseTests {
     private let files = TestFiles()
     private let controller: ShelfController
-    private var reader: InboundReader { controller.reader }
-    private var shelf: Shelf { controller.shelf }
+    private var reader: InboundReader { controller.current.reader }
+    private var shelf: Shelf { controller.current.shelf }
     private let notReceived = "届きませんでした。元のアプリからもう一度ドラッグしてください"
 
     init() {
-        controller = ShelfController(storage: files.storage)
+        controller = ShelfController(testing: files.storage)
         let frame = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         controller.unfold(near: CGPoint(x: frame.minX, y: frame.midY))
     }
@@ -21,8 +21,8 @@ final class FilePromiseTests {
     }
 
     private func takeAll() {
-        controller.clear()
-        controller.finishRemoval()
+        controller.current.clear()
+        controller.current.finishRemoval()
     }
 
     private func dropView() throws -> ShelfDropView {
@@ -270,9 +270,9 @@ final class FilePromiseTests {
         let folder = file.deletingLastPathComponent()
         await first.deliver(to: reader)
 
-        controller.clear()
+        controller.current.clear()
         #expect(FileManager.default.fileExists(atPath: file.path))
-        controller.finishRemoval()
+        controller.current.finishRemoval()
         #expect(!FileManager.default.fileExists(atPath: file.path))
         #expect(FileManager.default.fileExists(atPath: folder.path))
         #expect(controller.isVisible)
@@ -286,10 +286,10 @@ final class FilePromiseTests {
         let receiver = try reader.receive(["first.txt", "second.txt", "bad.txt"], into: shelf)
         _ = try receiver.writeNextFile()
         await receiver.deliver(to: reader)
-        controller.clear()
+        controller.current.clear()
         let second = try receiver.writeNextFile()
         await receiver.deliver(to: reader)
-        controller.undoRemoval()
+        controller.current.undoRemoval()
         #expect(shelf.items.map(\.name) == ["first.txt", "second.txt"])
         #expect(shelf.items.map(\.isAvailable) == [true, true])
         await receiver.deliver(to: reader, error: CocoaError(.userCancelled))
@@ -299,15 +299,15 @@ final class FilePromiseTests {
     }
 
     @Test func aNewDropOntoAnEmptiedShelfKeepsItsFailureVisible() async throws {
-        let controller = ShelfController(storage: files.storage, waits: .init(emptied: 0.05))
+        let controller = ShelfController(testing: files.storage, waits: .init(emptied: 0.05))
         defer { controller.hide() }
         controller.pointer = { CGPoint(x: -1e6, y: 0) }
         controller.unfold(near: .zero)
         let note = try files.storage.write(Data("note".utf8), named: "note.txt")
-        controller.shelf.append([.generated(note, .text)])
-        controller.clear()
-        let receiver = try controller.reader.receive(["late.txt"], into: controller.shelf)
-        await receiver.deliver(to: controller.reader, error: CocoaError(.userCancelled))
+        controller.current.shelf.append([.generated(note, .text)])
+        controller.current.clear()
+        let receiver = try controller.current.reader.receive(["late.txt"], into: controller.current.shelf)
+        await receiver.deliver(to: controller.current.reader, error: CocoaError(.userCancelled))
         try await Task.sleep(for: .milliseconds(300))
         #expect(controller.isVisible)
     }
@@ -335,7 +335,7 @@ final class FilePromiseTests {
         controller.hidesWhenEmpty = !enabled
         shelf.append([.file(FileReference(url: try files.makeFile("item.txt")))])
         let receiver = try reader.receive(["pending.txt"], into: shelf)
-        controller.clear()
+        controller.current.clear()
         #expect(controller.isVisible)
         controller.hidesWhenEmpty = enabled
         await receiver.deliver(to: reader, error: CocoaError(.userCancelled))

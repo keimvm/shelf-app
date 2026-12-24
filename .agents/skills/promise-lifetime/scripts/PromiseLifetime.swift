@@ -61,10 +61,10 @@ private func schedules(after steps: [Step] = []) -> [[Step]] {
 @main @MainActor
 private struct PromiseLifetime {
     static func check(_ steps: [Step], layout: [[String]], root: URL) async throws -> String? {
-        let controller = ShelfController(storage: TemporaryStorage(root: root))
-        let reader = controller.reader
+        let cat = Cat(storage: TemporaryStorage(root: root))
+        let reader = cat.reader
         let receivers = layout.map(DeferredPromiseReceiver.init)
-        guard reader.receivePromises(receivers, completion: { [shelf = controller.shelf] in shelf.append($0) }),
+        guard reader.receivePromises(receivers, completion: { [shelf = cat.shelf] in shelf.append($0) }),
               receivers.allSatisfy({ $0.folder != nil }), reader.pendingFileCount == names.count else {
             throw CheckError.registration
         }
@@ -86,19 +86,19 @@ private struct PromiseLifetime {
                 pending.remove(name)
             case .remove(let name):
                 let url = file(name)
-                guard let item = controller.shelf.items.first(where: { $0.url == url }) else {
+                guard let item = cat.shelf.items.first(where: { $0.url == url }) else {
                     throw CheckError.unexpectedState(trace)
                 }
-                controller.remove([item.id])
-            case .clear: controller.clear()
-            case .undo: controller.undoRemoval()
-            case .expire: controller.finishRemoval()
+                cat.remove([item.id])
+            case .clear: cat.clear()
+            case .undo: cat.undoRemoval()
+            case .expire: cat.finishRemoval()
             }
 
             // A missed callback or missing shelf item would invalidate later user actions.
             let expected = Expected(after: steps[...index])
-            guard reader.pendingFileCount == pending.count, controller.undoCount == expected.undoable.count,
-                  controller.shelf.items.map(\.url) == expected.shelf.map(file) else {
+            guard reader.pendingFileCount == pending.count, cat.undoCount == expected.undoable.count,
+                  cat.shelf.items.map(\.url) == expected.shelf.map(file) else {
                 throw CheckError.unexpectedState(trace)
             }
             for name in names {

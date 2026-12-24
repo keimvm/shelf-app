@@ -16,7 +16,7 @@
 
 ## 製品の転送処理と終了確認を試す
 
-`product` と `product-delayed` は製品の `ResultTransfers` と `ResultTermination` を使う。ドラッグを始めるパネルは検証用。
+`product` と `product-delayed` は製品の `ResultTransfers` と `AppTermination` を使う。ドラッグを始めるパネルは検証用。
 
 ### Finder に渡す
 

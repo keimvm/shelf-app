@@ -216,9 +216,10 @@ private final class PendingAccess: Sendable {
 
     /// The cat has recorded its items and will look up its originals again when it wakes.
     func putAway() {
-        onChange = nil
         releaseAccess()
+        guard !items.isEmpty else { return }
         items.removeAll()
+        onChange?()
     }
 
     /// Follows moved or renamed originals and marks those that cannot be used (F10), for display only.
@@ -233,6 +234,12 @@ private final class PendingAccess: Sendable {
     /// Refreshes the files of `ids` and returns the items, in the order of the shelf, to read or hand out right away.
     func refreshedItems(_ ids: [ShelfItem.ID]) -> [ShelfItem] {
         refresh(ids) { refreshed($0, within: Self.patience) }
+    }
+
+    /// The order of the selection at the start of the operation, even if refreshing it changes the selection.
+    func refreshedInOrder(_ ids: [ShelfItem.ID]) -> [ShelfItem] {
+        let byID = refreshedItems(ids).byID
+        return ids.compactMap { byID[$0] }
     }
 
     /// An original can move again while `onChange` runs, so `items` catches up once more. The result follows

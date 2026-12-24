@@ -25,7 +25,7 @@ product=$build/dd/Build/Products/Release/$name.app
 field=$build/apps/Field.app
 
 sources() {
-    find Shelf Shelf.xcodeproj "$here" -type f ! -name .DS_Store ! -name README.md ! -path '*/xcuserdata/*' -print0 | sort -z | xargs -0 shasum | shasum
+    find Shelf Shelf.xcodeproj "$here" tests/prepare.py -type f ! -name .DS_Store ! -name README.md ! -path '*/xcuserdata/*' -print0 | sort -z | xargs -0 shasum | shasum
 }
 # Building registers the product and the updater inside it, opening registers the other one.
 unregister() {
@@ -41,37 +41,7 @@ if [ "$mode" = build ]; then
     mkdir -p "$build/source" "$field/Contents/MacOS"
     before=$(sources)
     cp -R Shelf Shelf.xcodeproj "$build/source/"
-    cp "$here/Report.swift" "$build/source/Shelf/App/"
-    /usr/bin/python3 - "$build/source/Shelf" <<'PY'
-import sys
-from pathlib import Path
-
-def add(path, *lines):
-    """Adds each second line after the first one, which must be there once."""
-    path = Path(sys.argv[1], path)
-    text = path.read_text()
-    for anchor, line in lines:
-        if text.count(anchor) != 1:
-            sys.exit(f"{path.name} に記録を入れる箇所がありません: {anchor}")
-        text = text.replace(anchor, anchor + line)
-    path.write_text(text)
-
-controller = Path(sys.argv[1], "Shelf/ShelfViewController.swift")
-text = controller.read_text()
-if text.count("private var selection: ") != 1:
-    sys.exit("選択の状態を読み取れません。")
-controller.write_text(text.replace("private var selection: ", "var selection: "))
-add("App/AppDelegate.swift",
-    ("        self.statusItemController = statusItemController\n", "        Report.start(shelf, [shelfHotKey, keyboardHotKey])\n"),
-    ("    func applicationWillTerminate(_ notification: Notification) {\n        shelf?.finishWorkspaces()\n        storage?.removeAll()\n    }\n",
-     "\n    func application(_ application: NSApplication, open urls: [URL]) { Report.open(urls) }\n"))
-add("Shelf/OverlayPanel.swift",
-    ("        canTakeKeyboard = false\n", "        if Report.keepsKeyboard { return }\n"))
-add("Shelf/ShelfKeyboard.swift",
-    ("    override func showContextMenuForSelection(_ sender: Any?) {\n",
-     '        Report.line("menuKey", ["route": "showContextMenuForSelection"])\n'),
-    ("        case .menu:\n", '            Report.line("menuKey", ["route": "keyDown"])\n'))
-PY
+    /usr/bin/python3 tests/prepare.py keyboard "$build/source/Shelf"
     xcodebuild -project "$build/source/Shelf.xcodeproj" -scheme Shelf -configuration Release \
         -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$build/dd" -clonedSourcePackagesDirPath "$build/packages" \
         -quiet build ONLY_ACTIVE_ARCH=YES PRODUCT_BUNDLE_IDENTIFIER="$id" PRODUCT_NAME="$name"

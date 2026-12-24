@@ -38,10 +38,10 @@ macOS と Xcode が必要。確認環境は macOS 27.3、Xcode 27.3（27C47）�
 
 | 操作 | 対応する実装 |
 |---|---|
-| 受信開始・書き込み先・結果通知 | `Shelf/Items/InboundReader.swift` の `receivePromises`、`pendingFileCount`、`Shelf/Items/TemporaryStorage.swift` の `makeFolder`・`receivingFolders`・`finishReceiving` |
+| 受信開始・書き込み先・結果通知 | `Shelf/Items/InboundReader.swift` の `receivePromises`、`Shelf/Items/PromiseStatus.swift` の `pending`・`finishFile`、`Shelf/Items/TemporaryStorage.swift` の `makeFolder`・`receivingFolders`・`finishReceiving` |
 | 一覧への追加・削除・取り消し | `Shelf/Items/Shelf.swift` の `append`・`removeForUndo`・`restore`、`Shelf/Items/ShelfItem.swift` の `generated`・`id`・`url` |
-| 個別に外す・空にする・取り消す・期限が来る・空フォルダの掃除 | `Shelf/Shelf/ShelfController.swift` の `remove`・`clear`・`undoRemoval`・`finishRemoval`、`TemporaryStorage.discard`・`discardEmptyFolder` |
-| 操作が可能かの照合 | `Shelf/Shelf/ShelfViewController.swift` の `loadView`・`menu`・`undoCount`、`ShelfController.makePanel` のコールバック配線。画面操作自体は実行しない |
+| 個別に外す・空にする・取り消す・期限が来る・空フォルダの掃除 | `Shelf/Cats/Cat.swift` の `remove`・`clear`・`undoRemoval`・`finishRemoval`、`TemporaryStorage.discard`・`discardEmptyFolder` |
+| 操作が可能かの照合 | `Shelf/Views/ShelfViewController.swift` の `loadView`・`menu`・`updateUndoButton`、`ShelfController.connect` のコールバック配線。画面操作自体は実行しない |
 
 通知や削除のタイミング、操作の可否が変わったら列挙と観測点を更新する。仕様の意図的な変更には根拠を残す。実行可能な反例は製品の問題として報告し、許可なく製品を直したり検証を緩めたりしない。
 

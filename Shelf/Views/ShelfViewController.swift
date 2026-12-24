@@ -1,5 +1,12 @@
 import AppKit
 
+extension Shelf.AppendResult {
+    func confirmation(done: String) -> (text: String, short: String)? {
+        if addedCount > 0 { return ("\(addedCount)件\(done)しました", "\(addedCount)件\n\(done)") }
+        return firstDuplicateID == nil ? nil : ("追加済み", "追加済み")
+    }
+}
+
 final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     static let footerHeight: CGFloat = 46
     /// From the lower edge to the middle of the buttons there.
@@ -16,60 +23,23 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     var onHide: (() -> Void)?
     /// Called when the cat is clicked.
     var onPocketPress: (() -> Void)?
-    /// Called when there is something to read that only the open shelf can show.
-    var onNeedsRoom: (() -> Void)?
-    /// Starts tracking file use for a drag that will remove its cards.
-    var onOffer: (([ShelfItem]) -> Void)?
-    /// Called with the items of an accepted drag that stay on the shelf.
-    var onKeep: (([ShelfItem]) -> Void)?
-    var onTakeOut: (([ShelfItem.ID]) -> Void)?
-    var onRemove: (([ShelfItem.ID]) -> Void)?
-    /// Called when the user empties the shelf through a menu (F14).
-    var onClear: (() -> Void)?
-    var onUndo: (() -> Void)?
     /// Called when a drop arrives, before it is read.
     var onDrop: (() -> Void)?
     /// Called after a successful drop, including the start of a File Promise.
     var onAcceptedDrop: (() -> Void)?
-    /// Whether the items of another cat can come here, and what takes them (F37).
-    var acceptsItems: ([ShelfItem.ID]) -> Bool = { _ in false }
-    var onItems: (([ShelfItem]) -> Bool)?
     /// The cats that items can go to, by their names.
     var otherCats: () -> [(name: String, take: ([ShelfItem]) -> Void)] = { [] }
     /// Called when a drag of items has begun.
     var onGrab: (() -> Void)?
     /// Called with the next (1) or the previous (-1) cat to use (F33).
     var onSwitch: ((Int) -> Void)?
-    /// Called with what was done, to show it on the cat beside the one in use as well.
-    var onConfirm: ((String) -> Void)?
-    /// Called after `hasProblem` or the reception may have changed.
-    var onStatus: (() -> Void)?
+    /// The full announcement and the short text for a small cat.
+    var onConfirm: ((String, String) -> Void)?
     /// Called after `cover` has changed.
     var onCover: (() -> Void)?
-    /// How many items the undo button puts back. 0 hides it (F14).
-    var undoCount = 0 {
-        didSet {
-            guard isViewLoaded else { return }
-            // Items can also be taken off from the menu bar.
-            if undoCount > 0 { beginOperation() }
-            updateUndoButton()
-        }
-    }
-    /// Items stay on the shelf when a drag delivers them, so that they can go to several places. It ends with the app.
-    var keepsItems = false {
-        didSet {
-            guard keepsItems != oldValue, isViewLoaded else { return }
-            updateToolbar()
-        }
-    }
-    /// The items of a workspace always stay, so it has no switch for that (F33).
-    let isWorkspace: Bool
     /// What the menus have for a workspace.
     var workspaceMenuItems: () -> [NSMenuItem] = { [] }
     var onSizeChange: (() -> Void)?
-    var startDragging: (NSView, [NSDraggingItem], NSEvent, ShelfDragSource) -> Void = { view, items, event, source in
-        view.beginDraggingSession(with: items, event: event, source: source)
-    }
     var openFile: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     var makeQuickLook: (ShelfItem, NSWindow) -> ShelfQuickLookPanel? = { ShelfQuickLookPanel(item: $0, near: $1) }
     /// Shows the menu of a card for the keys.
@@ -80,11 +50,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     var pointer: () -> NSPoint = { NSEvent.mouseLocation }
     private(set) var quickLookPanel: ShelfQuickLookPanel?
 
-    var makeArchive: @Sendable ([ShelfItem]) throws -> ZIPArchive = ZIPArchive.make
-
     var toolSettings = ToolSettings() {
         didSet {
-            guard let selection, toolSettings != oldValue else { return }
+            guard isViewLoaded, let selection, toolSettings != oldValue else { return }
             switch selection.body {
             case .idle, .failed: updateTools()
             case .text, .html, .markdown, .zip, .creatingZIP: break
@@ -92,32 +60,27 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
     }
 
-    private var selection: ShelfSelection? {
-        willSet { zipTask?.cancel() }
-        didSet {
-            updateNotices()
-            if oldValue?.ids != selection?.ids {
-                updateToolbar()
-                for case let cell as ShelfItemView in collectionView.visibleItems() {
-                    showSelection(in: cell)
-                }
+    let cat: Cat
+    let dragSession: ShelfDragSession
+    private var workbench: Workbench { cat.workbench }
+    var selection: ShelfSelection? { workbench.selection }
+    var selectedIDs: [ShelfItem.ID] { workbench.selectedIDs }
+
+    isolated deinit { quickLookPanel?.close() }
+
+    private func selectionChanged(from previous: ShelfSelection?) {
+        guard isViewLoaded else { return }
+        // A removal can change the selection before the list has had its turn to reload.
+        if strip.count > shelf.items.count { strip.reload(count: shelf.items.count) }
+        updateNotices()
+        if previous?.ids != selection?.ids {
+            updateToolbar()
+            for case let cell as ShelfItemView in collectionView.visibleItems() {
+                showSelection(in: cell)
             }
-            updateTools()
         }
-    }
-    var selectedIDs: [ShelfItem.ID] { selection?.ids ?? [] }
-
-    var zipTask: Task<Void, Never>? {
-        if case .creatingZIP(let task) = selection?.body { task } else { nil }
-    }
-
-    func cancelZIPCreation() {
-        if zipTask != nil { selection?.body = .idle }
-    }
-
-    isolated deinit {
-        zipTask?.cancel()
-        quickLookPanel?.close()
+        updateTools()
+        if case .creatingZIP = previous?.body, case .zip = selection?.body { animateArchive() }
     }
 
     /// What a drag from the card of `id` takes: the selection in its order, or only a card outside it.
@@ -145,12 +108,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
     }
 
-    let shelf: Shelf
-    private let reader: InboundReader
+    var shelf: Shelf { cat.shelf }
     private let transfers: ResultTransfers
-    private let suppliedClipboard: (any ShelfClipboard)?
-    private var clipboard: any ShelfClipboard { suppliedClipboard ?? NSPasteboard.general }
-    private let log = DiagnosticLog("shelf")
+    /// Get the board only when the user pastes or copies.
+    private let clipboard: () -> any ShelfClipboard
     /// The cat, which has a window of its own. It shows the same items while the shelf is folded.
     let pocket: PocketView
     /// Where the cat is, from the left edge of the shelf. The shelf unfolds from there.
@@ -182,30 +143,17 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private lazy var pagerHeight = strip.pager.heightAnchor.constraint(equalToConstant: 0)
     private let notices = ShelfNotices()
     private var noticeOverflow: CGFloat = 0
-    /// There is something to read about what did not work.
-    private(set) var hasProblem = false
-    /// Why the last operation did not work. The failures of the tools are shown with them.
-    var failure: ShelfNotice? {
-        didSet {
-            guard failure != oldValue else { return }
-            updateNotices()
-            if failure != nil { onNeedsRoom?() }
-            if let failure { announce([failure.title, failure.message].compactMap(\.self).joined(separator: "、")) }
-        }
-    }
-    private var transferFailures: [ResultTransfers.Failure] = [] { didSet { updateNotices() } }
     var panelSize: CGSize {
         var size = shelfLayout.size
         size.height += toolsHeight + pagerHeight.constant + noticeOverflow
         return size
     }
     private let dropView = ShelfDropView()
-    /// The shelf is empty and has nothing to tell.
-    var isUnused: Bool { dropView.showsHint }
-    func resetDrag() {
-        dropView.resetDrag()
-        pocket.resetDrag()
-    }
+    /// Both a drop from another app and a move from another cat can land here.
+    var dropTargets: [DropTargetView] { [dropView, pocket] }
+
+    func resetDrag() { dropTargets.forEach { $0.resetDrag() } }
+
     private let emptyState = EmptyStateView()
     private(set) lazy var pasteButton = ShelfButton("ペースト", symbol: "list.clipboard", radius: 16,
                                                     target: self, action: #selector(pasteItem(_:)))
@@ -232,25 +180,15 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         toolHeight.constant = min(tools.fittingSize.height, max(0, height - fixed))
     }
 
-    /// The drag in progress, kept alive until it ends.
-    private var dragSource: ShelfDragSource?
-    /// A promised file can arrive long after its drop. Another word keeps it from looking like the result of what was
-    /// done since.
-    private var isDropping = false
-
-    init(
-        shelf: Shelf, reader: InboundReader, transfers: ResultTransfers = ResultTransfers(),
-        clipboard: (any ShelfClipboard)? = nil, workspace coat: Coat? = nil
-    ) {
-        isWorkspace = coat != nil
-        keepsItems = coat != nil
-        pocket = PocketView(coat: coat ?? .kuro)
-        pocket.showsPin = coat == nil
-        self.shelf = shelf
-        self.reader = reader
+    init(cat: Cat, transfers: ResultTransfers = ResultTransfers(), clipboard: @escaping () -> any ShelfClipboard,
+         dragSession: ShelfDragSession = ShelfDragSession()) {
+        self.cat = cat
         self.transfers = transfers
-        suppliedClipboard = clipboard
+        self.dragSession = dragSession
+        self.clipboard = clipboard
+        pocket = PocketView(coat: cat.coat)
         super.init(nibName: nil, bundle: nil)
+        workbench.onChange = { [weak self] in self?.selectionChanged(from: $0) }
     }
 
     required init?(coder: NSCoder) {
@@ -276,13 +214,14 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             background.embed(material)
         }
 
-        takeDrops(on: dropView)
-        takeDrops(on: pocket)
+        for target in dropTargets {
+            target.onDrop = { [weak self] in self?.receive($0) ?? false }
+        }
         pocket.onPress = { [weak self] in self?.onPocketPress?() }
-        pocket.onUndo = { [weak self] in self?.onUndo?() }
+        pocket.onUndo = { [weak cat] in cat?.undoRemoval() }
         pocket.papers.onDragOut = { [weak self] event in
             guard let self else { return }
-            dragEverything(from: pocket, event: event)
+            beginDragOut(shelf.items.map(\.id), scope: .all, from: pocket, event: event)
         }
         pocket.menu = makePocketMenu()
 
@@ -298,14 +237,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         tools.onDragResult = { [weak self] result, preview, event in
             guard let self else { return }
             beginOperation()
-            // A drag that writes the file replaces the failures it was meant to make up for.
-            let earlier = Set(transferFailures.filter { $0.resultID == result.id }.map(\.id))
-            let offer = transfers.offer(result) { [weak self] failure in
-                guard let self else { return }
-                transferFailures = transferFailures.filter { !earlier.contains($0.id) } + [failure].compactMap { $0 }
-            }
+            let offer = cat.offer(result, via: transfers)
             let item = NSDraggingItem(pasteboardWriter: offer.provider)
-            beginDrag([item], preview: preview, from: view, event: event, onEnd: offer.end)
+            dragSession.begin([item], preview: preview, from: view, event: event, onEnd: offer.end)
         }
 
         hideButton.setAccessibilityLabel("隠す")
@@ -408,33 +342,19 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(redraw), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
 
+        if selection != nil { renderTools() }
         reload()
     }
 
-    private func takeDrops(on target: DropTargetView) {
-        target.onDrop = { [weak self] in self?.receive($0) ?? false }
-        target.acceptsItems = { [weak self] in self?.acceptsItems($0) ?? false }
-        target.onItems = { [weak self] in self?.onItems?($0) ?? false }
-    }
-
     /// Takes a drop on the shelf or on a picture of its cat.
-    func receive(_ pasteboard: NSPasteboard) -> Bool {
+    private func receive(_ pasteboard: NSPasteboard) -> Bool {
         onDrop?()
         beginOperation()
-        isDropping = true
-        defer { isDropping = false }
-        let accepted = reader.read(pasteboard, onSaveFailure: { failure = ShelfNotice(refusedDrop: $0) }) { [weak self, shelf, log] items in
-            log.info("Received", items.map(\.logName))
-            let result = shelf.append(items)
-            self?.confirm(result, done: self?.isDropping == true ? "追加" : "受信")
+        let accepted = cat.receive(pasteboard) { [weak self] result, done in
+            self?.confirm(result, done: done)
         }
         if accepted { onAcceptedDrop?() }
         return accepted
-    }
-
-    /// Drags all that can be handed over out of a picture of the cat (F6).
-    func dragEverything(from pocket: PocketView, event: NSEvent) {
-        beginDragOut(shelf.items.map(\.id), scope: .all, from: pocket, event: event)
     }
 
     /// Something over the cards until the next operation. They stay as they are under it.
@@ -445,7 +365,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             if let cover {
                 endInteraction()
                 // An external drop can close the box. A move must land on a visible cat.
-                cover.onDrop = { [weak self] in self?.receive($0) ?? false }
+                cover.onDrop = dropView.onDrop
                 view.embed(cover)
             }
             onCover?()
@@ -512,8 +432,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     override func viewWillDisappear() {
         super.viewWillDisappear()
         endInteraction()
-        let shown = selection?.body.result?.id
-        transferFailures.removeAll { $0.resultID != shown }
+        cat.dismissTransferFailures(keepingResult: true)
     }
 
     @objc private func pasteItem(_ sender: NSButton) {
@@ -526,12 +445,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let hadKeyboard = view.window?.isKeyWindow == true
         let panel = view.window as? ShelfPanel
         panel?.canTakeKeyboard = hadKeyboard
-        switch reader.readPaste(clipboard) {
-        case .success(let item):
-            confirm(shelf.append([item]), done: "追加")
-        case .failure(let error):
-            failure = ShelfNotice(error)
-        }
+        if let result = cat.paste(from: clipboard()) { confirm(result, done: "追加") }
         // When the system asks whether to allow a paste, the question is a window of this app and brings the app to
         // the front. Afterwards the next key would no longer reach the app the user works in (P2, verification.md 47.4).
         // `NSApp.isActive` does not tell: it is also true while the shelf takes keys behind another app.
@@ -557,28 +471,29 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         takeKeyboard()
     }
 
-    func updateNotices() {
+    /// Render a change from the cat, including actions started outside this window.
+    func update(_ change: Cat.Change) {
         guard isViewLoaded else { return }
-        let status = reader.promiseStatus
-        let reception = switch (status.pending, status.failed) {
-        case (0, 0): ""
-        case (0, let failed): "受信完了・失敗 \(failed)件"
-        case (let pending, 0): "受信待ち \(pending)件"
-        case (let pending, let failed): "受信待ち \(pending)件・失敗 \(failed)件"
+        switch change {
+        case .items: reload()
+        case .reception, .name, .notices: updateNotices()
+        case .keeping, .removed, .expired:
+            if case .removed = change { beginOperation() }
+            pocket.show(cat.status)
+            updateToolbar()
+        case .restored(let count, let index): confirmUndo(count: count, at: index)
+        case .handedOut: break
         }
-        let shown = selection?.body.result?.id
-        let failures = transferFailures.map { ShelfNotice($0, canRetry: $0.resultID == shown) }
-        // The same result can fail in the same way at several places.
-        let distinct = failures.enumerated().filter { failures.firstIndex(of: $1) == $0 }.map(\.element)
-        notices.show(reception: reception, isReceiving: status.pending > 0,
-                     notices: status.failures.map(ShelfNotice.init) + [failure].compactMap { $0 } + distinct,
-                     width: shelfLayout.size.width - Self.noticeInset * 2)
-        dropView.showsHint = shelf.items.isEmpty && notices.isHidden
-        emptyState.isHidden = !dropView.showsHint
-        hasProblem = !status.failures.isEmpty || failure != nil || !distinct.isEmpty
-        pocket.show(shelf.items, available: availableIDs.count, reception: status.pending > 0 ? "受信待ち \(status.pending)件" : "",
-                    hasProblem: hasProblem)
-        onStatus?()
+    }
+
+    private func updateNotices() {
+        guard isViewLoaded else { return }
+        let status = cat.status
+        notices.show(reception: status.reception, isReceiving: status.pending > 0,
+                     notices: status.notices, width: shelfLayout.size.width - Self.noticeInset * 2)
+        dropView.showsHint = status.isUnused
+        emptyState.isHidden = !status.isUnused
+        pocket.show(status)
         let overflow = notices.overflow(besides: strip)
         if noticeOverflow != overflow {
             noticeOverflow = overflow
@@ -594,13 +509,13 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private func updateToolbar() {
         pasteButton.imagePosition = shelfLayout.narrowTools ? .imageOnly : .imageLeading
         // The menu and the pin on the bell work even where the button will not fit.
-        keepButton.isHidden = shelfLayout.compactTools || isWorkspace
+        keepButton.isHidden = shelfLayout.compactTools || cat.isWorkspace
         footerStartsAtKeep.isActive = !keepButton.isHidden
+        let keepsItems = cat.keepsItems
         keepButton.isOn = keepsItems
         keepButton.image = NSImage(systemSymbolName: keepsItems ? "pin.fill" : "pin", accessibilityDescription: nil)
         keepButton.toolTip = keepsItems ? "渡しても残す：オン（渡した項目はシェルフに残ります）" : "渡しても残す：オフ（渡した項目は外れます）"
-        pocket.keepsItems = keepsItems
-        let ids = availableIDs
+        let ids = workbench.availableIDs
         selectAllButton.isHidden = ids.isEmpty
         let clear = Set(selectedIDs).isSuperset(of: ids)
         selectAllButton.title = clear ? "全解除" : "全選択"
@@ -614,21 +529,17 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         updateUndoButton()
     }
 
-    private var availableIDs: [ShelfItem.ID] { shelf.items.compactMap { $0.isAvailable ? $0.id : nil } }
-
     @objc private func toggleSelectAll(_ sender: NSButton) { toggleAll() }
 
     private func toggleAll() {
-        let ids = availableIDs
-        guard !ids.isEmpty else { return }
+        guard !workbench.availableIDs.isEmpty else { return }
         dismissNotices()
-        let clear = Set(selectedIDs).isSuperset(of: ids)
-        selection = clear ? nil : ShelfSelection(ids, in: shelf.items, showsOrder: selection?.showsOrder == true)
+        workbench.toggleAll()
     }
 
     private func updateUndoButton() {
+        let undoCount = cat.undoCount
         footer.offersUndo = undoCount > 0
-        pocket.offerUndo(of: undoCount)
         guard undoCount > 0 else { return }
         undoButton.title = "\(undoCount)件を元に戻す"
         undoButton.toolTip = "外した\(undoCount)件を元に戻す"
@@ -648,15 +559,6 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
         let oldPagerHeight = pagerHeight.constant
         updatePager()
-        if let selection {
-            var current = ShelfSelection(selection.ids, in: shelf.items, showsOrder: selection.showsOrder)
-            if current?.items != selection.items {
-                if current?.ids == selection.ids, case .markdown = selection.body {
-                    current?.body = .failed("項目が変わりました。再度確認してください")
-                }
-                self.selection = current
-            }
-        }
         updateNotices()
         updateToolbar()
         if oldPagerHeight != pagerHeight.constant { onSizeChange?() }
@@ -665,22 +567,16 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         settleFocus()
     }
 
-    private func confirm(_ result: Shelf.AppendResult, done: String) {
-        let added = result.addedCount
-        if added > 0 {
-            confirm("\(added)件\(done)しました", short: "\(added)件\n\(done)")
+    func confirm(_ result: Shelf.AppendResult, done: String) {
+        guard let message = result.confirmation(done: done) else { return }
+        if result.addedCount > 0 {
+            confirm(message.text, short: message.short)
         } else if let id = result.firstDuplicateID, let index = shelf.items.firstIndex(where: { $0.id == id }) {
             footer.dismiss()
             strip.revealDuplicate(at: index)
-            pocket.confirm("追加済み")
-            onConfirm?("追加済み")
+            pocket.confirm(message.text)
+            onConfirm?(message.text, message.short)
         }
-    }
-
-    /// Tells what has come from another cat (F37).
-    func confirmMove(_ result: Shelf.AppendResult) {
-        beginOperation()
-        confirm(result, done: "移動")
     }
 
     func confirmUndo(count: Int, at index: Int) {
@@ -693,14 +589,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private func confirm(_ text: String, short: String) {
         footer.confirm(text, short: short)
         pocket.confirm(text)
-        onConfirm?(short.replacingOccurrences(of: "\n", with: ""))
-        announce(text)
-    }
-
-    private func announce(_ text: String) {
-        NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
-            .announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue,
-        ])
+        onConfirm?(text, short)
     }
 
     /// Picks the card or leaves it out again (F15). A click with ⌘ leaves the keyboard to the other app.
@@ -708,14 +597,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         guard shelf.items.contains(where: { $0.id == id }) else { return }
         dismissNotices()
         let earlier = selectedIDs
-        var ids = earlier
-        if let index = ids.firstIndex(of: id) {
-            ids.remove(at: index)
-        } else {
-            ids.append(id)
-        }
-        selection = ShelfSelection(ids, in: shelf.items, showsOrder: selection?.showsOrder == true)
-        lastPick = (id, earlier, ids)
+        workbench.toggle(id)
+        lastPick = (id, earlier, selectedIDs)
         if !command { takeKeyboard() }
     }
 
@@ -736,7 +619,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     /// The second click of a double click. The first one has picked the card or left it out, which was not meant.
     private func openOriginal(_ id: ShelfItem.ID) {
         if let lastPick, lastPick.id == id, lastPick.to == selectedIDs {
-            selection = ShelfSelection(lastPick.from, in: shelf.items, showsOrder: selection?.showsOrder == true)
+            workbench.select(lastPick.from)
         }
         lastPick = nil
         let ids = selectedIDs
@@ -745,7 +628,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
               selectedIDs == ids else { return }
         beginOperation()
         guard openFile(reference.url) else {
-            failure = ShelfNotice(failedToOpen: reference.url.lastPathComponent)
+            cat.failure = ShelfNotice(failedToOpen: reference.url.lastPathComponent)
             return
         }
         shelf.observeSaves(of: reference)
@@ -763,7 +646,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             quickLookPanel.show(item)
         } else {
             guard let panel = makeQuickLook(item, window) else {
-                failure = ShelfNotice(failedToPreview: item.name)
+                cat.failure = ShelfNotice(failedToPreview: item.name)
                 return
             }
             panel.delegate = self
@@ -773,18 +656,18 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     /// What the shelf shows about the last operation ends where the next one starts. Arriving files are not one.
-    private func beginOperation() {
+    func beginOperation() {
         cover = nil
         footer.dismiss()
         pocket.dismiss()
         strip.dismissDuplicate()
-        failure = nil
+        cat.failure = nil
     }
 
     /// The next step on the selection also answers the transfers that failed.
     private func dismissNotices() {
         beginOperation()
-        transferFailures = []
+        cat.dismissTransferFailures()
     }
 
     func perform(_ action: ToolPane.Action) {
@@ -793,143 +676,32 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         case .tool, .cancel, .moveUp, .clearSelection: dismissNotices()
         }
         switch action {
-        case .tool(.text): previewText()
-        case .tool(.html): makeHTML()
-        case .tool(.markdown): previewMarkdown()
-        case .tool(.zip): makeZIP()
-        case .tool(.copyLink), .tool(.copyName): copySelection()
-        case .copyPreview: copyPreview()
-        case .cancel: selection?.body = .idle
-        case .toggleContents:
-            guard case .zip(let archive, let expanded) = selection?.body else { return }
-            selection?.body = .zip(archive, showsContents: !expanded)
-        case .toggleOrder: selection?.showsOrder.toggle()
+        case .tool(.text): workbench.previewText()
+        case .tool(.html): workbench.makeHTML(filename: toolSettings.htmlFilename)
+        case .tool(.markdown): workbench.previewMarkdown()
+        case .tool(.zip): workbench.makeZIP()
+        case .tool(.copyLink), .tool(.copyName):
+            if workbench.copySelection(to: clipboard(), settings: toolSettings) { confirmCopy() }
+        case .copyPreview:
+            if workbench.copyPreview(to: clipboard()) { confirmCopy() }
+        case .cancel: workbench.cancel()
+        case .toggleContents: workbench.toggleContents()
+        case .toggleOrder: workbench.toggleOrder()
         case .moveUp(let index): moveSelectionUp(from: index)
-        case .clearSelection: selection = nil
+        case .clearSelection: workbench.clear()
         }
     }
 
+    private func confirmCopy() { confirm("コピーしました", short: "コピー\n完了") }
+
     private func moveSelectionUp(from index: Int) {
-        guard index > 0 else { return }
+        guard index > 0, selectedIDs.indices.contains(index) else { return }
         let followsItem = focus.button.flatMap(tools.action) == .moveUp(index)
-        var ids = selectedIDs
-        ids.swapAt(index, index - 1)
-        selection = ShelfSelection(ids, in: shelf.items, showsOrder: true)
+        workbench.moveUp(from: index)
         if followsItem, let next = tools.button(for: .moveUp(index - 1)) { focus.mark(next) }
         view.layoutSubtreeIfNeeded()
         tools.revealMoveUp(to: index - 1)
         confirm("\(index)番目に移動しました", short: "\(index)番に\n移動")
-    }
-
-    private func readSelectedText() -> String? {
-        let generation = tools.generation
-        guard selection?.input == .text, let id = selectedIDs.first,
-              case .generated(let file, .text) = shelf.refreshedItem(id: id),
-              tools.generation == generation, file.isAvailable else { return nil }
-        guard let text = try? file.readText() else {
-            selection?.body = .failed("本文を読み込めません")
-            return nil
-        }
-        return text
-    }
-
-    private func previewText() {
-        guard let text = readSelectedText() else { return }
-        selection?.body = .text(text)
-    }
-
-    private func makeHTML() {
-        guard let text = readSelectedText() else { return }
-        selection?.body = .html(.html(text, filename: toolSettings.htmlFilename))
-    }
-
-    private func makeZIP() {
-        let ids = selectedIDs
-        guard var current = ShelfSelection(ids, in: shelf.refreshedItems(ids), showsOrder: selection?.showsOrder == true),
-              current.ids == ids, selectedIDs == ids else { return }
-        let items = current.items
-        let task = Task.detached(priority: .userInitiated) { [weak self, makeArchive] in
-            let body: ShelfSelection.Body
-            do {
-                try Task.checkCancellation()
-                body = .zip(try makeArchive(items))
-            } catch is CancellationError {
-                body = .idle
-            } catch let failure as ZIPArchive.Failure {
-                body = .failed(failure.reason, item: "\(failure.index + 1). \(items[failure.index].name)")
-            } catch {
-                body = .failed("ZIP を作成できませんでした")
-            }
-            await MainActor.run {
-                guard !Task.isCancelled else { return }
-                self?.selection?.body = body
-                if case .zip = body { self?.animateArchive() }
-            }
-        }
-        current.body = .creatingZIP(task)
-        selection = current
-    }
-
-    private func previewMarkdown() {
-        let preview = shelf.markdown(for: selectedIDs)
-        guard preview.matchesSelection(selectedIDs, in: shelf) else { return }
-        selection?.body = .markdown(preview)
-    }
-
-    private func copySelection() {
-        guard let id = selectedIDs.first,
-              let item = shelf.refreshedItem(id: id), selectedIDs == [id] else { return }
-        switch item {
-        case .file:
-            // The tools already tell what to do about an original that cannot be used.
-            guard let input = item.toolInput, toolSettings.visible(for: input).contains(.copyName) else { return }
-            copyToClipboard(toolSettings.includesExtension ? item.name : item.url.deletingPathExtension().lastPathComponent)
-        case .generated(_, .webURL):
-            guard toolSettings.visible(for: .web).contains(.copyLink), let link = item.webLinkForCopy() else {
-                selection?.body = .failed("リンクを読み込めません")
-                return
-            }
-            copyToClipboard(link)
-        case .generated:
-            return
-        }
-    }
-
-    private func copyPreview() {
-        guard let body = selection?.body else { return }
-        let text: String
-        switch body {
-        case .text(let preview):
-            guard let current = readSelectedText() else { return }
-            guard current.utf8.elementsEqual(preview.utf8) else {
-                selection?.body = .failed("本文が変わりました。再度確認してください")
-                return
-            }
-            text = preview
-        case .markdown(let preview):
-            let generation = tools.generation
-            let refreshed = shelf.markdown(for: selectedIDs)
-            guard tools.generation == generation else { return }
-            guard preview.matchesSelection(selectedIDs, in: shelf), preview.hasSameResults(as: refreshed) else {
-                selection?.body = .failed("項目が変わりました。再度確認してください")
-                return
-            }
-            text = preview.body
-        case .idle, .failed, .html, .zip, .creatingZIP:
-            return
-        }
-        copyToClipboard(text)
-    }
-
-    private func copyToClipboard(_ text: String) {
-        let pasteboard = clipboard
-        pasteboard.clearContents()
-        guard pasteboard.setString(text, forType: .string) else {
-            selection?.body = .failed("コピーできませんでした")
-            return
-        }
-        selection?.body = .idle
-        confirm("コピーしました", short: "コピー\n完了")
     }
 
     private func renderTools() {
@@ -1025,69 +797,20 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         beginDragOut(ids, scope: scope, from: view, event: event)
     }
 
-    /// Both the menu and a drag offer the available cards in selection order.
-    private func refreshedInOrder(_ ids: [ShelfItem.ID]) -> [ShelfItem] {
-        let byID = shelf.refreshedItems(ids).byID
-        return ids.compactMap { byID[$0] }
-    }
-
-    private func beginDragOut(_ idsAtDragStart: [ShelfItem.ID], scope: ShelfDragPreview.Scope, from source: NSView, event: NSEvent) {
-        let available = refreshedInOrder(idsAtDragStart).filter(\.isAvailable)
-        guard let first = available.first else { return }
+    private func beginDragOut(_ ids: [ShelfItem.ID], scope: ShelfDragPreview.Scope, from source: NSView, event: NSEvent) {
+        guard let handover = Handover(ids, from: cat) else { return }
         beginOperation()
         let cards = collectionView.visibleItems().compactMap { $0 as? ShelfItemView }
-        let papers = available.prefix(3).map { item in
-            cards.first { $0.item == item }?.paper ?? pocket.sheet(for: item.id)?.paper ?? CardPaper(icon: item.icon)
-        }
-        let preview = ShelfDragPreview(title: scope.title(count: available.count), detail: first.name.singleLineFilename, papers: papers)
-        let draggingItems = available.map { NSDraggingItem(pasteboardWriter: $0.draggingURL) }
-        // The setting at the start determines what happens when this drag ends.
-        let keeps = keepsItems
-        if !keeps { onOffer?(available) }
-        beginDrag(draggingItems, carrying: available, preview: preview, from: source, event: event) { [weak self] operation in
-            if !operation.isEmpty { self?.finishTakingOut(available, keeping: keeps) }
+        dragSession.begin(handover, scope: scope, from: source, event: event) { item in
+            cards.first { $0.item == item }?.paper ?? pocket.sheet(for: item.id)?.paper
         }
         onGrab?()
-        log.info("Drag out began", available.map(\.logName))
-    }
-
-    /// An original can be deleted, cut off or replaced by a save while it is dragged. The destination may then have got
-    /// nothing, so it stays on the shelf.
-    private func finishTakingOut(_ dragged: [ShelfItem], keeping keeps: Bool) {
-        let byID = shelf.refreshedItems(dragged.map(\.id)).byID
-        let remaining = dragged.filter { byID[$0.id] != nil }
-        func isUnchanged(_ item: ShelfItem) -> Bool { byID[item.id]?.isAvailable == true && byID[item.id]?.identity == item.identity }
-        let taken = remaining.filter(isUnchanged)
-        let left = remaining.filter { !isUnchanged($0) }
-        // Whatever became of an item that stays, its receiver can still be reading it.
-        let kept = keeps ? remaining : left
-        if !kept.isEmpty { onKeep?(kept) }
-        if !keeps, !taken.isEmpty { onTakeOut?(taken.map(\.id)) }
-        if !left.isEmpty { failure = ShelfNotice(unconfirmed: left.map(\.name)) }
-    }
-
-    private func beginDrag(_ items: [NSDraggingItem], carrying: [ShelfItem] = [], preview: ShelfDragPreview,
-                           from sourceView: NSView, event: NSEvent, onEnd: @escaping (NSDragOperation) -> Void) {
-        let image = preview.image()
-        let point = sourceView.convert(event.locationInWindow, from: nil)
-        let grip = ShelfDragPreview.grip(in: image.size)
-        let frame = NSRect(origin: NSPoint(x: point.x - grip.x, y: point.y - grip.y), size: image.size)
-        for (index, item) in items.enumerated() {
-            item.setDraggingFrame(frame, contents: index == 0 ? image : nil)
-        }
-        let source = ShelfDragSource(announcement: preview.announcement, items: carrying) { [weak self] source, operation in
-            if self?.dragSource === source { self?.dragSource = nil }
-            self?.log.info("Drag out ended with operation", operation.rawValue)
-            onEnd(operation)
-        }
-        dragSource = source
-        startDragging(sourceView, items, event, source)
     }
 
     /// The menu of one item (F14). A missing original cannot be shown in Finder.
     func menu(for id: ShelfItem.ID) -> NSMenu? {
         let cats = otherCats()
-        let items = refreshedInOrder(cats.isEmpty ? [id] : dragTarget(from: id).ids)
+        let items = shelf.refreshedInOrder(cats.isEmpty ? [id] : dragTarget(from: id).ids)
         guard let item = items.first(where: { $0.id == id }) else { return nil }
         let menu = NSMenu()
         let reveal = ActionMenuItem(title: "Finder に表示") { [shelf] in
@@ -1103,9 +826,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
         menu.addItem(reveal)
         if !cats.isEmpty { menu.addItem(makeMoveItem(for: items.filter(\.isAvailable), to: cats)) }
-        menu.addItem(ActionMenuItem(title: "シェルフから外す") { [weak self] in self?.onRemove?([id]) })
+        menu.addItem(ActionMenuItem(title: "シェルフから外す") { [weak cat] in cat?.remove([id]) })
         menu.addItem(.separator())
-        if !isWorkspace { menu.addItem(makeKeepItem()) }
+        if !cat.isWorkspace { menu.addItem(makeKeepItem()) }
         menu.addItem(makeClearItem())
         return menu
     }
@@ -1131,9 +854,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
-        if !isWorkspace { menu.addItem(makeKeepItem()) }
+        if !cat.isWorkspace { menu.addItem(makeKeepItem()) }
         for item in workspaceMenuItems() { menu.addItem(item) }
-        if isWorkspace { menu.addItem(.separator()) }
+        if cat.isWorkspace { menu.addItem(.separator()) }
         menu.addItem(makeClearItem())
         return menu
     }
@@ -1148,23 +871,23 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     private func makeKeepItem() -> NSMenuItem {
-        let item = ActionMenuItem(title: Self.keepTitle) { [weak self] in self?.keepsItems.toggle() }
-        item.state = keepsItems ? .on : .off
+        let item = ActionMenuItem(title: Self.keepTitle) { [weak self] in self?.cat.keepsItems.toggle() }
+        item.state = cat.keepsItems ? .on : .off
         return item
     }
 
     private func makeClearItem() -> NSMenuItem {
-        let item = ActionMenuItem(title: "シェルフを空にする") { [weak self] in self?.onClear?() }
+        let item = ActionMenuItem(title: "シェルフを空にする") { [weak cat] in cat?.clear() }
         item.isEnabled = !shelf.items.isEmpty
         return item
     }
 
     @objc private func toggleKeep(_ sender: NSButton) {
-        keepsItems.toggle()
+        cat.keepsItems.toggle()
     }
 
     @objc private func undo(_ sender: NSButton) {
-        onUndo?()
+        cat.undoRemoval()
     }
 
     @objc private func hide(_ sender: NSButton) {
@@ -1194,7 +917,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             itemView.onQuickLook = { [weak self] id in self?.toggleQuickLook(id) }
             itemView.onDragOut = { [weak self] id, event in self?.dragOut(id, event: event) }
             itemView.onMenu = { [weak self] id in self?.menu(for: id) }
-            itemView.onRemove = { [weak self] id in self?.onRemove?([id]) }
+            itemView.onRemove = { [weak cat] id in cat?.remove([id]) }
         }
         return view
     }
@@ -1208,7 +931,7 @@ extension ShelfViewController: NSWindowDelegate {
 
 extension ShelfViewController: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.item(withTitle: Self.keepTitle)?.state = keepsItems ? .on : .off
+        menu.item(withTitle: Self.keepTitle)?.state = cat.keepsItems ? .on : .off
         for case let item as ActionMenuItem in menu.items { item.update() }
         menu.items.last?.isEnabled = !shelf.items.isEmpty
     }
@@ -1295,39 +1018,4 @@ private final class ShelfFooterView: NSView {
 
     /// Clicks beside the button go through to the background.
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) as? NSButton }
-}
-
-/// A menu item that runs a closure.
-final class ActionMenuItem: NSMenuItem {
-    private let handler: () -> Void
-    /// Asked again each time the menu opens.
-    private let isAvailable: (() -> Bool)?
-
-    init(title: String, isAvailable: (() -> Bool)? = nil, handler: @escaping () -> Void) {
-        self.handler = handler
-        self.isAvailable = isAvailable
-        super.init(title: title, action: #selector(run(_:)), keyEquivalent: "")
-        target = self
-        update()
-    }
-
-    func update() {
-        if let isAvailable { isEnabled = isAvailable() }
-    }
-
-    required init(coder: NSCoder) {
-        fatalError("init(coder:) is not used")
-    }
-
-    @objc private func run(_ sender: NSMenuItem) {
-        handler()
-    }
-}
-
-/// For the menus that let AppKit ask.
-extension ActionMenuItem: NSMenuItemValidation {
-    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        update()
-        return isEnabled
-    }
 }

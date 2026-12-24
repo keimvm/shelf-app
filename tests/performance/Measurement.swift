@@ -18,7 +18,7 @@ final class Measurement {
     private let samples: [String: [Sample]]
     private let point: CGPoint
     private let archives = Archives()
-    private var shelf: Shelf { controller.shelf }
+    private var shelf: Shelf { controller.current.shelf }
     private var viewController: ShelfViewController { controller.viewController! }
     private var view: NSView { viewController.view }
     private var window: NSWindow { view.window! }

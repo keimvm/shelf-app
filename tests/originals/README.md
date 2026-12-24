@@ -28,15 +28,15 @@
 
 ## 変更前と比べる
 
-`--against` に付けた版の製品コードを、同じ手順で動かす。猫の形にする前の版（v0.3.1 まで）は部品の構成が違うため、その版の `tests/` で動かす。
+`--against` には作業場を導入した `dc91cc8` 以降の版を指定する。それより前の版は、その版の `tests/` で動かす。
 
 ```sh
-/usr/bin/python3 tests/originals/run.py swaps --against 213289c
+/usr/bin/python3 tests/originals/run.py swaps --against dc91cc8
 ```
 
 ## 仕組みと範囲
 
-- 毎回専用の Bundle ID を付け、製品と同じ `Shelf/Items` と `Shelf/Shelf` を Sandbox 内で動かす。インストール済みの Okineko とコンテナを共有しない。シェルフは画面の外に置き、カードとボタンには合成したマウスイベントを直接送る。
+- 毎回専用の Bundle ID を付け、製品の `Items`、`Cats`、`Views`、`Windows` を Sandbox 内で動かす。インストール済みの Okineko とコンテナを共有しない。シェルフは画面の外に置き、カードとボタンには合成したマウスイベントを直接送る。
 - 原本の受け渡しには専用のペーストボードを使う。[Peer.swift](Peer.swift) を Sandbox の外と中の両方で動かし、受け取った URL を読む。保存先の照合には Sandbox の外でコピーしたものを使う。
 - macOS のドラッグ、実際のケーブルの抜去、別の Mac や NAS は含まない。Finder と Web ページには、画面のロックを解除して `/usr/bin/python3 tests/direct-drag/apps.py --originals` で渡す。
 - 異常終了でディスクが残ったら、`mount` で `/Volumes/OKN` から始まるものを探し、`hdiutil detach` で外す。

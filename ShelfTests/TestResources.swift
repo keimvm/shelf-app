@@ -103,6 +103,12 @@ final class TestDrag: NSObject, NSDraggingInfo {
 }
 
 extension ShelfController {
+    convenience init(testing storage: TemporaryStorage, transfers: ResultTransfers = ResultTransfers(), waits: Waits = Waits(),
+                     store: WorkspaceStore? = nil) {
+        let clipboard = TestClipboard()
+        self.init(storage: storage, transfers: transfers, waits: waits, store: store, clipboard: { clipboard })
+    }
+
     /// Shows the cat and opens the shelf on it, unless it already is.
     func unfold(near point: CGPoint) {
         show(near: point)

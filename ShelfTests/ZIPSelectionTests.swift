@@ -6,19 +6,20 @@ import UniformTypeIdentifiers
 @MainActor
 final class ZIPSelectionTests {
     private let files = TestFiles()
-    private let shelf = Shelf()
+    private let shelf: Shelf
     private let transfers = ResultTransfers()
     private let view: ShelfViewController
     private let window: NSWindow
 
     init() throws {
+        let cat = Cat(storage: files.storage)
+        shelf = cat.shelf
         let photo = try files.makeFile("湖.png", contents: "photo")
         let pdf = try files.makeFile("地図.pdf", contents: "map")
         let note = try files.storage.write(Data("行程".utf8), named: "計画.txt")
         shelf.append([.file(FileReference(url: photo)), .file(FileReference(url: pdf)), .generated(note, .text)])
-        view = ShelfViewController(shelf: shelf, reader: InboundReader(storage: files.storage), transfers: transfers)
+        view = ShelfViewController(testing: cat, transfers: transfers, clipboard: TestClipboard())
         window = view.makeTestWindow(height: 500)
-        shelf.onChange = { [weak view] in view?.reload() }
     }
 
     isolated deinit {
@@ -35,7 +36,7 @@ final class ZIPSelectionTests {
 
     private func start() throws -> Task<Void, Never> {
         try view.press("ZIP にまとめる")
-        return try #require(view.zipTask)
+        return try #require(view.cat.workbench.zipTask)
     }
 
     @Test func matchingToolsFitInThePanelAndFollowSettingsInBothOrders() throws {
@@ -211,7 +212,7 @@ final class ZIPSelectionTests {
         let photo = shelf.items[0]
         let renamed = files.storage.root.appendingPathComponent("更新.pdf")
         try FileManager.default.moveItem(at: original.url, to: renamed)
-        view.makeArchive = { items in
+        view.cat.workbench.makeArchive = { items in
             #expect(!Thread.isMainThread)
             #expect(items.map(\.id) == [original.id, photo.id])
             #expect(items.map(\.url) == [renamed, photo.url])
@@ -264,7 +265,7 @@ final class ZIPSelectionTests {
         // Too narrow for the reason to fit on one line.
         view.shelfLayout = ShelfLayout(columns: 2, cardSize: .small)
         let reason = "ファイルを読み込めません。元のファイルが移動または削除されていないか確認してください。"
-        view.makeArchive = { items in
+        view.cat.workbench.makeArchive = { items in
             #expect(items.map(\.isAvailable) == [true, false])
             throw ZIPArchive.Failure(index: 1, reason: reason)
         }
@@ -338,7 +339,7 @@ final class ZIPSelectionTests {
         if change == .reorder { try view.press("選択順") }
         let (started, signal) = AsyncStream.makeStream(of: Void.self)
         let resume = DispatchSemaphore(value: 0)
-        view.makeArchive = { _ in
+        view.cat.workbench.makeArchive = { _ in
             signal.yield(())
             signal.finish()
             try #require(resume.wait(timeout: .now() + 5) == .success)
@@ -356,7 +357,7 @@ final class ZIPSelectionTests {
             #expect(view.selectedIDs == [shelf.items[1].id, shelf.items[0].id])
         case .remove: shelf.remove([shelf.items[0].id])
         case .clear: try view.press("選択解除")
-        case .quit: view.cancelZIPCreation()
+        case .quit: view.cat.workbench.cancelZIPCreation()
         }
         resume.signal()
         await task.value
@@ -372,7 +373,6 @@ final class ZIPSelectionTests {
         try select([0, 1])
         window.setContentSize(view.panelSize)
         view.view.layoutSubtreeIfNeeded()
-        view.onTakeOut = { [shelf] in shelf.remove($0) }
         let drag = try view.drag(#require(view.dragAllOrigin))
         #expect(drag.writers as? [URL] == shelf.items.map(\.url))
         drag.end(.copy)

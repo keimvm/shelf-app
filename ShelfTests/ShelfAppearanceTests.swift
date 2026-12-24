@@ -6,7 +6,7 @@ import Testing
 @MainActor
 final class ShelfAppearanceTests {
     private let files = TestFiles()
-    private let shelf = Shelf()
+    private let shelf: Shelf
     private let clipboard = TestClipboard()
     private let reader: InboundReader
     private let controller: ShelfViewController
@@ -15,10 +15,11 @@ final class ShelfAppearanceTests {
     private static let refused = "ペーストする内容がありません。コピーしてからもう一度試してください"
 
     init() {
-        reader = InboundReader(storage: files.storage)
-        controller = ShelfViewController(shelf: shelf, reader: reader, clipboard: clipboard)
+        let cat = Cat(storage: files.storage)
+        shelf = cat.shelf
+        reader = cat.reader
+        controller = ShelfViewController(testing: cat, clipboard: clipboard)
         window = controller.makeTestWindow()
-        shelf.onChange = { [weak controller] in controller?.reload() }
         controller.onSizeChange = { [weak controller, weak window] in
             if let controller { window?.setContentSize(controller.panelSize) }
         }
@@ -173,7 +174,7 @@ final class ShelfAppearanceTests {
             try #require(clipboard.board.writeObjects([shelf.items[1].url as NSURL]))
             #expect(controller.view.subviews.compactMap { $0 as? ShelfDropView }.first?.onDrop?(clipboard.board) == true)
         // The menu bar can do this as well.
-        case .remove: controller.undoCount = 1
+        case .remove: controller.cat.remove([file])
         case .hide: controller.prepareToFold()
         }
         #expect(feedback.isEmpty)
@@ -195,7 +196,7 @@ final class ShelfAppearanceTests {
     @Test func onlyASuccessGoesAwayByItself() async throws {
         try fill()
         controller.confirmUndo(count: 2, at: 0)
-        let failing = ShelfViewController(shelf: shelf, reader: reader, clipboard: clipboard)
+        let failing = ShelfViewController(testing: Cat(storage: files.storage), clipboard: clipboard)
         let other = failing.makeTestWindow()
         defer { other.close() }
         clipboard.board.clearContents()

@@ -38,7 +38,7 @@ final class Panel: NSObject, NSApplicationDelegate {
     private let delayed: Bool
     private var generation = 1
     private var output = page(1)
-    private let termination = ResultTermination()
+    private let termination = AppTermination()
     private var drag: ShelfDragSource?
     private let start = ContinuousClock.now
 

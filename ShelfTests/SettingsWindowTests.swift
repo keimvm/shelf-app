@@ -10,7 +10,7 @@ final class SettingsWindowTests {
     private let settings: SettingsWindow
 
     init() {
-        shelf = ShelfController(storage: files.storage)
+        shelf = ShelfController(testing: files.storage)
         settings = SettingsWindow(preferences: Preferences(defaults: defaults.defaults), shelf: shelf, registeredShortcut: { nil },
                                   registeredKeyboardShortcut: { nil })
     }
@@ -54,7 +54,7 @@ final class SettingsWindowTests {
         #expect(!shelf.isVisible)
         #expect(saved.shelfLayout == ShelfLayout(columns: 2, cardSize: .small))
         let file = try files.storage.write(Data("本文".utf8), named: "ノート.txt")
-        shelf.shelf.append([.generated(file, .text)])
+        shelf.current.shelf.append([.generated(file, .text)])
         shelf.unfold(near: .zero)
         let view = try #require(shelf.viewController)
         let panel = try #require(view.view.window)
@@ -148,7 +148,7 @@ final class SettingsWindowTests {
                 isARepeat: false, keyCode: hotKey.keyCode)))
         }
         let controller = StatusItemController(preferences: preferences, shelfHotKey: hotKeys[0], keyboardHotKey: hotKeys[1],
-                                              shelf: shelf, updater: AppUpdater())
+                                              shelf: shelf, updater: AppUpdater(termination: AppTermination()))
         controller.showSettings()
         let settings = try #require(window("Okineko 設定"))
         defer { settings.close() }
@@ -294,13 +294,18 @@ final class SettingsWindowTests {
         // Other tests can have their own settings open.
         let others = NSApp.windows
         func shown() -> [NSWindow] { NSApp.windows.filter { $0.title == "Okineko 設定" && $0.isVisible && !others.contains($0) } }
-        let delegate = AppDelegate()
+        let delegate = AppDelegate { _, _ in nil }
         // The app that finds another one running quits before it has a menu bar item.
         #expect(!delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
         #expect(shown().isEmpty)
-        delegate.statusItemController = StatusItemController(
-            preferences: Preferences(defaults: defaults.defaults), shelfHotKey: GlobalHotKey(id: 1), keyboardHotKey: GlobalHotKey(id: 2),
-            shelf: shelf, updater: AppUpdater())
+        let shelfHotKey = GlobalHotKey(id: 1)
+        let keyboardHotKey = GlobalHotKey(id: 2)
+        let updater = AppUpdater(termination: AppTermination())
+        let menu = StatusItemController(
+            preferences: Preferences(defaults: defaults.defaults), shelfHotKey: shelfHotKey, keyboardHotKey: keyboardHotKey,
+            shelf: shelf, updater: updater)
+        delegate.session = AppSession(shelf: shelf, menu: menu, updater: updater, shelfHotKey: shelfHotKey, keyboardHotKey: keyboardHotKey,
+                                      dragMonitor: GlobalDragMonitor(sensitivity: { .standard }))
         #expect(!delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
         let window = try #require(shown().first)
         #expect(window.isKeyWindow)
@@ -312,7 +317,7 @@ final class SettingsWindowTests {
 
     @Test func settingsReopenAndControlAnExistingSelection() throws {
         let file = try files.storage.write(Data("テキスト".utf8), named: "Note.txt")
-        shelf.shelf.append([.generated(file, .text)])
+        shelf.current.shelf.append([.generated(file, .text)])
         shelf.unfold(near: .zero)
         let view = try #require(shelf.viewController)
         try view.cell(0).onSelect?(file.id, false)

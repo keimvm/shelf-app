@@ -27,18 +27,19 @@ func press(_ code: Int, _ flags: NSEvent.ModifierFlags = [], repeating: Bool = f
 final class ShelfKeyboardTests {
     private let files = TestFiles()
     private let clipboard = TestClipboard()
-    private let shelf = Shelf()
+    private let shelf: Shelf
     private let reader: InboundReader
     private let view: ShelfViewController
     private let panel: ShelfPanel
 
     init() {
-        reader = InboundReader(storage: files.storage)
-        view = ShelfViewController(shelf: shelf, reader: reader, clipboard: clipboard)
+        let cat = Cat(storage: files.storage)
+        shelf = cat.shelf
+        reader = cat.reader
+        view = ShelfViewController(testing: cat, clipboard: clipboard)
         panel = ShelfPanel(contentRect: view.view.frame)
         panel.contentViewController = view
         panel.delegate = view
-        shelf.onChange = { [weak view] in view?.reload() }
         view.onSizeChange = { [weak panel, weak view] in
             if let view { panel?.setContentSize(view.panelSize) }
         }
@@ -239,21 +240,21 @@ final class ShelfKeyboardTests {
     @Test func escapeCancelsAnArchiveBeingMadeAndLeavesAResult() async throws {
         try add("1.txt", "2.txt")
         let resume = DispatchSemaphore(value: 0)
-        view.makeArchive = { items in
+        view.cat.workbench.makeArchive = { items in
             resume.wait()
             return try ZIPArchive.make(items)
         }
         view.startKeyboard()
         try press(kVK_ANSI_A, .command)
         try view.press("ZIP にまとめる")
-        let task = try #require(view.zipTask)
+        let task = try #require(view.cat.workbench.zipTask)
         try press(kVK_Escape)
-        #expect(task.isCancelled && view.zipTask == nil && panel.isKeyWindow)
+        #expect(task.isCancelled && view.cat.workbench.zipTask == nil && panel.isKeyWindow)
         resume.signal()
         await task.value
-        view.makeArchive = ZIPArchive.make
+        view.cat.workbench.makeArchive = ZIPArchive.make
         try view.press("ZIP にまとめる")
-        await view.zipTask?.value
+        await view.cat.workbench.zipTask?.value
         try #require(view.button("中身") != nil)
         view.startKeyboard()
         try press(kVK_Escape)
@@ -266,7 +267,7 @@ final class ShelfKeyboardTests {
         let ids = try add("note.text", "2.txt")
         view.startKeyboard()
         try press(kVK_Return)
-        view.undoCount = 1
+        view.cat.remove(try add("removed.txt"))
         func stops(_ flags: NSEvent.ModifierFlags) throws -> [String?] {
             try (1...9).map { _ in
                 try press(kVK_Tab, flags, repeating: true)
@@ -292,7 +293,7 @@ final class ShelfKeyboardTests {
         try press(kVK_Tab, .shift)
         try press(kVK_Tab, .shift)
         #expect(focusedTitle == "1件を元に戻す")
-        view.undoCount = 0
+        view.cat.finishRemoval()
         try press(kVK_Return)
         #expect(focusedButtons.isEmpty && marked == [ids[1]])
     }
@@ -331,7 +332,7 @@ final class ShelfKeyboardTests {
         #expect(focusedTitle == "キャンセル")
         // Another suite can take the keyboard meanwhile.
         panel.delegate = nil
-        await view.zipTask?.value
+        await view.cat.workbench.zipTask?.value
         panel.makeKeyAndOrderFront(nil)
         #expect(focusedTitle == "戻る")
         try press(kVK_Tab, .shift)
@@ -387,7 +388,7 @@ final class ShelfKeyboardTests {
         try press(kVK_Tab)
         #expect(focusedTitle == "渡しても残す")
         try press(kVK_Return)
-        #expect(view.keepsItems)
+        #expect(view.cat.keepsItems)
         try press(kVK_Tab)
         #expect(focusedTitle == "隠す")
         try press(kVK_Tab, .shift)
@@ -413,10 +414,10 @@ final class ShelfKeyboardTests {
         let (menu, place) = try #require(menus.first)
         #expect(menus.count == 1 && place === card(1))
         #expect(menu.items.map(\.title) == ["クイックルック", "Finder に表示", "シェルフから外す", "", "渡しても残す", "シェルフを空にする"])
-        var removed: [ShelfItem.ID] = []
-        view.onRemove = { removed = $0 }
         menu.performActionForItem(at: 2)
-        #expect(removed == [ids[1]])
+        #expect(shelf.items.map(\.id) == ids.filter { $0 != ids[1] } && view.cat.undoCount == 1)
+        view.cat.undoRemoval()
+        #expect(shelf.items.map(\.id) == ids)
         // Another combination chosen in System Settings arrives like this.
         if #available(macOS 15.0, *) {
             NSApp.sendAction(#selector(NSResponder.showContextMenuForSelection(_:)), to: panel.firstResponder, from: nil)
@@ -486,7 +487,7 @@ final class KeyboardShortcutTests {
     private let point: CGPoint
 
     init() {
-        controller = ShelfController(storage: files.storage)
+        controller = ShelfController(testing: files.storage)
         let frame = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         point = CGPoint(x: frame.minX + frame.width * 0.15, y: frame.midY)
     }
@@ -498,13 +499,13 @@ final class KeyboardShortcutTests {
     private func panel() throws -> ShelfPanel { try #require(controller.viewController?.view.window as? ShelfPanel) }
 
     @Test func theShortcutShowsTheShelfTakesTheKeyboardAndGivesItBack() throws {
-        controller.shelf.append([.file(FileReference(url: try files.makeFile("1.txt"))),
+        controller.current.shelf.append([.file(FileReference(url: try files.makeFile("1.txt"))),
                                  .file(FileReference(url: try files.makeFile("2.txt")))])
         let front = NSWorkspace.shared.frontmostApplication
         controller.toggleKeyboard(near: point)
         let panel = try panel()
         #expect(controller.isVisible && panel.isKeyWindow)
-        #expect(controller.viewController?.markedCard == controller.shelf.items[0].id)
+        #expect(controller.viewController?.markedCard == controller.current.shelf.items[0].id)
         let frame = panel.frame
         try press(kVK_RightArrow)
         controller.toggleKeyboard(near: CGPoint(x: point.x + 300, y: point.y))
@@ -514,7 +515,7 @@ final class KeyboardShortcutTests {
             // The shelf is already shown and stays where it is.
             controller.toggleKeyboard(near: CGPoint(x: point.x + 300, y: point.y))
             #expect(panel.isKeyWindow && panel.frame == frame)
-            #expect(controller.viewController?.markedCard == controller.shelf.items[1].id)
+            #expect(controller.viewController?.markedCard == controller.current.shelf.items[1].id)
             controller.toggleKeyboard(near: point)
             #expect(!panel.isKeyWindow && NSApp.keyWindow == nil && controller.isVisible)
         }
@@ -536,7 +537,7 @@ final class KeyboardShortcutTests {
     }
 
     @Test func hidingGivesTheKeyboardBackBeforeTheAnimationEnds() throws {
-        controller.shelf.append([.file(FileReference(url: try files.makeFile("1.txt")))])
+        controller.current.shelf.append([.file(FileReference(url: try files.makeFile("1.txt")))])
         controller.motion.reducesMotion = { false }
         controller.motion.clock = { 0 }
         controller.toggleKeyboard(near: point)
@@ -561,14 +562,14 @@ final class KeyboardShortcutTests {
     /// Otherwise the Return meant for the undo button would go to the app behind the shelf.
     @Test(arguments: [true, false])
     func anEmptiedShelfStaysWhileTheKeysAreAtWork(startsBefore: Bool) async throws {
-        let controller = ShelfController(storage: files.storage, waits: .init(emptied: 0.05))
+        let controller = ShelfController(testing: files.storage, waits: .init(emptied: 0.05))
         defer { controller.hide() }
         controller.motion.reducesMotion = { true }
         controller.pointer = { CGPoint(x: -10_000, y: -10_000) }
         let item = ShelfItem.generated(try files.storage.write(Data("本文".utf8), named: "note.txt"), .text)
-        controller.shelf.append([item])
+        controller.current.shelf.append([item])
         startsBefore ? controller.toggleKeyboard(near: point) : controller.show(near: point)
-        controller.clear()
+        controller.current.clear()
         if !startsBefore { controller.toggleKeyboard(near: point) }
         let view = try #require(controller.viewController)
         // Another suite can take the keyboard meanwhile.
@@ -578,9 +579,9 @@ final class KeyboardShortcutTests {
         view.view.window?.makeKeyAndOrderFront(nil)
         for _ in 1...5 where view.focusedButton !== view.undoButton { try press(kVK_Tab) }
         try press(kVK_Return)
-        #expect(controller.shelf.items == [item])
+        #expect(controller.current.shelf.items == [item])
 
-        controller.clear()
+        controller.current.clear()
         view.focus.hide()
         let deadline = ContinuousClock.now + .seconds(3)
         while controller.isVisible, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
@@ -591,15 +592,15 @@ final class KeyboardShortcutTests {
         controller.motion.reducesMotion = { true }
         for hides in [true, false] {
             let item = ShelfItem.file(FileReference(url: try files.makeFile("\(hides).txt")))
-            controller.shelf.append([item])
+            controller.current.shelf.append([item])
             controller.toggleKeyboard(near: point)
             try #require(try panel().isKeyWindow)
             if hides {
                 try press(kVK_Tab)
                 try press(kVK_Return)
-                #expect(controller.shelf.items == [item])
+                #expect(controller.current.shelf.items == [item])
             } else {
-                controller.clear()
+                controller.current.clear()
             }
             #expect(!controller.isVisible && NSApp.keyWindow == nil)
         }

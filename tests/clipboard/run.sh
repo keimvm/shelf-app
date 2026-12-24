@@ -23,39 +23,11 @@ esac
 
 mkdir -p build
 work=$(mktemp -d "$PWD/build/run.XXXXXXXX")
+if [ "$1" = build ]; then trap 'rm -rf "$work"' EXIT; fi
 id=dev.keimvm.ShelfClipboard.${work##*.}
 name=Okineko-${work##*.}
 cp -R ../../Shelf ../../Shelf.xcodeproj "$work/"
-cp Report.swift "$work/Shelf/Shelf/"
-/usr/bin/python3 - "$work" <<'PY'
-import sys
-from pathlib import Path
-
-def replace(path, *changes):
-    path = Path(sys.argv[1], "Shelf", path)
-    text = path.read_text()
-    for old, new in changes:
-        if text.count(old) != 1:
-            sys.exit(f"{path.name} に計測を入れる箇所がありません: {old}")
-        text = text.replace(old, new)
-    path.write_text(text)
-
-state = '"items=\\(self.shelf.items.count) selected=\\(self.selectedIDs.map { id in self.shelf.items.firstIndex { $0.id == id } ?? -1 })"'
-replace("Shelf/ShelfViewController.swift",
-        ("suppliedClipboard ?? NSPasteboard.general", "suppliedClipboard ?? ReportedClipboard()"),
-        ("        switch reader.readPaste(clipboard) {",
-         f"        defer {{ Report.after({state}) }}\n"
-         f"        switch Report.paste({state}, read: {{ reader.readPaste(clipboard) }}) {{"))
-replace("App/AppDelegate.swift",
-        ("        shelf.layout = preferences.shelfLayout\n",
-         "        shelf.layout = preferences.shelfLayout\n        shelf.show(near: NSEvent.mouseLocation)\n        shelf.open()\n        Report.observe()\n"))
-PY
-uses=$(grep -rF 'NSPasteboard.general' "$work/Shelf" | grep -vF /Report.swift || true)
-if [ -n "$uses" ]; then
-    echo "計測していない一般クリップボードの参照があります。" >&2
-    echo "$uses" >&2
-    exit 1
-fi
+/usr/bin/python3 ../prepare.py clipboard "$work/Shelf"
 
 xcodebuild -project "$work/Shelf.xcodeproj" -scheme Shelf -configuration Release \
     -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$work/dd" \

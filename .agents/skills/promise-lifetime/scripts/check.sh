@@ -10,8 +10,7 @@ work=$(mktemp -d "$cache/run.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 (
     cd "$work"
-    "$root/scripts/build-check.sh" check "$scripts/check.sh" -- \
-        "$root"/Shelf/Items/*.swift "$root"/Shelf/Shelf/*.swift \
+    "$root/scripts/build-check.sh" check "$scripts/check.sh" --cats "$root/Shelf" -- \
         "$root/ShelfTests/DeferredPromiseReceiver.swift" "$scripts/PromiseLifetime.swift"
 )
 "$work/check" "$work"

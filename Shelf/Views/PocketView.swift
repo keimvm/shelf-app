@@ -45,15 +45,7 @@ final class PocketView: DropTargetView {
     var dragHint = "ドラッグで動かす" { didSet { if dragHint != oldValue { updateLabel() } } }
 
     /// Items stay here when a drag delivers them. The pin on the bell tells so, with the shelf open or folded.
-    var keepsItems = false {
-        didSet {
-            guard keepsItems != oldValue else { return }
-            face.isPinned = keepsItems && showsPin
-            updateLabel()
-        }
-    }
-    /// A workspace always keeps its items, so nothing has to tell it from other times.
-    var showsPin = true { didSet { face.isPinned = keepsItems && showsPin } }
+    private(set) var keepsItems = false
 
     /// Whether the shelf is open. The items are there then, along with what there is to tell.
     var isOpen = false {
@@ -128,12 +120,17 @@ final class PocketView: DropTargetView {
 
     // MARK: What it holds
 
-    func show(_ items: [ShelfItem], available: Int, reception: String, hasProblem: Bool) {
+    func show(_ status: CatStatus) {
+        let items = status.items
+        title = status.isWorkspace || isSmall ? status.title : "シェルフ"
+        keepsItems = status.keepsItems
+        face.isPinned = !isSmall && !status.isWorkspace && keepsItems
+        if !isSmall, undoCount != status.undoCount { offerUndo(of: status.undoCount) }
         let grew = items.count > face.count
-        availableCount = available
-        self.reception = reception
+        availableCount = status.availableCount
+        reception = status.pending == 0 ? "" : (isSmall ? "" : "受信待ち ") + "\(status.pending)件"
         face.count = items.count
-        face.hasProblem = hasProblem
+        face.hasProblem = status.hasProblem
         let shown = Array(items.suffix(4))
         let places = Self.places[shown.count]
         while sheets.count > shown.count { sheets.removeLast().removeFromSuperview() }
@@ -187,13 +184,12 @@ final class PocketView: DropTargetView {
         updateParts()
     }
 
-    func offerUndo(of count: Int) {
+    private func offerUndo(of count: Int) {
         undoCount = count
         undoButton.title = "\(count)件を戻す"
         undoButton.imagePosition = .imageLeading
         undoButton.toolTip = "外した\(count)件を元に戻す"
         undoButton.setAccessibilityLabel(undoButton.toolTip)
-        updateParts()
     }
 
     private func updateParts() {

@@ -4,7 +4,7 @@
 struct ShelfSelection {
     enum Body {
         case idle, text(String), markdown(MarkdownPreview)
-        case creatingZIP(Task<Void, Never>), zip(ZIPArchive, showsContents: Bool = false)
+        case creatingZIP, zip(ZIPArchive, showsContents: Bool = false)
         case html(FileResult)
         case failed(String, item: String? = nil)
 

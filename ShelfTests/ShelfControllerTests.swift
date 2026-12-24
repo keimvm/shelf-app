@@ -78,7 +78,7 @@ final class ShelfControllerTests {
     private let point: CGPoint
 
     init() {
-        controller = ShelfController(storage: files.storage, transfers: transfers)
+        controller = ShelfController(storage: files.storage, transfers: transfers, clipboard: { [clipboard] in clipboard })
         let frame = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         point = CGPoint(x: frame.minX + frame.width * 0.15, y: frame.midY)
     }
@@ -95,7 +95,7 @@ final class ShelfControllerTests {
     /// Drops a text on the open shelf.
     private func putText(_ text: String) throws -> ShelfItem {
         if !controller.isOpen { controller.unfold(near: point) }
-        return try clipboard.dropText(text, into: controller.shelf, using: controller.reader)
+        return try clipboard.dropText(text, into: controller.current.shelf, using: controller.current.reader)
     }
 
     @Test func toggleShowsAndHides() {
@@ -154,13 +154,13 @@ final class ShelfControllerTests {
         _ = try putText("keep me")
         #expect(controller.isVisible)
         controller.hide()
-        #expect(controller.shelf.items.map(\.name) == ["keep me.txt"])
+        #expect(controller.current.shelf.items.map(\.name) == ["keep me.txt"])
     }
 
     @Test func fileClickEnablesSpaceAndEscapeUntilTheShelfLosesFocus() throws {
         let file = FileReference(url: try files.makeFile("file.txt"))
         let text = try putText("Note")
-        controller.shelf.append([.file(file)])
+        controller.current.shelf.append([.file(file)])
         let view = try #require(controller.viewController)
         let panel = try #require(view.view.window)
         func press(_ code: Int, flags: NSEvent.ModifierFlags = [], repeating: Bool = false) throws {
@@ -228,22 +228,40 @@ final class ShelfControllerTests {
     }
 
     private func pastePanels() -> (ShelfViewController, ShelfPanel, ShelfPanel) {
-        let shelf = controller.shelf
-        let view = ShelfViewController(shelf: shelf, reader: controller.reader, clipboard: clipboard)
+        let view = controller.content(of: controller.current)
         let panel = ShelfPanel(contentRect: view.view.frame)
         panel.contentViewController = view
         view.onSizeChange = { [weak panel, weak view] in
             if let view { panel?.setContentSize(view.panelSize) }
         }
-        shelf.onChange = { [weak view] in view?.reload() }
         panel.setFrameOrigin(point)
         panel.orderFrontRegardless()
         let other = ShelfPanel(contentRect: NSRect(origin: point, size: CGSize(width: 50, height: 50)))
         return (view, panel, other)
     }
 
+    @Test func openingAndSelectingDoesNotRequestAClipboard() throws {
+        var requests = 0
+        let shelf = ShelfController(storage: files.storage, clipboard: { [clipboard] in
+            requests += 1
+            return clipboard
+        })
+        defer { shelf.hide() }
+        let file = try files.storage.write(Data("note".utf8), named: "Note.txt")
+        shelf.hand.shelf.append([.generated(file, .text)])
+        shelf.unfold(near: point)
+        let content = try #require(shelf.viewController)
+        content.select(file.id, command: true)
+        try content.press("本文を確認")
+        #expect(requests == 0)
+        try content.press("コピー")
+        #expect(requests == 1 && clipboard.board.string(forType: .string) == "note")
+        try content.press("ペースト")
+        #expect(requests == 2 && shelf.hand.shelf.items.count == 2)
+    }
+
     @Test func pressingTheBackgroundLetsCommandVPasteOnce() throws {
-        let shelf = controller.shelf
+        let shelf = controller.current.shelf
         let (view, panel, other) = pastePanels()
         defer {
             other.close()
@@ -305,17 +323,17 @@ final class ShelfControllerTests {
     }
 
     @Test func cardClicksTakeTheKeyboardForPasteButToolPaneClicksDoNot() throws {
-        let shelf = controller.shelf
+        let shelf = controller.current.shelf
         let (view, panel, other) = pastePanels()
         defer {
             other.close()
             panel.close()
         }
 
-        let text = try clipboard.dropText("Note", into: shelf, using: controller.reader)
+        let text = try clipboard.dropText("Note", into: shelf, using: controller.current.reader)
         clipboard.board.clearContents()
         try #require(clipboard.board.setString("https://example.org/", forType: .URL))
-        let link = try controller.reader.readPaste(clipboard.board).get()
+        let link = try controller.current.reader.readPaste(clipboard.board).get()
         let file = ShelfItem.file(FileReference(url: try files.makeFile("file.txt")))
         shelf.append([link, file])
         clipboard.board.clearContents()
@@ -355,7 +373,7 @@ final class ShelfControllerTests {
     @Test func quickLookSwitchesFilesWithoutChangingSelectionAndClosesWithItsItemOrShelf() throws {
         let original = FileReference(url: try files.makeFile("original.txt"))
         let received = try files.storage.write(Data("received".utf8), named: "received.txt")
-        controller.shelf.append([.file(original), .generated(received, .promise)])
+        controller.current.shelf.append([.file(original), .generated(received, .promise)])
         controller.unfold(near: point)
         let view = try #require(controller.viewController)
         let file = try view.cell(0)
@@ -374,8 +392,8 @@ final class ShelfControllerTests {
         #expect(view.quickLookPanel === panel)
         #expect(preview.previewItem?.previewItemURL == received.url)
         #expect(view.selectedIDs == [original.id])
-        controller.remove([received.id])
-        controller.finishRemoval()
+        controller.current.remove([received.id])
+        controller.current.finishRemoval()
         #expect(view.quickLookPanel == nil && !panel.isVisible)
         #expect(!FileManager.default.fileExists(atPath: received.url.path))
         let origin = try #require(try view.cell(0).view as? ShelfDragOriginView)
@@ -384,7 +402,7 @@ final class ShelfControllerTests {
         controller.hide()
         #expect(view.quickLookPanel == nil && !reopened.isVisible)
         #expect(view.selectedIDs == [original.id])
-        #expect(controller.shelf.items == [.file(original)])
+        #expect(controller.current.shelf.items == [.file(original)])
     }
 
     @Test func previewKeepsTheGridAndControlsOnScreenAcrossHideAndShow() throws {
@@ -437,7 +455,7 @@ final class ShelfControllerTests {
         controller.unfold(near: point)
         let view = try #require(controller.viewController)
         let items = try (0...view.shelfLayout.columns).map { index in
-            try clipboard.dropText("資料 \(index)", into: controller.shelf, using: controller.reader)
+            try clipboard.dropText("資料 \(index)", into: controller.current.shelf, using: controller.current.reader)
         }
         let last = try view.cell(view.shelfLayout.columns)
         #expect(last.view.visibleRect.contains(last.view.bounds))
@@ -476,7 +494,7 @@ final class ShelfControllerTests {
         try page("次のカード")
         try toggle(view.cell(view.shelfLayout.columns))
         #expect(view.selectedIDs == [items[0].id])
-        #expect(controller.shelf.items == items)
+        #expect(controller.current.shelf.items == items)
     }
 
     @Test(arguments: [false, true])
@@ -486,7 +504,7 @@ final class ShelfControllerTests {
             if original { return ShelfItem.file(FileReference(url: try files.makeFile(name))) }
             return ShelfItem.generated(try files.storage.write(Data(), named: name), .webURL)
         }
-        controller.shelf.append(items)
+        controller.current.shelf.append(items)
         controller.unfold(near: point)
         let view = try #require(controller.viewController)
         try view.cell(6).onSelect?(items[6].id, false)
@@ -516,7 +534,7 @@ final class ShelfControllerTests {
             #expect(caption.hasSuffix("6.webloc"))
         }
         controller.layout = ShelfLayout(columns: 6, cardSize: .tiny)
-        #expect(controller.shelf.items == items)
+        #expect(controller.current.shelf.items == items)
         #expect(view.selectedIDs == [items[6].id])
         for index in 1...6 {
             let card = try view.cell(index).view
@@ -529,7 +547,7 @@ final class ShelfControllerTests {
             let text = "テキスト \(index)"
             return ShelfItem.generated(try files.storage.write(Data(text.utf8), named: "\(text).txt"), .text)
         }
-        controller.shelf.append(items)
+        controller.current.shelf.append(items)
         controller.unfold(near: point)
         let view = try #require(controller.viewController)
         let grid = try #require(view.view.descendants.compactMap { $0 as? NSCollectionView }.first)
@@ -561,22 +579,22 @@ final class ShelfControllerTests {
         var reordered = items.map(\.id)
         reordered.swapAt(13, 14)
         #expect(view.selectedIDs == reordered)
-        #expect(controller.shelf.items == items)
+        #expect(controller.current.shelf.items == items)
         #expect(try view.cell(14).selectionNumber == 14)
         let moved = try #require(view.view.descendants.compactMap { $0 as? NSTextField }.first { $0.stringValue == "14. テキスト 15.txt" })
         #expect(moved.visibleRect.contains(moved.bounds))
         try scroll(to: 0)
         #expect(try view.cell(0).selectionNumber == 1)
         #expect(grid.enclosingScrollView?.frame.size == size)
-        view.onTakeOut?([items[0].id])
+        view.cat.takeOut([items[0].id])
         #expect(view.selectedIDs == Array(reordered.dropFirst()))
         #expect(try view.cell(0).selectionNumber == 1)
         #expect(view.button("↑") != nil)
-        view.onRemove?(Array(reordered.dropFirst(2)))
+        view.cat.remove(Array(reordered.dropFirst(2)))
         #expect(view.selectedIDs == [items[1].id])
         #expect(view.button("↑") == nil)
         #expect(view.button("本文を確認") != nil)
-        controller.clear()
+        controller.current.clear()
         #expect(view.selectedIDs.isEmpty)
         #expect(view.toolsHeight == 0)
     }
@@ -589,8 +607,8 @@ final class ShelfControllerTests {
         let other = try putText("other")
         let dragAll = try #require(view.dragAllOrigin)
         #expect(dragAll.accessibilityLabel() == "ドラッグで渡せる全2件をコピー")
-        view.onTakeOut?([other.id])
-        #expect(controller.shelf.items == [first])
+        view.cat.takeOut([other.id])
+        #expect(controller.current.shelf.items == [first])
         #expect(view.selectedIDs == [first.id])
         #expect(view.button("コピー") != nil)
         #expect(dragAll.accessibilityLabel() == "ドラッグで渡せる全1件をコピー")
@@ -601,10 +619,10 @@ final class ShelfControllerTests {
         remove.performClick(nil)
         #expect(view.selectedIDs.isEmpty)
         #expect(view.toolsHeight == 0)
-        #expect(controller.shelf.items == [next])
+        #expect(controller.current.shelf.items == [next])
         try view.cell(0).onSelect?(next.id, false)
-        controller.clear()
-        controller.finishRemoval()
+        controller.current.clear()
+        controller.current.finishRemoval()
         #expect(view.selectedIDs.isEmpty)
         #expect(view.toolsHeight == 0)
         #expect(!controller.isVisible)
@@ -612,33 +630,33 @@ final class ShelfControllerTests {
 
     @Test func takingOutTheLastItemHidesTheShelf() throws {
         let item = try putText("hello")
-        controller.takeOut([item.id])
-        #expect(controller.shelf.items.isEmpty)
+        controller.current.takeOut([item.id])
+        #expect(controller.current.shelf.items.isEmpty)
         #expect(!controller.isVisible)
-        #expect(controller.undoCount == 0)
+        #expect(controller.current.undoCount == 0)
     }
 
     @Test func disablingAutoHideKeepsAnEmptiedShelfOpenUntilTheNextEnabledRemoval() throws {
         controller.hidesWhenEmpty = false
         let item = try putText("first")
-        controller.takeOut([item.id])
+        controller.current.takeOut([item.id])
         #expect(controller.isVisible)
         _ = try putText("second")
-        controller.clear()
+        controller.current.clear()
         #expect(controller.isVisible)
         controller.hidesWhenEmpty = true
         #expect(controller.isVisible)
-        controller.finishRemoval()
+        controller.current.finishRemoval()
         #expect(controller.isVisible)
         _ = try putText("last")
-        controller.clear()
-        controller.finishRemoval()
+        controller.current.clear()
+        controller.current.finishRemoval()
         #expect(!controller.isVisible)
     }
 
     @Test func takenOutFileOutlivesItsItemForAWhile() throws {
         let item = try putText("hello")
-        controller.takeOut([item.id])
+        controller.current.takeOut([item.id])
         #expect(FileManager.default.fileExists(atPath: item.url.path))
     }
 
@@ -647,17 +665,17 @@ final class ShelfControllerTests {
     /// A receiver can wait to open the URL until after the user has worked with the same item and removed it.
     @Test(arguments: LocalUse.allCases)
     func aKeptFileSurvivesLocalReadsAndRemoval(use: LocalUse) async throws {
-        let controller = ShelfController(storage: files.storage, waits: .init(handedOut: 0.05))
+        let controller = ShelfController(testing: files.storage, waits: .init(handedOut: 0.05))
         defer { controller.hide() }
         controller.motion.reducesMotion = { true }
         controller.show(near: point)
-        let item = try clipboard.dropText("note", into: controller.shelf, using: controller.reader)
+        let item = try clipboard.dropText("note", into: controller.current.shelf, using: controller.current.reader)
         let view = try #require(controller.viewController)
-        view.keepsItems = true
+        view.cat.keepsItems = true
         let drag = try view.drag(view.pocket.papers)
         let url = try #require(drag.writers.first as? URL)
         drag.end(.copy)
-        try #require(controller.shelf.items == [item] && controller.isVisible)
+        try #require(controller.current.shelf.items == [item] && controller.isVisible)
         controller.open()
         view.select(item.id, command: true)
         switch use {
@@ -666,23 +684,23 @@ final class ShelfControllerTests {
             view.perform(.tool(.text))
             try #require(view.textPreview?.string == "note")
         case .archive:
-            let other = try clipboard.dropText("other", into: controller.shelf, using: controller.reader)
+            let other = try clipboard.dropText("other", into: controller.current.shelf, using: controller.current.reader)
             view.select(other.id, command: true)
             view.perform(.tool(.zip))
-            await (try #require(view.zipTask)).value
+            await (try #require(view.cat.workbench.zipTask)).value
             try #require(view.resultOrigin(named: "Okineko.zip") != nil)
         }
         if use == .previewThenDeliverAgain {
-            view.keepsItems = false
+            view.cat.keepsItems = false
             let card = try #require(try view.cell(0).view as? ShelfDragOriginView)
             let again = try view.drag(card)
             again.end(.copy)
             #expect(try String(contentsOf: #require(again.writers.first as? URL), encoding: .utf8) == "note")
         } else {
-            controller.clear()
-            controller.finishRemoval()
+            controller.current.clear()
+            controller.current.finishRemoval()
         }
-        try #require(controller.shelf.items.isEmpty)
+        try #require(controller.current.shelf.items.isEmpty)
         try await Task.sleep(for: .milliseconds(350))
         #expect(try String(contentsOf: url, encoding: .utf8) == "note")
         files.storage.removeAll()
@@ -692,9 +710,9 @@ final class ShelfControllerTests {
     @Test func removedFileIsDeletedOnceItCannotComeBack() throws {
         let removed = try putText("first")
         let kept = try putText("second")
-        controller.remove([removed.id])
+        controller.current.remove([removed.id])
         #expect(FileManager.default.fileExists(atPath: removed.url.path))
-        controller.finishRemoval()
+        controller.current.finishRemoval()
         #expect(!FileManager.default.fileExists(atPath: removed.url.path))
         #expect(FileManager.default.fileExists(atPath: kept.url.path))
         #expect(controller.isVisible)
@@ -702,14 +720,14 @@ final class ShelfControllerTests {
 
     @Test func staleRemovalDoesNotDiscardAReplacement() throws {
         let old = try putText("Note\nfirst")
-        controller.remove([old.id])
-        controller.finishRemoval()
+        controller.current.remove([old.id])
+        controller.current.finishRemoval()
         let new = try putText("Note\nsecond")
         #expect(new.url == old.url)
 
-        controller.remove([old.id])
-        #expect(controller.shelf.items == [new])
-        #expect(controller.undoCount == 0)
+        controller.current.remove([old.id])
+        #expect(controller.current.shelf.items == [new])
+        #expect(controller.current.undoCount == 0)
         #expect(try String(contentsOf: new.url, encoding: .utf8) == "Note\nsecond")
         #expect(controller.isVisible)
     }
@@ -718,11 +736,11 @@ final class ShelfControllerTests {
         let original = try files.storage.makeFolder().appendingPathComponent("original.txt")
         try Data("x".utf8).write(to: original)
         let generated = try putText("note")
-        controller.shelf.append([.file(FileReference(url: original))])
+        controller.current.shelf.append([.file(FileReference(url: original))])
 
-        controller.clear()
-        #expect(controller.shelf.items.isEmpty)
-        controller.finishRemoval()
+        controller.current.clear()
+        #expect(controller.current.shelf.items.isEmpty)
+        controller.current.finishRemoval()
         #expect(!controller.isVisible)
         #expect(!FileManager.default.fileExists(atPath: generated.url.path))
         #expect(FileManager.default.fileExists(atPath: original.path))
@@ -737,10 +755,10 @@ final class ShelfControllerTests {
     @Test func undoButtonRestoresAClearedShelfAlongWithLaterItems() throws {
         let note = try putText("note")
         let original = ShelfItem.file(FileReference(url: try files.makeFile("original.txt")))
-        controller.shelf.append([original])
+        controller.current.shelf.append([original])
         let view = try #require(controller.viewController)
         #expect(view.button("2件を元に戻す") == nil)
-        controller.clear()
+        controller.current.clear()
         #expect(controller.isVisible)
         let undo = try #require(view.button("2件を元に戻す"))
         view.view.layoutSubtreeIfNeeded()
@@ -751,82 +769,82 @@ final class ShelfControllerTests {
         let late = try putText("late")
 
         try view.press("2件を元に戻す")
-        #expect(controller.shelf.items == [note, original, late])
-        #expect(controller.undoCount == 0)
+        #expect(controller.current.shelf.items == [note, original, late])
+        #expect(controller.current.undoCount == 0)
         #expect(undo.isHiddenOrHasHiddenAncestor)
         #expect(try String(contentsOf: note.url, encoding: .utf8) == "note")
         #expect(view.view.descendants.contains { ($0 as? NSTextField)?.stringValue == "2件を戻しました" && !$0.isHiddenOrHasHiddenAncestor })
-        controller.finishRemoval()
+        controller.current.finishRemoval()
         #expect(FileManager.default.fileExists(atPath: note.url.path))
         #expect(controller.isVisible)
     }
 
     @Test func onlyTheLastRemovalCanBeUndone() throws {
         let items = try ["first", "second", "third"].map(putText)
-        controller.remove([items[0].id])
-        controller.remove([items[0].id, UUID()])
-        #expect(controller.undoCount == 1)
-        controller.remove([items[2].id])
+        controller.current.remove([items[0].id])
+        controller.current.remove([items[0].id, UUID()])
+        #expect(controller.current.undoCount == 1)
+        controller.current.remove([items[2].id])
         #expect(!FileManager.default.fileExists(atPath: items[0].url.path))
         #expect(FileManager.default.fileExists(atPath: items[2].url.path))
-        controller.takeOut([items[1].id])
+        controller.current.takeOut([items[1].id])
         #expect(!controller.isVisible)
-        controller.undoRemoval()
-        #expect(controller.shelf.items == [items[2]])
+        controller.current.undoRemoval()
+        #expect(controller.current.shelf.items == [items[2]])
         #expect(!controller.isVisible)
-        controller.clear()
-        controller.clear()
-        #expect(controller.undoCount == 1)
+        controller.current.clear()
+        controller.current.clear()
+        #expect(controller.current.undoCount == 1)
         files.storage.removeAll()
         #expect(!FileManager.default.fileExists(atPath: items[2].url.path))
-        controller.undoRemoval()
-        #expect(controller.shelf.items.map(\.isAvailable) == [false])
+        controller.current.undoRemoval()
+        #expect(controller.current.shelf.items.map(\.isAvailable) == [false])
     }
 
     @Test func anEmptiedShelfOffersTheUndoAndHidesOnceThePointerLeaves() async throws {
-        let controller = ShelfController(storage: files.storage, waits: .init(emptied: 0.05))
+        let controller = ShelfController(testing: files.storage, waits: .init(emptied: 0.05))
         defer { controller.hide() }
         var pointer = beside(point)
         controller.pointer = { pointer }
         controller.show(near: point)
         let original = ShelfItem.file(FileReference(url: try files.makeFile("original.txt")))
-        controller.shelf.append([original])
-        controller.clear()
+        controller.current.shelf.append([original])
+        controller.current.clear()
         #expect(!controller.isVisible)
-        #expect(controller.undoCount == 1)
+        #expect(controller.current.undoCount == 1)
 
         controller.show(near: point)
-        _ = try clipboard.dropText("note", into: controller.shelf, using: controller.reader)
-        controller.clear()
+        _ = try clipboard.dropText("note", into: controller.current.shelf, using: controller.current.reader)
+        controller.current.clear()
         try await Task.sleep(for: .milliseconds(300))
         #expect(controller.isVisible)
         pointer = point
         try await waitUntil { !controller.isVisible }
-        #expect(controller.undoCount == 1)
+        #expect(controller.current.undoCount == 1)
 
-        controller.undoRemoval()
+        controller.current.undoRemoval()
         controller.show(near: point)
-        controller.clear()
+        controller.current.clear()
         controller.show(near: point)
         try await Task.sleep(for: .milliseconds(300))
         #expect(controller.isVisible)
     }
 
     @Test func expiredUndoDeletesOnlyTheGeneratedFiles() async throws {
-        let controller = ShelfController(storage: files.storage, waits: .init(undo: 0.05))
+        let controller = ShelfController(testing: files.storage, waits: .init(undo: 0.05))
         defer { controller.hide() }
         controller.show(near: point)
         let original = try files.makeFile("original.txt", contents: "original")
-        let note = try clipboard.dropText("note", into: controller.shelf, using: controller.reader)
-        controller.shelf.append([.file(FileReference(url: original))])
-        controller.clear()
+        let note = try clipboard.dropText("note", into: controller.current.shelf, using: controller.current.reader)
+        controller.current.shelf.append([.file(FileReference(url: original))])
+        controller.current.clear()
         #expect(controller.isVisible)
-        try await waitUntil { controller.undoCount == 0 }
+        try await waitUntil { controller.current.undoCount == 0 }
         #expect(!controller.isVisible)
         #expect(!FileManager.default.fileExists(atPath: note.url.path))
         #expect(try String(contentsOf: original, encoding: .utf8) == "original")
-        controller.undoRemoval()
-        #expect(controller.shelf.items.isEmpty)
+        controller.current.undoRemoval()
+        #expect(controller.current.shelf.items.isEmpty)
     }
 
     @Test(arguments: [ShelfLayout.CardSize.tiny, .small, .standard])
@@ -835,7 +853,7 @@ final class ShelfControllerTests {
             controller.layout = ShelfLayout(columns: columns, cardSize: size)
             let items = try ["first", "second"].map(putText)
             let view = try #require(controller.viewController)
-            controller.remove([items[0].id])
+            controller.current.remove([items[0].id])
             for title in ["1件を元に戻す", "2件を元に戻す"] {
                 view.view.layoutSubtreeIfNeeded()
                 let undo = try #require(view.button(title))
@@ -846,10 +864,10 @@ final class ShelfControllerTests {
                 for other in [view.button("ペースト"), view.keepButton, view.selectAllButton].compactMap({ $0 }) where !other.isHidden {
                     #expect(!frame.intersects(other.convert(other.bounds, to: view.view)))
                 }
-                controller.undoRemoval()
-                controller.clear()
+                controller.current.undoRemoval()
+                controller.current.clear()
             }
-            controller.finishRemoval()
+            controller.current.finishRemoval()
         }
     }
 
@@ -977,7 +995,7 @@ extension ShelfControllerTests {
             #expect(transfers.counts == (waiting: 0, writing: 0))
         }
         #expect(try FileManager.default.contentsOfDirectory(atPath: files.storage.root.path) == [input.name])
-        #expect(controller.shelf.items == [input])
+        #expect(controller.current.shelf.items == [input])
         #expect(view.selectedIDs == [input.id])
         #expect(view.htmlOrigin != nil)
         let all = try #require(view.dragAllOrigin)
@@ -991,7 +1009,7 @@ extension ShelfControllerTests {
         let original = try files.makeFile("report.txt", contents: "original")
         let missing = ShelfItem.file(FileReference(url: original))
         let first = try putText("first")
-        controller.shelf.append([missing])
+        controller.current.shelf.append([missing])
         let second = try putText("second")
         let view = try #require(controller.viewController)
         let all = try #require(view.dragAllOrigin)
@@ -1003,19 +1021,19 @@ extension ShelfControllerTests {
         let late = try putText("late")
         drag.end(.copy)
 
-        #expect(controller.shelf.items.map(\.id) == [missing.id, late.id])
-        #expect(controller.shelf.items.map(\.isAvailable) == [false, true])
+        #expect(controller.current.shelf.items.map(\.id) == [missing.id, late.id])
+        #expect(controller.current.shelf.items.map(\.isAvailable) == [false, true])
         #expect(try String(contentsOf: original, encoding: .utf8) == "replacement")
     }
 
     @Test func onlyAnAcceptedDirectDragTakesTheMaterialOut() throws {
         let input = try putText("<p>日本語</p>\n")
         let view = try #require(controller.viewController)
-        let takeOut = view.onTakeOut
-        var taken: [[ShelfItem.ID]] = []
-        view.onTakeOut = { ids in
-            taken.append(ids)
-            takeOut?(ids)
+        var deliveries = 0
+        let update = controller.current.onChange
+        controller.current.onChange = { change in
+            if case .handedOut = change { deliveries += 1 }
+            update?(change)
         }
         try view.cell(0).onSelect?(input.id, false)
         try view.press("HTML ファイルにする")
@@ -1039,15 +1057,15 @@ extension ShelfControllerTests {
         let cancelledDirect = try view.drag(cell)
         #expect(cancelledDirect.writers as? [URL] == [input.url])
         cancelledDirect.end([])
-        #expect(taken.isEmpty)
-        #expect(controller.shelf.items == [input])
+        #expect(deliveries == 0)
+        #expect(controller.current.shelf.items == [input])
         #expect(view.selectedIDs == [input.id])
         #expect(view.htmlOrigin != nil)
         let direct = try view.drag(cell)
         #expect(direct.writers as? [URL] == [input.url])
         direct.end(.copy)
-        #expect(taken == [[input.id]])
-        #expect(controller.shelf.items.isEmpty)
+        #expect(deliveries == 1)
+        #expect(controller.current.shelf.items.isEmpty)
         #expect(view.selectedIDs.isEmpty)
         #expect(view.htmlOrigin == nil)
     }
@@ -1063,11 +1081,11 @@ extension ShelfControllerTests {
         #expect(view.htmlOrigin == nil)
         try view.press("HTML ファイルにする")
         old.end(.copy)
-        #expect(controller.shelf.items == [first, second])
+        #expect(controller.current.shelf.items == [first, second])
         #expect(view.selectedIDs == [second.id])
         let next = try view.dragResult()
         next.end(.copy)
-        controller.clear()
+        controller.current.clear()
         #expect(view.htmlOrigin == nil)
         #expect(transfers.counts == (waiting: 2, writing: 0))
         for (provider, text) in [(next.provider, "second"), (old.provider, "first")] {
@@ -1305,7 +1323,7 @@ extension ShelfControllerTests {
                              width: (real.width / 2).rounded(.down), height: real.height)]
         let screens = halves.map { ScreenArea(frame: $0, visibleFrame: $0) }
         let original = FileReference(url: try files.makeFile("original.txt"))
-        controller.shelf.append([.file(original)])
+        controller.current.shelf.append([.file(original)])
         controller.layout = ShelfLayout(columns: 2, cardSize: .tiny)
         controller.screens = { screens }
         controller.unfold(near: CGPoint(x: halves[0].minX, y: halves[0].midY))

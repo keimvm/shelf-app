@@ -5,7 +5,7 @@ import Testing
 @MainActor
 final class ShelfViewControllerTests {
     private let files = TestFiles()
-    private let shelf = Shelf()
+    private let shelf: Shelf
     private let clipboard = TestClipboard()
     private let reader: InboundReader
     private let controller: ShelfViewController
@@ -15,9 +15,11 @@ final class ShelfViewControllerTests {
     private let second = GeneratedFile(url: URL(fileURLWithPath: "/nonexistent/second.txt"))
 
     init() {
+        let cat = Cat(storage: files.storage)
+        shelf = cat.shelf
         shelf.append([.generated(first, .text), .generated(second, .text)])
-        reader = InboundReader(storage: files.storage)
-        controller = ShelfViewController(shelf: shelf, reader: reader, clipboard: clipboard)
+        reader = cat.reader
+        controller = ShelfViewController(testing: cat, clipboard: clipboard)
         window = controller.makeTestWindow()
         controller.openFile = { [weak self] url in
             self?.opened.append(url)
@@ -42,7 +44,6 @@ final class ShelfViewControllerTests {
     }
 
     private func startEmpty() {
-        shelf.onChange = { [weak controller] in controller?.reload() }
         // Selecting a card opens the tools. In a window left at its old height they would cover the card.
         controller.onSizeChange = { [unowned self] in window.setContentSize(controller.panelSize) }
         shelf.remove([first.id, second.id])
@@ -450,7 +451,6 @@ final class ShelfViewControllerTests {
 
     @Test func pasteErrorsLeavePromiseStatusAndItemsAlone() async throws {
         startEmpty()
-        reader.onPendingFilesChanged = { [weak controller] in controller?.updateNotices() }
         let receiver = try reader.receive(["late.txt"], into: shelf)
         try controller.press("ペースト")
         #expect(clipboard.metadataReads == 1)
@@ -493,7 +493,6 @@ final class ShelfViewControllerTests {
 
     @Test func aLateFileLeavesTheReasonForTheRefusedPasteInPlace() async throws {
         startEmpty()
-        reader.onPendingFilesChanged = { [weak controller] in controller?.updateNotices() }
         let kept = try files.storage.write(Data("kept".utf8), named: "kept.txt")
         shelf.append([.generated(kept, .text)])
         try controller.cell(0).onSelect?(kept.id, false)
@@ -778,7 +777,6 @@ final class ShelfViewControllerTests {
         startEmpty()
         let original = FileReference(url: try files.makeFile("old.txt", contents: "ORIGINAL"))
         shelf.append([.file(original)])
-        controller.onTakeOut = { _ in Issue.record("Opening must not deliver the file") }
         try click(0)
         #expect(controller.selectedIDs == [original.id])
         let origin = try controller.cell(0).view
@@ -935,10 +933,13 @@ final class ShelfViewControllerTests {
         try click(0, count: 2)
         try click(0)
         try removeButton(in: origin).performClick(nil)
+        #expect(shelf.items.isEmpty)
+        controller.cat.undoRemoval()
         try click(0, count: 2)
         try click(0)
-        origin.mouseDown(with: try event(.leftMouseDown, in: origin, count: 2))
-        origin.mouseUp(with: try event(.leftMouseUp, in: origin, x: 23, count: 2))
+        let restored = try itemView(named: "a.txt")
+        restored.mouseDown(with: try event(.leftMouseDown, in: restored, count: 2))
+        restored.mouseUp(with: try event(.leftMouseUp, in: restored, x: 23, count: 2))
         #expect(opened.isEmpty)
         #expect(shelf.items.map(\.id) == [file.id])
         try click(0)
@@ -950,18 +951,16 @@ final class ShelfViewControllerTests {
         startEmpty()
         let file = FileReference(url: try files.makeFile("a.txt"))
         shelf.append([.file(file)])
-        var taken: [ShelfItem.ID] = []
-        controller.onTakeOut = { taken = $0 }
         try click(0)
         let origin = try itemView(named: "a.txt")
         let drag = try controller.drag(origin, count: 2)
         #expect(drag.writers as? [URL] == [file.url])
-        #expect(taken.isEmpty)
+        #expect(shelf.items.map(\.id) == [file.id] && controller.selectedIDs == [file.id])
         drag.end(.copy)
         origin.mouseUp(with: try event(.leftMouseUp, in: origin, count: 2))
-        #expect(taken == [file.id])
+        #expect(shelf.items.isEmpty && controller.selectedIDs.isEmpty)
         #expect(opened.isEmpty)
-        #expect(controller.selectedIDs == [file.id])
+        #expect(FileManager.default.fileExists(atPath: file.url.path))
     }
 
     @Test func clicksToggleInClickOrderWithAndWithoutCommand() throws {
@@ -1022,7 +1021,6 @@ final class ShelfViewControllerTests {
         let b = ShelfItem.file(FileReference(url: try files.makeFile("b.txt", contents: "B")))
         let c = ShelfItem.file(FileReference(url: try files.makeFile("c.txt", contents: "C")))
         shelf.append([a, b, c])
-        controller.onTakeOut = { [shelf] in shelf.remove($0) }
         try click(2)
         try click(0, .command)
         try #require(controller.selectedIDs == [c.id, a.id])
@@ -1064,12 +1062,10 @@ final class ShelfViewControllerTests {
 
     @Test func keptItemsCanBeDraggedAgainWithTheirSelection() throws {
         let (a, b, c) = try selectThirdThenFirst()
-        var kept: [[ShelfItem]] = []
-        controller.onKeep = { kept.append($0) }
-        controller.keepsItems = true
+        controller.cat.keepsItems = true
         let origin = try itemView(named: a.name)
         try controller.drag(origin).end([])
-        #expect(kept.isEmpty)
+        #expect(shelf.items == [a, b, c] && controller.selectedIDs == [c.id, a.id])
         for destination in ["first", "second"] {
             let folder = try files.storage.directory().appendingPathComponent(destination)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -1082,22 +1078,21 @@ final class ShelfViewControllerTests {
             #expect(try String(contentsOf: folder.appendingPathComponent("a.txt"), encoding: .utf8) == "A")
             #expect(shelf.items == [a, b, c] && controller.selectedIDs == [c.id, a.id])
         }
-        #expect(kept == [[c, a], [c, a]])
 
         // The choice at the start of the drag counts.
         let staying = try controller.drag(origin)
-        controller.keepsItems = false
+        controller.cat.keepsItems = false
         staying.end(.copy)
         #expect(shelf.items == [a, b, c])
         let leaving = try controller.drag(origin)
-        controller.keepsItems = true
+        controller.cat.keepsItems = true
         leaving.end(.copy)
         #expect(shelf.items == [b])
     }
 
     @Test func aKeptOriginalReplacedDuringTheDragIsStillReported() throws {
         let (a, b, c) = try selectThirdThenFirst()
-        controller.keepsItems = true
+        controller.cat.keepsItems = true
         let drag = try controller.drag(itemView(named: b.name))
         try FileManager.default.removeItem(at: b.url)
         try Data("OTHER".utf8).write(to: b.url)
@@ -1157,7 +1152,7 @@ final class ShelfViewControllerTests {
         let origin = try itemView(named: a.name)
         if allMissing {
             try FileManager.default.removeItem(at: c.url)
-            controller.startDragging = { _, _, _, _ in Issue.record("No selected file is available") }
+            controller.dragSession.startDragging = { _, _, _, _ in Issue.record("No selected file is available") }
             origin.mouseDown(with: try event(.leftMouseDown, in: origin))
             origin.mouseDragged(with: try event(.leftMouseDragged, in: origin, x: 24))
             #expect(shelf.items.map(\.id) == [a.id, b.id, c.id])
@@ -1242,10 +1237,10 @@ final class ShelfViewControllerTests {
     }
 
     @Test func removeButtonTakesOnlyItsItemOff() throws {
-        var removed: [ShelfItem.ID] = []
-        controller.onRemove = { removed = $0 }
         try removeButton(in: itemView(named: "second.txt")).performClick(nil)
-        #expect(removed == [second.id])
+        #expect(shelf.items.map(\.id) == [first.id] && controller.cat.undoCount == 1)
+        controller.cat.undoRemoval()
+        #expect(shelf.items.map(\.id) == [first.id, second.id])
     }
 
     @Test func removeButtonGetsClicksOnlyWhileShown() throws {
@@ -1288,10 +1283,8 @@ final class ShelfViewControllerTests {
             }
         }
 
-        var taken: [ShelfItem.ID] = []
-        controller.onTakeOut = { taken = $0 }
         if delete && !bulk {
-            controller.startDragging = { _, _, _, _ in Issue.record("The original was deleted") }
+            controller.dragSession.startDragging = { _, _, _, _ in Issue.record("The original was deleted") }
             origin.mouseDown(with: try event(.leftMouseDown, in: origin))
             origin.mouseDragged(with: try event(.leftMouseDragged, in: origin, x: 24))
         } else {
@@ -1301,7 +1294,7 @@ final class ShelfViewControllerTests {
             #expect(contents == (delete ? [] : ["ORIGINAL"]) + (bulk ? ["KEPT"] : []))
             drag.end(.copy)
         }
-        #expect(taken == (delete ? [] : [original.id]) + (bulk ? [other.id] : []))
+        #expect(shelf.items.map(\.id) == (delete ? [original.id] : []) + (bulk ? [] : [other.id]))
         #expect(try String(contentsOf: second, encoding: .utf8) == "OTHER")
     }
 
@@ -1320,12 +1313,10 @@ final class ShelfViewControllerTests {
         let received = try #require(clipboard.board.readObjects(forClasses: [NSURL.self]) as? [NSURL])
         let contents = try received.compactMap(\.filePathURL).map { try String(contentsOf: $0, encoding: .utf8) }
         #expect(contents == (bulk ? ["KEPT"] : []))
-        var taken: [[ShelfItem.ID]] = []
-        controller.onTakeOut = { taken.append($0) }
         drag.end(.copy)
-        #expect(taken == (bulk ? [[other.id]] : []))
+        #expect(shelf.items.map(\.id) == (bulk ? [original.id] : [original.id, other.id]))
         #expect(messages.contains("1件は渡せたか未確認です。渡し先の内容を確かめてから、もう一度ドラッグしてください"))
-        #expect(shelf.items.map(\.problem) == [.unverified, nil])
+        #expect(shelf.items.map(\.problem) == (bulk ? [.unverified] : [.unverified, nil]))
     }
 
     @Test(arguments: [ItemProblem.trashed, .disconnected, .unanswered, .unverified, .missing, .unreadable, .temporaryMissing])
@@ -1461,7 +1452,6 @@ final class ShelfViewControllerTests {
 
     @Test func oldMenuLeavesANewItemAtTheSamePathOnTheShelf() throws {
         startEmpty()
-        controller.onRemove = { [shelf] in shelf.remove($0) }
         let old = try clipboard.dropText("Note\nfirst", into: shelf, using: reader)
         let menu = try #require(try itemView(named: "Note.txt").onMenu?())
         let remove = try #require(menu.item(withTitle: "シェルフから外す"))
@@ -1476,27 +1466,22 @@ final class ShelfViewControllerTests {
     }
 
     @Test func itemMenuEmptiesTheShelf() throws {
-        var cleared = false
-        controller.onClear = { cleared = true }
         let menu = try #require(try itemView(named: "first.txt").onMenu?())
         #expect(menu.items.map(\.title) == ["Finder に表示", "シェルフから外す", "", "渡しても残す", "シェルフを空にする"])
         let clear = try #require(menu.items.last)
         #expect(clear.isEnabled)
         menu.performActionForItem(at: menu.index(of: clear))
-        #expect(cleared)
+        #expect(shelf.items.isEmpty && controller.cat.undoCount == 2)
     }
 
     @Test func shelfMenuEmptiesTheShelfWhenItHoldsItems() throws {
-        var cleared = false
-        controller.onClear = { cleared = true }
         let menu = try #require(controller.view.menu)
         menu.delegate?.menuNeedsUpdate?(menu)
         #expect(menu.items.map(\.title) == ["渡しても残す", "シェルフを空にする"])
         #expect(menu.items[1].isEnabled)
         menu.performActionForItem(at: 1)
-        #expect(cleared)
+        #expect(shelf.items.isEmpty && controller.cat.undoCount == 2)
 
-        shelf.remove([first.id, second.id])
         menu.delegate?.menuNeedsUpdate?(menu)
         #expect(!menu.items[1].isEnabled)
         // What comes next can be meant for several places as well.
@@ -1521,7 +1506,7 @@ final class ShelfViewControllerTests {
             } else {
                 button.performClick(nil)
             }
-            #expect(controller.keepsItems == isOn && button.isOn == isOn)
+            #expect(controller.cat.keepsItems == isOn && button.isOn == isOn)
             #expect(button.accessibilityValue() as? Int == (isOn ? 1 : 0))
             #expect(controller.pocket.papers.toolTip?.contains("残ります") == isOn)
             #expect(controller.pocket.keepsItems == isOn)
@@ -1580,9 +1565,9 @@ extension ShelfViewController {
     func drag(_ origin: ShelfDragOriginView, count: Int = 1) throws
         -> (writers: [Any], image: NSImage, source: ShelfDragSource, end: (NSDragOperation) -> Void) {
         var started: ([NSDraggingItem], ShelfDragSource)?
-        let start = startDragging
-        defer { startDragging = start }
-        startDragging = { _, items, _, source in
+        let start = dragSession.startDragging
+        defer { dragSession.startDragging = start }
+        dragSession.startDragging = { _, items, _, source in
             #expect(started == nil)
             started = (items, source)
         }

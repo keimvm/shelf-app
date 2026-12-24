@@ -50,12 +50,12 @@ enum Report {
     }
 
     static func open(_ urls: [URL]) {
-        controller.shelf.append(urls.map { .file(FileReference(url: $0)) })
+        controller.current.shelf.append(urls.map { .file(FileReference(url: $0)) })
         state()
     }
 
     private static func state() {
-        let shelf = controller.shelf, view = controller.viewController
+        let shelf = controller.current.shelf, view = controller.viewController
         var values: [String: Any] = [
             "visible": controller.isVisible, "key": NSApp.keyWindow is ShelfPanel, "names": shelf.items.map(\.name),
             "offered": offered.map { (try? Data(contentsOf: $0)) != nil } ?? false,
@@ -117,25 +117,25 @@ enum Report {
         let words = command.split(separator: " ", maxSplits: 1).map(String.init)
         switch words[0] {
         case "text":
-            let file = try! controller.reader.storage.write(Data(words[1].utf8), named: words[1] + ".txt")
-            controller.shelf.append([.generated(file, .text)])
+            let file = try! controller.current.storage.write(Data(words[1].utf8), named: words[1] + ".txt")
+            controller.current.shelf.append([.generated(file, .text)])
         case "reset":
             keepsKeyboard = false
             controller.hidesWhenEmpty = true
-            controller.clear()
-            controller.finishRemoval()
+            controller.current.clear()
+            controller.current.finishRemoval()
             controller.hide()
             controller.motion.finish()
         case "open": controller.open()
         case "keep": keepsKeyboard = words[1] == "on"
         case "offer":
             // What ⌘C on a card would do. The product does not have it (verification.md §53).
-            let url = controller.shelf.items[Int(words[1])!].url
+            let url = controller.current.shelf.items[Int(words[1])!].url
             offered = url
             NSPasteboard.general.clearContents()
             line("offered", ["written": NSPasteboard.general.writeObjects([url as NSURL]), "path": url.path])
         case "settings":
-            (NSApp.delegate as? AppDelegate)?.statusItemController?.showSettings()
+            (NSApp.delegate as? AppDelegate)?.session?.menu.showSettings()
             // Clear of the other windows.
             let window = NSApp.windows.first { $0.isVisible && $0.styleMask.contains(.titled) }
             window?.setFrameTopLeftPoint(NSPoint(x: 40, y: NSScreen.screens[0].frame.maxY - 480))
@@ -164,4 +164,8 @@ enum Report {
             Report.line("menuClosed")
         }
     }
+}
+
+extension AppDelegate {
+    func application(_ application: NSApplication, open urls: [URL]) { Report.open(urls) }
 }

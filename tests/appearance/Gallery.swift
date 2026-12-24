@@ -197,11 +197,11 @@ final class Gallery: NSObject, NSApplicationDelegate {
         let storage = TemporaryStorage(root: files.appendingPathComponent(UUID().uuidString, isDirectory: true))
         let cats = try zip(["会社案内のパンフレット", "見積", "撮影", "写真"], [Coat.chatora, .mike, .hachiware, .shiro]).map { name, coat in
             let cat = Cat(Workspace(name: name, coat: coat), storage: storage, grace: 0)
-            let small = cat.small
+            let small = PocketView(coat: coat, isSmall: true)
             cat.shelf.append([.generated(try storage.write(Data("\(name)の本文".utf8), named: "\(name).txt"), .text)])
-            cat.updateSmall()
+            small.show(cat.status)
             if company == .spread, coat == .mike { small.confirm("1件追加") }
-            return cat
+            return CatRowView.Resident(id: cat.id, small: small, tag: company == .stacked ? nil : NameTag(name))
         }
         let hand = UUID()
         let row: CatRow = switch company {
@@ -212,8 +212,7 @@ final class Gallery: NSObject, NSApplicationDelegate {
         let panel = CatRowPanel(pocket: cat)
         panel.ignoresMouseEvents = true
         panel.row.box.sleepers = [.saba, .chatora]
-        panel.row.arrange(row, [CatRowView.Resident(id: hand, tag: NameTag("手元"))]
-            + cats.map { CatRowView.Resident(id: $0.id, small: $0.small, tag: row.isStacked ? nil : $0.tag) })
+        panel.row.arrange(row, [CatRowView.Resident(id: hand, tag: NameTag("手元"))] + cats)
         panel.row.draw(openness: 1)
         panel.setFrame(CGRect(origin: CGPoint(x: cat.frame.midX + row.left.rounded() - CatRowView.margin, y: cat.frame.minY - CatRowView.below),
                               size: CatRowView.size(for: row)), display: false)

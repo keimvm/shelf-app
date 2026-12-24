@@ -88,13 +88,6 @@ extension SettingsWindow {
 
     private func preview(_ input: ToolInput, visible: [ShelfTool]) -> NSView {
         let sample = input.sample
-        let grip = NSBox()
-        grip.boxType = .custom
-        grip.borderWidth = 0
-        grip.cornerRadius = 2
-        grip.fillColor = NSColor.labelColor.withAlphaComponent(0.2)
-        grip.widthAnchor.constraint(equalToConstant: 36).isActive = true
-        grip.heightAnchor.constraint(equalToConstant: 4).isActive = true
         let info = NSStackView.column([
             settingsLabel(sample.name, weight: .semibold),
             settingsLabel(sample.description, size: 12, weight: .regular, color: .secondaryLabelColor),
@@ -115,8 +108,8 @@ extension SettingsWindow {
         if visible.isEmpty {
             actions.addArrangedSubview(settingsLabel("表示するツールはありません", size: 12, color: .secondaryLabelColor))
         }
-        let stack = NSStackView.column([grip, example, actions], spacing: 12, alignment: .centerX)
-        stack.edgeInsets = NSEdgeInsets(top: 9, left: 20, bottom: 14, right: 20)
+        let stack = NSStackView.column([example, actions], spacing: 12, alignment: .centerX)
+        stack.edgeInsets = NSEdgeInsets(top: 14, left: 20, bottom: 14, right: 20)
         example.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40).isActive = true
         actions.heightAnchor.constraint(equalToConstant: 34).isActive = true
         return ShelfPreview(content: stack)
