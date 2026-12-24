@@ -67,6 +67,18 @@ final class PocketTests {
         #expect(pocket.hitTest(nose) === pocket.face)
     }
 
+    @Test func theFoldedEarsBelongToTheFaceAndLeaveRoomForThePaper() throws {
+        _ = try add("1.txt")
+        controller.show(near: point)
+        for x in [18, 130] {
+            #expect(pocket.hitTest(NSPoint(x: x, y: 122)) === pocket.face)
+        }
+        #expect(pocket.hitTest(NSPoint(x: 74, y: 122)) === pocket.papers)
+        #expect(pocket.hitTest(NSPoint(x: 74, y: 108)) === pocket.face)
+        // Below the fold in the cheek, the corner is transparent.
+        #expect(pocket.hitTest(NSPoint(x: 26, y: 46)) == nil)
+    }
+
     @Test func aDragFromThePapersTakesEverythingLeftWhateverIsSelected() throws {
         let items = try add("1.txt", "2.txt", "3.txt", "4.txt", "5.txt")
         controller.unfold(near: point)

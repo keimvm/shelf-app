@@ -1,9 +1,9 @@
 #!/usr/bin/env swift
-// Draws Keeper, the Okineko app icon.
+// Draws the origami cat on the Okineko app icon.
 // Usage: swift scripts/make-icon.swift
 import AppKit
 
-// Keeper sits on a 256-unit square inside the macOS icon grid (824 of 1024 pixels).
+// The tile sits on a 256-unit square inside the macOS icon grid (824 of 1024 pixels).
 let canvas = CGRect(x: 0, y: 0, width: 256, height: 256)
 
 func color(_ hex: UInt32, alpha: CGFloat = 1) -> CGColor {
@@ -27,17 +27,9 @@ func tilePath() -> CGPath {
     return path
 }
 
-func pocketPath() -> CGPath {
+func polygon(_ vertices: (CGFloat, CGFloat)...) -> CGPath {
     let path = CGMutablePath()
-    path.move(to: CGPoint(x: 29, y: 83))
-    path.addCurve(to: CGPoint(x: 44, y: 76), control1: CGPoint(x: 28, y: 73), control2: CGPoint(x: 35, y: 70))
-    path.addLine(to: CGPoint(x: 85, y: 102))
-    path.addCurve(to: CGPoint(x: 171, y: 102), control1: CGPoint(x: 108, y: 99), control2: CGPoint(x: 148, y: 99))
-    path.addLine(to: CGPoint(x: 212, y: 76))
-    path.addCurve(to: CGPoint(x: 227, y: 83), control1: CGPoint(x: 221, y: 70), control2: CGPoint(x: 228, y: 73))
-    path.addLine(to: CGPoint(x: 219, y: 151))
-    path.addCurve(to: CGPoint(x: 128, y: 218), control1: CGPoint(x: 214, y: 195), control2: CGPoint(x: 183, y: 218))
-    path.addCurve(to: CGPoint(x: 37, y: 151), control1: CGPoint(x: 73, y: 218), control2: CGPoint(x: 42, y: 195))
+    path.addLines(between: vertices.map { CGPoint(x: $0.0, y: $0.1) })
     path.closeSubpath()
     return path
 }
@@ -84,73 +76,101 @@ func render(pixels: Int) -> NSBitmapImageRep {
     }
 
     let tile = tilePath()
-    shadow(tile, offset: 6, blur: 10, alpha: 0.2)
+    shadow(tile, offset: 5, blur: 12, alpha: 0.26)
     ctx.addPath(tile)
     ctx.clip()
-    shade(tile, [0x92FFFA, 0x27E8DF, 0x00B7DE, 0x027BEB],
-          from: CGPoint(x: 38, y: 8), to: CGPoint(x: 225, y: 246))
-    glow(CGPoint(x: 26, y: 49), radius: 161, tint: 0xB8FFDC, alpha: 0.73)
-    glow(CGPoint(x: 233, y: 38), radius: 174, tint: 0x02DCCC, alpha: 0.57)
+    shade(tile, [0xFFF0FF, 0xD8BBFF, 0xA091FF, 0x5951DA],
+          from: CGPoint(x: 38, y: 0), to: CGPoint(x: 205, y: 256))
+    glow(CGPoint(x: 20, y: 13), radius: 230, tint: 0xFFFFFF, alpha: 0.45)
     ctx.addPath(tile)
     ctx.setLineWidth(3)
-    ctx.setStrokeColor(color(0xFFFFFF, alpha: 0.32))
+    ctx.setStrokeColor(color(0xFFFFFF, alpha: 0.48))
     ctx.strokePath()
 
-    // The note and its two lines rotate together behind the ears.
     ctx.saveGState()
-    ctx.translateBy(x: 127, y: 104)
-    ctx.rotate(by: -12 * .pi / 180)
-    let note = CGPath(roundedRect: CGRect(x: -61, y: -60, width: 124, height: 124),
-                      cornerWidth: 18, cornerHeight: 18, transform: nil)
-    shadow(note, offset: 7, blur: 17, alpha: 0.38)
-    shade(note, [0xFFFFFF, 0xFFFFF0, 0xFFE8C4], from: CGPoint(x: 26, y: -51), to: CGPoint(x: 44, y: 14))
+    ctx.translateBy(x: 128, y: 102)
+    ctx.rotate(by: -11 * .pi / 180)
+    let note = CGPath(roundedRect: CGRect(x: -65, y: -63, width: 130, height: 120),
+                      cornerWidth: 16, cornerHeight: 16, transform: nil)
+    shadow(note, offset: 5, blur: 16, alpha: 0.31)
+    shade(note, [0xFFFFFF, 0xFFFCF3, 0xE6D6BB], from: CGPoint(x: 0, y: -63), to: CGPoint(x: 0, y: 57))
     if pixels > 16 {
-        ctx.setLineWidth(pixels <= 32 ? 9 : 6)
-        ctx.setStrokeColor(color(0xFF9654))
-        ctx.strokeLineSegments(between: [CGPoint(x: -42, y: -39), CGPoint(x: 12, y: -39)])
-        ctx.setStrokeColor(color(0xFFC174))
-        ctx.strokeLineSegments(between: [CGPoint(x: -42, y: -25), CGPoint(x: 34, y: -25)])
+        ctx.setLineWidth(pixels <= 32 ? 10 : 8)
+        ctx.setStrokeColor(color(0x8272FF))
+        ctx.strokeLineSegments(between: [CGPoint(x: -41, y: -40), CGPoint(x: 8, y: -40)])
+        ctx.setStrokeColor(color(0x8272FF, alpha: 0.66))
+        ctx.strokeLineSegments(between: [CGPoint(x: -41, y: -24), CGPoint(x: 36, y: -24)])
     }
     ctx.restoreGState()
 
-    let pocket = pocketPath()
-    shadow(pocket, offset: 10, blur: 19, alpha: 0.36)
-    shadow(pocket, offset: 5, blur: 6, alpha: 0.33)
-    ctx.addPath(pocket)
-    ctx.clip()
-    shade(pocket, [0x314262, 0x162342, 0x0A0C21, 0x05071A],
-          from: CGPoint(x: 106, y: 82), to: CGPoint(x: 141, y: 209))
-    glow(CGPoint(x: 92, y: 80), radius: 94, tint: 0x8494AB, alpha: 0.53)
-    glow(CGPoint(x: 215, y: 86), radius: 60, tint: 0x0D1931, alpha: 0.77)
-    // Cast light inward from outside the pocket, keeping both ears crisp.
+    // The folds use the same 144-point drawing as CatHead. At Finder's smallest
+    // sizes the gold eyes take the place of the pupils, whiskers and fine seams.
+    let small = pixels <= 32
+    ctx.translateBy(x: 128 - 72 * 1.53, y: 51.5)
+    ctx.scaleBy(x: 1.53, y: 1.53)
+    let head = CGMutablePath()
+    head.move(to: CGPoint(x: 7, y: 9))
+    head.addQuadCurve(to: CGPoint(x: 11, y: 6), control: CGPoint(x: 6.5, y: 4))
+    head.addLine(to: CGPoint(x: 45, y: 24))
+    head.addLine(to: CGPoint(x: 99, y: 24))
+    head.addLine(to: CGPoint(x: 133, y: 6))
+    head.addQuadCurve(to: CGPoint(x: 137, y: 9), control: CGPoint(x: 137.5, y: 4))
+    for point in [(129, 72), (110, 99), (72, 112), (34, 99), (15, 72)] {
+        head.addLine(to: CGPoint(x: point.0, y: point.1))
+    }
+    head.closeSubpath()
+    shadow(head, offset: 9, blur: 16, alpha: 0.36)
+    shade(head, [0x373969, 0x23274E, 0x0F122D], from: CGPoint(x: 43, y: 10), to: CGPoint(x: 95, y: 112))
+
+    func fill(_ shape: CGPath, _ tint: UInt32, alpha: CGFloat = 1) {
+        ctx.setFillColor(color(tint, alpha: alpha))
+        ctx.addPath(shape)
+        ctx.fillPath()
+    }
+
+    func bothSides(_ draw: () -> Void) {
+        draw()
+        ctx.saveGState()
+        ctx.translateBy(x: 144, y: 0)
+        ctx.scaleBy(x: -1, y: 1)
+        draw()
+        ctx.restoreGState()
+    }
+
     ctx.saveGState()
-    ctx.setShadow(offset: .zero, blur: 14 * scale, color: color(0x83AFFF, alpha: 0.78))
-    ctx.addRect(canvas)
-    ctx.addPath(pocket)
-    ctx.fillPath(using: .evenOdd)
+    ctx.addPath(head)
+    ctx.clip()
+    bothSides {
+        fill(polygon((7, 4), (45, 24), (18, 46)), 0x666EE0)
+        fill(polygon((7, 4), (45, 24), (23, 26)), 0xA9ADFF)
+        fill(polygon((6, 5), (40, 75), (15, 72)), 0x050924, alpha: 0.45)
+        fill(polygon((15, 72), (40, 75), (34, 99)), 0x8690ED, alpha: 0.22)
+        fill(polygon((34, 99), (40, 75), (72, 78), (72, 112)), 0x050924, alpha: 0.37)
+        fill(polygon((34, 99), (72, 78), (72, 112)), 0x505BA7, alpha: 0.31)
+    }
+    fill(polygon((45, 24), (99, 24), (72, 78)), 0xFFFFFF, alpha: 0.08)
+    fill(polygon((45, 24), (72, 24), (72, 78)), 0xFFFFFF, alpha: 0.16)
+    fill(polygon((72, 78), (133, 4), (152, 120), (72, 120)), 0x0D0D25, alpha: 0.17)
     ctx.restoreGState()
-    ctx.addPath(pocket)
-    ctx.setStrokeColor(color(0xC1E1FF, alpha: 0.33))
-    ctx.setLineWidth(2)
-    ctx.strokePath()
 
-    // Keep the eyes distinct when the mouth would be smaller than a pixel.
-    for x in [98.0, 158.0] {
-        let width: CGFloat = pixels <= 32 ? 24 : 16.6
-        let eye = CGPath(ellipseIn: CGRect(x: x - width / 2, y: 134, width: width, height: 29), transform: nil)
-        ctx.setFillColor(color(0x030518))
-        ctx.fillEllipse(in: eye.boundingBox.offsetBy(dx: 0, dy: 2))
-        shade(eye, [0xFFFFF4, 0xFFD74C, 0xFFA408], from: CGPoint(x: x, y: 135), to: CGPoint(x: x, y: 162))
-        glow(CGPoint(x: x - 1, y: 141), radius: 7, tint: 0xFFFFFF, alpha: 0.85)
+    bothSides {
+        if small {
+            fill(polygon((23, 49), (60, 57), (47, 73), (32, 68)), 0xFFE481)
+        } else {
+            ctx.setStrokeColor(color(0xFFFFFF, alpha: 0.2))
+            ctx.setLineWidth(0.8)
+            ctx.addLines(between: [CGPoint(x: 8, y: 6), CGPoint(x: 40, y: 75), CGPoint(x: 72, y: 78), CGPoint(x: 45, y: 24)])
+            ctx.strokePath()
+            shade(polygon((28, 54), (57, 60), (45, 68), (35, 65)), [0xFFE481, 0xFFAE36],
+                  from: CGPoint(x: 43, y: 54), to: CGPoint(x: 43, y: 68))
+            fill(polygon((40, 56), (48, 58), (44, 66)), 0x1F1B40)
+            ctx.setStrokeColor(color(0xC8CEFF, alpha: 0.9))
+            ctx.setLineWidth(1.85)
+            ctx.strokeLineSegments(between: [CGPoint(x: 19, y: 74), CGPoint(x: 31, y: 76),
+                                             CGPoint(x: 25, y: 82), CGPoint(x: 34, y: 80)])
+        }
     }
-    if pixels > 32 {
-        ctx.move(to: CGPoint(x: 120, y: 162))
-        ctx.addQuadCurve(to: CGPoint(x: 128, y: 161), control: CGPoint(x: 124, y: 168))
-        ctx.addQuadCurve(to: CGPoint(x: 136, y: 162), control: CGPoint(x: 132, y: 168))
-        ctx.setLineWidth(4.1)
-        ctx.setStrokeColor(color(0xD6E6FF, alpha: 0.94))
-        ctx.strokePath()
-    }
+    if !small { fill(polygon((66.5, 76), (77.5, 76), (72, 82)), 0xFED480) }
     return rep
 }
 

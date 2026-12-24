@@ -186,9 +186,11 @@ final class NewcomerView: NSView {
 
     private func press() { if isEnabled { onPress?() } }
 
-    private var outline: NSBezierPath {
-        CatShape.head.placed(CatShape.placed(chin: NSPoint(x: bounds.midX, y: Self.floor), unit: CatShape.unit * PocketView.smallScale))
+    private var place: AffineTransform {
+        CatShape.transform(chin: NSPoint(x: bounds.midX, y: Self.floor), scale: PocketView.smallScale)
     }
+
+    private var outline: NSBezierPath { CatShape.head.placed(place) }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, let superview, outline.contains(convert(point, from: superview)) else { return nil }
@@ -209,18 +211,17 @@ final class NewcomerView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let unit = CatShape.unit * PocketView.smallScale
         let line: NSColor = isPointed && isEnabled ? .shelfAccent : effectiveAppearance.isDark ? .white : ShelfCardPreview.ink
         NSColor.shelfBacking.withAlphaComponent(isPointed && isEnabled ? 0.95 : 0.7).setFill()
         let outline = outline
         outline.fill()
-        outline.setLineDash([1.25 * unit, 0.95 * unit], count: 2, phase: 0)
+        outline.setLineDash([5.3, 4], count: 2, phase: 0)
         outline.lineWidth = increasesContrast ? 2.2 : 1.6
         outline.lineCapStyle = .round
         outline.lineJoinStyle = .round
         line.withAlphaComponent(increasesContrast ? 1 : 0.8).setStroke()
         outline.stroke()
-        let plus = CatShape.plus.placed(CatShape.placed(chin: NSPoint(x: bounds.midX, y: Self.floor), unit: unit))
+        let plus = CatShape.plus.placed(place)
         plus.lineWidth = 2.6
         plus.lineCapStyle = .round
         line.setStroke()
