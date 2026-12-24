@@ -28,7 +28,20 @@ enum Peer {
 
 @MainActor
 private enum Window {
+    private static var backdrop: NSWindow?
+
+    /// Covers the other apps, which would read a drag that passes over them, or come to the front.
+    private static func cover() {
+        let window = NSWindow(contentRect: NSScreen.screens[0].visibleFrame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.level = NSWindow.Level(NSWindow.Level.normal.rawValue + 1)
+        window.backgroundColor = .darkGray
+        window.orderFrontRegardless()
+        backdrop = window
+    }
+
     static func source() -> NSWindow {
+        cover()
         let window = make("Okineko の検証 ドラッグ元", at: CGPoint(x: 20, y: 60), size: CGSize(width: 280, height: 240))
         for (index, sample) in Sample.allCases.enumerated() {
             place(Tile(sample), sample.rawValue, at: NSRect(x: 20 + index % 2 * 125, y: 130 - index / 2 * 70, width: 115, height: 60), in: window)
@@ -61,8 +74,8 @@ private enum Window {
     private static func make(_ title: String, at corner: CGPoint, size: CGSize) -> NSWindow {
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
         window.title = title
-        // Above the windows of the other apps, which would take the clicks, and below the shelf.
-        window.level = NSWindow.Level(NSWindow.Level.normal.rawValue + 1)
+        // Above the backdrop and below the shelf.
+        window.level = NSWindow.Level(NSWindow.Level.normal.rawValue + 2)
         window.setFrameTopLeftPoint(NSPoint(x: corner.x, y: NSScreen.screens[0].frame.maxY - corner.y))
         return window
     }

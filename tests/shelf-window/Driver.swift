@@ -69,9 +69,9 @@ enum Driver {
             await command("reduceMotion \(reduced ? "on" : "off")")
             await calls(mode, reduced: reduced)
             if usesInput {
+                if !reduced { await pocket(mode) }
                 await drags(mode, reduced: reduced)
                 await keyboard(mode)
-                if !reduced { await pocket(mode) }
             }
         }
         if usesInput { Input.mouse(.mouseMoved, at: pointer) }
@@ -353,7 +353,17 @@ enum Driver {
         }
         let released = CACurrentMediaTime()
         Input.mouse(.leftMouseUp, at: at)
-        await until("ドラッグの終了", seconds: 15) { !source.events("ended", from: sourceCount).isEmpty }
+        func hasEnded() -> Bool { !source.events("ended", from: sourceCount).isEmpty }
+        while !hasEnded(), CACurrentMediaTime() - released < 4 { await pause(0.005) }
+        if !hasEnded() {
+            // Tells a drop that waits for the next event from one that is lost.
+            expect(false, "離した後にポインタが止まったままでも、4 秒以内にドラッグが終わる")
+            let nudged = CACurrentMediaTime()
+            Input.mouse(.mouseMoved, at: CGPoint(x: at.x + 1, y: at.y))
+            if await until("ドラッグの終了", seconds: 12, hasEnded) {
+                measure("ポインタを 1 pt 動かしてからドラッグの終了まで", (CACurrentMediaTime() - nudged) * 1000)
+            }
+        }
         await pause(1.2)
 
         let state = await command("report")
