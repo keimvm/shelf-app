@@ -141,6 +141,7 @@ final class PocketView: DropTargetView {
     func offerUndo(of count: Int) {
         undoCount = count
         undoButton.title = "\(count)件を戻す"
+        undoButton.imagePosition = .imageLeading
         undoButton.toolTip = "外した\(count)件を元に戻す"
         undoButton.setAccessibilityLabel(undoButton.toolTip)
         updateParts()
