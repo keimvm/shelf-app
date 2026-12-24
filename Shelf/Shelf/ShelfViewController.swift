@@ -175,7 +175,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private let emptyState = EmptyStateView()
     private(set) lazy var pasteButton = ShelfButton("ペースト", symbol: "list.clipboard", radius: 16,
                                                     target: self, action: #selector(pasteItem(_:)))
-    private(set) lazy var selectAllButton = ShelfButton("全選択", radius: 16, target: self, action: #selector(selectAll(_:)))
+    private(set) lazy var selectAllButton = ShelfButton("全選択", radius: 16, target: self, action: #selector(toggleSelectAll(_:)))
     private lazy var footerEndsAtSelectAll = footer.content.trailingAnchor.constraint(
         lessThanOrEqualTo: selectAllButton.leadingAnchor, constant: -Self.footerGap)
     let tools = ToolPane()
@@ -501,7 +501,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     private var availableIDs: [ShelfItem.ID] { shelf.items.compactMap { $0.isAvailable ? $0.id : nil } }
 
-    @objc private func selectAll(_ sender: NSButton) { toggleAll() }
+    @objc private func toggleSelectAll(_ sender: NSButton) { toggleAll() }
 
     private func toggleAll() {
         let ids = availableIDs

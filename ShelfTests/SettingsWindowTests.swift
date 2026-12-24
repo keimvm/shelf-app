@@ -47,7 +47,7 @@ final class SettingsWindowTests {
 
     @Test func shelfSizesApplyBeforeShowingAndResetWithoutChangingTheSelection() throws {
         let saved = Preferences(defaults: defaults.defaults)
-        #expect(saved.shelfLayout.size == NSSize(width: 796, height: 276))
+        #expect(saved.shelfLayout.size == NSSize(width: 636, height: 250))
         try press("シェルフ")
         try choose("シェルフの幅", "2枚")
         try choose("カードのサイズ", "小")
@@ -55,10 +55,10 @@ final class SettingsWindowTests {
         #expect(saved.shelfLayout == ShelfLayout(columns: 2, cardSize: .small))
         let file = try files.storage.write(Data("本文".utf8), named: "ノート.txt")
         shelf.shelf.append([.generated(file, .text)])
-        shelf.show(near: .zero)
+        shelf.unfold(near: .zero)
         let view = try #require(shelf.viewController)
         let panel = try #require(view.view.window)
-        #expect(panel.frame.size == NSSize(width: 332, height: 242))
+        #expect(panel.frame.size == NSSize(width: 284, height: 224))
         try choose("カードのサイズ", "極小")
         #expect(saved.shelfLayout == ShelfLayout(columns: 2, cardSize: .tiny))
         #expect(defaults.defaults.string(forKey: "cardSize") == "tiny")
@@ -70,15 +70,15 @@ final class SettingsWindowTests {
         settings.showWindow(nil)
         try #require(settings.window?.isKeyWindow == true)
         try choose("カードのサイズ", "大")
-        #expect(try view.cell(0).view.bounds.size == NSSize(width: 228, height: 236))
-        #expect(panel.frame.width == 492)
+        #expect(try view.cell(0).view.bounds.size == NSSize(width: 188, height: 216))
+        #expect(panel.frame.width == 412)
         try choose("シェルフの幅", "6枚")
         #expect(saved.shelfLayout == ShelfLayout(columns: 6, cardSize: .large))
         #expect(try #require(panel.screen).visibleFrame.contains(panel.frame))
         try press("標準に戻す")
         #expect(saved.shelfLayout == ShelfLayout())
-        #expect(panel.frame.width == 796)
-        #expect(try view.cell(0).view.bounds.size == NSSize(width: 188, height: 202))
+        #expect(panel.frame.width == 636)
+        #expect(try view.cell(0).view.bounds.size == NSSize(width: 148, height: 176))
         #expect(view.selectedIDs == [file.id])
         #expect(view.textPreview?.string == "本文")
         #expect(!panel.isKeyWindow)
@@ -201,7 +201,7 @@ final class SettingsWindowTests {
             #expect(!shelf.isVisible && NSApp.keyWindow == nil)
         }
         // Settings that are in use keep the keyboard.
-        shelf.show(near: .zero)
+        shelf.unfold(near: .zero)
         settings.showWindow(nil)
         shelf.hide()
         #expect(settings.window?.isKeyWindow == true)
@@ -229,7 +229,7 @@ final class SettingsWindowTests {
     }
 
     @Test func settingsComeInFrontOfTheShelfEachTimeAndYieldWhenFocusChanges() throws {
-        shelf.show(near: .zero)
+        shelf.unfold(near: .zero)
         let shelfPanel = try #require(shelf.viewController?.view.window)
         let panel = try #require(settings.window)
         for _ in 0..<2 {
@@ -313,7 +313,7 @@ final class SettingsWindowTests {
     @Test func settingsReopenAndControlAnExistingSelection() throws {
         let file = try files.storage.write(Data("テキスト".utf8), named: "Note.txt")
         shelf.shelf.append([.generated(file, .text)])
-        shelf.show(near: .zero)
+        shelf.unfold(near: .zero)
         let view = try #require(shelf.viewController)
         try view.cell(0).onSelect?(file.id, false)
         for _ in 0..<2 {

@@ -7,7 +7,7 @@ import AppKit
 final class ShelfPanel: NSPanel, FoldingPanel {
     private weak var pocket: PocketPanel?
 
-    init(contentRect: NSRect, pocket: PocketPanel) {
+    init(contentRect: NSRect, pocket: PocketPanel? = nil) {
         self.pocket = pocket
         super.init(
             contentRect: contentRect,
@@ -31,8 +31,8 @@ final class ShelfPanel: NSPanel, FoldingPanel {
     /// Under the cat, whose ears reach over the edge.
     func appear() {
         ignoresMouseEvents = false
-        guard let pocket, parent == nil else { return }
-        pocket.addChildWindow(self, ordered: .below)
+        guard parent == nil else { return }
+        if let pocket { pocket.addChildWindow(self, ordered: .below) } else { orderFrontRegardless() }
     }
 
     func disappear() {

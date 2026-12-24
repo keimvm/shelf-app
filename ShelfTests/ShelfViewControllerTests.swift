@@ -631,12 +631,12 @@ final class ShelfViewControllerTests {
         #expect(!messages.contains { $0.hasPrefix("渡し先") })
     }
 
-    @Test func itemIconsLeaveFileDropsToTheShelf() throws {
-        let icon = try #require(try controller.cell(0).imageView)
+    @Test func nothingInFrontOfTheShelfOrTheCatTakesTheDropsForItself() throws {
         let dropView = try #require(controller.view.descendants.compactMap { $0 as? ShelfDropView }.first)
-        #expect(icon.isDescendant(of: dropView))
-        #expect(dropView.registeredDraggedTypes.contains(.fileURL))
-        #expect(icon.registeredDraggedTypes.isEmpty)
+        for target in [dropView, controller.pocket] {
+            #expect(target.registeredDraggedTypes.contains(.fileURL))
+            #expect(target.descendants.allSatisfy { !$0.registeredDraggedTypes.contains(.fileURL) })
+        }
     }
 
     @Test func sameNamesShowOnlyTheFoldersNeededToTellOriginalsApart() throws {
@@ -984,25 +984,21 @@ final class ShelfViewControllerTests {
         #expect(controller.toolsHeight == 0)
     }
 
-    @Test func countClickSelectsAvailableItemsInShelfOrderAndClearsAnyOrder() throws {
+    @Test func theButtonSelectsAvailableItemsInShelfOrderAndClearsAnyOrder() throws {
         window.setContentSize(CGSize(width: ShelfLayout.defaultSize.width, height: 500))
         let a = try files.storage.write(Data("a".utf8), named: "a.txt")
         let b = try files.storage.write(Data("b".utf8), named: "b.txt")
         shelf.remove([second.id])
         shelf.append([.generated(a, .text), .generated(b, .text)])
         controller.reload()
-        let count = try #require(controller.dragAllOrigin)
-        func clickCount() throws {
-            count.mouseDown(with: try event(.leftMouseDown, in: count))
-            count.mouseUp(with: try event(.leftMouseUp, in: count))
-        }
+        func clickAll() throws { controller.selectAllButton.performClick(nil) }
 
         try controller.cell(2).onSelect?(b.id, false)
-        try clickCount()
+        try clickAll()
         #expect(controller.selectedIDs == [a.id, b.id])
         #expect(try controller.cell(1).selectionNumber == 1)
         #expect(try controller.cell(2).selectionNumber == 2)
-        try clickCount()
+        try clickAll()
         #expect(controller.selectedIDs.isEmpty)
         #expect(controller.toolsHeight == 0)
 
@@ -1010,7 +1006,7 @@ final class ShelfViewControllerTests {
         try controller.cell(1).onSelect?(a.id, true)
         try controller.cell(0).onSelect?(first.id, true)
         #expect(controller.selectedIDs == [b.id, a.id, first.id])
-        try clickCount()
+        try clickAll()
         #expect(controller.selectedIDs.isEmpty)
     }
 
@@ -1138,7 +1134,7 @@ final class ShelfViewControllerTests {
         let all = try #require(controller.dragAllOrigin)
         let drag = try controller.drag(all)
         let late = try clipboard.dropText("late", into: shelf, using: reader)
-        #expect(all.accessibilityLabel() == "クリックで全選択。ドラッグで渡せる全3件をコピー")
+        #expect(all.accessibilityLabel() == "ドラッグで渡せる全3件をコピー")
         #expect(drag.writers as? [URL] == [a.url, b.url])
         #expect(drag.image.accessibilityDescription == "全2件をコピー、a.txt")
         drag.end(.copy)
@@ -1297,7 +1293,7 @@ final class ShelfViewControllerTests {
         #expect(cell.view.accessibilityLabel() == "資料.txt\n原本（\(problem.title)）")
         #expect(cell.view.toolTip?.hasSuffix(problem.advice) == true)
         for button in cell.view.subviews.compactMap({ $0 as? NSButton }) where button.accessibilityLabel()?.contains("選択") == true {
-            #expect(button.accessibilityLabel() == "資料.txt\n原本（\(problem.title)） を選択に追加")
+            #expect(button.isHidden)
         }
 
         for layout in [ShelfLayout(columns: 2, cardSize: .tiny), ShelfLayout()] {
@@ -1332,11 +1328,10 @@ final class ShelfViewControllerTests {
         let accepted = reader.read(clipboard.board) { [shelf] in shelf.append($0) }
         try #require(accepted)
         let all = try #require(controller.dragAllOrigin)
-        #expect(all.accessibilityLabel() == "クリックで全選択。ドラッグで渡せる全1件をコピー")
+        #expect(all.accessibilityLabel() == "ドラッグで渡せる全1件をコピー")
         let title = inTrash ? "ゴミ箱の中" : "読み取れません"
         #expect(messages.contains(title))
-        all.mouseDown(with: try event(.leftMouseDown, in: all))
-        all.mouseUp(with: try event(.leftMouseUp, in: all))
+        try controller.press("全選択")
         let available = try #require(shelf.items.first)
         #expect(controller.selectedIDs == [available.id])
 
@@ -1347,7 +1342,7 @@ final class ShelfViewControllerTests {
         }
         shelf.refreshFiles()
         #expect(!messages.contains(title))
-        #expect(all.accessibilityLabel() == "クリックで全選択。ドラッグで渡せる全2件をコピー")
+        #expect(all.accessibilityLabel() == "ドラッグで渡せる全2件をコピー")
         let drag = try controller.drag(all)
         #expect(drag.writers as? [URL] == [other, file])
         drag.end([])
@@ -1467,7 +1462,7 @@ func event(
     let point = view.convert(NSPoint(x: x, y: y), to: nil)
     return try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: 0,
                                            windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-                                           clickCount: count, pressure: 1))
+                                           clickAll: count, pressure: 1))
 }
 
 extension NSView {
@@ -1491,7 +1486,9 @@ extension ShelfViewController {
     }
 
     var dragAllOrigin: ShelfDragOriginView? {
-        view.subviews.compactMap { $0 as? ShelfDragOriginView }.first
+        // Only the controller of the shelf gives the cat its window.
+        if pocket.window == nil { view.window?.addChildWindow(PocketPanel(pocket), ordered: .above) }
+        return pocket.papers
     }
 
     var htmlOrigin: ShelfDragOriginView? {

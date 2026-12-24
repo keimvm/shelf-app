@@ -13,7 +13,7 @@ final class FilePromiseTests {
     init() {
         controller = ShelfController(storage: files.storage)
         let frame = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        controller.show(near: CGPoint(x: frame.minX, y: frame.midY))
+        controller.unfold(near: CGPoint(x: frame.minX, y: frame.midY))
     }
 
     isolated deinit {
@@ -81,7 +81,7 @@ final class FilePromiseTests {
         let view = try #require(controller.viewController)
         let panel = try #require(view.view.window)
         let screen = try #require(panel.screen?.visibleFrame)
-        controller.show(near: CGPoint(x: screen.minX, y: screen.minY))
+        controller.unfold(near: CGPoint(x: screen.minX, y: screen.minY))
         let cards = try #require(view.view.descendants.compactMap { $0 as? NSCollectionView }.first)
         let grid = try #require(cards.enclosingScrollView)
         view.view.layoutSubtreeIfNeeded()
@@ -116,7 +116,7 @@ final class FilePromiseTests {
         controller.hide()
         _ = try receiver.writeNextFile()
         await receiver.deliver(to: reader)
-        controller.show(near: CGPoint(x: screen.minX, y: screen.maxY))
+        controller.unfold(near: CGPoint(x: screen.minX, y: screen.maxY))
         #expect(try messages() == ["受信完了・失敗 1件", "failed.html", notReceived])
         #expect(view.selectedIDs == ids)
         #expect(view.button("1件のみコピー") === copy)
@@ -124,7 +124,7 @@ final class FilePromiseTests {
         #expect(grid.frame.size == size)
         #expect(screen.contains(panel.frame))
         let dragAll = try #require(view.dragAllOrigin)
-        #expect(dragAll.accessibilityLabel() == "クリックで全選択。ドラッグで渡せる全7件をコピー")
+        #expect(dragAll.accessibilityLabel() == "ドラッグで渡せる全7件をコピー")
         #expect(textView.string.contains("chosen"))
     }
 
@@ -132,7 +132,7 @@ final class FilePromiseTests {
         let drop = try dropView()
         let grid = try #require(drop.subviews.compactMap { $0 as? NSScrollView }.first)
         let idleFrame = grid.frame
-        #expect(idleFrame.height == ShelfLayout.defaultSize.height - ShelfViewController.handleHeight)
+        #expect(idleFrame.height == ShelfLayout.defaultSize.height - ShelfViewController.footerHeight - 12)
         #expect(try messages() == ["ここにドロップ"])
 
         let failed = try reader.receive(["a.txt", "b.txt"], into: shelf)
@@ -160,7 +160,7 @@ final class FilePromiseTests {
         #expect(try messages().isEmpty)
         #expect(grid.frame == idleFrame)
         takeAll()
-        controller.show(near: .zero)
+        controller.unfold(near: .zero)
         #expect(try messages() == ["ここにドロップ"])
     }
 
@@ -173,21 +173,16 @@ final class FilePromiseTests {
         await first.deliver(to: reader, error: CocoaError(.fileWriteUnknown))
         let second = try reader.receive(["c.txt"], into: shelf)
         #expect(try messages() == ["受信待ち 2件・失敗 1件"])
-        #expect(dragAll.isHidden)
+        #expect(controllerView.selectAllButton.isHidden)
+        #expect(dragAll.accessibilityLabel() == "渡せる項目なし")
 
         _ = try second.writeNextFile()
         await second.deliver(to: reader)
         #expect(try messages() == ["受信待ち 1件・失敗 1件"])
-        #expect(!dragAll.isHidden)
-        let count = try #require(dragAll.descendants.compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("渡せる") })
-        #expect(count.stringValue == "渡せる全1件をドラッグ")
-        #expect(dragAll.accessibilityLabel() == "クリックで全選択。ドラッグで渡せる全1件をコピー")
-        let center = NSPoint(x: dragAll.frame.midX, y: dragAll.frame.midY)
-        #expect(view.hitTest(view.convert(center, to: view.superview)) === dragAll)
+        #expect(!controllerView.selectAllButton.isHidden)
+        #expect(dragAll.accessibilityLabel() == "ドラッグで渡せる全1件をコピー")
 
         controller.layout = ShelfLayout(columns: 2, cardSize: .tiny)
-        #expect(count.stringValue == "渡せる全1件")
-        #expect(!count.isHiddenOrHasHiddenAncestor)
         #expect(try messages() == ["受信待ち 1件・失敗 1件"])
         #expect(view.bounds.width == 252)
         controller.layout = ShelfLayout()
@@ -195,10 +190,9 @@ final class FilePromiseTests {
         _ = try first.writeNextFile()
         await first.deliver(to: reader)
         #expect(!controller.isVisible)
-        controller.show(near: .zero)
+        controller.unfold(near: .zero)
         #expect(try messages() == ["受信完了・失敗 1件", "a.txt", notReceived])
-        #expect(count.stringValue == "渡せる全2件をドラッグ")
-        #expect(dragAll.accessibilityLabel() == "クリックで全選択。ドラッグで渡せる全2件をコピー")
+        #expect(dragAll.accessibilityLabel() == "ドラッグで渡せる全2件をコピー")
     }
 
     @Test func lastItemDoesNotHideShelfWhileAFileIsStillArriving() async throws {
@@ -308,7 +302,7 @@ final class FilePromiseTests {
         let controller = ShelfController(storage: files.storage, waits: .init(emptied: 0.05))
         defer { controller.hide() }
         controller.pointer = { CGPoint(x: -1e6, y: 0) }
-        controller.show(near: .zero)
+        controller.unfold(near: .zero)
         let note = try files.storage.write(Data("note".utf8), named: "note.txt")
         controller.shelf.append([.generated(note, .text)])
         controller.clear()
@@ -332,7 +326,7 @@ final class FilePromiseTests {
         #expect(reader.pendingFileCount == 0)
         #expect(shelf.items.isEmpty)
         #expect(!controller.isVisible)
-        controller.show(near: .zero)
+        controller.unfold(near: .zero)
         #expect(try messages() == ["受信完了・失敗 2件", "first.txt、second.txt", notReceived])
     }
 
@@ -413,7 +407,7 @@ final class FilePromiseTests {
     @Test(arguments: [ShelfLayout(columns: 2, cardSize: .tiny), ShelfLayout()], [NSScroller.Style.overlay, .legacy])
     func noticesFitAboveTheCards(layout: ShelfLayout, scroller: NSScroller.Style) async throws {
         controller.layout = layout
-        controller.show(near: .zero)
+        controller.unfold(near: .zero)
         let drop = try dropView()
         let grid = try #require(drop.subviews.compactMap { $0 as? NSScrollView }.first)
         grid.scrollerStyle = scroller

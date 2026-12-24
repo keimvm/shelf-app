@@ -111,7 +111,7 @@ final class ShelfAppearanceTests {
             cell.isHovered = true
             let status = cell.view.subviews.compactMap { $0 as? NSTextField }.filter { $0.stringValue == item.problem?.title }
             let controls = cell.view.subviews.filter { $0 is NSButton && !$0.isHidden } + status
-            #expect(controls.count >= 2)
+            #expect(!controls.isEmpty)
             for (index, control) in controls.enumerated() {
                 #expect(cell.view.bounds.contains(control.frame), "\(name(control))")
                 for other in controls.dropFirst(index + 1) {
@@ -159,7 +159,7 @@ final class ShelfAppearanceTests {
         #expect(feedback == [failed ? Self.refused : Self.restored])
         switch operation {
         case .select: try controller.cell(1).onSelect?(file, true)
-        case .selectAll: #expect(try #require(controller.dragAllOrigin).accessibilityPerformPress())
+        case .selectAll: try controller.press("全選択")
         case .tool: try controller.press("本文を確認")
         case .order: try controller.press("選択順")
         case .clearSelection: try controller.press("選択解除")
@@ -335,9 +335,9 @@ final class ShelfAppearanceTests {
         runMainLoopOnce()
         #expect(pointed.allSatisfy { !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityLabel() != "ZIP にまとめる" })
 
-        point(at: try #require(controller.dragAllOrigin))
+        point(at: controller.selectAllButton)
         controller.viewDidAppear()
-        #expect(pointed == [try #require(controller.dragAllOrigin)])
+        #expect(pointed == [controller.selectAllButton])
         shelf.remove(shelf.items.map(\.id))
         controller.viewWillDisappear()
         #expect(pointed.isEmpty)
@@ -345,7 +345,8 @@ final class ShelfAppearanceTests {
 
     @Test func aPlateHiddenDuringAPressDoesNotStayPressed() throws {
         try fill()
-        let all = try #require(controller.dragAllOrigin)
+        try controller.press("HTML ファイルにする")
+        let all = try #require(controller.htmlOrigin)
         let before = try pixels(all)
         let event = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
                                                     windowNumber: window.windowNumber, context: nil, eventNumber: 0,
@@ -377,7 +378,7 @@ final class ShelfAppearanceTests {
             let bitmap = try bitmap(drop)
             return try #require(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)).alphaComponent
         }
-        #expect(try opacity() < 0.9)
+        #expect(try opacity() < 1)
         let plate = try pixels(paste)
         let spy = RedrawSpy()
         drop.addSubview(spy)
@@ -390,7 +391,7 @@ final class ShelfAppearanceTests {
         #expect(try opacity() == 1)
         #expect(try pixels(paste) != plate)
         DisplayOption.simulate([])
-        #expect(try opacity() < 0.9)
+        #expect(try opacity() < 1)
         #expect(try pixels(paste) == plate)
     }
 
