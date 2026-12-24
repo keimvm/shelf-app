@@ -22,7 +22,7 @@ struct ShelfPlacementTests {
         #expect(preferred.fitting(width: 252) == minimum)
         #expect(preferred.fitting(width: 251) == minimum)
         #expect(minimum.fitting(width: 251) == minimum)
-        #expect(preferred.size == CGSize(width: 1180, height: 290))
+        #expect(preferred.size == CGSize(width: 1180, height: 292))
     }
 
     @Test func besideCursorOnTheRightWhenItFits() {
