@@ -2464,7 +2464,7 @@ macOS 27.3（26C62）、Xcode 27.3、Apple Silicon。利用中の Mac なので�
 - **クリックとの併用**　Tab でボタンへ移った後に **選択解除** をクリックすると、どのカードにも印がないのに Return でカードが選ばれた。クリックした時点で印を消すようにした。
 - **2 つのショートカット**　Carbon は、登録したすべてのハンドラに同じイベントを渡す。`EventHotKeyID` を見ずに処理すると両方が反応するため、対象外には `eventNotHandledErr` を返す。
 
-[操作のテスト](../ShelfTests/ShelfKeyboardTests.swift)、[ショートカットのテスト](../ShelfTests/HotKeyTests.swift)、[設定画面のテスト](../ShelfTests/SettingsWindowTests.swift)で、状態の移り変わりを確かめた。返す処理、隠すときの順序、ID の照合、重複の拒否、印の追従、空にした後の待ち、クリックで印を消す処理などを 1 か所ずつ外した 14 通りの版では、すべて対応するテストが失敗した。元のコードでは全件テストの 398 件が成功した。
+[操作のテスト](../ShelfTests/ShelfKeyboardTests.swift)、[ショートカットのテスト](../ShelfTests/HotKeyTests.swift)、[設定画面のテスト](../ShelfTests/SettingsWindowTests.swift)で、状態の移り変わりを確かめた。返す処理、隠すときの順序、ID の照合、重複の拒否、印の追従、空にした後の待ち、クリックで印を消す処理などを 1 か所ずつ外した 14 通りの版では、すべて対応するテストが失敗した。元のコードでは全件テストの 404 件が成功した。
 
 ### 53.3 キーのイベントの経路
 
