@@ -11,7 +11,7 @@ final class ShelfQuickLookPanel: NSPanel {
 
     init?(item: ShelfItem, near shelf: NSWindow) {
         guard let screen = shelf.screen ?? NSScreen.main else { return nil }
-        let rect = Self.placement(near: shelf.frame, in: screen.visibleFrame)
+        let rect = Self.placement(near: Self.area(of: shelf), in: screen.visibleFrame)
         let style: NSWindow.StyleMask = [.nonactivatingPanel, .titled, .closable, .resizable]
         let content = NSWindow.contentRect(forFrameRect: rect, styleMask: style)
         guard let preview = QLPreviewView(frame: NSRect(origin: .zero, size: content.size), style: .normal) else {
@@ -40,7 +40,12 @@ final class ShelfQuickLookPanel: NSPanel {
 
     /// Moves the preview along when the shelf goes to another screen or the screen gets smaller.
     func follow(_ shelf: NSWindow, in screen: NSRect) {
-        if !screen.contains(frame) { setFrame(Self.placement(near: shelf.frame, in: screen), display: true) }
+        if !screen.contains(frame) { setFrame(Self.placement(near: Self.area(of: shelf), in: screen), display: true) }
+    }
+
+    /// The shelf and the cat that it hangs on.
+    private static func area(of shelf: NSWindow) -> NSRect {
+        shelf.parent.map { $0.frame.union(shelf.frame) } ?? shelf.frame
     }
 
     /// Use the side with the most room, keeping the shelf accessible for switching files.

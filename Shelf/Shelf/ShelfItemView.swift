@@ -4,9 +4,7 @@ import UniformTypeIdentifiers
 final class ShelfItemView: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("ShelfItemView")
 
-    private static let controlInset: CGFloat = 15
     private static let controlSize: CGFloat = 26
-    static let cornerControlExtent = controlInset + controlSize
 
     var onDragOut: ((ShelfItem.ID, NSEvent) -> Void)?
     var onSelect: ((ShelfItem.ID, _ command: Bool) -> Void)?
@@ -22,7 +20,8 @@ final class ShelfItemView: NSCollectionViewItem {
     /// Names the card for a screen reader. The tooltip adds what to do about a problem.
     private var label = ""
     private lazy var removeButton = ShelfButton("", symbol: "xmark", radius: 11.5, style: .card, target: self, action: #selector(remove))
-    private lazy var number = ShelfButton("", symbol: "plus", radius: Self.controlSize / 2, style: .card, target: self, action: #selector(toggle))
+    /// The place of the card in the selection. It is only there on a selected one.
+    private lazy var number = ShelfButton("", radius: Self.controlSize / 2, style: .chosen, target: self, action: #selector(toggle))
     private var quickLookButton: ShelfButton?
 
     var isHovered = false {
@@ -38,27 +37,22 @@ final class ShelfItemView: NSCollectionViewItem {
         get { preview.isMarked }
         set { preview.isMarked = newValue }
     }
-    var dragThumbnail: NSImage? { preview.dragThumbnail }
+    var paper: CardPaper { preview.paper }
 
     var selectionNumber: Int? {
         didSet {
             if oldValue != nil, !showsSelection { container.cancelPress() }
             container.setAccessibilitySelected(showsSelection)
             container.setAccessibilityValue(selectionNumber.map { "選択順 \($0)" })
-            let action = showsSelection ? "選択から外す" : "選択に追加"
-            number.toolTip = action
-            number.setAccessibilityLabel("\(label) を\(action)")
+            number.toolTip = "選択から外す"
+            number.setAccessibilityLabel("\(label) を選択から外す")
             number.setAccessibilityValue(selectionNumber.map { "選択順 \($0)" })
-            number.style = showsSelection ? .chosen : .card
             number.attributedTitle = NSAttributedString(string: selectionNumber.map(String.init) ?? "", attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white,
             ])
-            let width = max(Self.controlSize, ceil(number.attributedTitle.size().width) + 10)
-            preview.selectionWidth = showsSelection ? width : nil
-            number.frame = NSRect(x: container.bounds.maxX - Self.controlInset - width,
-                                  y: container.bounds.maxY - Self.cornerControlExtent,
-                                  width: width, height: Self.controlSize)
-            number.imagePosition = showsSelection ? .noImage : .imageOnly
+            number.isHidden = !showsSelection
+            preview.isSelected = showsSelection
+            placeControls()
             guard selectionNumber != oldValue, showsSelection, container.window?.isVisible == true,
                   !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
             let pop = CAKeyframeAnimation(keyPath: "transform.scale")
@@ -113,9 +107,8 @@ final class ShelfItemView: NSCollectionViewItem {
         case .generated(_, .webURL): "一時リンク"
         }
         source.lineBreakMode = hint?.contains("/") == true ? .byTruncatingTail : .byTruncatingMiddle
-        let icon = item.icon
-        imageView?.image = icon
-        imageView?.alphaValue = item.isAvailable ? 1 : 0.35
+        // An original has nothing to add, unless its name is there twice.
+        source.isHidden = if case .file = item { hint == nil } else { false }
         textField?.stringValue = caption(item.name)
         textField?.setAccessibilityValue(item.name)
         textField?.textColor = item.isAvailable ? .labelColor : .shelfSecondary
@@ -125,7 +118,7 @@ final class ShelfItemView: NSCollectionViewItem {
         view.toolTip = [label, item.problem?.advice].compactMap(\.self).joined(separator: "\n")
         container.setAccessibilityLabel(label)
         updateQuickLook()
-        preview.show(item, icon: icon)
+        preview.show(item, icon: item.icon)
     }
 
     private func updateQuickLook() {
@@ -139,21 +132,39 @@ final class ShelfItemView: NSCollectionViewItem {
         if quickLookButton == nil {
             let button = ShelfButton("", symbol: "eye", radius: Self.controlSize / 2, style: .card,
                                      target: self, action: #selector(previewFile(_:)))
-            button.frame = NSRect(x: view.bounds.maxX - Self.cornerControlExtent, y: 64,
-                                  width: Self.controlSize, height: Self.controlSize)
-            button.autoresizingMask = .minXMargin
             button.toolTip = "クイックルック"
             button.isHidden = !isHovered
             container.addSubview(button)
             quickLookButton = button
+            placeControls()
         }
         quickLookButton?.setAccessibilityLabel("\(label) をクイックルック")
+    }
+
+    /// Puts the controls on the corners of the paper. Around a small one they keep apart.
+    private func placeControls() {
+        let paper = container.convert(preview.paperFrame, from: preview)
+        let space = paper.insetBy(dx: min(0, (paper.width - 60) / 2), dy: min(0, (paper.height - 60) / 2))
+        func place(_ button: NSButton, width: CGFloat, height: CGFloat, center: NSPoint) {
+            let bounds = container.bounds
+            button.frame = NSRect(x: min(max(center.x - width / 2, 0), bounds.maxX - width),
+                                  y: min(max(center.y - height / 2, 0), bounds.maxY - height), width: width, height: height)
+        }
+        place(removeButton, width: 23, height: 23, center: NSPoint(x: space.minX + 3, y: space.maxY - 3))
+        let width = max(Self.controlSize, ceil(number.attributedTitle.size().width) + 10)
+        place(number, width: width, height: Self.controlSize, center: NSPoint(x: space.maxX - 3, y: space.maxY - 3))
+        if let quickLookButton {
+            place(quickLookButton, width: Self.controlSize, height: Self.controlSize,
+                  center: NSPoint(x: space.maxX - Self.controlSize / 2 - 5, y: space.minY + Self.controlSize / 2 + 5))
+        }
+        status.frame = NSRect(x: 2, y: paper.minY + paper.height * 0.27 - 8, width: container.bounds.width - 4, height: 16)
     }
 
     private var captionWidth: CGFloat = 0
 
     override func viewDidLayout() {
         super.viewDidLayout()
+        placeControls()
         if captionWidth != container.bounds.width, let item {
             textField?.stringValue = caption(item.name)
         }
@@ -164,7 +175,7 @@ final class ShelfItemView: NSCollectionViewItem {
         let name = name.singleLineFilename
         let string = NSAttributedString(string: name, attributes: [.font: Self.captionFont])
         let typesetter = CTTypesetterCreateWithAttributedString(string)
-        let count = CTTypesetterSuggestLineBreak(typesetter, 0, max(1, captionWidth - 30))
+        let count = CTTypesetterSuggestLineBreak(typesetter, 0, max(1, captionWidth - 20))
         guard count > 0, count < string.length else { return name }
         let stem = name[..<(name.dropFirst().lastIndex(of: ".") ?? name.endIndex)]
         let digits = stem.reversed().prefix(while: \.isNumber).count
@@ -182,34 +193,28 @@ final class ShelfItemView: NSCollectionViewItem {
         container.setAccessibilityRole(.group)
         preview.frame = container.bounds
         preview.autoresizingMask = [.width, .height]
-        let icon = NSImageView(frame: NSRect(x: 12, y: 9, width: 16, height: 16))
-        // NSImageView's default registration intercepts Finder drops meant for ShelfDropView.
-        icon.unregisterDraggedTypes()
-        icon.imageScaling = .scaleProportionallyUpOrDown
+        preview.onPaperChange = { [weak self] in self?.placeControls() }
 
         let label = NSTextField(wrappingLabelWithString: "")
         label.font = Self.captionFont
         label.maximumNumberOfLines = 2
+        label.alignment = .center
         label.lineBreakMode = .byTruncatingHead
         label.translatesAutoresizingMaskIntoConstraints = false
         source.font = .systemFont(ofSize: 10, weight: .medium)
         source.textColor = .shelfSecondary
+        source.alignment = .center
         source.translatesAutoresizingMaskIntoConstraints = false
 
-        status.font = .systemFont(ofSize: 12, weight: .medium)
+        status.font = .systemFont(ofSize: 11, weight: .medium)
         status.textColor = .shelfAlert
         status.alignment = .center
-        status.frame = NSRect(x: 5, y: container.bounds.midY - 7, width: container.bounds.width - 10, height: 18)
-        status.autoresizingMask = [.width, .minYMargin, .maxYMargin]
         status.isHidden = true
 
-        removeButton.frame = NSRect(x: 0, y: container.bounds.maxY - 23, width: 23, height: 23)
-        removeButton.autoresizingMask = .minYMargin
         removeButton.toolTip = "シェルフから外す"
         removeButton.setAccessibilityLabel("シェルフから外す")
         removeButton.isHidden = true
-        number.frame.size = NSSize(width: Self.controlSize, height: Self.controlSize)
-        number.autoresizingMask = [.minXMargin, .minYMargin]
+        number.isHidden = true
 
         container.onClick = { [weak self] action in
             guard let self, let id = item?.id else { return }
@@ -227,19 +232,18 @@ final class ShelfItemView: NSCollectionViewItem {
             guard let self, let id = item?.id else { return nil }
             return onMenu?(id)
         }
-        for subview in [preview, icon, label, source, status, removeButton, number] {
+        for subview in [preview, label, source, status, removeButton, number] {
             container.addSubview(subview)
         }
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
-            label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
-            label.centerYAnchor.constraint(equalTo: container.bottomAnchor, constant: -41),
-            source.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 1),
-            source.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -10),
-            source.centerYAnchor.constraint(equalTo: icon.centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 8),
+            label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -8),
+            label.topAnchor.constraint(equalTo: container.bottomAnchor, constant: 6 - ShelfCardPreview.captionHeight),
+            source.topAnchor.constraint(equalTo: label.bottomAnchor),
+            source.leadingAnchor.constraint(equalTo: label.leadingAnchor),
+            source.trailingAnchor.constraint(equalTo: label.trailingAnchor),
         ])
         view = container
-        imageView = icon
         textField = label
     }
 

@@ -1,12 +1,14 @@
 import AppKit
 
-/// Floating panel for one shelf (F4).
+/// The open shelf (F4), a child window of the cat.
 ///
 /// Non-activating, so showing or clicking it leaves the drag source app frontmost. It floats above
-/// normal windows on every Space, including full-screen ones (verification.md U4). The top handle
-/// moves the panel (verification.md K1, K7).
-final class ShelfPanel: NSPanel {
-    init(contentRect: NSRect) {
+/// normal windows on every Space, including full-screen ones (verification.md U4). The cat moves it.
+final class ShelfPanel: NSPanel, FoldingPanel {
+    private weak var pocket: PocketPanel?
+
+    init(contentRect: NSRect, pocket: PocketPanel) {
+        self.pocket = pocket
         super.init(
             contentRect: contentRect,
             styleMask: [.nonactivatingPanel, .borderless],
@@ -24,6 +26,22 @@ final class ShelfPanel: NSPanel {
         isMovable = false
         isReleasedWhenClosed = false
         animationBehavior = .none
+    }
+
+    /// Under the cat, whose ears reach over the edge.
+    func appear() {
+        ignoresMouseEvents = false
+        guard let pocket, parent == nil else { return }
+        pocket.addChildWindow(self, ordered: .below)
+    }
+
+    func disappear() {
+        parent?.removeChildWindow(self)
+        orderOut(nil)
+    }
+
+    func draw(openness: CGFloat) {
+        (contentViewController as? ShelfViewController)?.draw(openness: openness)
     }
 
     /// Turned off until the next click or shortcut when the keyboard was given back, or when the system has asked about a
