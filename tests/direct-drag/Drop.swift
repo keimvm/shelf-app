@@ -33,13 +33,10 @@ private enum Drop {
         private var end: ContinuousClock.Instant?
         private let pointer = CGEvent(source: nil)!.location
         private let screenHeight = NSScreen.screens[0].frame.height
-        /// Stands in for the asset that the opening animation draws.
-        private let paw = NSImage(size: NSSize(width: 64, height: 64))
         private let originals = FileManager.default.temporaryDirectory.appendingPathComponent("originals." + UUID().uuidString)
         private let sendsOriginals = CommandLine.arguments[2] == "originals"
 
         init() throws {
-            paw.setName("CatPaw")
             let storage = TemporaryStorage(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
             controller = ShelfController(storage: storage)
             controller.hidesWhenEmpty = false
@@ -120,10 +117,10 @@ private enum Drop {
         /// Starts the drag from the shelf, then moves and releases it with events of this process only.
         private func drag(to target: CGPoint) {
             controller.show(near: NSPoint(x: 0, y: 0))
-            let panel = controller.viewController!.view.window!
-            let origin = controller.viewController!.view.subviews.compactMap { $0 as? ShelfDragOriginView }.first!
+            let pocket = controller.viewController!.pocket
+            let panel = pocket.window!
             let before = files.map { $0.url }
-            origin.onDragOut!(event(.leftMouseDragged, at: NSPoint(x: panel.frame.width / 2, y: 20), window: panel.windowNumber))
+            pocket.papers.onDragOut!(event(.leftMouseDragged, at: NSPoint(x: panel.frame.width / 2, y: 20), window: panel.windowNumber))
             panel.orderOut(nil)
             if sendsOriginals {
                 // Another file takes the name of an original that moves before the drop.

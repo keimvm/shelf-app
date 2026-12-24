@@ -129,9 +129,9 @@ extension ShelfViewController {
     /// The card with the mark, while the keys act on the cards.
     var markedCard: ShelfItem.ID? { focus.isShown && focus.button == nil ? focus.card : nil }
 
-    /// In the order they are read: below the cards, then above them.
+    /// The tools come first, as they are about the cards that were just picked.
     private var controls: [ShelfButton] {
-        tools.buttons + [hideButton, pasteButton, keepButton, undoButton].filter(\.canBePressed)
+        tools.buttons + [hideButton, pasteButton, keepButton, undoButton, selectAllButton].filter(\.canBePressed)
     }
 
     private func moveCard(by step: Int) {

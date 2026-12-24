@@ -1,9 +1,12 @@
 import AppKit
 
 final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
-    static let handleHeight: CGFloat = 55
-    private static let toolbarInset: CGFloat = 17
-    private static let handleGap: CGFloat = 6
+    static let footerHeight: CGFloat = 46
+    /// From the lower edge to the middle of the buttons there.
+    private static let footerCenter: CGFloat = 28
+    private static let topInset: CGFloat = 12
+    private static let footerInset: CGFloat = 17
+    private static let footerGap: CGFloat = 6
     private static let hideButtonWidth: CGFloat = 30
     private static let keepButtonWidth: CGFloat = 32
     private static let keepTitle = "渡しても残す"
@@ -11,6 +14,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     /// Called when the hide button is clicked.
     var onHide: (() -> Void)?
+    /// Called when the cat is clicked.
+    var onPocketPress: (() -> Void)?
+    /// Called when there is something to read that only the open shelf can show.
+    var onNeedsRoom: (() -> Void)?
     /// Called with the items of a drag before it starts.
     var onOffer: (([ShelfItem]) -> Void)?
     /// Called with the items of an accepted drag that stay on the shelf.
@@ -123,7 +130,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private let suppliedClipboard: (any ShelfClipboard)?
     private var clipboard: any ShelfClipboard { suppliedClipboard ?? NSPasteboard.general }
     private let log = DiagnosticLog("shelf")
-    private let handle = ShelfHandleView()
+    /// The cat, which has a window of its own. It shows the same items while the shelf is folded.
+    private(set) lazy var pocket = PocketView(target: self, undo: #selector(undo(_:)))
+    /// Where the cat is, from the left edge of the shelf. The shelf unfolds from there.
+    var pocketX: CGFloat = 0
+    private let footer = ShelfFooterView()
     // Hiding keeps the items, so the button does not look like closing for good.
     private(set) lazy var hideButton = ShelfButton("", symbol: "minus", radius: 15, target: self, action: #selector(hide(_:)))
     private(set) lazy var undoButton = ShelfButton("", symbol: "arrow.uturn.backward", radius: 16,
@@ -155,6 +166,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         didSet {
             guard failure != oldValue else { return }
             updateNotices()
+            if failure != nil { onNeedsRoom?() }
             if let failure { announce([failure.title, failure.message].compactMap(\.self).joined(separator: "、")) }
         }
     }
@@ -167,22 +179,36 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private let dropView = ShelfDropView()
     /// The shelf is empty and has nothing to tell.
     var isUnused: Bool { dropView.showsHint }
-    func resetDrag() { dropView.resetDrag() }
-    func ifDragCancelled(_ action: @escaping () -> Void) { dropView.ifDragCancelled(action) }
+    func resetDrag() {
+        dropView.resetDrag()
+        pocket.resetDrag()
+    }
     private let emptyState = EmptyStateView()
     private(set) lazy var pasteButton = ShelfButton("ペースト", symbol: "list.clipboard", radius: 16,
                                                     target: self, action: #selector(pasteItem(_:)))
     private(set) lazy var keepButton = ShelfButton("", symbol: "pin", radius: 16, target: self, action: #selector(toggleKeep(_:)))
-    private lazy var handleStartsAtKeep = handle.content.leadingAnchor.constraint(
-        greaterThanOrEqualTo: keepButton.trailingAnchor, constant: Self.handleGap)
-    private let dragAllGrip = settingsIcon("circle.grid.3x3.fill", color: .labelColor, size: 11)
-    private let dragAll = ShelfDragOriginView()
-    private let dragAllCount = NSTextField(labelWithString: "")
-    private let dragAllClick = settingsLabel("", size: 10, color: .shelfSecondary)
-    private lazy var handleEndsAtDragAll = handle.content.trailingAnchor.constraint(
-        lessThanOrEqualTo: dragAll.leadingAnchor, constant: -Self.handleGap)
+    private lazy var footerStartsAtKeep = footer.content.leadingAnchor.constraint(
+        greaterThanOrEqualTo: keepButton.trailingAnchor, constant: Self.footerGap)
+    private(set) lazy var selectAllButton = ShelfButton("全選択", radius: 16, target: self, action: #selector(toggleSelectAll(_:)))
+    private lazy var footerEndsAtSelectAll = footer.content.trailingAnchor.constraint(
+        lessThanOrEqualTo: selectAllButton.leadingAnchor, constant: -Self.footerGap)
     let tools = ToolPane()
-    var toolsHeight: CGFloat { tools.fittingSize.height }
+    private let toolScroll = NSScrollView()
+    private lazy var toolHeight = toolScroll.heightAnchor.constraint(equalToConstant: 0)
+    var toolsHeight: CGFloat { toolHeight.constant }
+    private var pickingOriginal = false
+    private var pendingExpansion: DispatchWorkItem? {
+        willSet { pendingExpansion?.cancel() }
+    }
+
+    var preferredPanelHeight: CGFloat { panelSize.height - toolsHeight + tools.fittingSize.height }
+
+    /// If even the smallest cards leave too little room, scroll just the tools, keeping the pager above the cat.
+    func fitTools(in height: CGFloat) {
+        let fixed = panelSize.height - toolsHeight
+        toolHeight.constant = min(tools.fittingSize.height, max(0, height - fixed))
+    }
+
     /// The drag in progress, kept alive until it ends.
     private var dragSource: ShelfDragSource?
     /// A promised file can arrive long after its drop. Another word keeps it from looking like the result of what was
@@ -208,12 +234,12 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         updatePager()
         let background = NSView(frame: NSRect(origin: .zero, size: panelSize))
         background.wantsLayer = true
-        background.layer?.cornerRadius = 30
+        background.layer?.cornerRadius = 28
         background.layer?.cornerCurve = .continuous
         background.layer?.masksToBounds = true
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
-            glass.cornerRadius = 30
+            glass.cornerRadius = 28
             background.embed(glass)
         } else {
             let material = NSVisualEffectView()
@@ -223,7 +249,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             background.embed(material)
         }
 
-        dropView.onDrop = { [weak self, reader, shelf, log] pasteboard in
+        let onDrop: (NSPasteboard) -> Bool = { [weak self, reader, shelf, log] pasteboard in
             self?.onDrop?()
             self?.beginOperation()
             self?.isDropping = true
@@ -234,6 +260,14 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                 self?.confirm(result, done: self?.isDropping == true ? "追加" : "受信")
             }
         }
+        dropView.onDrop = onDrop
+        pocket.onDrop = onDrop
+        pocket.onPress = { [weak self] in self?.onPocketPress?() }
+        pocket.papers.onDragOut = { [weak self] event in
+            guard let self else { return }
+            beginDragOut(shelf.items.map(\.id), scope: .all, from: pocket, event: event)
+        }
+        pocket.menu = makePocketMenu()
 
         dropView.onPaste = { [weak self] in self?.paste() }
         dropView.onSelectAll = { [weak self] in self?.toggleAll() }
@@ -254,7 +288,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                 transferFailures = transferFailures.filter { !earlier.contains($0.id) } + [failure].compactMap { $0 }
             }
             let item = NSDraggingItem(pasteboardWriter: offer.provider)
-            beginDrag([item], preview: preview, event: event, onEnd: offer.end)
+            beginDrag([item], preview: preview, from: view, event: event, onEnd: offer.end)
         }
 
         hideButton.setAccessibilityLabel("隠す")
@@ -276,28 +310,19 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         emptyState.addArrangedSubview(hint)
         emptyState.addArrangedSubview(settingsLabel("ファイル、テキスト、Web リンク", size: 12, color: .shelfSecondary))
 
-        handle.addUndo(undoButton)
+        footer.addUndo(undoButton)
 
-        dragAllGrip.unregisterDraggedTypes()
-        dragAll.drawsPlate = true
-        dragAllCount.setAccessibilityElement(false)
-        dragAllClick.setAccessibilityElement(false)
-        dragAll.setAccessibilityElement(true)
-        dragAll.setAccessibilityRole(.button)
-        dragAll.onClick = { [weak self] _ in self?.toggleAll() }
-        dragAll.onDragOut = { [weak self] event in
-            guard let self else { return }
-            beginDragOut(shelf.items.map(\.id), scope: .all, event: event)
-        }
-        let title = NSStackView.row([dragAllCount, dragAllGrip], spacing: 3)
-        dragAll.embed(NSStackView.column([title, dragAllClick], spacing: 0, alignment: .centerX), horizontal: 6, vertical: 5)
-
-        foreground = [dropView, handle, hideButton, pasteButton, keepButton, dragAll]
+        foreground = [dropView, footer, hideButton, pasteButton, keepButton, selectAllButton]
         for subview in foreground {
             subview.translatesAutoresizingMaskIntoConstraints = false
             background.addSubview(subview)
         }
-        for subview in [notices, strip, emptyState, pager, tools] {
+        toolScroll.drawsBackground = false
+        toolScroll.hasVerticalScroller = true
+        toolScroll.autohidesScrollers = true
+        tools.translatesAutoresizingMaskIntoConstraints = false
+        toolScroll.documentView = tools
+        for subview in [notices, strip, emptyState, pager, toolScroll] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             dropView.addSubview(subview)
         }
@@ -307,45 +332,49 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             dropView.leadingAnchor.constraint(equalTo: background.leadingAnchor),
             dropView.trailingAnchor.constraint(equalTo: background.trailingAnchor),
 
-            handle.topAnchor.constraint(equalTo: background.topAnchor),
-            handle.leadingAnchor.constraint(equalTo: background.leadingAnchor),
-            handle.trailingAnchor.constraint(equalTo: background.trailingAnchor),
-            handle.heightAnchor.constraint(equalToConstant: Self.handleHeight),
-            handle.content.leadingAnchor.constraint(greaterThanOrEqualTo: pasteButton.trailingAnchor, constant: Self.handleGap),
-            handle.content.trailingAnchor.constraint(lessThanOrEqualTo: background.trailingAnchor, constant: -Self.toolbarInset),
+            footer.bottomAnchor.constraint(equalTo: background.bottomAnchor),
+            footer.leadingAnchor.constraint(equalTo: background.leadingAnchor),
+            footer.trailingAnchor.constraint(equalTo: background.trailingAnchor),
+            footer.heightAnchor.constraint(equalToConstant: Self.footerHeight),
+            footer.content.centerYAnchor.constraint(equalTo: footer.bottomAnchor, constant: -Self.footerCenter),
+            footer.content.leadingAnchor.constraint(greaterThanOrEqualTo: pasteButton.trailingAnchor, constant: Self.footerGap),
+            footer.content.trailingAnchor.constraint(lessThanOrEqualTo: background.trailingAnchor, constant: -Self.footerInset),
 
-            hideButton.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: Self.toolbarInset),
+            hideButton.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: Self.footerInset),
             hideButton.widthAnchor.constraint(equalToConstant: Self.hideButtonWidth),
             hideButton.heightAnchor.constraint(equalToConstant: 30),
-            hideButton.centerYAnchor.constraint(equalTo: handle.centerYAnchor),
+            hideButton.centerYAnchor.constraint(equalTo: footer.bottomAnchor, constant: -Self.footerCenter),
 
             pasteButton.leadingAnchor.constraint(equalTo: hideButton.trailingAnchor, constant: 6),
-            pasteButton.centerYAnchor.constraint(equalTo: handle.centerYAnchor),
+            pasteButton.centerYAnchor.constraint(equalTo: hideButton.centerYAnchor),
 
             keepButton.leadingAnchor.constraint(equalTo: pasteButton.trailingAnchor, constant: 6),
             keepButton.widthAnchor.constraint(equalToConstant: Self.keepButtonWidth),
             keepButton.heightAnchor.constraint(equalToConstant: 32),
-            keepButton.centerYAnchor.constraint(equalTo: handle.centerYAnchor),
+            keepButton.centerYAnchor.constraint(equalTo: hideButton.centerYAnchor),
 
-            dragAll.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -Self.toolbarInset),
-            dragAll.centerYAnchor.constraint(equalTo: handle.centerYAnchor),
-            dragAll.heightAnchor.constraint(equalToConstant: 40),
+            selectAllButton.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -Self.footerInset),
+            selectAllButton.centerYAnchor.constraint(equalTo: hideButton.centerYAnchor),
 
-            notices.topAnchor.constraint(equalTo: handle.bottomAnchor),
+            toolHeight,
+            toolScroll.topAnchor.constraint(equalTo: dropView.topAnchor),
+            toolScroll.leadingAnchor.constraint(equalTo: dropView.leadingAnchor),
+            toolScroll.trailingAnchor.constraint(equalTo: dropView.trailingAnchor),
+            tools.topAnchor.constraint(equalTo: toolScroll.contentView.topAnchor),
+            tools.leadingAnchor.constraint(equalTo: toolScroll.contentView.leadingAnchor),
+            tools.widthAnchor.constraint(equalTo: toolScroll.contentView.widthAnchor),
+
+            notices.topAnchor.constraint(equalTo: toolScroll.bottomAnchor, constant: Self.topInset),
             notices.leadingAnchor.constraint(equalTo: dropView.leadingAnchor, constant: Self.noticeInset),
             notices.trailingAnchor.constraint(equalTo: dropView.trailingAnchor, constant: -Self.noticeInset),
 
             strip.topAnchor.constraint(equalTo: notices.bottomAnchor),
             strip.bottomAnchor.constraint(equalTo: pager.topAnchor),
             pager.centerXAnchor.constraint(equalTo: dropView.centerXAnchor),
-            pager.bottomAnchor.constraint(equalTo: tools.topAnchor),
+            pager.bottomAnchor.constraint(equalTo: dropView.bottomAnchor, constant: -Self.footerHeight),
             pagerHeight,
             strip.leadingAnchor.constraint(equalTo: dropView.leadingAnchor),
             strip.trailingAnchor.constraint(equalTo: dropView.trailingAnchor),
-
-            tools.leadingAnchor.constraint(equalTo: dropView.leadingAnchor),
-            tools.trailingAnchor.constraint(equalTo: dropView.trailingAnchor),
-            tools.bottomAnchor.constraint(equalTo: dropView.bottomAnchor),
 
             emptyState.centerXAnchor.constraint(equalTo: strip.centerXAnchor),
             emptyState.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
@@ -355,21 +384,29 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         view = background
         // Originals may have moved since the last look; check when the pointer comes over the shelf (F10).
         // Moves show the × of the item under the pointer.
-        background.addTrackingArea(NSTrackingArea(
-            rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+        for view in [background, pocket] {
+            view.addTrackingArea(NSTrackingArea(
+                rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+        }
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(redraw), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
 
         reload()
     }
 
-    func applyCatPunch(_ pose: CatPunch.Frame) {
+    /// The shelf grows out of the cat, from its lower edge.
+    func draw(openness: CGFloat) {
+        let scale = 0.3 + 0.7 * openness
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         // AppKit still accepts drops across the full view during a layer transform (verification.md §30).
-        view.layer?.setAffineTransform(pose.transform(aboutTopCenterOf: view.bounds.size))
-        view.layer?.opacity = Float(pose.opacity)
-        for subview in foreground {
-            subview.layer?.opacity = Float(pose.content * (subview === handle ? pose.grip : 1))
+        view.layer?.setAffineTransform(CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: pocketX * (1 - scale), ty: 0))
+        view.layer?.opacity = Float(min(1, openness * 2.5))
+        // Squeezed together the contents could not be read yet.
+        for subview in foreground where subview !== dropView {
+            subview.layer?.opacity = Float(max(0, (openness - 0.4) / 0.6))
         }
+        CATransaction.commit()
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -397,21 +434,26 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             view.subviews.forEach(redraw)
         }
         redraw(view)
+        redraw(pocket)
     }
 
-    /// Closing can reverse before AppKit orders the window out. End the interaction as soon as hiding starts.
-    func prepareToHide() {
-        dragAll.cancelPress()
+    /// Closing can reverse before AppKit orders the window out. End the interaction as soon as the shelf folds.
+    func prepareToFold() {
+        endInteraction()
+        beginOperation()
+    }
+
+    private func endInteraction() {
+        pendingExpansion = nil
         tools.resultOrigin?.cancelPress()
         for case let card as ShelfItemView in collectionView.visibleItems() { card.cancelPress() }
         quickLookPanel?.close()
-        beginOperation()
         pointed = nil
     }
 
     override func viewWillDisappear() {
         super.viewWillDisappear()
-        prepareToHide()
+        endInteraction()
         let shown = selection?.body.result?.id
         transferFailures.removeAll { $0.resultID != shown }
     }
@@ -475,6 +517,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
                      width: shelfLayout.size.width - Self.noticeInset * 2)
         dropView.showsHint = shelf.items.isEmpty && notices.isHidden
         emptyState.isHidden = !dropView.showsHint
+        pocket.show(shelf.items, available: availableIDs.count, reception: status.pending > 0 ? "受信待ち \(status.pending)件" : "",
+                    hasProblem: !status.failures.isEmpty || failure != nil || !distinct.isEmpty)
         let overflow = notices.overflow(besides: strip)
         if noticeOverflow != overflow {
             noticeOverflow = overflow
@@ -489,42 +533,30 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     private func updateToolbar() {
         pasteButton.imagePosition = shelfLayout.narrowTools ? .imageOnly : .imageLeading
-        // A small shelf has no room for the button. The menus offer the choice there, and the pin on the count shows it.
+        // A small shelf has no room for the button. The menus offer the choice there, and the pin on the bell shows it.
         keepButton.isHidden = shelfLayout.compactTools
-        handleStartsAtKeep.isActive = !keepButton.isHidden
+        footerStartsAtKeep.isActive = !keepButton.isHidden
         keepButton.isOn = keepsItems
         keepButton.image = NSImage(systemSymbolName: keepsItems ? "pin.fill" : "pin", accessibilityDescription: nil)
         keepButton.toolTip = keepsItems ? "渡しても残す：オン（渡した項目はシェルフに残ります）" : "渡しても残す：オフ（渡した項目は外れます）"
-        dragAllGrip.image = NSImage(systemSymbolName: keepsItems ? "pin.fill" : "circle.grid.3x3.fill", accessibilityDescription: nil)
-        dragAllGrip.contentTintColor = keepsItems ? .shelfAccent : .labelColor
-        dragAllGrip.isHidden = shelfLayout.compactTools && !keepsItems
+        pocket.keepsItems = keepsItems
         let ids = availableIDs
-        dragAll.isHidden = ids.isEmpty
+        selectAllButton.isHidden = ids.isEmpty
         let clear = Set(selectedIDs).isSuperset(of: ids)
-        let total = "全\(ids.count)件"
-        let count = ids.count == shelf.items.count ? total : "渡せる" + total
-        dragAllCount.font = .monospacedDigitSystemFont(ofSize: shelfLayout.narrowTools ? 10 : 12, weight: .semibold)
-        dragAllCount.stringValue = count + "をドラッグ"
-        dragAllClick.stringValue = clear ? "クリックで全解除" : "クリックで全選択"
-        let room = (shelfLayout.size.width - ShelfHandleView.gripWidth) / 2 - Self.toolbarInset
-        if shelfLayout.compactTools && dragAll.fittingSize.width >= room {
-            dragAllGrip.isHidden = false
-            dragAllCount.stringValue = count
-            if dragAll.fittingSize.width >= room { dragAllCount.stringValue = total }
-        }
-        let stay = keepsItems ? "。渡した項目は残ります" : ""
-        dragAll.toolTip = "\(dragAllClick.stringValue)。ドラッグで選択に関係なく渡せる\(total)を一覧順にコピー" + stay
-        dragAll.setAccessibilityLabel("\(dragAllClick.stringValue)。ドラッグで渡せる\(total)をコピー")
-        dragAll.setAccessibilityHelp("ドラッグでは選択に関係なく一覧順にコピーします" + stay)
-        handleEndsAtDragAll.isActive = !dragAll.isHidden
+        selectAllButton.title = clear ? "全解除" : "全選択"
+        selectAllButton.toolTip = clear ? "選択をすべて解除（⌘A）" : "渡せる全\(ids.count)件を一覧順に選択（⌘A）"
+        selectAllButton.setAccessibilityLabel(selectAllButton.title)
+        footerEndsAtSelectAll.isActive = !selectAllButton.isHidden
         let keep = keepButton.isHidden ? 0 : 6 + Self.keepButtonWidth
-        let start = Self.toolbarInset + Self.hideButtonWidth + 6 + pasteButton.intrinsicContentSize.width + keep + Self.handleGap
-        let end = Self.toolbarInset + (dragAll.isHidden ? 0 : dragAll.fittingSize.width + Self.handleGap)
-        handle.room = shelfLayout.size.width - start - end
+        let start = Self.footerInset + Self.hideButtonWidth + 6 + pasteButton.intrinsicContentSize.width + keep + Self.footerGap
+        let end = Self.footerInset + (selectAllButton.isHidden ? 0 : selectAllButton.intrinsicContentSize.width + Self.footerGap)
+        footer.room = shelfLayout.size.width - start - end
         updateUndoButton()
     }
 
     private var availableIDs: [ShelfItem.ID] { shelf.items.compactMap { $0.isAvailable ? $0.id : nil } }
+
+    @objc private func toggleSelectAll(_ sender: NSButton) { toggleAll() }
 
     private func toggleAll() {
         let ids = availableIDs
@@ -535,13 +567,14 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     private func updateUndoButton() {
-        handle.offersUndo = undoCount > 0
+        footer.offersUndo = undoCount > 0
+        pocket.offerUndo(of: undoCount)
         guard undoCount > 0 else { return }
         undoButton.title = "\(undoCount)件を元に戻す"
         undoButton.toolTip = "外した\(undoCount)件を元に戻す"
         undoButton.setAccessibilityLabel(undoButton.toolTip)
         undoButton.imagePosition = .imageLeading
-        if undoButton.intrinsicContentSize.width > handle.room { undoButton.imagePosition = .imageOnly }
+        if undoButton.intrinsicContentSize.width > footer.room { undoButton.imagePosition = .imageOnly }
     }
 
     /// Shows the shelf's current items.
@@ -577,8 +610,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         if added > 0 {
             confirm("\(added)件\(done)しました", short: "\(added)件\n\(done)")
         } else if let id = result.firstDuplicateID, let index = shelf.items.firstIndex(where: { $0.id == id }) {
-            handle.dismiss()
+            footer.dismiss()
             strip.revealDuplicate(at: index)
+            pocket.confirm("追加済み")
         }
     }
 
@@ -590,7 +624,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     private func confirm(_ text: String, short: String) {
-        handle.confirm(text, short: short)
+        footer.confirm(text, short: short)
+        pocket.confirm(text)
         announce(text)
     }
 
@@ -600,18 +635,19 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         ])
     }
 
+    /// Picks the card or leaves it out again (F15). A click with ⌘ leaves the keyboard to the other app.
     func select(_ id: ShelfItem.ID, command: Bool) {
         guard shelf.items.contains(where: { $0.id == id }) else { return }
         dismissNotices()
-        var ids = command ? selectedIDs : []
+        let earlier = selectedIDs
+        var ids = earlier
         if let index = ids.firstIndex(of: id) {
             ids.remove(at: index)
         } else {
             ids.append(id)
         }
-        if ids != selectedIDs {
-            selection = ShelfSelection(ids, in: shelf.items, showsOrder: selection?.showsOrder == true)
-        }
+        selection = ShelfSelection(ids, in: shelf.items, showsOrder: selection?.showsOrder == true)
+        lastPick = (id, earlier, ids)
         if !command { takeKeyboard() }
     }
 
@@ -626,10 +662,19 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         if !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
     }
 
+    /// What the last click changed, for the case that a second one follows.
+    private var lastPick: (id: ShelfItem.ID, from: [ShelfItem.ID], to: [ShelfItem.ID])?
+
+    /// The second click of a double click. The first one has picked the card or left it out, which was not meant.
     private func openOriginal(_ id: ShelfItem.ID) {
-        guard selectedIDs == [id], case .file = selection?.items.first,
+        if let lastPick, lastPick.id == id, lastPick.to == selectedIDs {
+            selection = ShelfSelection(lastPick.from, in: shelf.items, showsOrder: selection?.showsOrder == true)
+        }
+        lastPick = nil
+        let ids = selectedIDs
+        guard case .file = shelf.items.first(where: { $0.id == id }),
               case .file(let reference) = shelf.refreshedItem(id: id), reference.isAvailable, reference.identity != nil,
-              selectedIDs == [id] else { return }
+              selectedIDs == ids else { return }
         beginOperation()
         guard openFile(reference.url) else {
             failure = ShelfNotice(failedToOpen: reference.url.lastPathComponent)
@@ -661,7 +706,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     /// What the shelf shows about the last operation ends where the next one starts. Arriving files are not one.
     private func beginOperation() {
-        handle.dismiss()
+        footer.dismiss()
+        pocket.dismiss()
         strip.dismissDuplicate()
         failure = nil
     }
@@ -819,14 +865,30 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     private func renderTools() {
         let focused = focus.button.flatMap(tools.action)
+        pendingExpansion = nil
         tools.show(selection, settings: toolSettings, layout: shelfLayout)
+        toolHeight.constant = tools.fittingSize.height
         if let focused, let button = tools.button(after: focused) { focus.mark(button) }
     }
 
     private func updateTools() {
         let oldHeight = toolsHeight
         renderTools()
-        if toolsHeight != oldHeight { onSizeChange?() }
+        // The second click must still hit the same card. Only delay growth that would push the shelf down.
+        if pickingOriginal, toolsHeight > oldHeight, let window = view.window, let screen = window.screen,
+           window.frame.minY + panelSize.height > screen.visibleFrame.maxY {
+            toolHeight.constant = oldHeight
+            let expand = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                toolHeight.constant = tools.fittingSize.height
+                onSizeChange?()
+                updateHoverAfterLayout()
+            }
+            pendingExpansion = expand
+            DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: expand)
+        } else if toolsHeight != oldHeight {
+            onSizeChange?()
+        }
         updateHoverAfterLayout()
     }
 
@@ -836,7 +898,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         view.layoutSubtreeIfNeeded()
         let destination = result.convert(NSPoint(x: 32, y: result.bounds.midY), to: view)
         for case let card as ShelfItemView in collectionView.visibleItems() where card.showsSelection {
-            guard let image = card.imageView?.image else { continue }
+            guard let image = card.item?.icon else { continue }
             let icon = CALayer()
             icon.contents = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
             icon.bounds.size = CGSize(width: 36, height: 36)
@@ -891,10 +953,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     private func dragOut(_ id: ShelfItem.ID, event: NSEvent) {
         let (ids, scope) = dragTarget(from: id)
-        beginDragOut(ids, scope: scope, event: event)
+        beginDragOut(ids, scope: scope, from: view, event: event)
     }
 
-    private func beginDragOut(_ idsAtDragStart: [ShelfItem.ID], scope: ShelfDragPreview.Scope, event: NSEvent) {
+    private func beginDragOut(_ idsAtDragStart: [ShelfItem.ID], scope: ShelfDragPreview.Scope, from source: NSView, event: NSEvent) {
         let byID = shelf.refreshedItems(idsAtDragStart).byID
         let available = idsAtDragStart.compactMap { id -> ShelfItem? in
             guard let item = byID[id], item.isAvailable else { return nil }
@@ -902,14 +964,16 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
         guard let first = available.first else { return }
         beginOperation()
-        let card = collectionView.visibleItems().compactMap { $0 as? ShelfItemView }.first { $0.item == first }
-        let icon = card?.dragThumbnail ?? first.icon
-        let preview = ShelfDragPreview(title: scope.title(count: available.count), detail: first.name.singleLineFilename, icon: icon)
+        let cards = collectionView.visibleItems().compactMap { $0 as? ShelfItemView }
+        let papers = available.prefix(3).map { item in
+            cards.first { $0.item == item }?.paper ?? pocket.sheet(for: item.id)?.paper ?? CardPaper(icon: item.icon)
+        }
+        let preview = ShelfDragPreview(title: scope.title(count: available.count), detail: first.name.singleLineFilename, papers: papers)
         let draggingItems = available.map { NSDraggingItem(pasteboardWriter: $0.draggingURL) }
         onOffer?(available)
         // The choice at the start counts, as the pin shows it then.
         let keeps = keepsItems
-        beginDrag(draggingItems, preview: preview, event: event) { [weak self] operation in
+        beginDrag(draggingItems, preview: preview, from: source, event: event) { [weak self] operation in
             if !operation.isEmpty { self?.finishTakingOut(available, keeping: keeps) }
         }
         log.info("Drag out began", available.map(\.logName))
@@ -930,12 +994,12 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         if !left.isEmpty { failure = ShelfNotice(unconfirmed: left.map(\.name)) }
     }
 
-    private func beginDrag(_ items: [NSDraggingItem], preview: ShelfDragPreview, event: NSEvent,
+    private func beginDrag(_ items: [NSDraggingItem], preview: ShelfDragPreview, from sourceView: NSView, event: NSEvent,
                            onEnd: @escaping (NSDragOperation) -> Void) {
         let image = preview.image()
-        let point = view.convert(event.locationInWindow, from: nil)
-        let offset = image.size.height / 2
-        let frame = NSRect(origin: NSPoint(x: point.x - offset, y: point.y - offset), size: image.size)
+        let point = sourceView.convert(event.locationInWindow, from: nil)
+        let grip = ShelfDragPreview.grip(in: image.size)
+        let frame = NSRect(origin: NSPoint(x: point.x - grip.x, y: point.y - grip.y), size: image.size)
         for (index, item) in items.enumerated() {
             item.setDraggingFrame(frame, contents: index == 0 ? image : nil)
         }
@@ -945,7 +1009,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             onEnd(operation)
         }
         dragSource = source
-        startDragging(view, items, event, source)
+        startDragging(sourceView, items, event, source)
     }
 
     /// The menu of one item (F14). A missing original cannot be shown in Finder.
@@ -978,6 +1042,15 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         menu.autoenablesItems = false
         menu.addItem(makeKeepItem())
         menu.addItem(makeClearItem())
+        return menu
+    }
+
+    /// The menu of the cat, with what the folded shelf has no buttons for.
+    private func makePocketMenu() -> NSMenu {
+        let menu = makeShelfMenu()
+        menu.insertItem(ActionMenuItem(title: "ペースト") { [weak self] in self?.paste() }, at: 0)
+        menu.insertItem(ActionMenuItem(title: "隠す") { [weak self] in self?.onHide?() }, at: 1)
+        menu.insertItem(.separator(), at: 2)
         return menu
     }
 
@@ -1017,9 +1090,12 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             let item = shelf.items[indexPath.item]
             itemView.show(item, hint: cardHints[item.id])
             showSelection(in: itemView)
-            itemView.onSelect = { [weak self] id, command in
-                self?.focus.remember(id)
-                self?.select(id, command: command)
+            itemView.onSelect = { [weak self, weak itemView] id, command in
+                guard let self else { return }
+                focus.remember(id)
+                pickingOriginal = itemView?.awaitsOpen == true
+                defer { pickingOriginal = false }
+                select(id, command: command)
             }
             itemView.onOpen = { [weak self] id in self?.openOriginal(id) }
             itemView.onQuickLook = { [weak self] id in self?.toggleQuickLook(id) }
@@ -1039,7 +1115,8 @@ extension ShelfViewController: NSWindowDelegate {
 
 extension ShelfViewController: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.items = [makeKeepItem(), makeClearItem()]
+        menu.items.first { $0.title == Self.keepTitle }?.state = keepsItems ? .on : .off
+        menu.items.last?.isEnabled = !shelf.items.isEmpty
     }
 }
 
@@ -1048,9 +1125,8 @@ private final class EmptyStateView: NSStackView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-/// Top strip that moves the panel. A grip is drawn in the middle, unless a success or the undo button is there.
-private final class ShelfHandleView: NSView {
-    static let gripWidth: CGFloat = 36
+/// The middle of the lower edge, for a success or the undo button. The buttons at the sides are not part of it.
+private final class ShelfFooterView: NSView {
     let content = NSStackView()
     /// The width between the buttons on both sides.
     var room: CGFloat = 0 { didSet { if room != oldValue { showText() } } }
@@ -1076,7 +1152,7 @@ private final class ShelfHandleView: NSView {
         addSubview(content)
         let center = content.centerXAnchor.constraint(equalTo: centerXAnchor)
         center.priority = .defaultLow
-        NSLayoutConstraint.activate([center, content.centerYAnchor.constraint(equalTo: centerYAnchor)])
+        center.isActive = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -1121,25 +1197,10 @@ private final class ShelfHandleView: NSView {
 
     private func update() {
         undoButton?.isHidden = !offersUndo || !message.isHidden
-        needsDisplay = true
     }
 
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        guard frame.contains(point) else { return nil }
-        return super.hitTest(point) as? NSButton ?? self
-    }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func mouseDown(with event: NSEvent) {
-        window?.performDrag(with: event)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard message.isHidden, !offersUndo else { return }
-        let grip = NSRect(x: bounds.midX - Self.gripWidth / 2, y: bounds.midY - 2, width: Self.gripWidth, height: 4)
-        (increasesContrast ? .shelfSecondary : NSColor.tertiaryLabelColor).setFill()
-        NSBezierPath(roundedRect: grip, xRadius: 2, yRadius: 2).fill()
-    }
+    /// Clicks beside the button go through to the background.
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) as? NSButton }
 }
 
 /// A menu item that runs a closure.

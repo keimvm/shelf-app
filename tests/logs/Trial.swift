@@ -70,16 +70,13 @@ enum Trial {
         await step("取り出す")
         var source: ShelfDragSource?
         controller.viewController!.startDragging = { source = $3 }
-        // The label of the button that takes everything out, now and in v0.3.0.
-        let all = descendants(ShelfDragOriginView.self, of: controller).first { view in
-            ["ドラッグで渡せる", "すべての項目をドラッグ"].contains { view.accessibilityLabel()?.contains($0) == true }
-        }!
-        all.onDragOut!(NSEvent.mouseEvent(with: .leftMouseDragged, location: .zero, modifierFlags: [], timestamp: 0,
+        controller.viewController!.pocket.papers.onDragOut!(NSEvent.mouseEvent(with: .leftMouseDragged, location: .zero, modifierFlags: [], timestamp: 0,
                                           windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
         source!.end(.copy)
 
         await step("クイックルック")
         controller.show(near: point)
+        controller.open()
         try drop(on: controller) { $0.writeObjects([originals[0] as NSURL]) }
         // The product opens it the same way, and then gives the shelf the keyboard.
         let preview = ShelfQuickLookPanel(item: controller.shelf.items.last!, near: controller.viewController!.view.window!)

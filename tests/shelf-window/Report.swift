@@ -47,14 +47,14 @@ enum Report {
     }
 
     private static func look() {
-        guard let view = controller.viewController?.view, let panel = view.window, let layer = view.layer else { return }
+        guard let view = controller.viewController?.pocket, let panel = view.window as? PocketPanel, let layer = view.layer else { return }
         let transform = layer.affineTransform()
         let top = NSScreen.screens[0].frame.maxY
         var state: [String: Double] = [
             "visible": panel.isVisible ? 1 : 0, "x": panel.frame.minX, "y": top - panel.frame.maxY,
             "width": panel.frame.width, "height": panel.frame.height,
             "scaleX": transform.a, "scaleY": transform.d, "opacity": Double(layer.opacity),
-            "closing": controller.motion.isClosing ? 1 : 0, "ignoresMouse": panel.ignoresMouseEvents ? 1 : 0,
+            "closing": controller.motion.isClosing(panel) ? 1 : 0, "ignoresMouse": panel.ignoresMouseEvents ? 1 : 0,
             "children": Double(panel.childWindows?.count ?? 0),
         ]
         if !panel.isVisible { state = ["visible": 0, "ignoresMouse": state["ignoresMouse"]!, "children": state["children"]!] }
@@ -80,7 +80,14 @@ enum Report {
 
     private static func state() {
         let shelf = controller.shelf
+        var card: [Double] = []
+        if controller.isOpen, let view = controller.viewController, let window = view.view.window,
+           let cell = view.collectionView.item(at: IndexPath(item: 0, section: 0))?.view {
+            let place = window.convertToScreen(cell.convert(cell.bounds, to: nil))
+            card = [place.midX, NSScreen.screens[0].frame.maxY - place.midY]
+        }
         line("state", [
+            "card": card,
             "visible": controller.isVisible, "items": shelf.items.map { (try? Data(contentsOf: $0.url))?.base64EncodedString() ?? "" },
             "pending": controller.reader.pendingFileCount, "key": NSApp.keyWindow != nil,
             "front": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil",
@@ -104,6 +111,9 @@ enum Report {
                     line("toggled", ["visible": controller.isVisible])
                 }
             }
+        case "open":
+            controller.open()
+            controller.motion.finish()
         case "add":
             let file = try! controller.reader.storage.write(Data("Kept".utf8), named: "Kept.txt")
             controller.shelf.append([.generated(file, .text)])

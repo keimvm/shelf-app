@@ -126,6 +126,7 @@ enum Report {
             controller.finishRemoval()
             controller.hide()
             controller.motion.finish()
+        case "open": controller.open()
         case "keep": keepsKeyboard = words[1] == "on"
         case "offer":
             // What ⌘C on a card would do. The product does not have it (verification.md §53).

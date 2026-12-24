@@ -185,7 +185,6 @@ def build(work, ref):
     def bundle(name, suffix=""):
         contents = work / f"{name}.app/Contents"
         (contents / "MacOS").mkdir(parents=True)
-        (contents / "Resources").mkdir()
         (contents / "Info.plist").write_bytes(plistlib.dumps(dict(
             CFBundleIdentifier=bundle_id + suffix, CFBundleExecutable=name, CFBundlePackageType="APPL", LSUIElement=True)))
         return contents / "MacOS" / name
@@ -196,8 +195,6 @@ def build(work, ref):
         run("codesign", "--verify", "--strict", app)
 
     binary, reader, peer = bundle("Originals"), bundle("Reader", ".Reader"), work / "peer"
-    # The opening animation draws this. The other pictures are not needed.
-    shutil.copy(source / "Shelf/Resources/Assets.xcassets/CatPaw.imageset/CatPaw.svg", binary.parents[1] / "Resources")
     sources = [path for folder in ("Items", "Shelf") for path in sorted((source / "Shelf" / folder).glob("*.swift"))]
     target = ["-O", "-target", ARCH + "-apple-macos14.0", "--"]
     for name, inputs, output in (("probe", [*sources, HERE / "Probe.swift"], binary), ("peer", [HERE / "Peer.swift"], peer)):

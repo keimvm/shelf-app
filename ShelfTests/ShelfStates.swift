@@ -162,11 +162,10 @@ final class ShelfSample {
             let urls = shelf.items.map(\.url)
             var end: ((NSDragOperation) -> Void)?
             view.startDragging = { _, _, _, source in end = source.end }
-            guard let all = view.view.subviews.compactMap({ $0 as? ShelfDragOriginView }).first,
-                  let event = NSEvent.mouseEvent(with: .leftMouseDragged, location: .zero, modifierFlags: [], timestamp: 0,
+            guard let event = NSEvent.mouseEvent(with: .leftMouseDragged, location: .zero, modifierFlags: [], timestamp: 0,
                                                  windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
             else { throw Missing() }
-            all.onDragOut?(event)
+            view.pocket.papers.onDragOut?(event)
             for url in urls.dropLast() { try FileManager.default.removeItem(at: url) }
             end?(.copy)
         case .added:

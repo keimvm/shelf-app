@@ -24,14 +24,14 @@ Release 版に[計測コード](Measurement.swift)を加えたコピーを `buil
 | `show` | 記録のみ | 50 ms 以内 |
 | `add 1`、`add 10`、`add 1 to 100` | 100 ms 以内 | 100 ms 以内 |
 | `take 1 of 100`、`take 100 of 100` | 50 ms 以内 | 50 ms 以内 |
-| `open frames`、`scroll 100`、`close frames` | 60 fps 以上 | 60 fps 以上 |
+| `show frames`、`open frames`、`scroll 100`、`close frames` | 60 fps 以上 | 60 fps 以上 |
 
 100 件一括追加、ZIP など基準欄が空の項目も、変更前との比較に含める。
 
 | 操作 | 測る範囲 |
 |---|---|
-| `show` | シェイクを成立させるドラッグの入力から、開くアニメーションの最初のコマが画面に出る予定時刻まで |
-| `open frames`、`close frames` | 開閉中の画面更新。開くときは `show` で検出した最初のコマから続けて記録する。`ms` は最も長いコマの間隔 |
+| `show` | シェイクを成立させるドラッグの入力から、猫が現れるアニメーションの最初のコマが画面に出る予定時刻まで |
+| `show frames`、`open frames`、`close frames` | 猫が現れる間、シェルフが開く間、開いたまま隠す間の画面更新。`show frames` は `show` で検出した最初のコマから続けて記録する。`ms` は最も長いコマの間隔 |
 | `add 1`、`add 10`、`add 100`、`add 1 to 100` | ドロップの受け取りから、カードを画面に反映するまで |
 | `add 1 to 1 (duplicate)` | 置いてある原本をもう一度ドロップし、「追加済み」を反映するまで |
 | `scroll 100` | 100 件を毎秒 4,000 pt で 3 秒間スクロールしたときのコマ数 |

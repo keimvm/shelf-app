@@ -26,7 +26,17 @@ enum Probe {
         controller = ShelfController(storage: TemporaryStorage(root: root))
         controller.hidesWhenEmpty = false
         controller.layout = ShelfLayout(columns: 6, cardSize: .tiny)
-        controller.show(near: .zero)
+        // Keep the shelf out of the way of whoever is using this Mac, on a screen that does not exist.
+        let area = CGRect(x: -20_000, y: -20_000, width: 1920, height: 1080)
+        controller.screens = { [ScreenArea(frame: area, visibleFrame: area)] }
+        controller.motion.reducesMotion = { true }
+        controller.show(near: area.center)
+        controller.open()
+        // The cards are looked at after a drag as well, which folds the shelf.
+        viewController.onTakeOut = { ids in
+            controller.takeOut(ids)
+            controller.open()
+        }
         viewController.openFile = { opened.append($0.path); return true }
         viewController.startDragging = { _, items, _, source in
             self.source = source
@@ -40,10 +50,6 @@ enum Probe {
             try made.data.write(to: archive)
             return made
         }
-        // Keep the shelf out of the way of whoever is using this Mac. Away from any screen it does not resize itself.
-        let window = viewController.view.window!
-        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
-        viewController.onSizeChange = { [unowned window] in window.setContentSize(viewController.panelSize) }
         let watch = MainThreadWatch()
         Thread.detachNewThread {
             while let line = readLine() {
@@ -66,6 +72,8 @@ enum Probe {
         case "hover":
             viewController.mouseEntered(with: event(.mouseMoved, at: .zero))
         case "click", "add":
+            // A click adds to the selection as well. Here it stands for picking this card alone.
+            if words[0] == "click" { viewController.selectedIDs.forEach { viewController.select($0, command: true) } }
             let point = center(of: cell(words[1])!)
             let flags: NSEvent.ModifierFlags = words[0] == "add" ? .command : []
             cell(words[1])!.view.mouseDown(with: event(.leftMouseDown, at: point, flags))
@@ -80,11 +88,14 @@ enum Probe {
         case "drag", "dragall":
             source = nil
             outgoing.clearContents()
-            let view = words[0] == "drag" ? cell(words[1])!.view : handle
+            let view = words[0] == "drag" ? cell(words[1])!.view : viewController.pocket.papers
             let point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+            // The papers belong to the folded shelf.
+            if words[0] == "dragall" { controller.fold() }
             view.mouseDown(with: event(.leftMouseDown, at: point))
             view.mouseDragged(with: event(.leftMouseDragged, at: NSPoint(x: point.x + 9, y: point.y)))
             view.mouseUp(with: event(.leftMouseUp, at: point))
+            if words[0] == "dragall" { controller.open() }
             reply["title"] = source?.announcement ?? ""
         case "end":
             source?.end(words[1] == "copy" ? .copy : [])
@@ -117,7 +128,7 @@ enum Probe {
             let item = shelf.items[index]
             guard let cell = cell("\(index)") else { return ["name": item.name, "available": item.isAvailable] }
             let labels = descendants(cell.view).compactMap { $0 as? NSTextField }.filter { !$0.isHidden }.map(\.stringValue)
-            return ["name": item.name, "available": item.isAvailable, "labels": labels, "thumbnail": cell.dragThumbnail != nil,
+            return ["name": item.name, "available": item.isAvailable, "labels": labels, "thumbnail": cell.paper.picture != nil,
                     "spoken": cell.view.accessibilityLabel() ?? "", "help": cell.view.accessibilityHelp() ?? ""]
         }
         reply["pane"] = descendants(viewController.view).filter { !$0.isHiddenOrHasHiddenAncestor && !($0.isDescendant(of: grid)) }.compactMap {
@@ -130,11 +141,6 @@ enum Probe {
 
     static var drop: ShelfDropView { descendants(viewController.view).compactMap { $0 as? ShelfDropView }.first! }
     static var grid: NSCollectionView { descendants(viewController.view).compactMap { $0 as? NSCollectionView }.first! }
-    static var handle: NSView {
-        descendants(viewController.view).first {
-            $0 is ShelfDragOriginView && !$0.isDescendant(of: grid) && $0.accessibilityLabel()?.hasPrefix("クリックで") == true
-        }!
-    }
 
     static func index(_ word: String) -> Int { Int(word)! }
     static func cell(_ word: String) -> ShelfItemView? {
@@ -189,4 +195,14 @@ final class MainThreadWatch: @unchecked Sendable {
 
     func longestStall() -> Double { lock.withLock { longest } }
     func reset() { lock.withLock { longest = 0; commands += 1 } }
+}
+
+extension CardPaper {
+    /// What the card shows of an image, a movie or a PDF.
+    var picture: CGImage? {
+        switch cover {
+        case .image(let image), .video(let image), .pdf(let image): image
+        default: nil
+        }
+    }
 }
