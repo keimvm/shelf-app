@@ -109,6 +109,13 @@ extension ShelfController {
         self.init(storage: storage, transfers: transfers, waits: waits, store: store, clipboard: { clipboard })
     }
 
+    /// Leaves room on every side of the shelf. On the real screen, a small one could move it or shrink its cards (F4).
+    func useRoomyScreen() -> CGRect {
+        let bounds = CGRect(x: -10000, y: -10000, width: 1440, height: 900)
+        screens = { [ScreenArea(frame: bounds, visibleFrame: bounds)] }
+        return bounds
+    }
+
     /// Shows the cat and opens the shelf on it, unless it already is.
     func unfold(near point: CGPoint) {
         show(near: point)

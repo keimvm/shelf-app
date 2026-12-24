@@ -210,7 +210,7 @@ final class PocketTests {
 
     @Test func toolsOpenAboveTheCardsWithoutMovingThem() throws {
         let items = try add("1.html", "2.html")
-        controller.unfold(near: point)
+        controller.unfold(near: controller.useRoomyScreen().center)
         let panel = try #require(content.view.window)
         let card = try content.cell(0).view
         func place() -> CGRect {
