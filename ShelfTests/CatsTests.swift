@@ -116,6 +116,24 @@ final class CatsTests {
 
     // MARK: Registering
 
+    @Test func registeringKeepsDistinctOriginalsLastSeenAtTheSamePath() throws {
+        controller.unfold(near: point)
+        let old = try original("report.txt")
+        hand.shelf.append([old])
+        try FileManager.default.removeItem(at: old.url)
+        let replacement = try original("report.txt")
+        hand.shelf.append([replacement])
+        try #require(hand.shelf.items.count == 2 && old.identity != replacement.identity)
+        try FileManager.default.removeItem(at: replacement.url)
+        hand.shelf.refreshFiles()
+        try #require(hand.shelf.items.map(\.problem) == [.missing, .missing])
+        let new = try #require(controller.register())
+        #expect(hand.shelf.items.isEmpty)
+        #expect(new.shelf.items.map(\.id) == [old.id, replacement.id])
+        restart()
+        #expect(controller.cats[1].shelf.items.map(\.id) == [old.id, replacement.id])
+    }
+
     @Test func whatIsOnTheShelfBecomesTheWorkspace() throws {
         let front = NSWorkspace.shared.frontmostApplication
         controller.unfold(near: point)
@@ -211,17 +229,29 @@ final class CatsTests {
         #expect(seats == ["見積", "手元", "会社案内", "撮影"] && !controller.isOpen)
         #expect(controller.spots[.cat(cats[1].id)]?.scale == 1)
         #expect(controller.spots[.cat(cats[0].id)]?.scale == PocketView.smallScale)
+        // They are behind it, each with an edge to press, and only the name of the big one is there.
+        #expect(controller.row.isStacked && controller.watch == nil)
+        #expect(row.subviews.compactMap { $0 as? PocketView } == [cats[2], cats[0], hand].map(\.small))
+        #expect(row.subviews.compactMap { $0 as? NameTag } == [cats[1].tag])
+        #expect(cats[0].small.papers.isHidden && !cats[0].small.face.showsBell && !content.pocket.papers.isHidden)
+        #expect(cats[0].small.face.toolTip?.contains(cats[0].name) == true, "名札のない猫は、ポインタを置くと名前が分かる")
+        for cat in [hand, cats[0], cats[2]] {
+            let x = try #require(controller.spots[.cat(cat.id)]).x + 34
+            let y = try middle(of: cat.small.face).y
+            #expect(row.cat(at: CGPoint(x: x, y: y)) == cat.id)
+        }
         #expect(controller.contains(try middle(of: cats[2].small)))
         // The space beside the head belongs to what is behind.
-        let corner = cats[2].small.convert(NSPoint(x: 2, y: 2), to: nil)
+        let corner = cats[2].small.convert(NSPoint(x: cats[2].small.bounds.maxX - 2, y: 2), to: nil)
         #expect(!controller.contains(try #require(controller.rowPanel).convertPoint(toScreen: corner)))
 
         #expect(cats[2].small.face.accessibilityPerformPress())
         #expect(controller.current === cats[2] && controller.isOpen)
         #expect(content.pocket.window?.isVisible == true && content.view.window?.isKeyWindow == false)
         #expect(seats == ["手元", "会社案内", "見積", "撮影", "+", "箱"])
+        #expect(!hand.small.isBehind && hand.tag.superview === row)
         controller.fold()
-        #expect(seats == ["撮影"] && controller.isVisible)
+        #expect(seats == ["撮影", "手元", "会社案内", "見積"] && controller.row.isStacked && controller.isVisible)
         controller.toggle(near: point)
         #expect(!controller.isVisible && controller.rowPanel?.isVisible == false)
     }
@@ -257,18 +287,24 @@ final class CatsTests {
         #expect(controller.current === hand && controller.panel?.isKeyWindow == true)
     }
 
-    @Test func theOthersGoBackWhenThePointerHasLeft() throws {
-        try makeCat("会社案内")
+    @Test func theOthersGoBackBehindItWhenThePointerHasLeft() throws {
+        let cat = try makeCat("会社案内")
         controller.show(near: point)
-        #expect(controller.watch != nil)
+        controller.spreadCompany()
+        #expect(controller.watch != nil && !controller.row.isStacked)
+        #expect(!hand.small.isBehind && hand.tag.superview === row)
         let start = ProcessInfo.processInfo.systemUptime
         controller.lookForPointer(at: start + 10)
-        #expect(seats.count == 2)
+        #expect(!controller.row.isStacked)
         pointer = CGPoint(x: point.x, y: point.y + 600)
         controller.lookForPointer(at: start + 10.5)
-        #expect(seats.count == 2)
+        #expect(!controller.row.isStacked)
         controller.lookForPointer(at: start + 11)
-        #expect(seats == ["会社案内"] && controller.isVisible && controller.watch == nil)
+        #expect(seats == ["会社案内", "手元"] && controller.row.isStacked && controller.isVisible && controller.watch == nil)
+        // A name can be changed there, too, but only where it can be seen.
+        controller.rename(cat)
+        #expect(cat.tag.isEditing && !controller.isOpen)
+        controller.finishNaming()
         // The row under the open shelf stays.
         controller.open()
         controller.lookForPointer(at: start + 100)
@@ -293,6 +329,32 @@ final class CatsTests {
         #expect(controller.current.tag.isEditing)
         controller.finishNaming()
         #expect(NSApp.keyWindow == nil)
+    }
+
+    /// The cats behind the one in use come out for whatever is picked up, wherever that is.
+    @Test func aFilePickedUpBringsTheOthersOut() async throws {
+        let cat = try makeCat("会社案内")
+        controller.show(near: point)
+        let drag = try content.drag(content.pocket.papers)
+        #expect(!controller.row.isStacked && seats == ["会社案内", "手元"] && controller.watch != nil)
+        drag.end([])
+        controller.stackCompany()
+
+        // A drag from another app, while the monitor for shakes is off.
+        clipboard.board.clearContents()
+        clipboard.board.setString("追加", forType: .string)
+        #expect(content.pocket.draggingEntered(TestDrag(clipboard.board, at: content.pocket.face.center, sequence: 1)) == .copy)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!controller.row.isStacked)
+        controller.stackCompany()
+
+        // The open shelf has them side by side already, and a hidden one stays hidden.
+        controller.open()
+        _ = try content.drag(#require(try content.cell(0).view as? ShelfDragOriginView))
+        #expect(controller.isOpen && seats == ["手元", "会社案内", "+", "箱"])
+        controller.hide()
+        controller.spreadCompany()
+        #expect(!controller.isVisible && controller.watch == nil && controller.current === cat)
     }
 
     // MARK: Handing over
@@ -408,7 +470,273 @@ final class CatsTests {
         #expect(controller.isVisible)
     }
 
+    // MARK: From one cat to another
+
+    /// Drops what `source` carries on `target`, as AppKit does it. Returns whether it was taken.
+    private func drop(_ source: ShelfDragSource, on target: DropTargetView) -> Bool {
+        clipboard.board.clearContents()
+        let drag = TestDrag(clipboard.board, at: .zero, sequence: 7)
+        drag.draggingSource = source
+        guard target.draggingEntered(drag) == .private, target.isTargeted, target.draggingUpdated(drag) == .private else {
+            #expect(!target.isTargeted)
+            source.end([])
+            return false
+        }
+        let taken = target.performDragOperation(drag)
+        target.draggingEnded(drag)
+        #expect(!target.isTargeted)
+        source.end(taken ? .private : [])
+        return taken
+    }
+
+    @Test func aCardMovesToTheCatThatItIsDroppedOn() throws {
+        let cats = try ["会社案内", "見積"].map(makeCat)
+        let page = try original("a.txt")
+        cats[0].shelf.append([page])
+        controller.use(cats[0])
+        controller.unfold(near: point)
+        let text = try #require(cats[0].shelf.items.first?.generatedFile)
+        let card = try content.drag(#require(try content.cell(0).view as? ShelfDragOriginView))
+        #expect(card.source.ids == [text.id])
+        #expect(drop(card.source, on: cats[1].small))
+        #expect(cats[0].shelf.items == [page] && cats[1].shelf.items.count == 2 && cats[1].shelf.items.last?.id == text.id)
+        #expect(texts(in: cats[1].small).contains("1件移動") && content.failure == nil)
+        #expect(controller.current === cats[0] && controller.isOpen)
+        // The text went along into the folder of the other workspace.
+        let copy = try #require(cats[1].shelf.items.last?.generatedFile)
+        #expect(try copy.readText() == "会社案内" && copy.url.path.hasPrefix(cats[1].storage.root.path))
+        #expect(!FileManager.default.fileExists(atPath: text.url.path))
+
+        let last = try content.drag(#require(try content.cell(0).view as? ShelfDragOriginView))
+        #expect(drop(last.source, on: cats[1].small))
+        // The workspace stays when it is empty, and the original is where it was.
+        #expect(cats[0].shelf.items.isEmpty && controller.isOpen && FileManager.default.fileExists(atPath: page.url.path))
+        restart()
+        #expect(controller.cats.map(\.shelf.items.count) == [0, 0, 3])
+        let moved = controller.cats[2].shelf
+        #expect(moved.items.map(\.id).suffix(2) == [text.id, page.id])
+        #expect(moved.refreshedItems(moved.items.map(\.id)).allSatisfy { $0.isAvailable })
+        #expect(try moved.items[1].generatedFile?.readText() == "会社案内")
+    }
+
+    /// Everything moves from the folded cat to one that has just come out from behind it, and the other way round.
+    @Test func thePapersMoveBetweenFoldedCats() throws {
+        let cat = try makeCat("会社案内")
+        cat.shelf.append([try original("a.txt")])
+        controller.show(near: point)
+        let papers = try content.drag(content.pocket.papers)
+        #expect(!drop(papers.source, on: content.pocket) && cat.shelf.items.count == 2)
+        #expect(drop(papers.source, on: hand.small))
+        #expect(hand.shelf.items.count == 2 && cat.shelf.items.isEmpty && controller.isVisible)
+        let back = try controller.content(of: hand).drag(hand.small.papers)
+        #expect(!drop(back.source, on: hand.small))
+        #expect(drop(back.source, on: content.pocket))
+        #expect(hand.shelf.items.isEmpty && cat.shelf.items.count == 2)
+        #expect(try cat.shelf.items.first?.generatedFile?.readText() == "会社案内")
+    }
+
+    @Test func aShelfEmptiedByAMoveStaysToShowIt() throws {
+        let cat = try makeCat("会社案内")
+        controller.use(hand)
+        controller.unfold(near: point)
+        hand.shelf.append([try original("a.txt")])
+        content.keepsItems = true
+        #expect(controller.move(hand.shelf.items, to: cat))
+        #expect(hand.shelf.items.isEmpty && cat.shelf.items.count == 2 && controller.isOpen)
+    }
+
+    private func moves(_ id: ShelfItem.ID) throws -> NSMenuItem {
+        try #require(content.menu(for: id)?.items.first { $0.title.hasSuffix("別の作業場に移す") })
+    }
+
+    @Test func theMenuMovesTheSelectionInItsOrder() throws {
+        let cats = try ["会社案内", "見積"].map(makeCat)
+        controller.use(cats[0])
+        controller.unfold(near: point)
+        cats[0].shelf.append([try original("a.txt"), try original("b.txt")])
+        let ids = cats[0].shelf.items.map(\.id)
+        #expect(try moves(ids[0]).title == "別の作業場に移す" && moves(ids[0]).isEnabled)
+        content.select(ids[2], command: true)
+        content.select(ids[0], command: true)
+        #expect(try moves(ids[1]).title == "別の作業場に移す")
+        let menu = try #require(try moves(ids[0]).submenu)
+        #expect(try moves(ids[0]).title == "選択分2件を別の作業場に移す" && menu.items.map(\.title) == ["手元", "見積"])
+        menu.performActionForItem(at: 1)
+        #expect(cats[0].shelf.items.map(\.id) == [ids[1]] && content.selectedIDs.isEmpty)
+        #expect(cats[1].shelf.items.map(\.id).suffix(2) == [ids[2], ids[0]])
+        // Without another cat there is nowhere to go.
+        controller.rest(cats[1])
+        controller.rest(cats[0])
+        hand.shelf.append([try original("c.txt")])
+        #expect(try content.menu(for: #require(hand.shelf.items.first).id)?.items.contains { $0.submenu != nil } == false)
+    }
+
+    @Test func theMenuAndDragSkipTheSameMissingOriginal() throws {
+        let cat = try makeCat("test")
+        let first = try original("valid.txt")
+        let second = try original("missing.txt")
+        hand.shelf.append([first, second])
+        controller.use(hand)
+        controller.unfold(near: point)
+        content.select(first.id, command: true)
+        content.select(second.id, command: true)
+        try FileManager.default.removeItem(at: second.url)
+        let card = try content.drag(#require(try content.cell(0).view as? ShelfDragOriginView))
+        try #require(card.source.ids == [first.id])
+        card.end([])
+        let move = try moves(first.id)
+        #expect(move.isEnabled && move.title == "別の作業場に移す")
+        let menu = try #require(move.submenu)
+        menu.performActionForItem(at: 0)
+        #expect(cat.shelf.items.dropFirst().map(\.id) == card.source.ids)
+        #expect(hand.shelf.items.map(\.id) == [second.id])
+        #expect(content.selectedIDs == [second.id])
+        #expect(try !moves(second.id).isEnabled)
+    }
+
+    @Test func theMenuDistinguishesTheHandAndWorkspacesWithTheSameName() throws {
+        let cats = try ["手元", "見積", "見積", "会社案内"].map(makeCat)
+        controller.unfold(near: point)
+        let id = try #require(cats[3].shelf.items.first?.id)
+        let menu = try #require(try moves(id).submenu)
+        #expect(menu.items.map(\.title) == ["手元", "作業場1「手元」", "作業場2「見積」", "作業場3「見積」"])
+        menu.performActionForItem(at: 1)
+        #expect(hand.shelf.items.isEmpty && cats[0].shelf.items.last?.id == id)
+    }
+
+    @Test func aReplacementDuringTheDragStaysOnTheSourceShelf() throws {
+        let cat = try makeCat("test")
+        controller.use(hand)
+        let note = try original("during.txt")
+        hand.shelf.append([note])
+        controller.unfold(near: point)
+        content.select(note.id, command: true)
+        let card = try content.drag(#require(try content.cell(0).view as? ShelfDragOriginView))
+        try FileManager.default.removeItem(at: note.url)
+        try Data("new".utf8).write(to: note.url)
+        let took = drop(card.source, on: cat.small)
+        #expect(!took)
+        #expect(hand.shelf.items.map(\.id) == [note.id])
+        #expect(content.selectedIDs == [note.id])
+        #expect(cat.shelf.items.count == 1)
+    }
+
+    @Test func aSaveWhileTheMenuIsOpenKeepsTheNewVersionAtTheSource() throws {
+        let source = try makeCat("会社案内")
+        let page = try original("page.txt")
+        source.shelf.append([page])
+        controller.unfold(near: point)
+        let menu = try #require(try moves(page.id).submenu)
+        let draft = try files.makeFile("draft.txt", contents: "saved")
+        _ = try FileManager.default.replaceItemAt(page.url, withItemAt: draft)
+        menu.performActionForItem(at: 0)
+        #expect(hand.shelf.items.isEmpty)
+        let saved = try #require(source.shelf.refreshedItem(id: page.id))
+        #expect(saved.isAvailable && saved.identity != page.identity)
+    }
+
+    @Test func anEarlierUndoExpiringDoesNotHideTheConfirmationOfAMove() throws {
+        let cat = try makeCat("later")
+        controller.use(hand)
+        controller.unfold(near: point)
+        let first = try original("valid.txt")
+        let second = try original("other.txt")
+        hand.shelf.append([first, second])
+        pointer = try middle(of: cat.small.face)
+        controller.remove([second.id])
+        try #require(controller.move([first], to: cat))
+        try #require(controller.isVisible)
+        try #require(controller.contains(pointer))
+        try #require(controller.undoCount == 1)
+        controller.finishRemoval(of: hand)
+        try #require(controller.undoCount == 0)
+        #expect(controller.isVisible)
+    }
+
+    @Test func anOriginalThatIsThereAlreadyStaysOneItem() throws {
+        let cats = try ["会社案内", "見積"].map(makeCat)
+        let url = try files.makeFile("a.txt")
+        for cat in cats { cat.shelf.append([.file(FileReference(url: url))]) }
+        controller.use(cats[0])
+        controller.unfold(near: point)
+        let there = cats[1].shelf.items.map(\.id)
+        #expect(controller.move([cats[0].shelf.items[1]], to: cats[1]))
+        #expect(cats[0].shelf.items.count == 1 && cats[1].shelf.items.map(\.id) == there)
+        #expect(texts(in: cats[1].small).contains("追加済み"))
+    }
+
+    @Test func aMoveThatFailsLeavesEverything() throws {
+        let cats = try ["会社案内", "見積"].map(makeCat)
+        cats[0].shelf.append([try original("a.txt")])
+        controller.use(cats[0])
+        controller.unfold(near: point)
+        let items = cats[0].shelf.items, there = cats[1].shelf.items
+        let root = cats[1].storage.root
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path) }
+        #expect(!controller.move(items, to: cats[1]))
+        #expect(cats[0].shelf.items == items && cats[1].shelf.items == there)
+        #expect(try items[0].generatedFile?.readText() == "会社案内")
+        #expect(texts(in: content.view).contains { $0.contains("移せず") })
+    }
+
+    /// The undo is about what was taken off before, wherever the others have gone since.
+    @Test func aMoveKeepsTheUndoAndWhatAReceiverIsReading() throws {
+        let cats = try ["会社案内", "見積"].map(makeCat)
+        let page = try original("a.txt")
+        cats[0].shelf.append([page])
+        controller.use(cats[0])
+        controller.show(near: point)
+        let drag = try content.drag(content.pocket.papers)
+        let url = try #require((drag.writers.first as? NSURL) as URL?)
+        drag.end(.copy)
+        controller.remove([page.id])
+        #expect(controller.move(cats[0].shelf.items, to: cats[1]))
+        #expect(try String(contentsOf: url, encoding: .utf8) == "会社案内")
+        #expect(controller.undoCount == 1)
+        controller.undoRemoval()
+        #expect(cats[0].shelf.items.map(\.id) == [page.id] && cats[1].shelf.items.count == 2)
+        controller.finishWorkspaces()
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        #expect(try cats[1].shelf.items.last?.generatedFile?.readText() == "会社案内")
+    }
+
     // MARK: The box
+
+    @Test func droppingOnASleepingCatDoesNotMoveItemsToTheShelfBehindIt() throws {
+        let resting = try makeCat("sleeping")
+        let source = try makeCat("source")
+        controller.rest(resting)
+        controller.use(hand)
+        controller.unfold(near: point)
+        controller.toggleBox()
+        let box = try #require(content.cover)
+        content.view.layoutSubtreeIfNeeded()
+        let sleeper = try #require(box.descendants.first { $0.accessibilityLabel()?.hasPrefix("sleeping、") == true })
+        let p = sleeper.convert(NSPoint(x: sleeper.bounds.midX, y: sleeper.bounds.midY), to: nil)
+        let anchor = try #require(content.view.superview)
+        let hit = try #require(content.view.hitTest(anchor.convert(p, from: nil)))
+        try #require(hit === sleeper)
+        var target: NSView? = hit
+        while let view = target, view.registeredDraggedTypes.isEmpty { target = view.superview }
+        try #require(target === box)
+        try #require(!source.small.papers.isHiddenOrHasHiddenAncestor)
+        let papers = try controller.content(of: source).drag(source.small.papers)
+        #expect(!drop(papers.source, on: box))
+        #expect(source.shelf.items.count == 1)
+        #expect(hand.shelf.items.isEmpty)
+        #expect(content.cover != nil)
+        // A drop from another app still closes the box and adds to the current shelf.
+        clipboard.board.setString("external", forType: .string)
+        let external = TestDrag(clipboard.board, at: p, sequence: 8)
+        try #require(box.draggingEntered(external) == .copy)
+        #expect(box.performDragOperation(external))
+        box.draggingEnded(external)
+        #expect(content.cover == nil)
+        #expect(try hand.shelf.items.first?.generatedFile?.readText() == "external")
+        restart()
+        #expect(controller.cats[1].shelf.items.count == 1)
+    }
 
     @Test func aCatSleepsInTheBoxUntilItIsPressed() async throws {
         let cats = try ["会社案内", "見積"].map(makeCat)

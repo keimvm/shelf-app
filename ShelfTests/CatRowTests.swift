@@ -40,25 +40,47 @@ struct CatRowTests {
         #expect(CatRow.open(many, using: many[5], extras: [.newcomer, .box], onLeft: false, width: 400).step == CatRow.leastWidth)
     }
 
+    /// Every cat looks out from behind the one before it, however many there are.
     @Test(arguments: [false, true])
-    func calledCatsSitBehindTheOneInUse(toRight: Bool) {
+    func theOthersAreBehindTheOneInUse(toRight: Bool) {
+        let head = CGFloat(66), small = head * PocketView.smallScale
+        for count in 1...12 {
+            let others = (0..<count).map { _ in UUID() }
+            let row = CatRow.stacked(others, toRight: toRight)
+            let edges = [head] + others.map { abs(row.places[.cat($0)] ?? 0) + small }
+            #expect(row.isStacked && row.places.count == count)
+            #expect(zip(edges, edges.dropFirst()).allSatisfy { $1 - $0 >= 7 })
+            #expect(others.allSatisfy { ((row.places[.cat($0)] ?? 0) > 0) == toRight })
+            #expect((toRight ? row.right : -row.left) <= CatRow.stackReach(of: count))
+            #expect(CatRow.stackReach(of: count) < 200)
+        }
+        #expect(CatRow.stackReach(of: 0) == CatRow.bigWidth / 2)
+    }
+
+    @Test(arguments: [false, true])
+    func forADragTheOthersSitSideBySide(toRight: Bool) {
         let others = Array(cats.dropFirst())
-        let row = CatRow.called(others, toRight: toRight, room: 1000)
+        let row = CatRow.spread(others, toRight: toRight, room: 1000)
         let side: CGFloat = toRight ? 1 : -1
         #expect(others.map { row.places[.cat($0)] } == [120, 216, 312].map { $0 * side })
         #expect((toRight ? row.right : -row.left) == CatRow.reach(of: 3))
-        let narrow = CatRow.called(others, toRight: toRight, room: 280)
+        #expect(!row.isStacked)
+        let narrow = CatRow.spread(others, toRight: toRight, room: 280)
         #expect((toRight ? narrow.right : -narrow.left) <= 280)
     }
 
     /// The pointer has the cat in use beside it, and the others come on the side that has room for all of them.
     @Test func theCatsComeOnTheSideWithRoom() {
         let screen = CGRect(x: 0, y: 0, width: 1400, height: 900)
-        let start = ShelfController.frame(besides: 3, at: CGPoint(x: 200, y: 450), in: screen)
+        let start = ShelfController.frame(besides: 3, spread: true, at: CGPoint(x: 200, y: 450), in: screen)
         #expect(start.toRight && start.frame.minX == 200 + ShelfController.gap)
-        // One cat has room on the right, but four do not.
-        let end = ShelfController.frame(besides: 3, at: CGPoint(x: 1100, y: 450), in: screen)
-        #expect(!end.toRight && end.frame.maxX == 1100 - ShelfController.gap)
-        #expect(ShelfController.frame(besides: 0, at: CGPoint(x: 1100, y: 450), in: screen).frame.minX == 1100 + ShelfController.gap)
+        // One cat has room on the right, but four side by side do not.
+        let point = CGPoint(x: 1050, y: 450)
+        let end = ShelfController.frame(besides: 3, spread: true, at: point, in: screen)
+        #expect(!end.toRight && end.frame.maxX == point.x - ShelfController.gap)
+        #expect(ShelfController.frame(besides: 0, spread: true, at: point, in: screen).frame.minX == point.x + ShelfController.gap)
+        let stack = ShelfController.frame(besides: 3, spread: false, at: point, in: screen)
+        #expect(stack.toRight && stack.frame.minX == point.x + ShelfController.gap)
+        #expect(!ShelfController.frame(besides: 3, spread: false, at: CGPoint(x: 1300, y: 450), in: screen).toRight)
     }
 }

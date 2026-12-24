@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         keyboardHotKey.register(preferences.keyboardHotKey)
 
         let dragMonitor = GlobalDragMonitor(sensitivity: { preferences.shakeSensitivity })
+        dragMonitor.onExternalDrag = { shelf.spreadCompany() }
         dragMonitor.onShake = { point in shelf.showForDrag(near: point) }
         dragMonitor.onShakenDragEnd = { point in shelf.dragEnded(at: point) }
         dragMonitor.onReset = { shelf.resetDrag() }

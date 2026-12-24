@@ -1577,7 +1577,8 @@ extension ShelfViewController {
         }
     }
 
-    func drag(_ origin: ShelfDragOriginView, count: Int = 1) throws -> (writers: [Any], image: NSImage, end: (NSDragOperation) -> Void) {
+    func drag(_ origin: ShelfDragOriginView, count: Int = 1) throws
+        -> (writers: [Any], image: NSImage, source: ShelfDragSource, end: (NSDragOperation) -> Void) {
         var started: ([NSDraggingItem], ShelfDragSource)?
         let start = startDragging
         defer { startDragging = start }
@@ -1590,18 +1591,19 @@ extension ShelfViewController {
         origin.mouseDragged(with: try event(.leftMouseDragged, in: origin, x: center.x + 4, y: center.y, count: count))
         let (items, source) = try #require(started)
         #expect(source.operationMask(for: .outsideApplication) == .copy)
-        #expect(source.operationMask(for: .withinApplication).isEmpty)
+        // Only another cat takes items inside the app, and nothing takes the result of a tool.
+        #expect(source.operationMask(for: .withinApplication) == (source.ids.isEmpty ? [] : .private))
         let image = try #require(items.first?.imageComponents?.first?.contents as? NSImage)
         #expect(items.dropFirst().flatMap { $0.imageComponents ?? [] }.allSatisfy { $0.contents == nil })
         #expect(image.accessibilityDescription == source.announcement)
         #expect(image.tiffRepresentation != nil)
-        return (items.map(\.item), image, source.end)
+        return (items.map(\.item), image, source, source.end)
     }
 
     func dragResult(named name: String = "index.html") throws -> (provider: NSFilePromiseProvider, end: (NSDragOperation) -> Void) {
         let origin = try #require(resultOrigin(named: name))
-        let (writers, _, end) = try drag(origin)
-        try #require(writers.count == 1)
+        let (writers, _, source, end) = try drag(origin)
+        try #require(writers.count == 1 && source.ids.isEmpty)
         let provider = try #require(writers.first as? NSFilePromiseProvider)
         let delegate = try #require(provider.delegate)
         #expect(delegate.filePromiseProvider(provider, fileNameForType: provider.fileType) == name)

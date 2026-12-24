@@ -15,8 +15,11 @@ final class Gallery: NSObject, NSApplicationDelegate {
 
     enum Background: String, CaseIterable { case document, photo, black }
 
-    /// The cats of the workspaces: called up beside the folded cat, under the open shelf, or asleep on it.
-    enum Company: String, CaseIterable { case called, open, asleep }
+    /// The cats of the workspaces: behind the folded cat, side by side beside it, under the open shelf, or asleep on it.
+    enum Company: String, CaseIterable {
+        case stacked, spread, open, asleep
+        var isFolded: Bool { self == .stacked || self == .spread }
+    }
 
     struct Shot {
         var state: ShelfState
@@ -76,7 +79,7 @@ final class Gallery: NSObject, NSApplicationDelegate {
                     }
                     for company in Company.allCases {
                         try await save(Shot(state: .single, isDark: isDark, options: options, background: background,
-                                            isFolded: company == .called, company: company))
+                                            isFolded: company.isFolded, company: company))
                     }
                 }
             }
@@ -197,17 +200,20 @@ final class Gallery: NSObject, NSApplicationDelegate {
             let small = cat.small
             cat.shelf.append([.generated(try storage.write(Data("\(name)の本文".utf8), named: "\(name).txt"), .text)])
             cat.updateSmall()
-            if company == .called, coat == .mike { small.confirm("1件追加") }
+            if company == .spread, coat == .mike { small.confirm("1件追加") }
             return cat
         }
         let hand = UUID()
-        let row: CatRow = company == .called ? .called(cats.map(\.id), toRight: true, room: 1000)
-            : .open([hand] + cats.map(\.id), using: hand, extras: [.newcomer, .box], onLeft: false, width: 1400)
+        let row: CatRow = switch company {
+        case .stacked: .stacked(cats.map(\.id), toRight: true)
+        case .spread: .spread(cats.map(\.id), toRight: true, room: 1000)
+        case .open, .asleep: .open([hand] + cats.map(\.id), using: hand, extras: [.newcomer, .box], onLeft: false, width: 1400)
+        }
         let panel = CatRowPanel(pocket: cat)
         panel.ignoresMouseEvents = true
         panel.row.box.sleepers = [.saba, .chatora]
         panel.row.arrange(row, [CatRowView.Resident(id: hand, tag: NameTag("手元"))]
-            + cats.map { CatRowView.Resident(id: $0.id, small: $0.small, tag: $0.tag) })
+            + cats.map { CatRowView.Resident(id: $0.id, small: $0.small, tag: row.isStacked ? nil : $0.tag) })
         panel.row.draw(openness: 1)
         panel.setFrame(CGRect(origin: CGPoint(x: cat.frame.midX + row.left.rounded() - CatRowView.margin, y: cat.frame.minY - CatRowView.below),
                               size: CatRowView.size(for: row)), display: false)

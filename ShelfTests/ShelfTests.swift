@@ -340,6 +340,30 @@ import Testing
         #expect(try String(contentsOf: restored.url, encoding: .utf8) == "ORIGINAL")
     }
 
+    @Test func movingOpenedOriginalsKeepsObservingTheCardsAlreadyThere() async throws {
+        let source = Shelf(followsSaves: true)
+        let urls = try ["one.txt", "two.txt"].map { try files.makeFile($0, contents: "before") }
+        let opened = urls.map { FileReference(url: $0) }
+        let existing = urls.map { FileReference(url: $0) }
+        shelf.append(existing.map(ShelfItem.file))
+        source.append(opened.map(ShelfItem.file))
+        for reference in opened { source.observeSaves(of: reference) }
+        try #require(urls.allSatisfy { presenterCount(at: $0) == 1 })
+        let removal = try #require(source.removeForUndo(opened.map(\.id)))
+        shelf.append(removal.items, takingOver: removal)
+        #expect(shelf.items.map(\.id) == existing.map(\.id))
+        try #require(urls.allSatisfy { presenterCount(at: $0) == 1 })
+
+        let draft = try files.makeFile("draft.txt", contents: "after")
+        try await coordinatedWrite(to: urls[1]) { url in
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: draft)
+        }
+        try await waitUntil { shelf.items.last?.identity == FileIdentity(urls[1]) }
+        let saved = try #require(shelf.refreshedItem(id: existing[1].id))
+        #expect(saved.isAvailable && saved.identity != opened[1].identity)
+        #expect(try String(contentsOf: saved.url, encoding: .utf8) == "after")
+    }
+
     @Test func consecutiveSavesKeepTheOpenedCardAndRefreshItsContents() async throws {
         let original = FileReference(url: try files.makeFile("report.html"))
         shelf.append([.file(original)])

@@ -50,6 +50,13 @@ extension ShelfNotice {
             : "一時ファイルを移せず、作業場にできませんでした。もう一度試してください")
     }
 
+    /// Everything stays where it is then, too.
+    init(failedToMove reason: WriteFailure) {
+        self.init(source: "別の作業場に移した結果", message: reason == .full
+            ? "Mac の空き容量が足りず、移せませんでした。空きを作り、もう一度試してください"
+            : "一時ファイルを移せず、項目はそのまま残っています。もう一度試してください")
+    }
+
     /// The app will try again before quitting.
     init(failedToSaveWorkspaces reason: WriteFailure) {
         self.init(source: "作業場の保存の結果", message: reason == .full

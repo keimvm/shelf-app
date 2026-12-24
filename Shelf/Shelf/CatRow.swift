@@ -24,6 +24,8 @@ struct CatRow: Equatable {
     private(set) var right = bigWidth / 2
     /// The room that a small cat has.
     private(set) var step = smallWidth
+    /// The cats cover each other, and the one in use covers them all.
+    private(set) var isStacked = false
 
     private mutating func put(_ member: Member, at x: CGFloat) {
         places[member] = x.rounded()
@@ -52,11 +54,33 @@ struct CatRow: Equatable {
         return row
     }
 
-    /// How far the last of `count` cats called along reaches from the middle of the cat in use, if there is room.
+    /// The first cat behind the one in use looks out with about half of its face. The next ones show an edge each, and
+    /// however many there are, together they stay within `stackWidth`.
+    private static let stackStart: CGFloat = 58
+    private static let stackStep: CGFloat = 22
+    private static let stackWidth: CGFloat = 88
+
+    /// How far the last of `count` cats behind the one in use looks out from its middle.
+    static func stackReach(of count: Int) -> CGFloat {
+        count == 0 ? bigWidth / 2 : stackStart + min(stackWidth, CGFloat(count - 1) * stackStep) + smallWidth / 2
+    }
+
+    /// While the shelf is folded, the others are behind the one in use and hardly take any room.
+    static func stacked(_ others: [UUID], toRight: Bool) -> CatRow {
+        var row = CatRow()
+        row.isStacked = true
+        let step = min(stackStep, stackWidth / CGFloat(max(1, others.count - 1)))
+        for (place, cat) in others.enumerated() {
+            row.put(.cat(cat), at: (toRight ? 1 : -1) * (stackStart + CGFloat(place) * step))
+        }
+        return row
+    }
+
+    /// How far the last of `count` cats side by side reaches from the middle of the cat in use, if there is room.
     static func reach(of count: Int) -> CGFloat { count == 0 ? bigWidth / 2 : 120 + CGFloat(count - 1) * 96 + smallWidth / 2 }
 
-    /// Called up beside the pointer, the cat in use is the nearest one. The others sit behind it, within `room` of its middle.
-    static func called(_ others: [UUID], toRight: Bool, room: CGFloat) -> CatRow {
+    /// Side by side to take a drop, the others sit beside the folded cat in use, within `room` of its middle.
+    static func spread(_ others: [UUID], toRight: Bool, room: CGFloat) -> CatRow {
         var row = CatRow()
         let wanted = reach(of: others.count) - smallWidth / 2
         let share = min(1, max(0.5, (room - smallWidth / 2) / wanted))

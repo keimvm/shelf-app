@@ -16,7 +16,7 @@ final class ShelfController {
         var undo: TimeInterval = 30
         /// How long a shelf emptied of generated files stays up to offer that (F7).
         var emptied: TimeInterval = 10
-        /// How long the other cats stay after the pointer has left them (F33).
+        /// How long the other cats stay side by side after the pointer has left them (F33).
         var row: TimeInterval = 0.8
         /// How long a cat that got something shows it before the shaken row goes (F35).
         var delivered: TimeInterval = 1.6
@@ -71,8 +71,10 @@ final class ShelfController {
     /// Which of the other cats can be seen.
     enum Company: Equatable {
         case none
-        /// Called up beside the pointer.
-        case called(toRight: Bool)
+        /// Behind the folded cat in use.
+        case stacked(toRight: Bool)
+        /// Side by side beside it, as a drag is looking for one of them.
+        case spread(toRight: Bool)
         /// Under the open shelf.
         case open
     }
@@ -84,7 +86,7 @@ final class ShelfController {
     var cameForDrag = false
     /// Waits until the user has seen which cat got something.
     var delivery: Task<Void, Never>? { willSet { delivery?.cancel() } }
-    /// Looks whether the pointer is still at the called cats.
+    /// Looks whether the pointer is still at the cats that sit side by side.
     var watch: Timer? { willSet { watch?.invalidate() } }
     /// When it was, last.
     var lastNear: TimeInterval = 0
@@ -93,9 +95,9 @@ final class ShelfController {
     var savesLater = false
     var saveProblem: ShelfNotice?
     var hasToldSaveProblem = false
-    /// Hides a shelf that was emptied by hand and stayed up to offer the undo.
-    private var delayedHide: DispatchWorkItem? {
-        willSet { delayedHide?.cancel() }
+    /// An earlier undo expiring must not cut short the confirmation of a move.
+    private var delayedHide: (work: DispatchWorkItem, forUndo: Bool)? {
+        willSet { delayedHide?.work.cancel() }
     }
 
     init(storage: TemporaryStorage, transfers: ResultTransfers = ResultTransfers(), waits: Waits = Waits(),
@@ -155,11 +157,11 @@ final class ShelfController {
     /// screen comes over to `point`, folded, unless it or its open shelf is under it. The app is not activated (F4).
     /// The cats of the workspaces come along, behind it (F33).
     func show(near point: CGPoint) {
-        call(near: point)
+        call(near: point, spread: false)
         showSaveProblem()
     }
 
-    private func call(near point: CGPoint) {
+    private func call(near point: CGPoint, spread: Bool) {
         delayedHide = nil
         resetDrag()
         cameForDrag = false
@@ -168,10 +170,10 @@ final class ShelfController {
         dismissCompany()
         let pocketPanel = pocketPanel ?? makePanels()
         let bounds = screens().containing(point).map(usable) ?? CGRect(origin: .zero, size: ShelfLayout.defaultSize)
-        let (frame, toRight) = Self.frame(besides: cats.count - 1, at: point, in: bounds)
+        let (frame, toRight) = Self.frame(besides: cats.count - 1, spread: spread, at: point, in: bounds)
         motion.place(pocketPanel, at: frame)
         if cats.count > 1 {
-            company = .called(toRight: toRight)
+            company = spread ? .spread(toRight: toRight) : .stacked(toRight: toRight)
             placeCompany()
         }
         appear()
@@ -220,8 +222,9 @@ final class ShelfController {
     /// Puts the items back into the cat, which stays.
     func fold() {
         guard let panel, let pocketPanel, let viewController, isOpen else { return }
+        let before = spots
         viewController.prepareToFold()
-        dismissCompany()
+        finishNaming()
         // What is typed during the animation is not meant for the shelf any more, and neither are clicks.
         panel.releaseKeyboard()
         panel.ignoresMouseEvents = true
@@ -229,6 +232,7 @@ final class ShelfController {
         let frame = CGRect(origin: pocketPanel.frame.origin, size: PocketView.size)
         motion.place(pocketPanel, at: area.map(frame.fitted) ?? frame)
         motion.close(panel)
+        stackCompany(from: before)
     }
 
     func resetDrag() {
@@ -237,10 +241,10 @@ final class ShelfController {
         resetCompanyDrag()
     }
 
-    /// Shows the shelf for a shaken drag, which ends with `dragEnded(at:)` (F3).
+    /// Shows the shelf for a shaken drag, which ends with `dragEnded(at:)` (F3). All cats can take it.
     func showForDrag(near point: CGPoint) {
         let opens = !isVisible
-        call(near: point)
+        call(near: point, spread: true)
         isForDrag = opens
         cameForDrag = opens
     }
@@ -296,12 +300,14 @@ final class ShelfController {
             DispatchQueue.main.asyncAfter(deadline: .now() + waits.undo) { [weak self, weak cat, weak next] in
                 if let next, let cat, cat.removal === next { self?.finishRemoval(of: cat) }
             }
-            if hidesWhenEmpty, cat === hand, cat === current, cat.shelf.items.isEmpty, isVisible,
-               next.items.contains(where: { $0.generatedFile != nil }) {
-                hideLater()
-            }
+            if next.items.contains(where: { $0.generatedFile != nil }) { hideLaterIfEmpty(cat, forUndo: true) }
         }
         hideIfEmpty(cat)
+    }
+
+    /// Hides an emptied shelf after a while, as there is something to see or to press on it.
+    func hideLaterIfEmpty(_ cat: Cat, forUndo: Bool) {
+        if hidesWhenEmpty, cat === hand, cat === current, cat.shelf.items.isEmpty, isVisible { hideLater(forUndo: forUndo) }
     }
 
     func clear() { clear(current) }
@@ -323,21 +329,21 @@ final class ShelfController {
     func finishRemoval(of cat: Cat) {
         if let removal = cat.removal { cat.handedOut.discard(removal.items.compactMap(\.generatedFile)) }
         cat.removal = nil
-        if cat === hand, delayedHide != nil {
+        if cat === hand, delayedHide?.forUndo == true {
             delayedHide = nil
             hideIfEmpty(cat)
         }
     }
 
-    private func hideLater() {
+    private func hideLater(forUndo: Bool) {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             // Hidden under someone's hands, the shelf would leave the next click or key to the app behind it (P2).
-            if contains(pointer()) || viewController?.focus.isShown == true { return hideLater() }
+            if contains(pointer()) || viewController?.focus.isShown == true { return hideLater(forUndo: forUndo) }
             delayedHide = nil
             hideIfEmpty(hand)
         }
-        delayedHide = work
+        delayedHide = (work, forUndo)
         DispatchQueue.main.asyncAfter(deadline: .now() + waits.emptied, execute: work)
     }
 
@@ -384,6 +390,7 @@ final class ShelfController {
         content.onAcceptedDrop = { [weak self, weak cat] in
             if let cat { self?.didReceive(on: cat) }
         }
+        content.onGrab = { [weak self] in self?.spreadCompany() }
         content.onSizeChange = { [weak self, weak cat] in
             guard let self, let cat, cat === current, let area else { return }
             if isOpen { fitCards(in: area.height) }
@@ -483,9 +490,9 @@ final class ShelfController {
         motion.finish()
         guard let panel, let pocketPanel, isVisible, let area else { return }
         guard isOpen else {
-            // The other cats may have no room beside it any more. They come again with the next call.
-            dismissCompany()
-            return motion.place(pocketPanel, at: pocketPanel.frame.fitted(in: area))
+            motion.place(pocketPanel, at: pocketPanel.frame.fitted(in: area))
+            // There may be room only on the other side now.
+            return stackCompany()
         }
         placedLayout = placedLayout.fitting(width: area.width)
         fitCards(in: area.height, allowGrowth: false)

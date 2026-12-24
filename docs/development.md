@@ -52,7 +52,7 @@ scripts/test.sh
 | 渡した一時ファイルの利用の検出と削除 | `scripts/test.sh HandedOutFilesTests` |
 | 猫の顔と紙の操作、開閉、鈴の表示、全件の取り出し | `scripts/test.sh PocketTests` |
 | 猫とシェルフの開閉の途中の操作と、シェイクで出した空のシェルフ | `scripts/test.sh ShelfMotionTests ShakenShelfTests` |
-| 猫の並び方、作業場の登録・切り替え・仕分け・箱、次回への保存 | `scripts/test.sh CatRowTests CatsTests WorkspaceTests` |
+| 猫の重なりと並び方、作業場の登録・切り替え・仕分け・箱、猫の間の移動、次回への保存 | `scripts/test.sh CatRowTests CatsTests WorkspaceTests` |
 | キーボードだけの操作、キー入力を返す時点、2 つのショートカットの区別 | `scripts/test.sh ShelfKeyboardTests KeyboardShortcutTests HotKeyTests SettingsWindowTests` |
 | テキストのコピーと Markdown | `scripts/test.sh TextCopyTests MarkdownTests` |
 | シェルフの操作と HTML・ZIP の転送 | `scripts/test.sh ShelfViewControllerTests ResultTransfersTests` |

@@ -56,6 +56,7 @@ final class CatRowView: NSView {
         for resident in residents {
             let x = origin + (row.places[.cat(resident.id)] ?? 0)
             if let small = resident.small {
+                small.isBehind = row.isStacked
                 small.setFrameOrigin(NSPoint(x: x - PocketView.smallSize.width / 2, y: Self.floor - small.floor))
                 shown.append(small)
             }
@@ -75,6 +76,12 @@ final class CatRowView: NSView {
             view.removeFromSuperview()
         }
         for view in shown where view.superview !== self { addSubview(view) }
+        // The nearest cat covers the next one in the stack. In a row that is too long, the last one is not covered.
+        let cats = residents.compactMap(\.small)
+        let order: [PocketView] = row.isStacked ? cats.reversed() : cats
+        if subviews.compactMap({ $0 as? PocketView }) != order {
+            for cat in order.reversed() { addSubview(cat, positioned: .below, relativeTo: nil) }
+        }
     }
 
     /// The cats come out from behind the one in use.
