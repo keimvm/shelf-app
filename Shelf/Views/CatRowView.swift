@@ -124,7 +124,7 @@ extension NSView {
         move.fromValue = NSValue(caTransform3D: CATransform3DMakeAffineTransform(CGAffineTransform(
             a: size, b: 0, c: 0, d: size, tx: dx + anchor.x * (1 - size), ty: anchor.y * (1 - size))))
         move.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-        move.duration = 0.3
+        move.duration = 0.125
         move.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1)
         layer?.add(move, forKey: "glide")
     }
