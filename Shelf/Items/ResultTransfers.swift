@@ -135,7 +135,7 @@ final class ResultTransfers: Sendable {
 
     private final class Promise: NSObject, NSFilePromiseProviderDelegate, Sendable {
         private static let writes = OperationQueue()
-        private static let log = Logger(subsystem: "dev.keimvm.Shelf", category: "transfers")
+        private static let log = DiagnosticLog("transfers")
         let id = UUID()
         let result: FileResult
         let transfers: ResultTransfers
@@ -168,8 +168,7 @@ final class ResultTransfers: Sendable {
                 try result.write(to: url)
                 completionHandler(nil)
             } catch {
-                let cause = error as NSError
-                Self.log.error("Could not write a result: \(cause.domain, privacy: .public) \(cause.code)")
+                Self.log.error("Could not write a result", error)
                 failure = Failure(resultID: result.id, name: result.name, reason: WriteFailure(error))
                 completionHandler(error)
             }

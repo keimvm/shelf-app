@@ -26,14 +26,37 @@ final class ShelfPanel: NSPanel {
         animationBehavior = .none
     }
 
-    /// Turned off until the next click when the system has asked about a paste (verification.md 47.4).
+    /// Turned off until the next click or shortcut when the keyboard was given back, or when the system has asked about a
+    /// paste (verification.md 47.4).
     var canTakeKeyboard = true
 
     // Lets controls in the panel take clicks; the app still does not activate (verification.md K5).
     override var canBecomeKey: Bool { canTakeKeyboard }
 
+    /// Lets the keys go to the app in front again. Nothing on the screen changes (verification.md §53).
+    func releaseKeyboard() {
+        canTakeKeyboard = false
+        if isKeyWindow { NSApp.deactivate() }
+    }
+
+    /// AppKit passes the keyboard on from a panel that had it once, even some time later, to another window of the app such
+    /// as the settings (verification.md §53).
+    override func orderOut(_ sender: Any?) {
+        let isElsewhere = NSApp.keyWindow.map { $0 !== self } ?? false
+        super.orderOut(sender)
+        if !isElsewhere, NSApp.keyWindow != nil { NSApp.deactivate() }
+    }
+
+    override var accessibilityFocusedUIElement: Any? {
+        MainActor.assumeIsolated { (contentViewController as? ShelfViewController)?.focusedElement }
+            ?? super.accessibilityFocusedUIElement
+    }
+
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown || event.type == .rightMouseDown { canTakeKeyboard = true }
+        if event.type == .leftMouseDown || event.type == .rightMouseDown {
+            canTakeKeyboard = true
+            (contentViewController as? ShelfViewController)?.focus.hide()
+        }
         super.sendEvent(event)
     }
 }

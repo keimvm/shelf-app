@@ -1,6 +1,4 @@
 import AppKit
-import Carbon.HIToolbox
-import os
 
 final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     static let handleHeight: CGFloat = 55
@@ -35,6 +33,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
     var openFile: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     var makeQuickLook: (ShelfItem, NSWindow) -> ShelfQuickLookPanel? = { ShelfQuickLookPanel(item: $0, near: $1) }
+    /// Shows the menu of a card for the keys.
+    var popUpMenu: (NSMenu, NSView) -> Void = { menu, card in
+        menu.popUp(positioning: nil, at: NSPoint(x: card.bounds.midX, y: card.bounds.midY), in: card)
+    }
     /// Where the pointer is on the screen (bottom-left origin).
     var pointer: () -> NSPoint = { NSEvent.mouseLocation }
     private(set) var quickLookPanel: ShelfQuickLookPanel?
@@ -88,25 +90,37 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private func showSelection(in cell: ShelfItemView) {
         guard let item = cell.item else { return }
         cell.selectionNumber = selectedIDs.firstIndex(of: item.id).map { $0 + 1 }
+        cell.isMarked = item.id == markedCard
         let scope = dragTarget(from: item.id).scope
         let count = if scope == .selection, let selection { selection.availableCount } else { item.isAvailable ? 1 : 0 }
         let drag = count == 0 ? "ドラッグできません" : "ドラッグで\(scope.title(count: count))"
         cell.view.setAccessibilityHelp([item.problem?.advice, drag].compactMap(\.self).joined(separator: " "))
     }
 
-    private let shelf: Shelf
+    var focus = ShelfFocus() { didSet { showFocus() } }
+    weak var focusedButton: ShelfButton? {
+        didSet {
+            guard oldValue !== focusedButton else { return }
+            oldValue?.isFocused = false
+            focusedButton?.isFocused = true
+        }
+    }
+
+    let shelf: Shelf
     private let reader: InboundReader
     private let transfers: ResultTransfers
     private let suppliedClipboard: (any ShelfClipboard)?
     private var clipboard: any ShelfClipboard { suppliedClipboard ?? NSPasteboard.general }
-    private let log = Logger(subsystem: "dev.keimvm.Shelf", category: "shelf")
+    private let log = DiagnosticLog("shelf")
     private let handle = ShelfHandleView()
-    private lazy var undoButton = ShelfButton("", symbol: "arrow.uturn.backward", radius: 16,
-                                              target: self, action: #selector(undo(_:)))
+    // Hiding keeps the items, so the button does not look like closing for good.
+    private(set) lazy var hideButton = ShelfButton("", symbol: "minus", radius: 15, target: self, action: #selector(hide(_:)))
+    private(set) lazy var undoButton = ShelfButton("", symbol: "arrow.uturn.backward", radius: 16,
+                                                   target: self, action: #selector(undo(_:)))
     private var foreground: [NSView] = []
-    private lazy var strip = CardStrip(cardSize: shelfLayout.cardSize.size)
+    private(set) lazy var strip = CardStrip(cardSize: shelfLayout.cardSize.size)
     private var cardHints: [ShelfItem.ID: String] = [:]
-    private var collectionView: NSCollectionView { strip.cards }
+    var collectionView: NSCollectionView { strip.cards }
     var shelfLayout = ShelfLayout() {
         didSet {
             guard shelfLayout != oldValue, isViewLoaded else { return }
@@ -145,15 +159,15 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     func resetDrag() { dropView.resetDrag() }
     func ifDragCancelled(_ action: @escaping () -> Void) { dropView.ifDragCancelled(action) }
     private let emptyState = EmptyStateView()
-    private lazy var pasteButton = ShelfButton("ペースト", symbol: "list.clipboard", radius: 16,
-                                               target: self, action: #selector(pasteItem(_:)))
+    private(set) lazy var pasteButton = ShelfButton("ペースト", symbol: "list.clipboard", radius: 16,
+                                                    target: self, action: #selector(pasteItem(_:)))
     private let dragAllGrip = settingsIcon("circle.grid.3x3.fill", color: .labelColor, size: 11)
     private let dragAll = ShelfDragOriginView()
     private let dragAllCount = NSTextField(labelWithString: "")
     private let dragAllClick = settingsLabel("", size: 10, color: .shelfSecondary)
     private lazy var handleEndsAtDragAll = handle.content.trailingAnchor.constraint(
         lessThanOrEqualTo: dragAll.leadingAnchor, constant: -Self.handleGap)
-    private let tools = ToolPane()
+    let tools = ToolPane()
     var toolsHeight: CGFloat { tools.fittingSize.height }
     /// The drag in progress, kept alive until it ends.
     private var dragSource: ShelfDragSource?
@@ -201,17 +215,14 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             self?.isDropping = true
             defer { self?.isDropping = false }
             return reader.read(pasteboard, onSaveFailure: { self?.failure = ShelfNotice(refusedDrop: $0) }) { [weak self] items in
-                log.info("Received \(items.count) item(s): \(items.map(\.kindDescription).joined(separator: ","), privacy: .public)")
+                log.info("Received", items.map(\.logName))
                 let result = shelf.append(items)
                 self?.confirm(result, done: self?.isDropping == true ? "追加" : "受信")
             }
         }
 
-        dropView.onPaste = { [weak self] in
-            // The panel stays key until the closing animation ends.
-            guard let self, view.window?.ignoresMouseEvents == false else { return }
-            paste()
-        }
+        dropView.onPaste = { [weak self] in self?.paste() }
+        dropView.onSelectAll = { [weak self] in self?.toggleAll() }
 
         collectionView.dataSource = self
         strip.onBackgroundPress = { [weak self] in self?.takeKeyboard() }
@@ -232,8 +243,6 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             beginDrag([item], preview: preview, event: event, onEnd: offer.end)
         }
 
-        // Hiding keeps the items, so the button does not look like closing for good.
-        let hideButton = ShelfButton("", symbol: "minus", radius: 15, target: self, action: #selector(hide(_:)))
         hideButton.setAccessibilityLabel("隠す")
         hideButton.toolTip = "隠す（項目は残ります）"
 
@@ -258,6 +267,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         dragAllClick.setAccessibilityElement(false)
         dragAll.setAccessibilityElement(true)
         dragAll.setAccessibilityRole(.button)
+        dragAll.onClick = { [weak self] _ in self?.toggleAll() }
         dragAll.onDragOut = { [weak self] event in
             guard let self else { return }
             beginDragOut(shelf.items.map(\.id), scope: .all, event: event)
@@ -458,7 +468,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private func updateToolbar() {
         pasteButton.imagePosition = shelfLayout.narrowTools ? .imageOnly : .imageLeading
         dragAllGrip.isHidden = shelfLayout.compactTools
-        let ids = shelf.items.compactMap { $0.isAvailable ? $0.id : nil }
+        let ids = availableIDs
         dragAll.isHidden = ids.isEmpty
         let clear = Set(selectedIDs).isSuperset(of: ids)
         let total = "全\(ids.count)件"
@@ -475,16 +485,21 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         dragAll.toolTip = "\(dragAllClick.stringValue)。ドラッグで選択に関係なく渡せる\(total)を一覧順にコピー"
         dragAll.setAccessibilityLabel("\(dragAllClick.stringValue)。ドラッグで渡せる\(total)をコピー")
         dragAll.setAccessibilityHelp("ドラッグでは選択に関係なく一覧順にコピーします")
-        dragAll.onClick = { [weak self] _ in
-            guard let self else { return }
-            dismissNotices()
-            selection = clear ? nil : ShelfSelection(ids, in: shelf.items, showsOrder: selection?.showsOrder == true)
-        }
         handleEndsAtDragAll.isActive = !dragAll.isHidden
         let start = Self.toolbarInset + Self.hideButtonWidth + 6 + pasteButton.intrinsicContentSize.width + Self.handleGap
         let end = Self.toolbarInset + (dragAll.isHidden ? 0 : dragAll.fittingSize.width + Self.handleGap)
         handle.room = shelfLayout.size.width - start - end
         updateUndoButton()
+    }
+
+    private var availableIDs: [ShelfItem.ID] { shelf.items.compactMap { $0.isAvailable ? $0.id : nil } }
+
+    private func toggleAll() {
+        let ids = availableIDs
+        guard !ids.isEmpty else { return }
+        dismissNotices()
+        let clear = Set(selectedIDs).isSuperset(of: ids)
+        selection = clear ? nil : ShelfSelection(ids, in: shelf.items, showsOrder: selection?.showsOrder == true)
     }
 
     private func updateUndoButton() {
@@ -522,6 +537,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         if oldPagerHeight != pagerHeight.constant { onSizeChange?() }
         view.layoutSubtreeIfNeeded()
         if !shrinking { strip.reload(count: shelf.items.count) }
+        settleFocus()
     }
 
     private func confirm(_ result: Shelf.AppendResult, done: String) {
@@ -552,7 +568,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         ])
     }
 
-    private func select(_ id: ShelfItem.ID, command: Bool) {
+    func select(_ id: ShelfItem.ID, command: Bool) {
         guard shelf.items.contains(where: { $0.id == id }) else { return }
         dismissNotices()
         var ids = command ? selectedIDs : []
@@ -569,27 +585,13 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     override var acceptsFirstResponder: Bool { true }
 
-    /// Lets the shelf receive Space, Esc and ⌘V without activating the app (P2).
-    private func takeKeyboard() {
-        guard let window = view.window, window.canBecomeKey, window.isVisible, !window.ignoresMouseEvents,
-              window.makeFirstResponder(self) else { return }
+    /// Lets the shelf receive keys without activating the app (P2). `ShelfKeyboard.swift` handles them.
+    func takeKeyboard() {
+        guard let window = view.window, window.isVisible, !window.ignoresMouseEvents else { return }
+        (window as? ShelfPanel)?.canTakeKeyboard = true
+        guard window.canBecomeKey, window.makeFirstResponder(self) else { return }
         // makeKey() alone can leave keyboard input in the other app even when isKeyWindow is true.
         if !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
-    }
-
-    override func keyDown(with event: NSEvent) {
-        guard let window = view.window, window.isKeyWindow, !window.ignoresMouseEvents,
-              event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift, .function]),
-              event.keyCode == kVK_Space || event.keyCode == kVK_Escape else {
-            return super.keyDown(with: event)
-        }
-        guard !event.isARepeat else { return }
-        if let quickLookPanel {
-            quickLookPanel.close()
-        } else if event.keyCode == kVK_Space, selectedIDs.count == 1,
-                  let item = selection?.items.first, item.canQuickLook {
-            toggleQuickLook(item.id)
-        }
     }
 
     private func openOriginal(_ id: ShelfItem.ID) {
@@ -604,7 +606,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         shelf.observeSaves(of: reference)
     }
 
-    private func toggleQuickLook(_ id: ShelfItem.ID) {
+    func toggleQuickLook(_ id: ShelfItem.ID) {
         guard let window = view.window, window.isVisible, !window.ignoresMouseEvents else { return }
         beginOperation()
         if let quickLookPanel, quickLookPanel.item.id == id {
@@ -638,7 +640,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         transferFailures = []
     }
 
-    private func perform(_ action: ToolPane.Action) {
+    func perform(_ action: ToolPane.Action) {
         switch action {
         case .toggleContents, .toggleOrder, .copyPreview: beginOperation()
         case .tool, .cancel, .moveUp, .clearSelection: dismissNotices()
@@ -662,9 +664,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     private func moveSelectionUp(from index: Int) {
         guard index > 0 else { return }
+        let followsItem = focus.button.flatMap(tools.action) == .moveUp(index)
         var ids = selectedIDs
         ids.swapAt(index, index - 1)
         selection = ShelfSelection(ids, in: shelf.items, showsOrder: true)
+        if followsItem, let next = tools.button(for: .moveUp(index - 1)) { focus.mark(next) }
         view.layoutSubtreeIfNeeded()
         tools.revealMoveUp(to: index - 1)
         confirm("\(index)番目に移動しました", short: "\(index)番に\n移動")
@@ -782,7 +786,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     private func renderTools() {
+        let focused = focus.button.flatMap(tools.action)
         tools.show(selection, settings: toolSettings, layout: shelfLayout)
+        if let focused, let button = tools.button(after: focused) { focus.mark(button) }
     }
 
     private func updateTools() {
@@ -872,7 +878,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         beginDrag(draggingItems, preview: preview, event: event) { [weak self] operation in
             if !operation.isEmpty { self?.finishTakingOut(available) }
         }
-        log.info("Drag out began with \(available.count) item(s): \(available.map(\.kindDescription).joined(separator: ","), privacy: .public)")
+        log.info("Drag out began", available.map(\.logName))
     }
 
     /// An original can be deleted, cut off or replaced by a save while it is dragged. The destination may then have got
@@ -898,7 +904,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
         let source = ShelfDragSource(announcement: preview.announcement) { [weak self] source, operation in
             if self?.dragSource === source { self?.dragSource = nil }
-            self?.log.info("Drag out ended with operation \(operation.rawValue)")
+            self?.log.info("Drag out ended with operation", operation.rawValue)
             onEnd(operation)
         }
         dragSource = source
@@ -906,7 +912,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     /// The menu of one item (F14). A missing original cannot be shown in Finder.
-    private func menu(for id: ShelfItem.ID) -> NSMenu? {
+    func menu(for id: ShelfItem.ID) -> NSMenu? {
         guard let item = shelf.refreshedItem(id: id) else { return nil }
         let menu = NSMenu()
         let reveal = ActionMenuItem(title: "Finder に表示") { [shelf] in
@@ -962,7 +968,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             let item = shelf.items[indexPath.item]
             itemView.show(item, hint: cardHints[item.id])
             showSelection(in: itemView)
-            itemView.onSelect = { [weak self] id, command in self?.select(id, command: command) }
+            itemView.onSelect = { [weak self] id, command in
+                self?.focus.remember(id)
+                self?.select(id, command: command)
+            }
             itemView.onOpen = { [weak self] id in self?.openOriginal(id) }
             itemView.onQuickLook = { [weak self] id in self?.toggleQuickLook(id) }
             itemView.onDragOut = { [weak self] id, event in self?.dragOut(id, event: event) }

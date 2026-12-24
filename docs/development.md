@@ -51,6 +51,7 @@ scripts/test.sh
 | 応答しないディスクやサーバーの待ち方 | `scripts/test.sh VolumeQueuesTests` |
 | 渡した一時ファイルの利用の検出と削除 | `scripts/test.sh HandedOutFilesTests` |
 | シェルフの開閉の途中の操作と、シェイクで出した空のシェルフ | `scripts/test.sh ShelfMotionTests ShakenShelfTests` |
+| キーボードだけの操作、キー入力を返す時点、2 つのショートカットの区別 | `scripts/test.sh ShelfKeyboardTests KeyboardShortcutTests HotKeyTests SettingsWindowTests` |
 | テキストのコピーと Markdown | `scripts/test.sh TextCopyTests MarkdownTests` |
 | シェルフの操作と HTML・ZIP の転送 | `scripts/test.sh ShelfViewControllerTests ResultTransfersTests` |
 | ZIP の作成と展開、同名・差し替え・上限・キャンセル・選択変更 | `scripts/test.sh ZIPArchiveTests ZIPSelectionTests` |
@@ -91,11 +92,13 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 - [応答時間、待機負荷、メモリの増加を測る](../tests/performance/README.md)。カードの描画、項目の追加、取り出し、ZIP を変更したら、`--against origin/main` で前後を比べます。[基準機での実測と採用した基準](verification.md#44-待機負荷応答時間大量ファイルの基準852026-12-23)を参照してください。
 - [シェイクの出しやすさと誤検知を、実際の手の動きで測る](../tests/shake/README.md)には、`/usr/bin/python3 tests/shake/run.py record` を実行します。装置と画面の組み合わせ 1 つにつき 22 回ドラッグします。感度の値を変えるときは、保存した記録に候補の値を当てて前後を比べます。
 - [実ドラッグの途中でシェルフを開閉する](../tests/shelf-window/README.md)には、画面のロックを解除して `tests/shelf-window/run.sh run` を実行します。約 4 分間、ポインタとキーが自動で動きます。シェイクの後始末や開閉の演出を変更したら実行します。`run.sh check` はポインタとキーに触れず、続けざまの開閉だけを約 1 分で調べます。
+- [キーが元のアプリに届くかを、実際のキー入力で調べる](../tests/keyboard/README.md)。シェルフの表示、クリック、キーボード操作の後と、日本語入力の途中を試します。`tests/keyboard/run.sh build` と `check` は作業中でも実行できます。`run` は約 2 分間、ポインタ、キー入力、クリップボードを占有するので、使う人の了承を得てから実行してください。入力先、ショートカット、キー操作を変更したら実行します。
 - [渡した一時ファイルを遅い受け取り先が読み終えられるか調べる](../tests/direct-drag/run.py)には、`/usr/bin/python3 tests/direct-drag/run.py` を実行します。約 5 分かかります。製品のドラッグ処理が書いた URL を、別の Sandbox で動く受信側が時間を変えて読みます。`--revision コミット` を付けると、そのコミットの製品コードで同じ表を作れます。
 - [渡した一時ファイルを Finder と Web ページに落とす](../tests/direct-drag/apps.py)には、画面のロックを解除して `/usr/bin/python3 tests/direct-drag/apps.py` を実行します。約 2 分かかります。最初の十数秒はポインタが自動で動くので、マウスに触れずに待ちます。同名のファイルがない専用フォルダと、40 MB のディスクイメージだけを使います。`--mail` を付けると、代わりにメールの新規メッセージに落とします。添付を手で戻して照合し、最後に保存せずに閉じます。送信はしません。
 - [ドラッグ中の原本の差し替え、ディスクの取り外し、応答しないサーバー、iCloud Drive を試す](../tests/originals/README.md)。原本の照合、待ち時間、使えない項目の表示を変更したら実行します。Finder と Web ページには `/usr/bin/python3 tests/direct-drag/apps.py --originals` で渡し、ドロップの直前に改名した原本と、元の名前で作った別のファイルを区別できるか調べます。
 - [容量不足、強制終了、再マウントを試す](../tests/storage-failure/run.py)には、`/usr/bin/python3 tests/storage-failure/run.py` を実行します。24 MB のディスクイメージだけを満杯にし、Mac のディスクは使い切りません。
 - [同時起動と異常終了後の清掃を調べる](../tests/storage-lifetime/run.py)には、タグ `v0.2.0` と `v0.3.0` のある作業ツリーで `/usr/bin/python3 tests/storage-lifetime/run.py` を実行します。毎回専用の Bundle ID を発行し、開発版のコピーと両タグの清掃処理を同じ Sandbox コンテナで動かします。
+- [ログにファイル名、本文、座標が残らないか調べる](../tests/logs/README.md)には、`/usr/bin/python3 tests/logs/run.py` を実行します。2 分あまりかかり、ポインタや入力先には触れません。ログ、エラーの扱い、一時ファイルの置き場所を変更したら実行します。
 
 初期のドラッグ実験や旧方式との比較は、[過去の試作を再現する手順](verification.md#過去の試作を再現する)を参照してください。
 
@@ -193,7 +196,7 @@ tools=build/DerivedData.noindex/SourcePackages/artifacts/sparkle/Sparkle/bin
 ### 公開の手順
 
 1. Xcode の Shelf ターゲットで **Version**（`MARKETING_VERSION`）を次のリリース番号に、**Build**（`CURRENT_PROJECT_VERSION`）を前回より大きい整数にします。アプリは Build で新旧を比較します。[受け入れ基準](PRD.md#10-受け入れ基準)、`scripts/test.sh`、[DMG の検査と表示・コピー](#配布用-dmg-を確認する)を確認します。
-2. 配布内容に合わせて[インストール案内](install.md)と[開発版の操作例](tools.md)を更新し、変更をコミットして `origin` に push します。GitHub CLI（`gh`）で公開先に認証します。
+2. 配布内容に合わせて[インストール案内](install.md)と[開発版の操作例](tools.md)を更新します。[プライバシーの説明](privacy.md)は、配布するコード、Entitlements、`Info.plist`、Sparkle の版と[照合し](verification.md#54-公開用のプライバシー説明と配布版の照合952026-12-24)、**次の版で変わること** を本文に移して版と確認日を改めます。変更をコミットして `origin` に push します。GitHub CLI（`gh`）で公開先に認証します。
 3. 正式版は[公証の準備](#正式版の署名と公証を準備する)を済ませ、`scripts/release.sh` を実行します。0.x の試用版を未公証で配布するときだけ `scripts/release.sh --publish-ad-hoc` を使います。
 4. 公開された `Okineko.dmg` と[最新の更新情報](https://github.com/keimvm/shelf-app/releases/latest/download/appcast.xml)を確認します。[README](../README.md) のリンク、インストール手順、アイコン、更新方法を新しい配布版に合わせます。
 5. [GitHub Actions](https://github.com/keimvm/shelf-app/actions/workflows/ci.yml) で公開したタグの[自動検査](#リリース公開時の自動検査)が 2 件とも成功したことを確認します。

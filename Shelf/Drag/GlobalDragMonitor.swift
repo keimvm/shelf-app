@@ -1,5 +1,4 @@
 import AppKit
-import os
 
 /// Watches mouse drags in all apps and reports a shake during an external drag (F2, F3).
 ///
@@ -32,7 +31,7 @@ final class GlobalDragMonitor {
 
     private let sensitivity: () -> ShakeSensitivity
     private let dragChangeCount: () -> Int
-    private let log = Logger(subsystem: "dev.keimvm.Shelf", category: "drag")
+    private let log = DiagnosticLog("drag")
     private var monitors: [Any] = []
     private var press: (source: Source, detector: ShakeDetector)?
 
@@ -118,7 +117,7 @@ final class GlobalDragMonitor {
         }
         guard isOverShelf?(point) != true, press?.detector.add(point, at: time) == true,
               let detector = press?.detector else { return }
-        log.notice("Shake at (\(point.x, privacy: .public), \(point.y, privacy: .public)) sensitivity=\(detector.sensitivity.rawValue, privacy: .public)")
+        log.info("Shake", detector.sensitivity.logName)
         onShake?(point)
     }
 }

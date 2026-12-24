@@ -6,6 +6,8 @@ final class ShelfDropView: NSView {
     var onDrop: ((NSPasteboard) -> Bool)?
     /// Called once for each ⌘V, which arrives only while the shelf is the key window.
     var onPaste: (() -> Void)?
+    /// The same for ⌘A.
+    var onSelectAll: (() -> Void)?
 
     var showsHint = false { didSet { needsDisplay = true } }
     private var target: Int? {
@@ -36,11 +38,15 @@ final class ShelfDropView: NSView {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         // Layouts such as Kana and Russian report the Latin letter only in `characters` (verification.md §42).
-        guard event.characters == "v",
-              event.modifierFlags.intersection([.command, .shift, .control, .option]) == .command else {
+        let action = switch event.characters {
+        case "v": onPaste
+        case "a": onSelectAll
+        default: nil as (() -> Void)?
+        }
+        guard let action, event.modifierFlags.intersection([.command, .shift, .control, .option]) == .command else {
             return super.performKeyEquivalent(with: event)
         }
-        if !event.isARepeat { onPaste?() }
+        if !event.isARepeat { action() }
         return true
     }
 

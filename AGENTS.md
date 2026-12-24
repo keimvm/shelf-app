@@ -18,4 +18,4 @@ Okineko は、ドラッグしたファイルを一時的に置ける macOS の�
 - 見た目やボタンの動作は、まず Computer Use で確認する。繰り返しや異常系は Swift テストで検証し、アプリ間の実ドラッグやフォーカスの再現が必要なときは XCUITest を使う。
 - ファイル転送の成否は保存先の内容を直接照合して判定する。[HTML を Finder に渡す検証](tests/result-lifetime/README.md#finder-に渡す)では、1 つのウインドウに保存先のフォルダを並べて使う。
 - 設計が macOS の挙動に依存するときは、[検証記録](docs/verification.md)を確認する。根拠が足りなければ [開発ガイド](docs/development.md#macos-や他のアプリとの動作を確かめる)の手順で確かめ、事実・推測・未確認を分けて記録する。繰り返し使う実機検証は `tests/` に置く。
-- 通常の Debug 版、インストール版、旧名の Shelf はコンテナを共有するため、実利用環境では同時に起動しない。開発版は旧版の `Shelves/` に触れず、`Okineko/` をロックしたプロセスだけが `Items/` を清掃する。同時起動や異常終了は[専用コンテナ](tests/storage-lifetime/run.py)で検証する。
+- 通常の Debug 版、インストール版、旧名の Shelf はコンテナを共有するため、実利用環境では同時に起動しない。開発版は旧版の `Shelves/` に触れず、`Okineko/` をロックしたプロセスだけが `Items.noindex/` を清掃する。同時起動や異常終了は[専用コンテナ](tests/storage-lifetime/run.py)で検証する。

@@ -29,6 +29,7 @@ final class Preferences {
         static let hidesWhenEmpty = "hidesWhenEmpty"
         /// Still the 0.1 name, so a shortcut chosen then carries over.
         static let shelfHotKey = "newShelfHotKey"
+        static let keyboardHotKey = "keyboardHotKey"
         static let retiredFinderSelection = "placesFinderSelection"
     }
 
@@ -86,16 +87,31 @@ final class Preferences {
     /// chose none, so that the registered default does not come back.
     @MainActor
     var shelfHotKey: HotKey? {
-        get {
-            guard let dictionary = defaults.dictionary(forKey: Key.shelfHotKey),
-                  let keyCode = Self.number(dictionary["keyCode"]).flatMap(UInt16.init(exactly:)),
-                  let modifiers = Self.number(dictionary["modifiers"]).flatMap(UInt.init(exactly:))
-            else { return nil }
-            let hotKey = HotKey(keyCode: keyCode, modifiers: NSEvent.ModifierFlags(rawValue: modifiers))
-            guard hotKey.modifiers.rawValue == modifiers, hotKey.isValid else { return nil }
-            return hotKey
-        }
-        set { defaults.set(newValue.map(Self.dictionary(for:)) ?? [:], forKey: Key.shelfHotKey) }
+        get { hotKey(forKey: Key.shelfHotKey) }
+        set { set(newValue, forKey: Key.shelfHotKey) }
+    }
+
+    /// The global shortcut that starts and ends the work with the keys (F30). There is none until the user chooses one,
+    /// as it would take the combination from the other apps.
+    @MainActor
+    var keyboardHotKey: HotKey? {
+        get { hotKey(forKey: Key.keyboardHotKey) }
+        set { set(newValue, forKey: Key.keyboardHotKey) }
+    }
+
+    @MainActor
+    private func hotKey(forKey key: String) -> HotKey? {
+        guard let dictionary = defaults.dictionary(forKey: key),
+              let keyCode = Self.number(dictionary["keyCode"]).flatMap(UInt16.init(exactly:)),
+              let modifiers = Self.number(dictionary["modifiers"]).flatMap(UInt.init(exactly:))
+        else { return nil }
+        let hotKey = HotKey(keyCode: keyCode, modifiers: NSEvent.ModifierFlags(rawValue: modifiers))
+        guard hotKey.modifiers.rawValue == modifiers, hotKey.isValid else { return nil }
+        return hotKey
+    }
+
+    private func set(_ hotKey: HotKey?, forKey key: String) {
+        defaults.set(hotKey.map(Self.dictionary(for:)) ?? [:], forKey: key)
     }
 
     private static func number(_ value: Any?) -> NSNumber? {

@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 /// The tools for the selection, below the cards. It shows what it is given and reports what was pressed.
 final class ToolPane: BackedStack {
-    enum Action {
+    enum Action: Equatable {
         case tool(ShelfTool), copyPreview, cancel, toggleContents
         case toggleOrder, moveUp(Int), clearSelection
     }
@@ -18,6 +18,7 @@ final class ToolPane: BackedStack {
     private weak var previewScroll: NSScrollView?
     /// Only the buttons now shown. A press can end after its button was replaced.
     private var buttonActions: [NSButton: Action] = [:]
+    private var lastTool: Action?
     private var settings = ToolSettings()
     private var shelfLayout = ShelfLayout()
 
@@ -44,8 +45,34 @@ final class ToolPane: BackedStack {
         orderList?.revealMoveUp(to: index)
     }
 
+    /// The buttons that can be pressed, in the order they are read.
+    var buttons: [ShelfButton] {
+        func buttons(in view: NSView) -> [ShelfButton] {
+            if let button = view as? ShelfButton { return button.canBePressed ? [button] : [] }
+            return ((view as? NSStackView)?.arrangedSubviews ?? view.subviews).flatMap(buttons)
+        }
+        return buttons(in: self)
+    }
+
+    func action(of button: ShelfButton) -> Action? {
+        guard button.isDescendant(of: self) else { return nil }
+        return buttonActions[button] ?? .moveUp(button.tag)
+    }
+
+    func button(for action: Action) -> ShelfButton? {
+        buttons.first { self.action(of: $0) == action }
+    }
+
+    /// Where the keys go on after the button for `action`, which may be gone: the tool that led to it, or the last button,
+    /// which copies or leads back.
+    func button(after action: Action) -> ShelfButton? {
+        button(for: action) ?? lastTool.flatMap { button(for: $0) } ?? buttons.last
+    }
+
     @objc private func press(_ sender: NSButton) {
-        if let action = buttonActions[sender] { onAction?(action) }
+        guard let action = buttonActions[sender] else { return }
+        if case .tool = action { lastTool = action }
+        onAction?(action)
     }
 
     @objc private func moveItemUp(_ sender: NSButton) {

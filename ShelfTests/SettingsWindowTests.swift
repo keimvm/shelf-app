@@ -11,7 +11,8 @@ final class SettingsWindowTests {
 
     init() {
         shelf = ShelfController(storage: files.storage)
-        settings = SettingsWindow(preferences: Preferences(defaults: defaults.defaults), shelf: shelf, registeredShortcut: { nil })
+        settings = SettingsWindow(preferences: Preferences(defaults: defaults.defaults), shelf: shelf, registeredShortcut: { nil },
+                                  registeredKeyboardShortcut: { nil })
     }
 
     isolated deinit {
@@ -112,6 +113,100 @@ final class SettingsWindowTests {
         #expect(Preferences(defaults: defaults.defaults).shelfHotKey == .shelfDefault)
     }
 
+    /// Stands in for the shortcuts of the system, where a combination can be registered only once.
+    private final class Shortcuts {
+        var taken: [HotKey] = []
+
+        @MainActor func makeHotKey(id: UInt32) -> GlobalHotKey {
+            let globalHotKey = GlobalHotKey(id: id)
+            globalHotKey.claim = { hotKey, _ in
+                guard !self.taken.contains(hotKey) else { return nil }
+                self.taken.append(hotKey)
+                return { self.taken.removeAll { $0 == hotKey } }
+            }
+            return globalHotKey
+        }
+    }
+
+    @Test func bothShortcutsRestWhileOneIsRecordedAndCannotBeTheSame() throws {
+        let preferences = Preferences(defaults: defaults.defaults)
+        let shortcuts = Shortcuts()
+        let hotKeys = [shortcuts.makeHotKey(id: 201), shortcuts.makeHotKey(id: 202)]
+        hotKeys[0].register(preferences.shelfHotKey)
+        let others = NSApp.windows
+        func window(_ title: String) -> NSWindow? {
+            NSApp.windows.first { $0.title == title && $0.isVisible && !others.contains($0) }
+        }
+        func press(_ name: String, in window: NSWindow?) throws {
+            let buttons = try #require(window?.contentView).descendants.compactMap { $0 as? NSButton }
+            try #require(buttons.first { $0.accessibilityLabel() == name || $0.title == name }).performClick(nil)
+        }
+        func record(_ hotKey: HotKey) throws {
+            NSApp.sendEvent(try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: hotKey.modifiers, timestamp: 0,
+                windowNumber: NSApp.keyWindow?.windowNumber ?? 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                isARepeat: false, keyCode: hotKey.keyCode)))
+        }
+        let controller = StatusItemController(preferences: preferences, shelfHotKey: hotKeys[0], keyboardHotKey: hotKeys[1],
+                                              shelf: shelf, updater: AppUpdater())
+        controller.showSettings()
+        let settings = try #require(window("Okineko 設定"))
+        defer { settings.close() }
+        let (display, keyboard) = ("シェルフを表示するショートカット", "キーボード操作のショートカット")
+
+        try press(keyboard, in: settings)
+        #expect(window(keyboard) != nil && window(display) == nil)
+        #expect(shortcuts.taken.isEmpty)
+        try record(.shelfDefault)
+        try press("OK", in: window(keyboard))
+        #expect(window(keyboard) != nil && preferences.keyboardHotKey == nil)
+        let messages = window(keyboard)?.contentView?.descendants.compactMap { ($0 as? NSTextField)?.stringValue }
+        #expect(messages?.contains { $0.contains("は使えません") } == true)
+
+        let chosen = HotKey(keyCode: 40, modifiers: [.control, .option, .command]) // K
+        try record(chosen)
+        try press("OK", in: window(keyboard))
+        #expect(window(keyboard) == nil && preferences.keyboardHotKey == chosen)
+        #expect(shortcuts.taken == [.shelfDefault, chosen])
+
+        // The recorder of the other shortcut takes over, and closing it brings both back.
+        try press(keyboard, in: settings)
+        try press("表示のショートカット", in: settings)
+        #expect(window(keyboard) == nil && window(display) != nil)
+        #expect(shortcuts.taken.isEmpty)
+        try record(chosen)
+        try press("OK", in: window(display))
+        #expect(preferences.shelfHotKey == .shelfDefault)
+        try press("キャンセル", in: window(display))
+        #expect(window(display) == nil && shortcuts.taken == [.shelfDefault, chosen])
+
+        try press(keyboard, in: settings)
+        try press("なしにする", in: window(keyboard))
+        #expect(preferences.keyboardHotKey == nil && shortcuts.taken == [.shelfDefault])
+    }
+
+    @Test func hidingTheShelfDoesNotLeaveTheKeyboardToTheOpenSettings() throws {
+        settings.showWindow(nil)
+        NSApp.deactivate()
+        try #require(settings.window?.isVisible == true && NSApp.keyWindow == nil)
+        shelf.motion.reducesMotion = { true }
+        for endsFirst in [true, false] {
+            shelf.toggleKeyboard(near: .zero)
+            try #require(shelf.viewController?.view.window?.isKeyWindow == true)
+            if endsFirst {
+                shelf.toggleKeyboard(near: .zero)
+                #expect(NSApp.keyWindow == nil)
+            }
+            shelf.hide()
+            #expect(!shelf.isVisible && NSApp.keyWindow == nil)
+        }
+        // Settings that are in use keep the keyboard.
+        shelf.show(near: .zero)
+        settings.showWindow(nil)
+        shelf.hide()
+        #expect(settings.window?.isKeyWindow == true)
+    }
+
     @Test func openingSystemSettingsLowersThePanelEvenWithoutAnAppSwitch() throws {
         settings.showWindow(nil)
         let panel = try #require(settings.window)
@@ -204,7 +299,8 @@ final class SettingsWindowTests {
         #expect(!delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
         #expect(shown().isEmpty)
         delegate.statusItemController = StatusItemController(
-            preferences: Preferences(defaults: defaults.defaults), shelfHotKey: GlobalHotKey(), shelf: shelf, updater: AppUpdater())
+            preferences: Preferences(defaults: defaults.defaults), shelfHotKey: GlobalHotKey(id: 1), keyboardHotKey: GlobalHotKey(id: 2),
+            shelf: shelf, updater: AppUpdater())
         #expect(!delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
         let window = try #require(shown().first)
         #expect(window.isKeyWindow)

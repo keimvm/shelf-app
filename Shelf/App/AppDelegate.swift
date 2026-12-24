@@ -1,5 +1,4 @@
 import AppKit
-import os
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -14,18 +13,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !isHostingTests else { return }
-        let logger = Logger(subsystem: "dev.keimvm.Shelf", category: "app")
+        let log = DiagnosticLog("app")
         let storage: TemporaryStorage
         do {
             storage = try TemporaryStorage()
         } catch {
-            logger.error("Could not claim the shelf directory: \(error.localizedDescription)")
+            log.error("Could not claim the shelf directory", error)
             NSApp.terminate(nil)
             return
         }
         self.storage = storage
         storage.removeAll()
-        logger.info("Launched")
+        log.info("Launched")
 
         let preferences = Preferences()
         NSApp.appearance = preferences.appearance.value
@@ -34,9 +33,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shelf.layout = preferences.shelfLayout
         shelf.toolSettings = preferences.toolSettings
         shelf.hidesWhenEmpty = preferences.hidesWhenEmpty
-        let shelfHotKey = GlobalHotKey()
+        let shelfHotKey = GlobalHotKey(id: 1)
         shelfHotKey.onPress = { shelf.toggle(near: NSEvent.mouseLocation) }
         shelfHotKey.register(preferences.shelfHotKey)
+        let keyboardHotKey = GlobalHotKey(id: 2)
+        keyboardHotKey.onPress = { shelf.toggleKeyboard(near: NSEvent.mouseLocation) }
+        keyboardHotKey.register(preferences.keyboardHotKey)
 
         let dragMonitor = GlobalDragMonitor(sensitivity: { preferences.shakeSensitivity })
         dragMonitor.onShake = { point in shelf.showForDrag(near: point) }
@@ -46,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if preferences.isShakeEnabled { dragMonitor.start() }
 
         let statusItemController = StatusItemController(
-            preferences: preferences, shelfHotKey: shelfHotKey, shelf: shelf, updater: updater)
+            preferences: preferences, shelfHotKey: shelfHotKey, keyboardHotKey: keyboardHotKey, shelf: shelf, updater: updater)
         statusItemController.onShakeChanged = { enabled in
             enabled ? dragMonitor.start() : dragMonitor.stop()
         }

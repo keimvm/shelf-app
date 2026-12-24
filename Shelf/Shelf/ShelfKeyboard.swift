@@ -1,0 +1,212 @@
+import AppKit
+import Carbon.HIToolbox
+
+/// What a key does while the shelf has the keyboard (F30). ⌘A and ⌘V come to `ShelfDropView`.
+enum ShelfKey {
+    case previousCard, nextCard, previousControl, nextControl
+    case pick, look, menu, leave
+
+    init?(_ event: NSEvent) {
+        let code = Int(event.keyCode)
+        var modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift, .function])
+        // The arrow keys report fn by themselves.
+        if code == kVK_LeftArrow || code == kVK_RightArrow { modifiers.remove(.function) }
+        switch (code, modifiers) {
+        case (kVK_LeftArrow, []): self = .previousCard
+        case (kVK_RightArrow, []): self = .nextCard
+        case (kVK_Tab, .shift): self = .previousControl
+        case (kVK_Tab, []): self = .nextControl
+        case (kVK_Return, []), (kVK_ANSI_KeypadEnter, []): self = .pick
+        case (kVK_Return, .control): self = .menu
+        case (kVK_Space, []): self = .look
+        case (kVK_Escape, []): self = .leave
+        default: return nil
+        }
+    }
+
+    /// Whether holding the key down goes on.
+    var repeats: Bool {
+        switch self {
+        case .previousCard, .nextCard, .previousControl, .nextControl: true
+        case .pick, .look, .menu, .leave: false
+        }
+    }
+}
+
+/// The card or the button that the keys act on. A card keeps the mark while the items around it come and go.
+struct ShelfFocus {
+    private(set) var card: ShelfItem.ID?
+    private(set) weak var button: ShelfButton?
+    /// A click says by itself what it was about, so it only leaves the place where the keys go on.
+    private(set) var isShown = false
+    private var order: [ShelfItem.ID] = []
+
+    mutating func mark(_ id: ShelfItem.ID?) {
+        card = id
+        button = nil
+        isShown = true
+    }
+
+    mutating func mark(_ button: ShelfButton) {
+        self.button = button
+        isShown = true
+    }
+
+    mutating func remember(_ id: ShelfItem.ID) {
+        card = id
+        hide()
+    }
+
+    mutating func hide() {
+        button = nil
+        isShown = false
+    }
+
+    /// The mark of an item that was taken off goes to the one now in its place, or to the last one.
+    mutating func follow(_ ids: [ShelfItem.ID]) {
+        defer { order = ids }
+        guard let card, !ids.contains(card) else { return }
+        let remaining = Set(ids)
+        let index = order.firstIndex(of: card) ?? order.endIndex
+        self.card = order[index...].first(where: remaining.contains) ?? order[..<index].last(where: remaining.contains)
+    }
+}
+
+/// Working on the shelf with the keys alone (F30). The first responder stays the view controller. Taking turns among the
+/// controls is up to the shelf, as AppKit leaves buttons out unless keyboard navigation is on in System Settings.
+extension ShelfViewController {
+    /// Takes the keyboard and marks a card that is in view.
+    func startKeyboard() {
+        takeKeyboard()
+        guard view.window?.isKeyWindow == true else { return }
+        view.layoutSubtreeIfNeeded()
+        let shown = cardsInView
+        focus.mark(shown.first { $0 == focus.card } ?? shown.first)
+        settleFocus()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard view.window?.isKeyWindow == true, let key = ShelfKey(event) else { return super.keyDown(with: event) }
+        guard key.repeats || !event.isARepeat else { return }
+        if !perform(key) { super.keyDown(with: event) }
+        settleFocus()
+    }
+
+    /// The context menu key of macOS 15 and later. It is ⌃Return unless the user chose another one.
+    @available(macOS 15.0, *)
+    override func showContextMenuForSelection(_ sender: Any?) {
+        if !showCardMenu() { super.showContextMenuForSelection(sender) }
+    }
+
+    private func perform(_ key: ShelfKey) -> Bool {
+        switch key {
+        case .previousCard: moveCard(by: -1)
+        case .nextCard: moveCard(by: 1)
+        case .previousControl: moveControl(by: -1)
+        case .nextControl: moveControl(by: 1)
+        case .pick:
+            if press() { return true }
+            guard let markedCard else { return false }
+            select(markedCard, command: true)
+        case .look:
+            if !press() { look() }
+        case .menu:
+            return showCardMenu()
+        case .leave:
+            if let quickLookPanel {
+                quickLookPanel.close()
+            } else if tools.button(for: .cancel) != nil {
+                perform(.cancel)
+            } else {
+                (view.window as? ShelfPanel)?.releaseKeyboard()
+            }
+        }
+        return true
+    }
+
+    private var cardsInView: [ShelfItem.ID] { strip.indexesInView.map { shelf.items[$0].id } }
+
+    /// The card with the mark, while the keys act on the cards.
+    var markedCard: ShelfItem.ID? { focus.isShown && focus.button == nil ? focus.card : nil }
+
+    /// In the order they are read: below the cards, then above them.
+    private var controls: [ShelfButton] {
+        tools.buttons + [hideButton, pasteButton, undoButton].filter(\.canBePressed)
+    }
+
+    private func moveCard(by step: Int) {
+        let ids = shelf.items.map(\.id)
+        let next = focus.card.flatMap(ids.firstIndex).map { min(max(0, $0 + step), ids.count - 1) }
+        guard let index = next ?? ids.firstIndex(where: { $0 == cardsInView.first }) else { return }
+        strip.reveal(at: index)
+        focus.mark(ids[index])
+    }
+
+    private func moveControl(by step: Int) {
+        let controls = controls
+        // The cards are one stop, before the first button.
+        let cards = shelf.items.isEmpty ? 0 : 1
+        let count = controls.count + cards
+        let current = focus.button.flatMap(controls.firstIndex).map { $0 + cards } ?? (cards == 0 && step > 0 ? -1 : 0)
+        let next = (current + step + count) % count
+        if next < cards {
+            focus.mark(focus.card ?? cardsInView.first)
+        } else {
+            let button = controls[next - cards]
+            button.scrollToVisible(button.bounds)
+            focus.mark(button)
+        }
+    }
+
+    private func press() -> Bool {
+        guard focus.isShown, let button = focus.button, controls.contains(button) else { return false }
+        button.performClick(nil)
+        return true
+    }
+
+    private func look() {
+        let id = markedCard ?? quickLookPanel?.item.id ?? (selectedIDs.count == 1 ? selectedIDs[0] : nil)
+        if let id, shelf.items.first(where: { $0.id == id })?.canQuickLook == true {
+            toggleQuickLook(id)
+        } else {
+            quickLookPanel?.close()
+        }
+    }
+
+    private func showCardMenu() -> Bool {
+        guard let markedCard, let index = shelf.items.firstIndex(where: { $0.id == markedCard }) else { return false }
+        strip.reveal(at: index)
+        guard let card = cell(for: markedCard)?.view, let menu = menu(for: markedCard) else { return false }
+        popUpMenu(menu, card)
+        return true
+    }
+
+    /// Puts the focus on something that is there, after the keys or the items have changed what the shelf shows.
+    func settleFocus() {
+        focus.follow(shelf.items.map(\.id))
+        guard focus.isShown else { return }
+        if let button = focus.button, controls.contains(button) { return }
+        if let card = focus.card ?? cardsInView.first { focus.mark(card) } else { focus.mark(pasteButton) }
+    }
+
+    private func cell(for id: ShelfItem.ID) -> ShelfItemView? {
+        collectionView.visibleItems().lazy.compactMap { $0 as? ShelfItemView }.first { $0.item?.id == id }
+    }
+
+    /// What the keys act on, for VoiceOver.
+    var focusedElement: NSView? {
+        focus.isShown ? focus.button ?? focus.card.flatMap(cell)?.view : nil
+    }
+
+    func showFocus() {
+        for case let cell as ShelfItemView in collectionView.visibleItems() {
+            cell.isMarked = markedCard != nil && cell.item?.id == markedCard
+        }
+        focusedButton = focus.isShown ? focus.button : nil
+        if let focusedElement { NSAccessibility.post(element: focusedElement, notification: .focusedUIElementChanged) }
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        if notification.object as? NSWindow === view.window { focus.hide() }
+    }
+}

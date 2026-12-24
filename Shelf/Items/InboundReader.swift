@@ -1,5 +1,4 @@
 import AppKit
-import os
 
 @MainActor
 protocol ShelfClipboard {
@@ -134,7 +133,7 @@ final class InboundReader {
         queue.qualityOfService = .userInitiated
         return queue
     }()
-    nonisolated private static let log = Logger(subsystem: "dev.keimvm.Shelf", category: "inbound")
+    nonisolated private static let log = DiagnosticLog("inbound")
 
     func readPaste(_ pasteboard: any ShelfClipboard) -> Result<ShelfItem, PasteError> {
         guard let items = pasteboard.pasteboardItems else { return .failure(.unavailable) }
@@ -225,7 +224,7 @@ final class InboundReader {
         do {
             destination = try storage.makeFolder(receiving: true)
         } catch {
-            Self.logFailure("Could not create promise folder", error)
+            Self.log.error("Could not create promise folder", error)
             onSaveFailure(WriteFailure(error))
             return false
         }
@@ -273,7 +272,7 @@ final class InboundReader {
             }
             guard file.identity != nil else { throw CocoaError(.fileReadNoSuchFile) }
         } catch {
-            Self.logFailure("Promised file failed", error)
+            Self.log.error("Promised file failed", error)
             // The source writes into the shelf's folder, so a full disk is the only cause it shares with the shelf.
             return .failure(.init(cause: WriteFailure(error) == .full ? .notSaved(.full) : .notReceived))
         }
@@ -281,15 +280,9 @@ final class InboundReader {
             try storage.record(file)
             return .success(file)
         } catch {
-            Self.logFailure("Could not record promised file", error)
+            Self.log.error("Could not record promised file", error)
             return .failure(.init(cause: .notSaved(WriteFailure(error)), name: file.url.lastPathComponent))
         }
-    }
-
-    /// The description of an error can contain a file name, so the log gets only its code.
-    private static func logFailure(_ message: StaticString, _ error: any Error) {
-        let error = error as NSError
-        log.error("\(message, privacy: .public): \(error.domain, privacy: .public) \(error.code)")
     }
 
     private func writeText(_ text: String) -> Result<ShelfItem, WriteFailure> {
@@ -298,7 +291,7 @@ final class InboundReader {
             file.cardPreview = String(text.prefix(256)).trimmingCharacters(in: .whitespacesAndNewlines)
             return .success(.generated(file, .text))
         } catch {
-            Self.logFailure("Could not write text", error)
+            Self.log.error("Could not write text", error)
             return .failure(WriteFailure(error))
         }
     }
@@ -311,7 +304,7 @@ final class InboundReader {
             file.cardPreview = webURL.host()
             return .success(.generated(file, .webURL))
         } catch {
-            Self.logFailure("Could not write webloc", error)
+            Self.log.error("Could not write webloc", error)
             return .failure(WriteFailure(error))
         }
     }

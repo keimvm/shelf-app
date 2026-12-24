@@ -51,6 +51,45 @@ struct HotKeyTests {
         #expect(Preferences(defaults: defaults).shelfHotKey == nil)
     }
 
+    @Test func thereIsNoKeyboardShortcutUntilOneIsChosen() {
+        let defaults = settings.defaults
+        #expect(Preferences(defaults: defaults).keyboardHotKey == nil)
+        let chosen = HotKey(keyCode: UInt16(kVK_ANSI_K), modifiers: [.control, .option, .command])
+        Preferences(defaults: defaults).keyboardHotKey = chosen
+        #expect(Preferences(defaults: defaults).keyboardHotKey == chosen)
+        #expect(Preferences(defaults: defaults).shelfHotKey == .shelfDefault)
+        Preferences(defaults: defaults).keyboardHotKey = nil
+        #expect(Preferences(defaults: defaults).keyboardHotKey == nil)
+        defaults.set(["keyCode": kVK_ANSI_N, "modifiers": 0], forKey: "keyboardHotKey")
+        #expect(Preferences(defaults: defaults).keyboardHotKey == nil)
+    }
+
+    /// Sends what the system sends for a registered shortcut. Nothing is registered.
+    private func press(_ id: UInt32, signature: OSType = 0x5368_6C66) throws -> OSStatus {
+        var event: EventRef?
+        try #require(CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), 0, 0, &event) == noErr)
+        defer { ReleaseEvent(event) }
+        var pressed = EventHotKeyID(signature: signature, id: id)
+        try #require(SetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                                       MemoryLayout<EventHotKeyID>.size, &pressed) == noErr)
+        return SendEventToEventTarget(event, GetApplicationEventTarget())
+    }
+
+    @Test func eachShortcutAnswersOnlyToItself() throws {
+        var presses: [UInt32] = []
+        var hotKeys = [UInt32(101), 102].map { GlobalHotKey(id: $0) }
+        for (id, hotKey) in zip([UInt32(101), 102], hotKeys) { hotKey.onPress = { presses.append(id) } }
+        #expect(try press(101) == noErr)
+        #expect(try press(102) == noErr)
+        #expect(presses == [101, 102])
+        #expect(try press(103) == OSStatus(eventNotHandledErr))
+        #expect(try press(101, signature: 0) == OSStatus(eventNotHandledErr))
+        hotKeys.removeFirst()
+        #expect(try press(101) == OSStatus(eventNotHandledErr))
+        #expect(try press(102) == noErr)
+        #expect(presses == [101, 102, 102])
+    }
+
     @Test func shortcutChosenInVersion01CarriesOver() {
         let defaults = settings.defaults
         defaults.set(["keyCode": kVK_F6, "modifiers": 0], forKey: "newShelfHotKey")

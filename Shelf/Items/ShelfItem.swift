@@ -102,11 +102,13 @@ enum ShelfItem: Identifiable, Equatable, Sendable {
         }
     }
 
-    /// For logs; contains no user data.
-    var kindDescription: String {
+    /// The kind only. The extension is part of the file's name and stays out of the log.
+    var logName: StaticString {
         switch self {
         case .file: "file"
-        case .generated(_, let kind): "\(kind)"
+        case .generated(_, .promise): "promise"
+        case .generated(_, .text): "text"
+        case .generated(_, .webURL): "webURL"
         }
     }
 }

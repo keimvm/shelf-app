@@ -14,6 +14,7 @@ final class ShelfCardPreview: NSView {
     private var format = ""
     private var icon: NSImage?
     var selectionWidth: CGFloat? { didSet { needsDisplay = true } }
+    var isMarked = false { didSet { if isMarked != oldValue { needsDisplay = true } } }
 
     var dragThumbnail: NSImage? {
         switch cover {
@@ -102,6 +103,8 @@ final class ShelfCardPreview: NSView {
         drawCover()
         (increasesContrast ? NSColor.shelfLine : .white.withAlphaComponent(0.32)).setStroke()
         outline.stroke()
+        // Inside the ring of a selected card, so that both can be seen at once.
+        if isMarked { ShelfFace.drawFocus(in: card, radius: 18) }
     }
 
     private func drawCover() {

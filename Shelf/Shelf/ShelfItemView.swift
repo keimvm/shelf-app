@@ -33,12 +33,18 @@ final class ShelfItemView: NSCollectionViewItem {
     }
 
     var showsSelection: Bool { selectionNumber != nil }
+    /// The keys act on the card (F30).
+    var isMarked: Bool {
+        get { preview.isMarked }
+        set { preview.isMarked = newValue }
+    }
     var dragThumbnail: NSImage? { preview.dragThumbnail }
 
     var selectionNumber: Int? {
         didSet {
             if oldValue != nil, !showsSelection { container.cancelPress() }
             container.setAccessibilitySelected(showsSelection)
+            container.setAccessibilityValue(selectionNumber.map { "選択順 \($0)" })
             let action = showsSelection ? "選択から外す" : "選択に追加"
             number.toolTip = action
             number.setAccessibilityLabel("\(label) を\(action)")
@@ -256,6 +262,7 @@ final class ShelfItemView: NSCollectionViewItem {
         number.layer?.removeAnimation(forKey: "order")
         selectionNumber = nil
         isHovered = false
+        isMarked = false
     }
 
     @objc private func toggle() {
