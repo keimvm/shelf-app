@@ -12,6 +12,9 @@ final class GlobalDragMonitor {
         case down, dragged, up
     }
 
+    /// Called when something has been picked up in another app.
+    var onExternalDrag: (() -> Void)?
+
     /// Called with the cursor position (global, bottom-left origin) when a shake completes.
     var onShake: ((CGPoint) -> Void)?
 
@@ -113,6 +116,7 @@ final class GlobalDragMonitor {
             guard dragChangeCount() != count else { return }
             press?.source = .external
             log.debug("External drag began")
+            onExternalDrag?()
         case .external: break
         }
         guard isOverShelf?(point) != true, press?.detector.add(point, at: time) == true,

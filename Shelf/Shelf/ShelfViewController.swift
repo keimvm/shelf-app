@@ -31,6 +31,13 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     var onDrop: (() -> Void)?
     /// Called after a successful drop, including the start of a File Promise.
     var onAcceptedDrop: (() -> Void)?
+    /// Whether the items of another cat can come here, and what takes them (F37).
+    var acceptsItems: ([ShelfItem.ID]) -> Bool = { _ in false }
+    var onItems: (([ShelfItem.ID]) -> Bool)?
+    /// The cats that items can go to, by their names.
+    var otherCats: () -> [(name: String, take: ([ShelfItem.ID]) -> Void)] = { [] }
+    /// Called when a drag of items has begun.
+    var onGrab: (() -> Void)?
     /// Called with the next (1) or the previous (-1) cat to use (F33).
     var onSwitch: ((Int) -> Void)?
     /// Called with what was done, to show it on the cat beside the one in use as well.
@@ -269,8 +276,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             background.embed(material)
         }
 
-        dropView.onDrop = { [weak self] in self?.receive($0) ?? false }
-        pocket.onDrop = { [weak self] in self?.receive($0) ?? false }
+        takeDrops(on: dropView)
+        takeDrops(on: pocket)
         pocket.onPress = { [weak self] in self?.onPocketPress?() }
         pocket.onUndo = { [weak self] in self?.onUndo?() }
         pocket.papers.onDragOut = { [weak self] event in
@@ -404,6 +411,12 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         reload()
     }
 
+    private func takeDrops(on target: DropTargetView) {
+        target.onDrop = { [weak self] in self?.receive($0) ?? false }
+        target.acceptsItems = { [weak self] in self?.acceptsItems($0) ?? false }
+        target.onItems = { [weak self] in self?.onItems?($0) ?? false }
+    }
+
     /// Takes a drop on the shelf or on a picture of its cat.
     func receive(_ pasteboard: NSPasteboard) -> Bool {
         onDrop?()
@@ -431,7 +444,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             oldValue?.removeFromSuperview()
             if let cover {
                 endInteraction()
-                cover.onDrop = { [weak self] in self?.receive($0) ?? false }
+                takeDrops(on: cover)
                 view.embed(cover)
             }
             onCover?()
@@ -661,6 +674,12 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             pocket.confirm("追加済み")
             onConfirm?("追加済み")
         }
+    }
+
+    /// Tells what has come from another cat (F37).
+    func confirmMove(_ result: Shelf.AppendResult) {
+        beginOperation()
+        confirm(result, done: "移動")
     }
 
     func confirmUndo(count: Int, at index: Int) {
@@ -1022,9 +1041,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         // The setting at the start determines what happens when this drag ends.
         let keeps = keepsItems
         if !keeps { onOffer?(available) }
-        beginDrag(draggingItems, preview: preview, from: source, event: event) { [weak self] operation in
+        beginDrag(draggingItems, ids: available.map(\.id), preview: preview, from: source, event: event) { [weak self] operation in
             if !operation.isEmpty { self?.finishTakingOut(available, keeping: keeps) }
         }
+        onGrab?()
         log.info("Drag out began", available.map(\.logName))
     }
 
@@ -1043,8 +1063,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         if !left.isEmpty { failure = ShelfNotice(unconfirmed: left.map(\.name)) }
     }
 
-    private func beginDrag(_ items: [NSDraggingItem], preview: ShelfDragPreview, from sourceView: NSView, event: NSEvent,
-                           onEnd: @escaping (NSDragOperation) -> Void) {
+    private func beginDrag(_ items: [NSDraggingItem], ids: [ShelfItem.ID] = [], preview: ShelfDragPreview, from sourceView: NSView,
+                           event: NSEvent, onEnd: @escaping (NSDragOperation) -> Void) {
         let image = preview.image()
         let point = sourceView.convert(event.locationInWindow, from: nil)
         let grip = ShelfDragPreview.grip(in: image.size)
@@ -1052,7 +1072,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         for (index, item) in items.enumerated() {
             item.setDraggingFrame(frame, contents: index == 0 ? image : nil)
         }
-        let source = ShelfDragSource(announcement: preview.announcement) { [weak self] source, operation in
+        let source = ShelfDragSource(announcement: preview.announcement, ids: ids) { [weak self] source, operation in
             if self?.dragSource === source { self?.dragSource = nil }
             self?.log.info("Drag out ended with operation", operation.rawValue)
             onEnd(operation)
@@ -1077,11 +1097,30 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             menu.addItem(preview)
         }
         menu.addItem(reveal)
+        if let move = makeMoveItem(for: item) { menu.addItem(move) }
         menu.addItem(ActionMenuItem(title: "シェルフから外す") { [weak self] in self?.onRemove?([id]) })
         menu.addItem(.separator())
         if !isWorkspace { menu.addItem(makeKeepItem()) }
         menu.addItem(makeClearItem())
         return menu
+    }
+
+    /// Moves what a drag from the card would take (F37). It is also the way without a pointer.
+    private func makeMoveItem(for item: ShelfItem) -> NSMenuItem? {
+        let cats = otherCats()
+        guard !cats.isEmpty else { return nil }
+        let ids = dragTarget(from: item.id).ids
+        let move = NSMenuItem(title: ids.count > 1 ? "選択分\(ids.count)件を別の作業場に移す" : "別の作業場に移す", action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        for cat in cats {
+            menu.addItem(ActionMenuItem(title: cat.name) { [weak self] in
+                self?.dismissNotices()
+                cat.take(ids)
+            })
+        }
+        move.submenu = menu
+        move.isEnabled = ids.count > 1 || item.generatedFile?.isAvailable != false
+        return move
     }
 
     /// The menu of the shelf outside its items (F14).

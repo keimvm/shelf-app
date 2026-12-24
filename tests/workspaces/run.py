@@ -128,6 +128,12 @@ with running(update, "wake") as shown:
 with running(update, "undo", originals / "そのまま.txt") as shown:
     check("取り消し待ちの原本も箱に入れると読めない", shown["couldReadWhileResting"], False)
     check("起こして元に戻すと原本を再び読める", contents(shown)[first], after)
+moved = [("見積.txt", None, "見積")] + note + after[:-1] + [("メモ 2.txt", None, "メモ")]
+with running(update, "move", crash=True) as shown:
+    check("手元を経て別の作業場に移す", contents(shown), {"手元": [], second: moved, first: []})
+    check("移した一時ファイルは元の作業場から消える", [file.name for file in folders[first].rglob("*") if file.is_file()], [])
+with running(update, "show") as shown:
+    check("移した直後に強制終了しても移した先で読める", contents(shown), {"手元": [], second: moved, first: []})
 with running(update, "forget") as shown:
     check("なくす", list(contents(shown)), ["手元"])
 check("なくした作業場のフォルダ", [str(folders[name]) for name in (first, second) if folders[name].exists()], [])

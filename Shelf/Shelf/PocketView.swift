@@ -65,6 +65,15 @@ final class PocketView: DropTargetView {
         }
     }
 
+    /// Whether the cat looks out from behind the one in use. Only its face shows then, and that there is something to read.
+    var isBehind = false {
+        didSet {
+            guard isBehind != oldValue else { return }
+            updateParts()
+            updateLabel()
+        }
+    }
+
     init(coat: Coat = .kuro, isSmall: Bool = false) {
         self.isSmall = isSmall
         scale = isSmall ? Self.smallScale : 1
@@ -107,7 +116,14 @@ final class PocketView: DropTargetView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    override var isTargeted: Bool { didSet { face.isTargeted = isTargeted } }
+    /// Called when a drag that can be dropped here comes over the cat.
+    var onTargeted: (() -> Void)?
+    override var isTargeted: Bool {
+        didSet {
+            face.isTargeted = isTargeted
+            if isTargeted, !oldValue { onTargeted?() }
+        }
+    }
     override var menu: NSMenu? { didSet { face.menu = menu } }
 
     // MARK: What it holds
@@ -181,14 +197,14 @@ final class PocketView: DropTargetView {
     }
 
     private func updateParts() {
-        papers.isHidden = isOpen || sheets.isEmpty
+        papers.isHidden = isOpen || sheets.isEmpty || isBehind
         let text = confirmation.isEmpty ? reception : confirmation
-        message.isHidden = isOpen || text.isEmpty
+        message.isHidden = isOpen || text.isEmpty || isBehind
         label.stringValue = text
         symbol.isHidden = confirmation.isEmpty
         progress.isHidden = !confirmation.isEmpty
         undoButton.isHidden = isOpen || undoCount == 0 || !message.isHidden
-        face.showsBell = message.isHidden && undoButton.isHidden
+        face.showsBell = message.isHidden && undoButton.isHidden && (!isBehind || face.hasProblem)
     }
 
     @objc private func undo(_ sender: NSButton) { onUndo?() }
@@ -196,7 +212,8 @@ final class PocketView: DropTargetView {
     private func updateLabel() {
         let count = face.count
         let action = isOpen ? "クリックでたたむ" : "クリックで開く"
-        face.toolTip = [action, dragHint].filter { !$0.isEmpty }.joined(separator: "。")
+        // There is no tag to tell the name of a cat that looks out from behind.
+        face.toolTip = (isBehind ? [title, action] : [action, dragHint]).filter { !$0.isEmpty }.joined(separator: "。")
         face.setAccessibilityLabel("\(title)、\(count == 0 ? "空" : "\(count)件")")
         face.setAccessibilityHelp(action + (keepsItems ? "。渡した項目は残ります" : "") + (face.hasProblem ? "。確認が必要なことがあります" : ""))
         face.setAccessibilityExpanded(isOpen)

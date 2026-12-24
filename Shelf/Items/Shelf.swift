@@ -194,16 +194,18 @@ private final class PendingAccess: Sendable {
         return items.firstIndex { $0.id == restored.first?.id } ?? 0
     }
 
-    /// Takes over what another shelf gave up, with the access to the originals. `copies` replace files of this app.
-    func adopt(_ removal: Removal, replacing copies: [ShelfItem.ID: GeneratedFile]) {
+    /// Takes over what another shelf gave up, with the access to the originals. `newItems` are the same items in the order
+    /// to add them, with files of this app that belong here. An original that is here already stays one item.
+    func adopt(_ removal: Removal, as newItems: [ShelfItem]) -> AppendResult {
         accessedURLs.merge(removal.accessedURLs) { current, _ in current }
         removal.accessedURLs.removeAll()
-        items += removal.items.map { item in
-            guard case .generated(let file, let kind) = item, let copy = copies[file.id] else { return item }
-            return .generated(copy, kind)
+        let result = append(newItems)
+        let added = Set(items.map(\.id))
+        for item in newItems where !added.contains(item.id) {
+            accessedURLs.removeValue(forKey: item.id)?.stopAccessingSecurityScopedResource()
         }
-        onChange?()
         for case .file(let reference) in items where removal.opened.contains(reference.id) { observeSaves(of: reference) }
+        return result
     }
 
     /// Puts back the items of an earlier run (F34). It does not wait for the originals, which are looked for meanwhile.

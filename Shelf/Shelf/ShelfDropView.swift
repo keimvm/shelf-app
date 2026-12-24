@@ -4,6 +4,10 @@ import AppKit
 class DropTargetView: NSView {
     /// Handles a drop. Returns whether anything was accepted.
     var onDrop: ((NSPasteboard) -> Bool)?
+    /// Whether items of another shelf of this app can come here (F37).
+    var acceptsItems: ([ShelfItem.ID]) -> Bool = { _ in false }
+    /// Takes them. Returns whether any came.
+    var onItems: (([ShelfItem.ID]) -> Bool)?
     /// Called once for each ⌘V, which arrives only while the shelf is the key window.
     var onPaste: (() -> Void)?
     /// The same for ⌘A.
@@ -50,7 +54,7 @@ class DropTargetView: NSView {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        let operation = Self.operation(for: sender)
+        let operation = operation(for: sender)
         guard !operation.isEmpty else {
             resetDrag()
             return []
@@ -62,7 +66,7 @@ class DropTargetView: NSView {
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        Self.operation(for: sender)
+        operation(for: sender)
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
@@ -86,13 +90,18 @@ class DropTargetView: NSView {
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         resetDrag()
-        return onDrop?(sender.draggingPasteboard) ?? false
+        guard let source = sender.draggingSource as? ShelfDragSource else { return onDrop?(sender.draggingPasteboard) ?? false }
+        source.wentToCat = onItems?(source.ids) ?? false
+        return source.wentToCat
     }
 
-    /// `.copy` when offered, else `.generic` (Finder offers only that; verification.md K4). Drags that
-    /// start in this app are refused (verification.md K3).
-    private static func operation(for info: NSDraggingInfo) -> NSDragOperation {
-        guard info.draggingSource == nil else { return [] }
+    /// `.copy` when offered, else `.generic` (Finder offers only that; verification.md K4). Of the drags that start in this
+    /// app (verification.md K3), only items of another cat are taken.
+    private func operation(for info: NSDraggingInfo) -> NSDragOperation {
+        guard info.draggingSource == nil else {
+            guard let ids = (info.draggingSource as? ShelfDragSource)?.ids, !ids.isEmpty, acceptsItems(ids) else { return [] }
+            return .private
+        }
         let mask = info.draggingSourceOperationMask
         if mask.contains(.copy) { return .copy }
         if mask.contains(.generic) { return .generic }

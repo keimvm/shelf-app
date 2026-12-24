@@ -76,6 +76,13 @@ enum Workspaces {
             controller.wake(cat.id)
             controller.undoRemoval()
         case "wake": controller.wake(controller.resting[0].workspace.id)
+        case "move":
+            // By way of the hand, where nothing is written down.
+            let source = controller.current
+            for (from, to) in [(source, controller.hand), (controller.hand, controller.cats[1])] {
+                guard controller.move(from.shelf.items.map(\.id), to: to), from.shelf.items.isEmpty
+                else { fatalError("\(from.name) から \(to.name) へ移せません") }
+            }
         case "forget":
             for cat in controller.cats.dropFirst() {
                 controller.clear(cat)

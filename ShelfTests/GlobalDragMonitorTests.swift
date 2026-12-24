@@ -173,6 +173,20 @@ struct GlobalDragMonitorTests {
         #expect(shakes().isEmpty)
     }
 
+    /// It does not take a shake to tell the cats that something is on its way.
+    @Test func reportsOnceThatSomethingWasPickedUpElsewhere() {
+        let (monitor, _) = makeMonitor()
+        var count = 0
+        monitor.onExternalDrag = { count += 1 }
+        press(monitor, changePasteboardAfter: nil)
+        press(monitor, inThisApp: true)
+        #expect(count == 0)
+        press(monitor)
+        #expect(count == 1)
+        press(monitor)
+        #expect(count == 2)
+    }
+
     @Test func reportsWhereAShakenDragEnds() {
         let (monitor, shakes) = makeMonitor()
         var ends: [CGPoint] = []
