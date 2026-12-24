@@ -8,6 +8,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private static let footerInset: CGFloat = 17
     private static let footerGap: CGFloat = 6
     private static let hideButtonWidth: CGFloat = 30
+    private static let keepButtonWidth: CGFloat = 32
+    private static let keepTitle = "渡しても残す"
     private static let noticeInset = ShelfLayout.inset + 8
 
     /// Called when the hide button is clicked.
@@ -16,8 +18,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     var onPocketPress: (() -> Void)?
     /// Called when there is something to read that only the open shelf can show.
     var onNeedsRoom: (() -> Void)?
-    /// Called with the items of a drag before it starts.
+    /// Starts tracking file use for a drag that will remove its cards.
     var onOffer: (([ShelfItem]) -> Void)?
+    /// Called with the items of an accepted drag that stay on the shelf.
+    var onKeep: (([ShelfItem]) -> Void)?
     var onTakeOut: (([ShelfItem.ID]) -> Void)?
     var onRemove: (([ShelfItem.ID]) -> Void)?
     /// Called when the user empties the shelf through a menu (F14).
@@ -32,6 +36,13 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             // Items can also be taken off from the menu bar.
             if undoCount > 0 { beginOperation() }
             updateUndoButton()
+        }
+    }
+    /// Items stay on the shelf when a drag delivers them, so that they can go to several places. It ends with the app.
+    var keepsItems = false {
+        didSet {
+            guard keepsItems != oldValue, isViewLoaded else { return }
+            updateToolbar()
         }
     }
     var onSizeChange: (() -> Void)?
@@ -175,6 +186,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private let emptyState = EmptyStateView()
     private(set) lazy var pasteButton = ShelfButton("ペースト", symbol: "list.clipboard", radius: 16,
                                                     target: self, action: #selector(pasteItem(_:)))
+    private(set) lazy var keepButton = ShelfButton("", symbol: "pin", radius: 16, target: self, action: #selector(toggleKeep(_:)))
+    private lazy var footerStartsAtKeep = footer.content.leadingAnchor.constraint(
+        greaterThanOrEqualTo: keepButton.trailingAnchor, constant: Self.footerGap)
     private(set) lazy var selectAllButton = ShelfButton("全選択", radius: 16, target: self, action: #selector(toggleSelectAll(_:)))
     private lazy var footerEndsAtSelectAll = footer.content.trailingAnchor.constraint(
         lessThanOrEqualTo: selectAllButton.leadingAnchor, constant: -Self.footerGap)
@@ -282,6 +296,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
         pasteButton.toolTip = "テキストか Web リンクを1件追加（⌘V）"
 
+        keepButton.isSwitch = true
+        keepButton.setAccessibilityLabel(Self.keepTitle)
+
         emptyState.orientation = .vertical
         emptyState.alignment = .centerX
         emptyState.spacing = 6
@@ -295,7 +312,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
         footer.addUndo(undoButton)
 
-        foreground = [dropView, footer, hideButton, pasteButton, selectAllButton]
+        foreground = [dropView, footer, hideButton, pasteButton, keepButton, selectAllButton]
         for subview in foreground {
             subview.translatesAutoresizingMaskIntoConstraints = false
             background.addSubview(subview)
@@ -330,6 +347,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
             pasteButton.leadingAnchor.constraint(equalTo: hideButton.trailingAnchor, constant: 6),
             pasteButton.centerYAnchor.constraint(equalTo: hideButton.centerYAnchor),
+
+            keepButton.leadingAnchor.constraint(equalTo: pasteButton.trailingAnchor, constant: 6),
+            keepButton.widthAnchor.constraint(equalToConstant: Self.keepButtonWidth),
+            keepButton.heightAnchor.constraint(equalToConstant: 32),
+            keepButton.centerYAnchor.constraint(equalTo: hideButton.centerYAnchor),
 
             selectAllButton.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -Self.footerInset),
             selectAllButton.centerYAnchor.constraint(equalTo: hideButton.centerYAnchor),
@@ -511,6 +533,13 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     private func updateToolbar() {
         pasteButton.imagePosition = shelfLayout.narrowTools ? .imageOnly : .imageLeading
+        // The menu and the pin on the bell work even where the button will not fit.
+        keepButton.isHidden = shelfLayout.compactTools
+        footerStartsAtKeep.isActive = !keepButton.isHidden
+        keepButton.isOn = keepsItems
+        keepButton.image = NSImage(systemSymbolName: keepsItems ? "pin.fill" : "pin", accessibilityDescription: nil)
+        keepButton.toolTip = keepsItems ? "渡しても残す：オン（渡した項目はシェルフに残ります）" : "渡しても残す：オフ（渡した項目は外れます）"
+        pocket.keepsItems = keepsItems
         let ids = availableIDs
         selectAllButton.isHidden = ids.isEmpty
         let clear = Set(selectedIDs).isSuperset(of: ids)
@@ -518,7 +547,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         selectAllButton.toolTip = clear ? "選択をすべて解除（⌘A）" : "渡せる全\(ids.count)件を一覧順に選択（⌘A）"
         selectAllButton.setAccessibilityLabel(selectAllButton.title)
         footerEndsAtSelectAll.isActive = !selectAllButton.isHidden
-        let start = Self.footerInset + Self.hideButtonWidth + 6 + pasteButton.intrinsicContentSize.width + Self.footerGap
+        let keep = keepButton.isHidden ? 0 : 6 + Self.keepButtonWidth
+        let start = Self.footerInset + Self.hideButtonWidth + 6 + pasteButton.intrinsicContentSize.width + keep + Self.footerGap
         let end = Self.footerInset + (selectAllButton.isHidden ? 0 : selectAllButton.intrinsicContentSize.width + Self.footerGap)
         footer.room = shelfLayout.size.width - start - end
         updateUndoButton()
@@ -940,22 +970,27 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
         let preview = ShelfDragPreview(title: scope.title(count: available.count), detail: first.name.singleLineFilename, papers: papers)
         let draggingItems = available.map { NSDraggingItem(pasteboardWriter: $0.draggingURL) }
-        onOffer?(available)
+        // The setting at the start determines what happens when this drag ends.
+        let keeps = keepsItems
+        if !keeps { onOffer?(available) }
         beginDrag(draggingItems, preview: preview, from: source, event: event) { [weak self] operation in
-            if !operation.isEmpty { self?.finishTakingOut(available) }
+            if !operation.isEmpty { self?.finishTakingOut(available, keeping: keeps) }
         }
         log.info("Drag out began", available.map(\.logName))
     }
 
     /// An original can be deleted, cut off or replaced by a save while it is dragged. The destination may then have got
     /// nothing, so it stays on the shelf.
-    private func finishTakingOut(_ dragged: [ShelfItem]) {
+    private func finishTakingOut(_ dragged: [ShelfItem], keeping keeps: Bool) {
         let byID = shelf.refreshedItems(dragged.map(\.id)).byID
         let remaining = dragged.filter { byID[$0.id] != nil }
         func isUnchanged(_ item: ShelfItem) -> Bool { byID[item.id]?.isAvailable == true && byID[item.id]?.identity == item.identity }
         let taken = remaining.filter(isUnchanged)
         let left = remaining.filter { !isUnchanged($0) }
-        if !taken.isEmpty { onTakeOut?(taken.map(\.id)) }
+        // Whatever became of an item that stays, its receiver can still be reading it.
+        let kept = keeps ? remaining : left
+        if !kept.isEmpty { onKeep?(kept) }
+        if !keeps, !taken.isEmpty { onTakeOut?(taken.map(\.id)) }
         if !left.isEmpty { failure = ShelfNotice(unconfirmed: left.map(\.name)) }
     }
 
@@ -995,6 +1030,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         menu.addItem(reveal)
         menu.addItem(ActionMenuItem(title: "シェルフから外す") { [weak self] in self?.onRemove?([id]) })
         menu.addItem(.separator())
+        menu.addItem(makeKeepItem())
         menu.addItem(makeClearItem())
         return menu
     }
@@ -1004,6 +1040,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
+        menu.addItem(makeKeepItem())
         menu.addItem(makeClearItem())
         return menu
     }
@@ -1017,10 +1054,20 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         return menu
     }
 
+    private func makeKeepItem() -> NSMenuItem {
+        let item = ActionMenuItem(title: Self.keepTitle) { [weak self] in self?.keepsItems.toggle() }
+        item.state = keepsItems ? .on : .off
+        return item
+    }
+
     private func makeClearItem() -> NSMenuItem {
         let item = ActionMenuItem(title: "シェルフを空にする") { [weak self] in self?.onClear?() }
         item.isEnabled = !shelf.items.isEmpty
         return item
+    }
+
+    @objc private func toggleKeep(_ sender: NSButton) {
+        keepsItems.toggle()
     }
 
     @objc private func undo(_ sender: NSButton) {
@@ -1068,6 +1115,7 @@ extension ShelfViewController: NSWindowDelegate {
 
 extension ShelfViewController: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.item(withTitle: Self.keepTitle)?.state = keepsItems ? .on : .off
         menu.items.last?.isEnabled = !shelf.items.isEmpty
     }
 }

@@ -29,6 +29,15 @@ final class PocketView: DropTargetView {
     private var undoCount = 0
     private var availableCount = 0
 
+    /// Items stay here when a drag delivers them. The pin on the bell tells so, with the shelf open or folded.
+    var keepsItems = false {
+        didSet {
+            guard keepsItems != oldValue else { return }
+            face.isPinned = keepsItems
+            updateLabel()
+        }
+    }
+
     /// Whether the shelf is open. The items are there then, along with what there is to tell.
     var isOpen = false {
         didSet {
@@ -163,11 +172,12 @@ final class PocketView: DropTargetView {
         let action = isOpen ? "クリックでたたむ" : "クリックで開く"
         face.toolTip = action + "。ドラッグで動かす"
         face.setAccessibilityLabel("シェルフ、\(count == 0 ? "空" : "\(count)件")")
-        face.setAccessibilityHelp(action + (face.hasProblem ? "。確認が必要なことがあります" : ""))
+        face.setAccessibilityHelp(action + (keepsItems ? "。渡した項目は残ります" : "") + (face.hasProblem ? "。確認が必要なことがあります" : ""))
         face.setAccessibilityExpanded(isOpen)
         let total = "渡せる全\(availableCount)件"
-        papers.toolTip = availableCount == 0 ? "いま渡せる項目がありません" : "ドラッグで\(total)をコピー"
-        papers.setAccessibilityLabel(availableCount == 0 ? "渡せる項目なし" : "ドラッグで\(total)をコピー")
+        papers.toolTip = availableCount == 0 ? "いま渡せる項目がありません"
+            : "ドラッグで\(total)をコピー" + (keepsItems ? "。渡した項目は残ります" : "")
+        papers.setAccessibilityLabel(availableCount == 0 ? "渡せる項目なし" : papers.toolTip)
     }
 
     // MARK: Mouse
@@ -221,6 +231,8 @@ final class CatFaceView: NSView {
     var count = 0 { didSet { if count != oldValue { needsDisplay = true } } }
     /// There is something to read on the shelf.
     var hasProblem = false { didSet { if hasProblem != oldValue { needsDisplay = true } } }
+    /// Items stay when they are handed over.
+    var isPinned = false { didSet { if isPinned != oldValue { needsDisplay = true } } }
     var showsBell = true { didSet { if showsBell != oldValue { needsDisplay = true } } }
     /// A drag is over the cat.
     var isTargeted = false { didSet { if isTargeted != oldValue { needsDisplay = true } } }
@@ -296,9 +308,15 @@ final class CatFaceView: NSView {
     private var bellIsVisible: Bool { showsBell && (count > 0 || hasProblem) }
 
     private var bell: NSRect {
-        let width = max(28, ceil(bellText.size().width) + 14)
+        let width = max(28, ceil(bellText.size().width) + pinWidth + 14)
         return NSRect(x: center.x - width / 2, y: center.y - 66, width: width, height: 28)
     }
+
+    /// The room for the pin before the count. What there is to read comes first.
+    private var pinWidth: CGFloat { isPinned && !hasProblem ? 14 : 0 }
+
+    private static let pin = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold).applying(.init(paletteColors: [color(0x3a2503)])))
 
     private var bellText: NSAttributedString {
         NSAttributedString(string: hasProblem ? "!" : "\(count)", attributes: [
@@ -350,6 +368,10 @@ final class CatFaceView: NSView {
         shape.stroke()
         let text = bellText
         let textSize = text.size()
-        text.draw(at: NSPoint(x: bell.midX - textSize.width / 2, y: bell.midY - textSize.height / 2))
+        let start = bell.midX - (pinWidth + textSize.width) / 2
+        if pinWidth > 0, let pin = Self.pin {
+            pin.draw(in: NSRect(x: start, y: bell.midY - pin.size.height / 2, width: pin.size.width, height: pin.size.height))
+        }
+        text.draw(at: NSPoint(x: start + pinWidth, y: bell.midY - textSize.height / 2))
     }
 }

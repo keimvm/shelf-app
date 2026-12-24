@@ -62,6 +62,8 @@ private enum DirectDrag {
     static let scenarios = [
         Scenario(name: "within30") { try [copy($0[0], at: 20)] },
         Scenario(name: "after45") { try [copy($0[0], at: 45)] },
+        // The sender reads its own copy and removes the card before the receiver starts.
+        Scenario(name: "kept") { try [copy($0[0], at: 120)] },
         Scenario(name: "after150") { try [copy($0[0], at: 150)] },
         // One descriptor from 1 to 71 seconds.
         Scenario(name: "slow") { try [copy($0[0], at: 1, pause: 10)] },
@@ -203,6 +205,9 @@ private enum DirectDrag {
         private func drag(_ scenario: Scenario, from controller: ShelfController, to board: NSPasteboard) throws {
             controller.show(near: NSEvent.mouseLocation)
             let view = controller.viewController!
+            if scenario.name == "kept", let menu = view.pocket.menu, let item = menu.item(withTitle: "渡しても残す") {
+                menu.performActionForItem(at: menu.index(of: item))
+            }
             let window = view.pocket.window!
             window.orderOut(nil)
             var source: ShelfDragSource?
@@ -215,6 +220,11 @@ private enum DirectDrag {
                                               windowNumber: window.windowNumber, context: nil, eventNumber: 0,
                                               clickCount: 1, pressure: 1)!)
             source!.end(scenario.operation)
+            if scenario.name == "kept", let item = controller.shelf.items.first {
+                _ = try Data(contentsOf: item.url)
+                controller.clear()
+                controller.finishRemoval()
+            }
         }
 
         private func finish() {

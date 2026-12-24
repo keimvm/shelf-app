@@ -223,9 +223,9 @@ final class ShelfController {
         viewController?.confirmUndo(count: removal.items.count, at: index)
     }
 
-    /// Gives up the undo and deletes the generated files kept for it.
+    /// Gives up the undo and releases files that were kept only for it.
     func finishRemoval() {
-        removal?.items.compactMap(\.generatedFile).forEach(reader.storage.discard)
+        if let removal { handedOut.discard(removal.items.compactMap(\.generatedFile)) }
         removal = nil
         if delayedHide != nil {
             delayedHide = nil
@@ -270,6 +270,7 @@ final class ShelfController {
         controller.onNeedsRoom = { [weak self] in self?.open() }
         controller.onHide = { [weak self] in self?.hide() }
         controller.onOffer = { [weak self] items in self?.handedOut.offer(items.compactMap(\.generatedFile)) }
+        controller.onKeep = { [weak self] items in self?.handedOut.keep(items.compactMap(\.generatedFile)) }
         controller.onTakeOut = { [weak self] ids in self?.takeOut(ids) }
         controller.onRemove = { [weak self] ids in self?.remove(ids) }
         controller.onClear = { [weak self] in self?.clear() }

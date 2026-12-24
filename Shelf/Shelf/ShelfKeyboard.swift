@@ -131,7 +131,7 @@ extension ShelfViewController {
 
     /// The tools come first, as they are about the cards that were just picked.
     private var controls: [ShelfButton] {
-        tools.buttons + [hideButton, pasteButton, undoButton, selectAllButton].filter(\.canBePressed)
+        tools.buttons + [hideButton, pasteButton, keepButton, undoButton, selectAllButton].filter(\.canBePressed)
     }
 
     private func moveCard(by step: Int) {

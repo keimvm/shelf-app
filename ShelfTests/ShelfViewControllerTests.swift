@@ -1062,6 +1062,50 @@ final class ShelfViewControllerTests {
         #expect(shelf.items == [a, c])
     }
 
+    @Test func keptItemsCanBeDraggedAgainWithTheirSelection() throws {
+        let (a, b, c) = try selectThirdThenFirst()
+        var kept: [[ShelfItem]] = []
+        controller.onKeep = { kept.append($0) }
+        controller.keepsItems = true
+        let origin = try itemView(named: a.name)
+        try controller.drag(origin).end([])
+        #expect(kept.isEmpty)
+        for destination in ["first", "second"] {
+            let folder = try files.storage.directory().appendingPathComponent(destination)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            let drag = try controller.drag(origin)
+            let urls = try #require(drag.writers as? [URL])
+            #expect(urls == [c.url, a.url])
+            for url in urls { try FileManager.default.copyItem(at: url, to: folder.appendingPathComponent(url.lastPathComponent)) }
+            drag.end(.copy)
+            #expect(try String(contentsOf: folder.appendingPathComponent("c.txt"), encoding: .utf8) == "C")
+            #expect(try String(contentsOf: folder.appendingPathComponent("a.txt"), encoding: .utf8) == "A")
+            #expect(shelf.items == [a, b, c] && controller.selectedIDs == [c.id, a.id])
+        }
+        #expect(kept == [[c, a], [c, a]])
+
+        // The choice at the start of the drag counts.
+        let staying = try controller.drag(origin)
+        controller.keepsItems = false
+        staying.end(.copy)
+        #expect(shelf.items == [a, b, c])
+        let leaving = try controller.drag(origin)
+        controller.keepsItems = true
+        leaving.end(.copy)
+        #expect(shelf.items == [b])
+    }
+
+    @Test func aKeptOriginalReplacedDuringTheDragIsStillReported() throws {
+        let (a, b, c) = try selectThirdThenFirst()
+        controller.keepsItems = true
+        let drag = try controller.drag(itemView(named: b.name))
+        try FileManager.default.removeItem(at: b.url)
+        try Data("OTHER".utf8).write(to: b.url)
+        drag.end(.copy)
+        #expect(shelf.items.map(\.id) == [a.id, b.id, c.id])
+        #expect(messages.contains { $0.contains("1件は渡せたか未確認です") })
+    }
+
     @Test func draggingAfterReorderingTakesOutJustTheTwoSelectedFiles() throws {
         let (a, b, c) = try selectThirdThenFirst()
         try controller.press("選択順")
@@ -1435,7 +1479,7 @@ final class ShelfViewControllerTests {
         var cleared = false
         controller.onClear = { cleared = true }
         let menu = try #require(try itemView(named: "first.txt").onMenu?())
-        #expect(menu.items.map(\.title) == ["Finder に表示", "シェルフから外す", "", "シェルフを空にする"])
+        #expect(menu.items.map(\.title) == ["Finder に表示", "シェルフから外す", "", "渡しても残す", "シェルフを空にする"])
         let clear = try #require(menu.items.last)
         #expect(clear.isEnabled)
         menu.performActionForItem(at: menu.index(of: clear))
@@ -1446,16 +1490,42 @@ final class ShelfViewControllerTests {
         var cleared = false
         controller.onClear = { cleared = true }
         let menu = try #require(controller.view.menu)
-        #expect(menu.items.map(\.title) == ["シェルフを空にする"])
-
         menu.delegate?.menuNeedsUpdate?(menu)
-        #expect(menu.items[0].isEnabled)
-        menu.performActionForItem(at: 0)
+        #expect(menu.items.map(\.title) == ["渡しても残す", "シェルフを空にする"])
+        #expect(menu.items[1].isEnabled)
+        menu.performActionForItem(at: 1)
         #expect(cleared)
 
         shelf.remove([first.id, second.id])
         menu.delegate?.menuNeedsUpdate?(menu)
-        #expect(!menu.items[0].isEnabled)
+        #expect(!menu.items[1].isEnabled)
+        // What comes next can be meant for several places as well.
+        #expect(menu.items[0].isEnabled)
+    }
+
+    /// A small shelf has no room for the button, so the menu and the pin on the cat do its work.
+    @Test(arguments: [2, 4])
+    func keepingCanBeTurnedOnAndSeenInEverySize(columns: Int) throws {
+        controller.shelfLayout = ShelfLayout(columns: columns)
+        controller.view.layoutSubtreeIfNeeded()
+        let button = controller.keepButton
+        #expect(button.isHidden == (columns == 2))
+        shelf.append([.file(FileReference(url: try files.makeFile("a.txt")))])
+        controller.reload()
+        for isOn in [true, false] {
+            if columns == 2 {
+                let menu = try #require(controller.view.menu)
+                menu.delegate?.menuNeedsUpdate?(menu)
+                #expect(menu.items[0].state == (isOn ? .off : .on))
+                menu.performActionForItem(at: 0)
+            } else {
+                button.performClick(nil)
+            }
+            #expect(controller.keepsItems == isOn && button.isOn == isOn)
+            #expect(button.accessibilityValue() as? Int == (isOn ? 1 : 0))
+            #expect(controller.pocket.papers.toolTip?.contains("残ります") == isOn)
+            #expect(controller.pocket.keepsItems == isOn)
+        }
     }
 }
 

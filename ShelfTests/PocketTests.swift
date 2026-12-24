@@ -100,6 +100,33 @@ final class PocketTests {
         #expect(pocket.face.count == 1 && pocket.sheet(for: items[1].id) != nil)
     }
 
+    /// The next place gets the same bundle from the same spot, so nothing moves away in between.
+    @Test func keptItemsLeaveTheCatAndTheShelfAsTheyWere() throws {
+        let items = try add("1.txt", "2.txt", "3.txt")
+        controller.show(near: point)
+        content.keepsItems = true
+        for _ in 1...2 {
+            let drag = try content.drag(pocket.papers)
+            #expect(drag.writers as? [URL] == items.map(\.url))
+            drag.end(.copy)
+            #expect(shelf.items == items && controller.isVisible && !controller.isOpen)
+            #expect(!pocket.papers.isHidden && pocket.papers.subviews.count == 3 && pocket.face.count == 3)
+        }
+        controller.open()
+        content.select(items[2].id, command: true)
+        content.select(items[0].id, command: true)
+        for _ in 1...2 {
+            let drag = try content.drag(#require(try content.cell(0).view as? ShelfDragOriginView))
+            #expect(drag.writers as? [URL] == [items[2].url, items[0].url])
+            drag.end(.copy)
+            #expect(controller.isOpen && content.selectedIDs == [items[2].id, items[0].id])
+        }
+        content.keepsItems = false
+        controller.fold()
+        try content.drag(pocket.papers).end(.copy)
+        #expect(shelf.items.isEmpty && !controller.isVisible)
+    }
+
     @Test func theShelfStaysOpenWhileTheKeysAreInUse() throws {
         let items = try add("1.txt", "2.txt")
         controller.unfold(near: point)
@@ -151,13 +178,20 @@ final class PocketTests {
     @Test func theMenuOfTheCatHasWhatTheFoldedShelfHasNoButtonsFor() throws {
         controller.show(near: point)
         let menu = try #require(pocket.menu)
-        #expect(menu.items.map(\.title) == ["ペースト", "隠す", "", "シェルフを空にする"])
+        #expect(menu.items.map(\.title) == ["ペースト", "隠す", "", "渡しても残す", "シェルフを空にする"])
         #expect(pocket.face.menu === menu && pocket.papers.onMenu?() === menu)
         menu.delegate?.menuNeedsUpdate?(menu)
-        #expect(menu.items.map(\.isEnabled) == [true, true, false, false])
+        #expect(menu.items.map(\.isEnabled) == [true, true, false, true, false])
         _ = try add("1.txt")
         menu.delegate?.menuNeedsUpdate?(menu)
-        #expect(menu.items[3].isEnabled)
+        #expect(menu.items[4].isEnabled)
+        for isOn in [true, false] {
+            menu.performActionForItem(at: 3)
+            menu.delegate?.menuNeedsUpdate?(menu)
+            #expect(content.keepsItems == isOn && menu.items[3].state == (isOn ? .on : .off))
+            #expect(pocket.face.isPinned == isOn && pocket.papers.toolTip?.contains("残ります") == isOn)
+            #expect(menu.items.count == 5)
+        }
         menu.performActionForItem(at: 1)
         #expect(!controller.isVisible && shelf.items.count == 1)
     }

@@ -18,7 +18,18 @@ final class ShelfButton: NSButton, PointedView {
     /// What the button opened is showing. `state` cannot tell, as every click flips it.
     var isOn: Bool {
         get { face.isOn }
-        set { face.isOn = newValue; setAccessibilityExpanded(newValue); needsDisplay = true }
+        set {
+            face.isOn = newValue
+            if isSwitch { setAccessibilityValue(newValue ? 1 : 0) } else { setAccessibilityExpanded(newValue) }
+            needsDisplay = true
+        }
+    }
+    /// `isOn` is a choice that stays, instead of something that the button opened.
+    var isSwitch = false {
+        didSet {
+            setAccessibilityRole(.checkBox)
+            setAccessibilityValue(isOn ? 1 : 0)
+        }
     }
     var isPointed: Bool {
         get { face.isPointed }

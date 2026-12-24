@@ -74,7 +74,7 @@ final class Gallery: NSObject, NSApplicationDelegate {
         }
         for isDark in [false, true] {
             for background in Background.allCases {
-                for state in [ShelfState.empty, .single, .cards, .receiving, .failedTransfer, .added, .undo] {
+                for state in [ShelfState.empty, .single, .cards, .keeping, .receiving, .failedTransfer, .added, .undo] {
                     try await save(Shot(state: state, isDark: isDark, background: background, isFolded: true))
                 }
             }

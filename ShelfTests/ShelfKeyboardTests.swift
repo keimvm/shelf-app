@@ -268,13 +268,13 @@ final class ShelfKeyboardTests {
         try press(kVK_Return)
         view.undoCount = 1
         func stops(_ flags: NSEvent.ModifierFlags) throws -> [String?] {
-            try (1...8).map { _ in
+            try (1...9).map { _ in
                 try press(kVK_Tab, flags, repeating: true)
                 #expect(focusedButtons.count + marked.count == 1)
                 return focusedTitle
             }
         }
-        let forward = ["選択解除", "本文を確認", "HTML ファイルにする", "隠す", "ペースト", "1件を元に戻す", "全選択", nil]
+        let forward = ["選択解除", "本文を確認", "HTML ファイルにする", "隠す", "ペースト", "渡しても残す", "1件を元に戻す", "全選択", nil]
         let stopped = try stops([])
         #expect(stopped == forward)
         #expect(marked == [ids[0]] && view.selectedIDs == [ids[0]])
@@ -385,7 +385,12 @@ final class ShelfKeyboardTests {
         view.startKeyboard()
         #expect(focusedTitle == "ペースト")
         try press(kVK_Tab)
+        #expect(focusedTitle == "渡しても残す")
+        try press(kVK_Return)
+        #expect(view.keepsItems)
+        try press(kVK_Tab)
         #expect(focusedTitle == "隠す")
+        try press(kVK_Tab, .shift)
         try press(kVK_Tab, .shift)
         #expect(focusedTitle == "ペースト")
         clipboard.board.clearContents()
@@ -407,7 +412,7 @@ final class ShelfKeyboardTests {
         try press(kVK_Return, .control)
         let (menu, place) = try #require(menus.first)
         #expect(menus.count == 1 && place === card(1))
-        #expect(menu.items.map(\.title) == ["クイックルック", "Finder に表示", "シェルフから外す", "", "シェルフを空にする"])
+        #expect(menu.items.map(\.title) == ["クイックルック", "Finder に表示", "シェルフから外す", "", "渡しても残す", "シェルフを空にする"])
         var removed: [ShelfItem.ID] = []
         view.onRemove = { removed = $0 }
         menu.performActionForItem(at: 2)

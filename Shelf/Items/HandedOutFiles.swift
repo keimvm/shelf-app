@@ -16,6 +16,9 @@ final class HandedOutFiles {
     private let storage: TemporaryStorage
     private let grace: TimeInterval
     private var offered: [ShelfItem.ID: FileUse] = [:]
+    /// After a successful drag that leaves a card on the shelf, a local preview or ZIP can look just like
+    /// the receiver reading it. Leave the file to the cleanup at quit, even after another drag or removal.
+    private var kept: Set<ShelfItem.ID> = []
 
     init(storage: TemporaryStorage, grace: TimeInterval = HandedOutFiles.grace) {
         self.storage = storage
@@ -24,12 +27,33 @@ final class HandedOutFiles {
 
     /// Call before a drag starts. The receiver can read a file before the drag ends.
     func offer(_ files: [GeneratedFile]) {
-        offered = Dictionary(uniqueKeysWithValues: files.map { ($0.id, FileUse(of: $0.url)) })
+        offered.removeAll()
+        for file in files where !kept.contains(file.id) { offered[file.id] = FileUse(of: file.url) }
     }
 
-    /// Takes over files whose drag was accepted.
+    /// Remembers files whose drag was accepted but that stay on the shelf.
+    func keep(_ files: [GeneratedFile]) {
+        for file in files {
+            offered[file.id] = nil
+            kept.insert(file.id)
+        }
+    }
+
+    /// Takes over files whose drag was accepted and whose cards have been removed.
     func release(_ files: [GeneratedFile]) {
-        look(at: files.map { ($0, offered.removeValue(forKey: $0.id) ?? FileUse(of: $0.url)) }, after: grace)
+        var waiting: [(GeneratedFile, FileUse)] = []
+        for file in files where kept.remove(file.id) == nil {
+            waiting.append((file, offered.removeValue(forKey: file.id) ?? FileUse(of: file.url)))
+        }
+        look(at: waiting, after: grace)
+    }
+
+    /// Manual removal has become final. Only files never handed out can go immediately.
+    func discard(_ files: [GeneratedFile]) {
+        for file in files {
+            offered[file.id] = nil
+            if kept.remove(file.id) == nil { storage.discard(file) }
+        }
     }
 
     private func look(at files: [(GeneratedFile, FileUse)], after wait: TimeInterval) {
