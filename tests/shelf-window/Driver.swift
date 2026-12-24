@@ -55,6 +55,14 @@ enum Driver {
         guard await until("検証用の Okineko の起動", seconds: 20, { product.last("ready") != nil }) else {
             try await failedToStart()
         }
+        if usesInput, let blank = source.place("blank") {
+            await click(blank)
+            // Anything else would go to the app that the user has open.
+            guard source.events("click").count == 1, await isSourceInFront() else {
+                print("最初のクリックがドラッグ元に届きません")
+                stop()
+            }
+        }
         await command("at \(Int(shakePoint.x)) \(Int(shakePoint.y))")
         for reduced in [false, true] {
             let mode = reduced ? "視差効果を減らす" : "通常"
@@ -85,8 +93,16 @@ enum Driver {
             .write(to: record.appendingPathComponent("result.json"))
     }
 
+    static func isSourceInFront() async -> Bool {
+        for _ in 0..<20 {
+            if await command("report")["front"] as? String == source.id { return true }
+            await pause(0.05)
+        }
+        return false
+    }
+
     /// Ends early, without leaving the button down or the apps running.
-    static func stop() {
+    static func stop() -> Never {
         if usesInput { Input.releaseButton() }
         for app in [product, source, receiver] { app.running?.terminate() }
         failures += 1
@@ -126,6 +142,12 @@ enum Driver {
         print(name)
         await command("reset")
         await pause(0.1)
+        if usesInput {
+            guard await isSourceInFront() else {
+                print("ドラッグ元が前面から外れました")
+                stop()
+            }
+        }
         await command("at \(Int(shakePoint.x)) \(Int(shakePoint.y))")
     }
 

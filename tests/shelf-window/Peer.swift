@@ -61,6 +61,8 @@ private enum Window {
     private static func make(_ title: String, at corner: CGPoint, size: CGSize) -> NSWindow {
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
         window.title = title
+        // Above the windows of the other apps, which would take the clicks, and below the shelf.
+        window.level = NSWindow.Level(NSWindow.Level.normal.rawValue + 1)
         window.setFrameTopLeftPoint(NSPoint(x: corner.x, y: NSScreen.screens[0].frame.maxY - corner.y))
         return window
     }
