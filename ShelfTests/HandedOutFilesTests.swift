@@ -61,44 +61,35 @@ struct HandedOutFilesTests {
         try await waitUntilDeleted(last.url)
     }
 
-    @Test func aKeptFileStaysUntilItIsDiscardedAndRead() async throws {
-        let file = try files.storage.write(Data("note".utf8), named: "note.txt")
-        handedOut.offer([file])
-        handedOut.keep([file])
-        _ = try Data(contentsOf: file.url)
-        try await waitForLooks()
-        try #require(exists(file.url))
-        handedOut.discard([file])
-        try await waitUntilDeleted(file.url)
-    }
-
-    @Test func aDiscardedFileWaitsForTheReceiverOfItsDrag() async throws {
+    @Test func aCancelledDragProtectsOnlyFilesAlreadyHandedOut() async throws {
         let kept = try files.storage.write(Data("note".utf8), named: "note.txt")
         let unused = try files.storage.write(Data("unused".utf8), named: "unused.txt")
-        handedOut.offer([kept])
         handedOut.keep([kept])
-        // A cancelled drag has no receiver.
+        _ = try Data(contentsOf: kept.url)
         handedOut.offer([kept, unused])
+        // No destination accepted the second drag. The user then cleared the shelf.
         handedOut.discard([kept, unused])
         #expect(!exists(unused.url))
         try await waitForLooks()
         #expect(try Data(contentsOf: kept.url) == Data("note".utf8))
-        try await waitUntilDeleted(kept.url)
+        files.storage.removeAll()
+        #expect(!exists(kept.url))
     }
 
-    /// One read cannot tell which of two receivers it was.
     @Test(arguments: [false, true])
-    func aFileHandedOutTwiceIsDeletedOnlyIfTheFirstReceiverHadReadIt(readBetween: Bool) async throws {
-        let file = try files.storage.write(Data("note".utf8), named: "note.txt")
-        handedOut.offer([file])
+    func onlyThePreviouslyKeptFileStaysAfterAMixedDrag(readBetween: Bool) async throws {
+        let file = try files.storage.write(Data("first".utf8), named: "first.txt")
+        let other = try files.storage.write(Data("second".utf8), named: "second.txt")
         handedOut.keep([file])
         if readBetween { _ = try Data(contentsOf: file.url) }
-        handedOut.offer([file])
-        handedOut.release([file])
+        handedOut.offer([file, other])
+        handedOut.release([file, other])
         _ = try Data(contentsOf: file.url)
-        if readBetween { return try await waitUntilDeleted(file.url) }
-        try await waitForLooks()
-        #expect(exists(file.url))
+        _ = try Data(contentsOf: other.url)
+        try await waitUntilDeleted(other.url)
+        #expect(try Data(contentsOf: file.url) == Data("first".utf8))
+        files.storage.removeAll()
+        #expect(!exists(file.url))
     }
 
     @Test func aReplacementOfAReadFileStays() async throws {

@@ -16,11 +16,9 @@ final class HandedOutFiles {
     private let storage: TemporaryStorage
     private let grace: TimeInterval
     private var offered: [ShelfItem.ID: FileUse] = [:]
-    /// Files that stayed on the shelf after they were handed out.
-    private var kept: [ShelfItem.ID: FileUse] = [:]
-    /// Files handed out again before the receiver of an earlier drag had read them. Nothing tells the receivers apart,
-    /// so these stay until the app quits.
-    private var untraceable: Set<ShelfItem.ID> = []
+    /// After a successful drag that leaves a card on the shelf, a local preview or ZIP can look just like
+    /// the receiver reading it. Leave the file to the cleanup at quit, even after another drag or removal.
+    private var kept: Set<ShelfItem.ID> = []
 
     init(storage: TemporaryStorage, grace: TimeInterval = HandedOutFiles.grace) {
         self.storage = storage
@@ -29,38 +27,33 @@ final class HandedOutFiles {
 
     /// Call before a drag starts. The receiver can read a file before the drag ends.
     func offer(_ files: [GeneratedFile]) {
-        // The new trace starts by resetting the access time. What an earlier receiver read has to be noted before.
-        for file in files { _ = kept[file.id]?.update() }
-        offered = Dictionary(uniqueKeysWithValues: files.map { ($0.id, FileUse(of: $0.url)) })
+        offered.removeAll()
+        for file in files where !kept.contains(file.id) { offered[file.id] = FileUse(of: file.url) }
     }
 
     /// Remembers files whose drag was accepted but that stay on the shelf.
     func keep(_ files: [GeneratedFile]) {
-        for file in files { trace(file) }
-    }
-
-    /// Takes over files whose drag was accepted.
-    func release(_ files: [GeneratedFile]) {
-        for file in files { trace(file) }
-        discard(files)
-    }
-
-    /// Deletes files that are no longer on the shelf. Those that were handed out wait for their receivers.
-    func discard(_ files: [GeneratedFile]) {
-        var waiting: [(GeneratedFile, FileUse)] = []
         for file in files {
-            guard let use = kept.removeValue(forKey: file.id) else {
-                storage.discard(file)
-                continue
-            }
-            if untraceable.remove(file.id) == nil { waiting.append((file, use)) }
+            offered[file.id] = nil
+            kept.insert(file.id)
+        }
+    }
+
+    /// Takes over files whose drag was accepted and whose cards have been removed.
+    func release(_ files: [GeneratedFile]) {
+        var waiting: [(GeneratedFile, FileUse)] = []
+        for file in files where kept.remove(file.id) == nil {
+            waiting.append((file, offered.removeValue(forKey: file.id) ?? FileUse(of: file.url)))
         }
         look(at: waiting, after: grace)
     }
 
-    private func trace(_ file: GeneratedFile) {
-        if let earlier = kept[file.id], !earlier.isComplete { untraceable.insert(file.id) }
-        kept[file.id] = offered.removeValue(forKey: file.id) ?? FileUse(of: file.url)
+    /// Manual removal has become final. Only files never handed out can go immediately.
+    func discard(_ files: [GeneratedFile]) {
+        for file in files {
+            offered[file.id] = nil
+            if kept.remove(file.id) == nil { storage.discard(file) }
+        }
     }
 
     private func look(at files: [(GeneratedFile, FileUse)], after wait: TimeInterval) {

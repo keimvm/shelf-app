@@ -386,6 +386,8 @@ final class ShelfKeyboardTests {
         #expect(focusedTitle == "ペースト")
         try press(kVK_Tab)
         #expect(focusedTitle == "渡しても残す")
+        try press(kVK_Return)
+        #expect(view.keepsItems)
         try press(kVK_Tab)
         #expect(focusedTitle == "隠す")
         try press(kVK_Tab, .shift)

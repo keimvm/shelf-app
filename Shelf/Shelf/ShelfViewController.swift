@@ -18,7 +18,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     var onPocketPress: (() -> Void)?
     /// Called when there is something to read that only the open shelf can show.
     var onNeedsRoom: (() -> Void)?
-    /// Called with the items of a drag before it starts.
+    /// Starts tracking file use for a drag that will remove its cards.
     var onOffer: (([ShelfItem]) -> Void)?
     /// Called with the items of an accepted drag that stay on the shelf.
     var onKeep: (([ShelfItem]) -> Void)?
@@ -533,7 +533,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     private func updateToolbar() {
         pasteButton.imagePosition = shelfLayout.narrowTools ? .imageOnly : .imageLeading
-        // A small shelf has no room for the button. The menus offer the choice there, and the pin on the bell shows it.
+        // The menu and the pin on the bell work even where the button will not fit.
         keepButton.isHidden = shelfLayout.compactTools
         footerStartsAtKeep.isActive = !keepButton.isHidden
         keepButton.isOn = keepsItems
@@ -970,9 +970,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
         let preview = ShelfDragPreview(title: scope.title(count: available.count), detail: first.name.singleLineFilename, papers: papers)
         let draggingItems = available.map { NSDraggingItem(pasteboardWriter: $0.draggingURL) }
-        onOffer?(available)
-        // The choice at the start counts, as the pin shows it then.
+        // The setting at the start determines what happens when this drag ends.
         let keeps = keepsItems
+        if !keeps { onOffer?(available) }
         beginDrag(draggingItems, preview: preview, from: source, event: event) { [weak self] operation in
             if !operation.isEmpty { self?.finishTakingOut(available, keeping: keeps) }
         }
@@ -1115,7 +1115,7 @@ extension ShelfViewController: NSWindowDelegate {
 
 extension ShelfViewController: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.items.first { $0.title == Self.keepTitle }?.state = keepsItems ? .on : .off
+        menu.item(withTitle: Self.keepTitle)?.state = keepsItems ? .on : .off
         menu.items.last?.isEnabled = !shelf.items.isEmpty
     }
 }

@@ -1070,10 +1070,16 @@ final class ShelfViewControllerTests {
         let origin = try itemView(named: a.name)
         try controller.drag(origin).end([])
         #expect(kept.isEmpty)
-        for _ in 1...2 {
+        for destination in ["first", "second"] {
+            let folder = try files.storage.directory().appendingPathComponent(destination)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
             let drag = try controller.drag(origin)
-            #expect(drag.writers as? [URL] == [c.url, a.url])
+            let urls = try #require(drag.writers as? [URL])
+            #expect(urls == [c.url, a.url])
+            for url in urls { try FileManager.default.copyItem(at: url, to: folder.appendingPathComponent(url.lastPathComponent)) }
             drag.end(.copy)
+            #expect(try String(contentsOf: folder.appendingPathComponent("c.txt"), encoding: .utf8) == "C")
+            #expect(try String(contentsOf: folder.appendingPathComponent("a.txt"), encoding: .utf8) == "A")
             #expect(shelf.items == [a, b, c] && controller.selectedIDs == [c.id, a.id])
         }
         #expect(kept == [[c, a], [c, a]])
@@ -1497,14 +1503,13 @@ final class ShelfViewControllerTests {
         #expect(menu.items[0].isEnabled)
     }
 
-    /// A small shelf has no room for the button, so the menu and the pin on the bell do its work.
+    /// A small shelf has no room for the button, so the menu and the pin on the cat do its work.
     @Test(arguments: [2, 4])
     func keepingCanBeTurnedOnAndSeenInEverySize(columns: Int) throws {
         controller.shelfLayout = ShelfLayout(columns: columns)
         controller.view.layoutSubtreeIfNeeded()
         let button = controller.keepButton
         #expect(button.isHidden == (columns == 2))
-        let count = try #require(controller.dragAllOrigin)
         shelf.append([.file(FileReference(url: try files.makeFile("a.txt")))])
         controller.reload()
         for isOn in [true, false] {
@@ -1518,7 +1523,8 @@ final class ShelfViewControllerTests {
             }
             #expect(controller.keepsItems == isOn && button.isOn == isOn)
             #expect(button.accessibilityValue() as? Int == (isOn ? 1 : 0))
-            #expect(count.toolTip?.contains("残ります") == isOn)
+            #expect(controller.pocket.papers.toolTip?.contains("残ります") == isOn)
+            #expect(controller.pocket.keepsItems == isOn)
         }
     }
 }

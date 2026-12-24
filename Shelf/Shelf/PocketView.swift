@@ -177,7 +177,7 @@ final class PocketView: DropTargetView {
         let total = "渡せる全\(availableCount)件"
         papers.toolTip = availableCount == 0 ? "いま渡せる項目がありません"
             : "ドラッグで\(total)をコピー" + (keepsItems ? "。渡した項目は残ります" : "")
-        papers.setAccessibilityLabel(availableCount == 0 ? "渡せる項目なし" : "ドラッグで\(total)をコピー")
+        papers.setAccessibilityLabel(availableCount == 0 ? "渡せる項目なし" : papers.toolTip)
     }
 
     // MARK: Mouse

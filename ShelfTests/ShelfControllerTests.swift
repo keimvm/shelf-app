@@ -642,21 +642,51 @@ final class ShelfControllerTests {
         #expect(FileManager.default.fileExists(atPath: item.url.path))
     }
 
-    /// Taking a card off by hand must not take the file from the app it was dragged to.
-    @Test func aKeptFileOutlivesItsRemovalUntilItIsRead() async throws {
+    enum LocalUse: CaseIterable { case none, preview, archive, previewThenDeliverAgain }
+
+    /// A receiver can wait to open the URL until after the user has worked with the same item and removed it.
+    @Test(arguments: LocalUse.allCases)
+    func aKeptFileSurvivesLocalReadsAndRemoval(use: LocalUse) async throws {
         let controller = ShelfController(storage: files.storage, waits: .init(handedOut: 0.05))
         defer { controller.hide() }
+        controller.motion.reducesMotion = { true }
         controller.show(near: point)
         let item = try clipboard.dropText("note", into: controller.shelf, using: controller.reader)
         let view = try #require(controller.viewController)
         view.keepsItems = true
-        try view.drag(#require(view.dragAllOrigin)).end(.copy)
-        #expect(controller.shelf.items == [item] && controller.isVisible)
-        controller.clear()
-        controller.finishRemoval()
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(try String(contentsOf: item.url, encoding: .utf8) == "note")
-        try await waitUntil { !FileManager.default.fileExists(atPath: item.url.path) }
+        let drag = try view.drag(view.pocket.papers)
+        let url = try #require(drag.writers.first as? URL)
+        drag.end(.copy)
+        try #require(controller.shelf.items == [item] && controller.isVisible)
+        controller.open()
+        view.select(item.id, command: true)
+        switch use {
+        case .none: break
+        case .preview, .previewThenDeliverAgain:
+            view.perform(.tool(.text))
+            try #require(view.textPreview?.string == "note")
+        case .archive:
+            let other = try clipboard.dropText("other", into: controller.shelf, using: controller.reader)
+            view.select(other.id, command: true)
+            view.perform(.tool(.zip))
+            await (try #require(view.zipTask)).value
+            try #require(view.resultOrigin(named: "Okineko.zip") != nil)
+        }
+        if use == .previewThenDeliverAgain {
+            view.keepsItems = false
+            let card = try #require(try view.cell(0).view as? ShelfDragOriginView)
+            let again = try view.drag(card)
+            again.end(.copy)
+            #expect(try String(contentsOf: #require(again.writers.first as? URL), encoding: .utf8) == "note")
+        } else {
+            controller.clear()
+            controller.finishRemoval()
+        }
+        try #require(controller.shelf.items.isEmpty)
+        try await Task.sleep(for: .milliseconds(350))
+        #expect(try String(contentsOf: url, encoding: .utf8) == "note")
+        files.storage.removeAll()
+        #expect(!FileManager.default.fileExists(atPath: url.path))
     }
 
     @Test func removedFileIsDeletedOnceItCannotComeBack() throws {

@@ -123,7 +123,7 @@ print(f"終了後に残った保存先 {quit_with}")
 wanted = {name: "一致" for name in names} | {"killed": "途中で終了", "cancelled": "読まない", "unread": "読まない"}
 wanted.pop("peeking")
 wrong = [name for name, result in wanted.items() if results[name] != result]
-wrong += [name for name in names if left[name] != ((1, 1) if name == "cancelled" else (0, 1) if name == "unread" else (0, 0))]
+wrong += [name for name in names if left[name] != ((1, 1) if name == "cancelled" else (0, 1) if name in {"unread", "kept"} else (0, 0))]
 if quit_with != 0:
     wrong.append("quit")
 if wrong and not options.revision:

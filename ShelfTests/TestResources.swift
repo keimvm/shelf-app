@@ -6,7 +6,8 @@ final class TestFiles {
     let storage = makeStorage()
 
     static func makeStorage() -> TemporaryStorage {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ShelfTests-\(UUID().uuidString)", isDirectory: true)
+        // Match Items.noindex. An indexer reading a test file can otherwise count as a receiver (F9).
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ShelfTests-\(UUID().uuidString).noindex", isDirectory: true)
         return TemporaryStorage(root: root)
     }
 

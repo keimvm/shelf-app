@@ -223,9 +223,9 @@ final class ShelfController {
         viewController?.confirmUndo(count: removal.items.count, at: index)
     }
 
-    /// Gives up the undo and deletes the generated files kept for it.
+    /// Gives up the undo and releases files that were kept only for it.
     func finishRemoval() {
-        handedOut.discard(removal?.items.compactMap(\.generatedFile) ?? [])
+        if let removal { handedOut.discard(removal.items.compactMap(\.generatedFile)) }
         removal = nil
         if delayedHide != nil {
             delayedHide = nil
