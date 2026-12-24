@@ -52,7 +52,7 @@ struct ShelfFocus {
         isShown = true
     }
 
-    mutating func remember(_ id: ShelfItem.ID) {
+    mutating func remember(_ id: ShelfItem.ID?) {
         card = id
         hide()
     }
@@ -142,13 +142,20 @@ extension ShelfViewController {
     /// The card with the mark, while the keys act on the cards.
     var markedCard: ShelfItem.ID? { focus.isShown && focus.button == nil ? focus.card : nil }
 
+    /// An arrival scrolls to the end, just as a user can scroll away from the mark.
+    func clearOffscreenMark() {
+        guard let markedCard, let index = shelf.items.firstIndex(where: { $0.id == markedCard }),
+              !strip.isInView(index) else { return }
+        focus.remember(nil)
+    }
+
     /// The tools come first, as they are about the cards that were just picked.
     private var controls: [ShelfButton] {
         tools.buttons + [hideButton, pasteButton, keepButton, undoButton, selectAllButton].filter(\.canBePressed)
     }
 
     private func moveCard(by step: Int) {
-        if let quickLookPanel { return movePreview(from: quickLookPanel.item.id, by: step) }
+        if let quickLookPanel { return movePreview(quickLookPanel, by: step) }
         let ids = shelf.items.map(\.id)
         let next = focus.card.flatMap(ids.firstIndex).map { min(max(0, $0 + step), ids.count - 1) }
         guard let index = next ?? ids.firstIndex(where: { $0 == cardsInView.first }) else { return }
@@ -156,17 +163,22 @@ extension ShelfViewController {
         focus.mark(ids[index])
     }
 
-    /// Looks at the next card and marks it (F29). Cards without a preview are passed over, and so are originals that turn out
-    /// to be gone only now.
-    private func movePreview(from id: ShelfItem.ID, by step: Int) {
+    /// Look in the direction of the arrow. A file that was missing last time may be back now.
+    private func movePreview(_ panel: ShelfQuickLookPanel, by step: Int) {
         let items = shelf.items
-        guard let start = items.firstIndex(where: { $0.id == id }) else { return }
-        let others = step < 0 ? Array((0..<start).reversed()) : Array(items.indices.dropFirst(start + 1))
-        let next = others.first { items[$0].canQuickLook && showQuickLook(items[$0].id) }
-        if next != nil { beginOperation() }
-        let index = next ?? start
+        guard let start = items.firstIndex(where: { $0.id == panel.item.id }) else { return }
+        let end = step < 0 ? -1 : items.count
+        let candidates = stride(from: start + step, to: end, by: step).map { items[$0] }.filter(\.supportsQuickLook)
+        let next = shelf.firstPreview(in: candidates)
+        // A change during the checks can close the preview or move a card.
+        guard quickLookPanel === panel else { return }
+        if let next {
+            beginOperation()
+            panel.show(next)
+        }
+        guard let index = shelf.items.firstIndex(where: { $0.id == panel.item.id }) else { return }
         strip.reveal(at: index)
-        focus.mark(items[index].id)
+        focus.mark(panel.item.id)
     }
 
     private func moveControl(by step: Int) {
@@ -177,7 +189,8 @@ extension ShelfViewController {
         let current = focus.button.flatMap(controls.firstIndex).map { $0 + cards } ?? (cards == 0 && step > 0 ? -1 : 0)
         let next = (current + step + count) % count
         if next < cards {
-            focus.mark(focus.card ?? cardsInView.first)
+            let shown = cardsInView
+            focus.mark(shown.first { $0 == focus.card } ?? shown.first)
         } else {
             let button = controls[next - cards]
             button.scrollToVisible(button.bounds)
@@ -193,11 +206,14 @@ extension ShelfViewController {
 
     /// The card that Space and ⌘O are about. A file in the preview comes first, as that is what the user looks at.
     private var cardForKeys: ShelfItem.ID? {
-        quickLookPanel?.item.id ?? markedCard ?? (selectedIDs.count == 1 ? selectedIDs[0] : nil)
+        if let quickLookPanel { return quickLookPanel.item.id }
+        guard let id = markedCard ?? (selectedIDs.count == 1 ? selectedIDs[0] : nil),
+              let index = shelf.items.firstIndex(where: { $0.id == id }), strip.isInView(index) else { return nil }
+        return id
     }
 
     private func look() {
-        guard let id = cardForKeys, shelf.items.first(where: { $0.id == id })?.canQuickLook == true else { return }
+        guard let id = cardForKeys, shelf.items.first(where: { $0.id == id })?.supportsQuickLook == true else { return }
         toggleQuickLook(id)
     }
 

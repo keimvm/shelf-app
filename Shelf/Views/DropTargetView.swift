@@ -49,7 +49,7 @@ class DropTargetView: NSView {
         case "o": onOpen
         default: nil as (() -> Void)?
         }
-        guard let action, event.modifierFlags.intersection([.command, .shift, .control, .option]) == .command else {
+        guard let action, event.modifierFlags.intersection([.command, .shift, .control, .option, .function]) == .command else {
             return super.performKeyEquivalent(with: event)
         }
         if !event.isARepeat { action() }

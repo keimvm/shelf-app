@@ -231,7 +231,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
         collectionView.dataSource = self
         strip.onBackgroundPress = { [weak self] in self?.takeKeyboard() }
-        strip.onScroll = { [weak self] in self?.updateHover() }
+        strip.onScroll = { [weak self] in
+            self?.clearOffscreenMark()
+            self?.updateHover()
+        }
         let pager = strip.pager
 
         tools.onAction = { [weak self] in self?.perform($0) }
@@ -651,24 +654,19 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             quickLookPanel.close()
             return
         }
-        if showQuickLook(id) { takeKeyboard() }
-    }
-
-    /// Shows the file of a card, also in place of another one. Returns whether that worked.
-    func showQuickLook(_ id: ShelfItem.ID) -> Bool {
-        guard let window = view.window, let item = shelf.refreshedItem(id: id), item.canQuickLook else { return false }
+        guard let item = shelf.refreshedItem(id: id), item.canQuickLook else { return }
         if let quickLookPanel {
             quickLookPanel.show(item)
-            return true
+        } else {
+            guard let panel = makeQuickLook(item, window) else {
+                cat.failure = ShelfNotice(failedToPreview: item.name)
+                return
+            }
+            panel.delegate = self
+            panel.onOpen = { [weak self] in self?.openOriginal($0) }
+            quickLookPanel = panel
         }
-        guard let panel = makeQuickLook(item, window) else {
-            cat.failure = ShelfNotice(failedToPreview: item.name)
-            return false
-        }
-        panel.delegate = self
-        panel.onOpen = { [weak self] in self?.openOriginal($0) }
-        quickLookPanel = panel
-        return true
+        takeKeyboard()
     }
 
     /// What the shelf shows about the last operation ends where the next one starts. Arriving files are not one.

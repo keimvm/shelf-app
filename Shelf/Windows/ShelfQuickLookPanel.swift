@@ -13,7 +13,6 @@ final class ShelfQuickLookPanel: NSPanel {
     private(set) var item: ShelfItem
     private(set) lazy var openButton = ShelfButton("", radius: 7, target: self, action: #selector(open(_:)))
     private let openAccessory = NSTitlebarAccessoryViewController()
-    private static let openMargin: CGFloat = 8
 
     init?(item: ShelfItem, near shelf: NSWindow) {
         guard let screen = shelf.screen ?? NSScreen.main else { return nil }
@@ -46,11 +45,10 @@ final class ShelfQuickLookPanel: NSPanel {
         openButton.translatesAutoresizingMaskIntoConstraints = false
         let view = NSView()
         view.addSubview(openButton)
-        // AppKit takes the width of the accessory from its frame, which `show` sets.
-        openButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // The accessory has zero width until shown, so the button sizes itself independently.
         NSLayoutConstraint.activate([
             openButton.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            openButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Self.openMargin),
+            openButton.widthAnchor.constraint(lessThanOrEqualToConstant: 170),
             openButton.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             openButton.heightAnchor.constraint(equalToConstant: 24),
         ])
@@ -77,14 +75,16 @@ final class ShelfQuickLookPanel: NSPanel {
     private func showOpenButton(for original: FileReference?) {
         // The accessory itself does not go away when it is hidden later.
         openButton.isHidden = original == nil
-        openAccessory.view.frame.size.width = 0
-        guard let original else { return }
+        guard let original else {
+            openAccessory.view.frame.size.width = 0
+            return
+        }
         // Asking about a file on a server could wait for the server.
         let app = original.isOnNetwork ? nil : NSWorkspace.shared.urlForApplication(toOpen: original.url)
         openButton.title = Self.openTitle(for: app)
         openButton.setAccessibilityLabel(openButton.title)
         openButton.toolTip = "\(openButton.title)（⌘O）"
-        openAccessory.view.frame.size.width = min(openButton.intrinsicContentSize.width, 170) + Self.openMargin
+        openAccessory.view.frame.size.width = openButton.fittingSize.width + 8
     }
 
     /// Without an app that is known, macOS decides or the shelf says that the file did not open.
