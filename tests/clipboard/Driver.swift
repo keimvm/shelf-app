@@ -356,7 +356,7 @@ enum Driver {
     static func click(card index: Int, command: Bool = false) async {
         guard let frame = shelf.element("ペースト")?.window?.frame else { return expect(false, "シェルフがない") }
         // Tiny cards are 108 pt wide and 4 pt apart, and start 74 pt below the top when no notice pushes them down.
-        await click(CGPoint(x: frame.minX + 16 + CGFloat(index) * 112 + 54, y: frame.minY + 74 + 100), command: command)
+        await click(CGPoint(x: frame.minX + 16 + CGFloat(index) * 112 + 54, y: frame.minY + 80), command: command)
     }
 
     static func click(_ element: Element?, _ name: String) async {

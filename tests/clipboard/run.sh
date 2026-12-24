@@ -48,7 +48,7 @@ replace("Shelf/ShelfViewController.swift",
          f"        switch Report.paste({state}, read: {{ reader.readPaste(clipboard) }}) {{"))
 replace("App/AppDelegate.swift",
         ("        shelf.layout = preferences.shelfLayout\n",
-         "        shelf.layout = preferences.shelfLayout\n        shelf.show(near: NSEvent.mouseLocation)\n        Report.observe()\n"))
+         "        shelf.layout = preferences.shelfLayout\n        shelf.show(near: NSEvent.mouseLocation)\n        shelf.open()\n        Report.observe()\n"))
 PY
 uses=$(grep -rF 'NSPasteboard.general' "$work/Shelf" | grep -vF /Report.swift || true)
 if [ -n "$uses" ]; then

@@ -174,7 +174,7 @@ final class ShelfAppearanceTests {
             #expect(controller.view.subviews.compactMap { $0 as? ShelfDropView }.first?.onDrop?(clipboard.board) == true)
         // The menu bar can do this as well.
         case .remove: controller.undoCount = 1
-        case .hide: controller.viewWillDisappear()
+        case .hide: controller.prepareToFold()
         }
         #expect(feedback.isEmpty)
     }

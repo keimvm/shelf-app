@@ -163,9 +163,9 @@ private final class DuplicateBadge: NSView {
     init(over card: NSRect) {
         let label = settingsLabel("追加済み", size: 11, weight: .semibold, color: .white)
         var frame = NSRect(origin: .zero, size: label.fittingSize).insetBy(dx: -6, dy: -4)
-        // In the middle of the place for the paper, away from the controls on its corners.
+        // Between the controls on the corners of the paper: × at the top and the eye at the bottom.
         let paper = ShelfCardPreview.area(in: card.size).offsetBy(dx: card.minX, dy: card.minY)
-        frame.origin = NSPoint(x: paper.midX - frame.width / 2, y: paper.midY - frame.height / 2)
+        frame.origin = NSPoint(x: paper.midX - frame.width / 2, y: paper.midY - 8 - frame.height / 2)
         super.init(frame: frame)
         wantsLayer = true
         layer?.cornerRadius = bounds.height / 2

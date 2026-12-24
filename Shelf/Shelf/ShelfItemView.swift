@@ -41,7 +41,8 @@ final class ShelfItemView: NSCollectionViewItem {
 
     var selectionNumber: Int? {
         didSet {
-            if oldValue != nil, !showsSelection { container.cancelPress() }
+            // The first click of a double click can leave the card out.
+            if oldValue != nil, !showsSelection { container.dropPress() }
             container.setAccessibilitySelected(showsSelection)
             container.setAccessibilityValue(selectionNumber.map { "選択順 \($0)" })
             number.toolTip = "選択から外す"

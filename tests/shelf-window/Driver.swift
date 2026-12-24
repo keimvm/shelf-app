@@ -395,10 +395,10 @@ enum Driver {
         await command("add")
         await command("toggle 0")
         await pause(0.6)
-        guard let shelf = product.last("frame"), let x = shelf["x"] as? Double, let y = shelf["y"] as? Double else {
-            return expect(false, "シェルフがない")
+        guard let place = await command("open")["card"] as? [Double], place.count == 2 else {
+            return expect(false, "開いたシェルフがない")
         }
-        let card = CGPoint(x: x + 70, y: y + 110)
+        let card = CGPoint(x: place[0], y: place[1])
         await click(card)
         expect(await type() == (0, 1), "カードのクリック後はシェルフがキー入力を受ける")
         await command("toggle 0")
@@ -409,6 +409,7 @@ enum Driver {
         // Called back while it closes, the shelf does not take the keyboard again.
         await command("toggle 0")
         await pause(0.6)
+        await command("open")
         await click(card)
         await command("toggle 0 60")
         await pause(0.8)

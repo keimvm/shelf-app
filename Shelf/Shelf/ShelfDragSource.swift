@@ -67,12 +67,15 @@ final class ShelfDragOriginView: NSView, PointedView {
     }
 
     func cancelPress() {
-        press = nil
+        dropPress()
         firstClickTime = nil
     }
 
+    /// Forgets the press, but not the click before it.
+    func dropPress() { press = nil }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard frame.contains(point) else { return nil }
+        guard !isHidden, frame.contains(point) else { return nil }
         if let button = super.hitTest(point) as? NSButton { return button }
         return self
     }

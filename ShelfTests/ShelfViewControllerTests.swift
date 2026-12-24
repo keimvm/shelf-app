@@ -221,7 +221,8 @@ final class ShelfViewControllerTests {
         let file = FileReference(url: try files.makeFile("finder.webloc"))
         shelf.append([.file(folder), .generated(promise, .promise), .file(file)])
         for (index, item) in shelf.items.enumerated() {
-            try controller.cell(index).onSelect?(item.id, false)
+            controller.pickOnly(item.id)
+            #expect(try controller.cell(index).showsSelection)
             #expect(controller.button("リンクをコピー") == nil)
             #expect((controller.button("ファイル名をコピー") != nil) == (item.id == file.id))
         }
@@ -411,7 +412,7 @@ final class ShelfViewControllerTests {
         try #require(shelf.items.count == sources.count + 1)
         #expect(controller.selectedIDs == order)
         let reply = try #require(shelf.items.last)
-        try controller.cell(sources.count).onSelect?(reply.id, false)
+        controller.pickOnly(reply.id)
         #expect(controller.selectedIDs == [reply.id])
         try controller.press("HTML ファイルにする")
         let result = try #require(controller.htmlOrigin)
@@ -537,7 +538,7 @@ final class ShelfViewControllerTests {
     private func showHTML(_ text: String) throws -> GeneratedFile {
         let file = try files.storage.write(Data(text.utf8), named: "source.txt")
         shelf.append([.generated(file, .text)])
-        try controller.cell(shelf.items.count - 1).onSelect?(file.id, false)
+        controller.pickOnly(file.id)
         try controller.press("HTML ファイルにする")
         return file
     }
@@ -733,7 +734,7 @@ final class ShelfViewControllerTests {
                 let fields = cell.view.subviews.compactMap { $0 as? NSTextField }
                 let source = try #require(fields.first { $0.stringValue == "原本" })
                 #expect(!label.frame.intersects(source.frame))
-                let card = cell.view.bounds.insetBy(dx: 5, dy: 5)
+                let card = cell.view.bounds.insetBy(dx: 5, dy: 0)
                 let buttons = cell.view.subviews.compactMap { $0 as? NSButton }
                 for field in [source, label] {
                     #expect(card.contains(field.frame))
@@ -763,9 +764,8 @@ final class ShelfViewControllerTests {
         other.mouseDown(with: try event(.leftMouseDown, in: other))
         other.mouseUp(with: try event(.leftMouseUp, in: other))
         controller.reload()
-        #expect(controller.selectedIDs == [second.id])
-        #expect(try !controller.cell(0).showsSelection)
-        #expect(try controller.cell(1).showsSelection)
+        #expect(controller.selectedIDs == [first.id, second.id])
+        #expect(try controller.cell(0).selectionNumber == 1 && controller.cell(1).selectionNumber == 2)
     }
 
     private func click(_ index: Int, _ flags: NSEvent.ModifierFlags = [], count: Int = 1) throws {
@@ -774,7 +774,7 @@ final class ShelfViewControllerTests {
         origin.mouseUp(with: try event(.leftMouseUp, in: origin, flags: flags, count: count))
     }
 
-    @Test func doubleClickOpensTheCurrentOriginalOnceOnReleaseAndKeepsItSelected() throws {
+    @Test func doubleClickOpensTheCurrentOriginalOnceOnReleaseAndRestoresTheSelection() throws {
         startEmpty()
         let original = FileReference(url: try files.makeFile("old.txt", contents: "ORIGINAL"))
         shelf.append([.file(original)])
@@ -789,10 +789,13 @@ final class ShelfViewControllerTests {
         _ = try files.makeFile("old.txt", contents: "REPLACEMENT")
         origin.mouseUp(with: try event(.leftMouseUp, in: origin, count: 2))
         #expect(opened == [moved])
-        try click(0, count: 3)
-        #expect(opened == [moved])
+        // The first click was only the beginning of the second.
+        #expect(controller.selectedIDs.isEmpty)
         #expect(shelf.items.map(\.id) == [original.id])
-        #expect(controller.selectedIDs == [original.id])
+        try click(0)
+        try click(0, count: 2)
+        try click(0, count: 3)
+        #expect(opened == [moved, moved])
         #expect(try String(contentsOf: moved, encoding: .utf8) == "ORIGINAL")
     }
 
@@ -807,7 +810,7 @@ final class ShelfViewControllerTests {
         try click(0)
         try click(0, count: 2)
         #expect(messages.contains("開けませんでした。右クリックで Finder に表示し、そこから開いてください"))
-        #expect(controller.selectedIDs == [folder.id])
+        #expect(controller.selectedIDs.isEmpty)
         #expect(shelf.items.map(\.id) == [folder.id])
     }
 
@@ -828,7 +831,7 @@ final class ShelfViewControllerTests {
         #expect(shelf.items.map(\.id) == [file.id])
     }
 
-    @Test func doubleClickOnlySelectsGeneratedItems() throws {
+    @Test func doubleClickLeavesGeneratedItemsAsTheyWere() throws {
         startEmpty()
         window.setContentSize(CGSize(width: ShelfLayout.defaultSize.width, height: 400))
         shelf.append([
@@ -838,8 +841,9 @@ final class ShelfViewControllerTests {
         ])
         for (index, item) in shelf.items.enumerated() {
             try click(index)
-            try click(index, count: 2)
             #expect(controller.selectedIDs == [item.id])
+            try click(index, count: 2)
+            #expect(controller.selectedIDs.isEmpty)
         }
         #expect(opened.isEmpty)
     }
@@ -861,7 +865,7 @@ final class ShelfViewControllerTests {
         try click(0, count: 2)
         #expect(opened.isEmpty)
         #expect(messages.contains(trashed ? "ゴミ箱の中" : "置き直しが必要"))
-        #expect(controller.selectedIDs == [file.id])
+        #expect(controller.selectedIDs.isEmpty)
     }
 
     @Test func openingStopsIfRefreshingTheFileChangesTheSelection() throws {
@@ -891,25 +895,26 @@ final class ShelfViewControllerTests {
         let a = FileReference(url: try files.makeFile("a.txt"))
         let b = FileReference(url: try files.makeFile("b.txt"))
         shelf.append([.file(a), .file(b)])
+        // A second click that does not complete a double click picks the card or leaves it out like any other.
         try click(0)
         try click(1, count: 2)
+        #expect(controller.selectedIDs == [a.id, b.id])
+        try click(0)
         #expect(controller.selectedIDs == [b.id])
-        try click(1, count: 2)
-        try click(1)
-        try click(0, count: 2)
-        #expect(controller.selectedIDs == [a.id])
-        try click(1)
         for flag: NSEvent.ModifierFlags in [.shift, .option, .control, .command] {
             try click(1, flag)
             try click(1, count: 2)
+            #expect(controller.selectedIDs == [b.id])
             try click(1)
             try click(1, flag, count: 2)
+            #expect(controller.selectedIDs == [b.id])
         }
-        #expect(controller.selectedIDs.isEmpty)
         #expect(opened.isEmpty)
         try click(1)
+        #expect(controller.selectedIDs.isEmpty)
         try click(1, count: 2)
         #expect(opened == [b.url])
+        #expect(controller.selectedIDs == [b.id])
     }
 
     @Test func interruptedClicksCannotOpenEvenAnAlreadySelectedCard() throws {
@@ -935,7 +940,7 @@ final class ShelfViewControllerTests {
         origin.mouseDown(with: try event(.leftMouseDown, in: origin, count: 2))
         origin.mouseUp(with: try event(.leftMouseUp, in: origin, x: 23, count: 2))
         #expect(opened.isEmpty)
-        #expect(controller.selectedIDs == [file.id])
+        #expect(shelf.items.map(\.id) == [file.id])
         try click(0)
         try click(0, count: 2)
         #expect(opened == [file.url])
@@ -959,7 +964,7 @@ final class ShelfViewControllerTests {
         #expect(controller.selectedIDs == [file.id])
     }
 
-    @Test func commandClickTogglesInClickOrderAndPlainClickReplacesIt() throws {
+    @Test func clicksToggleInClickOrderWithAndWithoutCommand() throws {
         window.setContentSize(CGSize(width: ShelfLayout.defaultSize.width, height: 400))
         try click(1)
         try click(0, .command)
@@ -977,7 +982,7 @@ final class ShelfViewControllerTests {
         #expect(try controller.cell(0).selectionNumber == 1)
         try click(1, .command)
         #expect(controller.selectedIDs == [first.id, second.id])
-        try click(1)
+        try click(0)
         #expect(controller.selectedIDs == [second.id])
         try click(1, .command)
         #expect(controller.selectedIDs.isEmpty)
@@ -1048,10 +1053,12 @@ final class ShelfViewControllerTests {
         #expect(controller.selectedIDs == [c.id, a.id])
 
         try click(0)
-        #expect(controller.selectedIDs == [a.id])
+        #expect(controller.selectedIDs == [c.id])
         #expect(opened.isEmpty)
         try click(0, count: 2)
         #expect(opened == [a.url])
+        // In the order from before the first click.
+        #expect(controller.selectedIDs == [c.id, a.id])
         #expect(shelf.items == [a, c])
     }
 
@@ -1076,11 +1083,10 @@ final class ShelfViewControllerTests {
         let renamed = files.storage.root.appendingPathComponent("renamed.txt")
         try FileManager.default.moveItem(at: c.url, to: renamed)
         let reload = shelf.onChange
-        let select = try #require(try controller.cell(1).onSelect)
-        shelf.onChange = { [weak shelf] in
+        shelf.onChange = { [weak shelf, weak controller] in
             shelf?.onChange = reload
             reload?()
-            select(b.id, false)
+            controller?.pickOnly(b.id)
         }
 
         let drag = try controller.drag(itemView(named: a.name))
@@ -1462,7 +1468,7 @@ func event(
     let point = view.convert(NSPoint(x: x, y: y), to: nil)
     return try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: 0,
                                            windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-                                           clickAll: count, pressure: 1))
+                                           clickCount: count, pressure: 1))
 }
 
 extension NSView {
@@ -1536,6 +1542,12 @@ extension ShelfViewController {
         view.layoutSubtreeIfNeeded()
         let grid = try #require(view.descendants.compactMap { $0 as? NSCollectionView }.first)
         return try #require(grid.item(at: IndexPath(item: index, section: 0)) as? ShelfItemView)
+    }
+
+    /// Leaves out what is selected, and clicks the card of `id`.
+    func pickOnly(_ id: ShelfItem.ID) {
+        for other in selectedIDs where other != id { select(other, command: true) }
+        if !selectedIDs.contains(id) { select(id, command: false) }
     }
 
     func button(_ title: String) -> NSButton? {

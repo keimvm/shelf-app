@@ -35,7 +35,7 @@ struct ShelfLayout: Equatable {
     var step: CGFloat { cardSize.size.width + Self.spacing }
     var size: CGSize {
         CGSize(width: Self.inset * 2 + CGFloat(columns) * step - Self.spacing,
-               height: cardSize.size.height + 74)
+               height: cardSize.size.height + 76)
     }
 
     // Beside each other the two halves of the tools need this much, whatever the cards are.

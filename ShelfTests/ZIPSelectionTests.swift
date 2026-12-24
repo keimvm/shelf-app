@@ -261,6 +261,8 @@ final class ZIPSelectionTests {
         shelf.append([.file(FileReference(url: missing))])
         try select([0, 3])
         try FileManager.default.removeItem(at: missing)
+        // Too narrow for the reason to fit on one line.
+        view.shelfLayout = ShelfLayout(columns: 2, cardSize: .small)
         let reason = "ファイルを読み込めません。元のファイルが移動または削除されていないか確認してください。"
         view.makeArchive = { items in
             #expect(items.map(\.isAvailable) == [true, false])

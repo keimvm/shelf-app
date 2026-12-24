@@ -47,7 +47,7 @@ final class SettingsWindowTests {
 
     @Test func shelfSizesApplyBeforeShowingAndResetWithoutChangingTheSelection() throws {
         let saved = Preferences(defaults: defaults.defaults)
-        #expect(saved.shelfLayout.size == NSSize(width: 636, height: 250))
+        #expect(saved.shelfLayout.size == NSSize(width: 636, height: 252))
         try press("シェルフ")
         try choose("シェルフの幅", "2枚")
         try choose("カードのサイズ", "小")

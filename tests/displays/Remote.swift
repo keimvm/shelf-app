@@ -44,10 +44,12 @@ enum Remote {
             shelf.layout = ShelfLayout(columns: Int(number("columns")), cardSize: .init(rawValue: command["size"] as! String)!)
         case "fill": fill()
         case "selectAll":
-            _ = find(ShelfDragOriginView.self) { $0.accessibilityLabel()?.hasPrefix("クリックで全選択") == true }?.accessibilityPerformPress()
+            shelf.open()
+            if shelf.viewController?.selectAllButton.title == "全選択" { shelf.viewController?.selectAllButton.performClick(nil) }
         case "press": press(command["title"] as! String)
         case "quickLook": find(ShelfDragOriginView.self) { $0.onQuickLook != nil }?.onQuickLook?()
-        case "opacity": panel?.alphaValue = number("value")
+        case "open": shelf.open()
+        case "opacity": for window in windows { window.alphaValue = number("value") }
         case "settings": menu.showSettings()
         case "placeSettings": settings?.setFrameOrigin(point)
         case "minimizeSettings": settings?.performMiniaturize(nil)
@@ -58,10 +60,13 @@ enum Remote {
         return state()
     }
 
-    private static var panel: NSWindow? { shelf.viewController?.view.window }
+    /// The cat and the shelf that opens from it.
+    private static var windows: [NSWindow] {
+        [shelf.viewController?.pocket.window, shelf.viewController?.view.window].compactMap(\.self)
+    }
 
     private static func state() -> [String: Any] {
-        var shown = Commands.describe(panel)
+        var shown = Commands.describe(shelf.isOpen ? shelf.viewController?.view.window : shelf.viewController?.pocket.window)
         shown["visible"] = shelf.isVisible
         if let view = shelf.viewController {
             shown["columns"] = view.shelfLayout.columns
@@ -112,13 +117,14 @@ enum Remote {
     private static func sweep() -> [String: Any] {
         let saved = shelf.layout
         shelf.show(near: NSScreen.screens[0].visibleFrame.center)
-        guard let panel else { return ["count": 0, "misses": ["シェルフがない"]] }
-        let opacity = panel.alphaValue
-        panel.alphaValue = 0
+        let windows = windows
+        guard windows.count == 2 else { return ["count": 0, "misses": ["シェルフがない"]] }
+        let opacity = windows[0].alphaValue
+        for window in windows { window.alphaValue = 0 }
         defer {
             shelf.hide()
-            panel.orderOut(nil)
-            panel.alphaValue = opacity
+            shelf.motion.finish()
+            for window in windows { window.alphaValue = opacity }
             shelf.layout = saved
         }
         var count = 0, misses: [String] = [], outside: [String] = []
@@ -131,14 +137,16 @@ enum Remote {
                         let point = CGPoint(x: x, y: y)
                         shelf.hide()
                         shelf.show(near: point)
-                        panel.childWindows?.forEach { $0.alphaValue = 0 }
                         // The edges themselves can belong to the next screen or to none.
                         let owner = NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) }
                         let allowed = owner.map { [$0] } ?? NSScreen.screens.filter { $0.frame.insetBy(dx: -1, dy: -1).contains(point) }
                         count += 1
                         if owner == nil { outside.append("\(point)") }
-                        if !allowed.contains(where: { $0.visibleFrame.contains(panel.frame) }) {
-                            misses.append("\(layout.columns) \(layout.cardSize.rawValue) \(point) \(panel.frame)")
+                        func fits(_ window: NSWindow) -> Bool { allowed.contains { $0.visibleFrame.contains(window.frame) } }
+                        if !fits(windows[0]) { misses.append("たたんだ状態 \(point) \(windows[0].frame)") }
+                        shelf.open()
+                        for window in windows where !fits(window) {
+                            misses.append("\(layout.columns) \(layout.cardSize.rawValue) \(point) \(window.frame)")
                         }
                     }
                 }

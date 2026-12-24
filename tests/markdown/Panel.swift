@@ -54,6 +54,7 @@ enum Panel {
         let controller = ShelfController(storage: TemporaryStorage(root: root.appendingPathComponent("generated")))
         let shelf = controller.shelf
         controller.show(near: CGPoint(x: 160, y: 460))
+        controller.open()
         let panel = controller.viewController!
         let view = panel.view
         let drop = view.subviews.compactMap { $0 as? ShelfDropView }.first!

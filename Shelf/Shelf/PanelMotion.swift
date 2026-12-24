@@ -30,8 +30,8 @@ final class PanelMotion: NSObject {
         }
     }
 
-    private static let openingTime = 0.32
-    private static let closingTime = 0.22
+    static let openingTime = 0.32
+    static let closingTime = 0.22
     private var animations: [ObjectIdentifier: Animation] = [:]
     private var link: CADisplayLink?
 
