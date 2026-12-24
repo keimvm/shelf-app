@@ -650,6 +650,23 @@ final class ShelfControllerTests {
         #expect(FileManager.default.fileExists(atPath: item.url.path))
     }
 
+    /// Taking a card off by hand must not take the file from the app it was dragged to.
+    @Test func aKeptFileOutlivesItsRemovalUntilItIsRead() async throws {
+        let controller = ShelfController(storage: files.storage, waits: .init(handedOut: 0.05))
+        defer { controller.hide() }
+        controller.show(near: point)
+        let item = try clipboard.dropText("note", into: controller.shelf, using: controller.reader)
+        let view = try #require(controller.viewController)
+        view.keepsItems = true
+        try view.drag(#require(view.dragAllOrigin)).end(.copy)
+        #expect(controller.shelf.items == [item] && controller.isVisible)
+        controller.clear()
+        controller.finishRemoval()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try String(contentsOf: item.url, encoding: .utf8) == "note")
+        try await waitUntil { !FileManager.default.fileExists(atPath: item.url.path) }
+    }
+
     @Test func removedFileIsDeletedOnceItCannotComeBack() throws {
         let removed = try putText("first")
         let kept = try putText("second")

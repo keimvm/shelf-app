@@ -5,7 +5,7 @@ import AppKit
 
 /// The states whose layout and legibility are compared, in the tests and in tests/appearance.
 enum ShelfState: String, CaseIterable {
-    case empty, single, cards
+    case empty, single, cards, keeping
     case text, preview, file, problem
     case several, order, markdown, zipping, zipped, zipFailed, html
     case receiving, refusedPaste, failedTransfer, failedOpen, unconfirmed
@@ -84,9 +84,10 @@ final class ShelfSample {
         case .empty: break
         case .single:
             try drop(names[1])
-        case .cards, .undo, .restored:
+        case .cards, .keeping, .undo, .restored:
             for name in names { try drop(name) }
             for index in 1...9 { try drop("写真 \(index).png") }
+            if state == .keeping { view.keepsItems = true }
             if state == .undo { view.undoCount = 12 }
             if state == .restored { view.confirmUndo(count: 12, at: 0) }
         case .text, .preview, .copied, .html, .failedTransfer:

@@ -16,6 +16,11 @@ final class HandedOutFiles {
     private let storage: TemporaryStorage
     private let grace: TimeInterval
     private var offered: [ShelfItem.ID: FileUse] = [:]
+    /// Files that stayed on the shelf after they were handed out.
+    private var kept: [ShelfItem.ID: FileUse] = [:]
+    /// Files handed out again before the receiver of an earlier drag had read them. Nothing tells the receivers apart,
+    /// so these stay until the app quits.
+    private var untraceable: Set<ShelfItem.ID> = []
 
     init(storage: TemporaryStorage, grace: TimeInterval = HandedOutFiles.grace) {
         self.storage = storage
@@ -24,12 +29,38 @@ final class HandedOutFiles {
 
     /// Call before a drag starts. The receiver can read a file before the drag ends.
     func offer(_ files: [GeneratedFile]) {
+        // The new trace starts by resetting the access time. What an earlier receiver read has to be noted before.
+        for file in files { _ = kept[file.id]?.update() }
         offered = Dictionary(uniqueKeysWithValues: files.map { ($0.id, FileUse(of: $0.url)) })
+    }
+
+    /// Remembers files whose drag was accepted but that stay on the shelf.
+    func keep(_ files: [GeneratedFile]) {
+        for file in files { trace(file) }
     }
 
     /// Takes over files whose drag was accepted.
     func release(_ files: [GeneratedFile]) {
-        look(at: files.map { ($0, offered.removeValue(forKey: $0.id) ?? FileUse(of: $0.url)) }, after: grace)
+        for file in files { trace(file) }
+        discard(files)
+    }
+
+    /// Deletes files that are no longer on the shelf. Those that were handed out wait for their receivers.
+    func discard(_ files: [GeneratedFile]) {
+        var waiting: [(GeneratedFile, FileUse)] = []
+        for file in files {
+            guard let use = kept.removeValue(forKey: file.id) else {
+                storage.discard(file)
+                continue
+            }
+            if untraceable.remove(file.id) == nil { waiting.append((file, use)) }
+        }
+        look(at: waiting, after: grace)
+    }
+
+    private func trace(_ file: GeneratedFile) {
+        if let earlier = kept[file.id], !earlier.isComplete { untraceable.insert(file.id) }
+        kept[file.id] = offered.removeValue(forKey: file.id) ?? FileUse(of: file.url)
     }
 
     private func look(at files: [(GeneratedFile, FileUse)], after wait: TimeInterval) {

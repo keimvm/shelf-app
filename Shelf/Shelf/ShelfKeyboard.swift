@@ -131,7 +131,7 @@ extension ShelfViewController {
 
     /// In the order they are read: below the cards, then above them.
     private var controls: [ShelfButton] {
-        tools.buttons + [hideButton, pasteButton, undoButton].filter(\.canBePressed)
+        tools.buttons + [hideButton, pasteButton, keepButton, undoButton].filter(\.canBePressed)
     }
 
     private func moveCard(by step: Int) {

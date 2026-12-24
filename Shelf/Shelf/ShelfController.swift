@@ -193,7 +193,7 @@ final class ShelfController {
 
     /// Gives up the undo and deletes the generated files kept for it.
     func finishRemoval() {
-        removal?.items.compactMap(\.generatedFile).forEach(reader.storage.discard)
+        handedOut.discard(removal?.items.compactMap(\.generatedFile) ?? [])
         removal = nil
         if delayedHide != nil {
             delayedHide = nil
@@ -233,6 +233,7 @@ final class ShelfController {
         controller.undoCount = undoCount
         controller.onHide = { [weak self] in self?.hide() }
         controller.onOffer = { [weak self] items in self?.handedOut.offer(items.compactMap(\.generatedFile)) }
+        controller.onKeep = { [weak self] items in self?.handedOut.keep(items.compactMap(\.generatedFile)) }
         controller.onTakeOut = { [weak self] ids in self?.takeOut(ids) }
         controller.onRemove = { [weak self] ids in self?.remove(ids) }
         controller.onClear = { [weak self] in self?.clear() }
