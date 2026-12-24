@@ -23,7 +23,7 @@ scripts/build.sh
 
 **ビルドしたアプリを開く前に、必要な項目を保存して起動中の Okineko または旧版の Shelf を終了してください。** 通常の Debug 版、Release 版、インストール版は同じコンテナを使います。開発版がすでに一時フォルダを使用中なら、後から開いた開発版はそのまま終了します。
 
-Shelf v0.2.0 と Okineko v0.3.0 はこの制限に従わず、互いの一時ファイルを消すことがあります。開発版はこの 2 つと保存先を分け、旧版の終了後に残った一時ファイルも清掃しません。
+Shelf v0.2.0 と Okineko v0.3.0 はこの制限に従わず、互いの一時ファイルを消すことがあります。Okineko v0.3.1 以降はこの 2 つと保存先を分け、旧版の終了後に残った一時ファイルも清掃しません。
 
 - インストールせずに試すには、出力された `Okineko.app` を開きます。[開発版の操作例](tools.md)を試せます。
 - Xcode でデバッグするには、[Shelf.xcodeproj](../Shelf.xcodeproj) を開き、スキーム **Shelf** を選んで実行します。
@@ -196,14 +196,14 @@ tools=build/DerivedData.noindex/SourcePackages/artifacts/sparkle/Sparkle/bin
 ### 公開の手順
 
 1. Xcode の Shelf ターゲットで **Version**（`MARKETING_VERSION`）を次のリリース番号に、**Build**（`CURRENT_PROJECT_VERSION`）を前回より大きい整数にします。アプリは Build で新旧を比較します。[受け入れ基準](PRD.md#10-受け入れ基準)、`scripts/test.sh`、[DMG の検査と表示・コピー](#配布用-dmg-を確認する)を確認します。
-2. 配布内容に合わせて[インストール案内](install.md)と[開発版の操作例](tools.md)を更新します。[プライバシーの説明](privacy.md)は、配布するコード、Entitlements、`Info.plist`、Sparkle の版と[照合し](verification.md#54-公開用のプライバシー説明と配布版の照合952026-12-24)、**次の版で変わること** を本文に移して版と確認日を改めます。変更をコミットして `origin` に push します。GitHub CLI（`gh`）で公開先に認証します。
+2. 配布内容に合わせて[インストール案内](install.md)と[開発版の操作例](tools.md)を更新します。[プライバシーの説明](privacy.md)は、配布するコード、Entitlements、`Info.plist`、Sparkle の版と[照合し](verification.md#54-公開用のプライバシー説明と配布版の照合952026-12-24)、未配布の変更があれば本文に反映し、版と確認日を改めます。変更をコミットして `origin` に push します。GitHub CLI（`gh`）で公開先に認証します。
 3. 正式版は[公証の準備](#正式版の署名と公証を準備する)を済ませ、`scripts/release.sh` を実行します。0.x の試用版を未公証で配布するときだけ `scripts/release.sh --publish-ad-hoc` を使います。
 4. 公開された `Okineko.dmg` と[最新の更新情報](https://github.com/keimvm/shelf-app/releases/latest/download/appcast.xml)を確認します。[README](../README.md) のリンク、インストール手順、アイコン、更新方法を新しい配布版に合わせます。
 5. [GitHub Actions](https://github.com/keimvm/shelf-app/actions/workflows/ci.yml) で公開したタグの[自動検査](#リリース公開時の自動検査)が 2 件とも成功したことを確認します。
 
 [配布スクリプト](../scripts/release.sh)は、未コミットの変更、未 push の HEAD、使用済みのバージョン、署名鍵の不一致、前回の更新情報の署名エラーを検出すると停止します。DMG を作り直し、その DMG と `appcast.xml` に署名して検証します。両方を HEAD の `v<MARKETING_VERSION>` に添付し、最新リリースに設定します。手元の `build/Okineko.dmg` はアップロードしません。
 
-署名付きの更新情報は [Okineko v0.3.0](https://github.com/keimvm/shelf-app/releases/tag/v0.3.0)（ビルド 2）から配布しています。以降の公開には前版の署名付き `appcast.xml` が必要です。Shelf v0.2.0 の利用者には、[原本の取り違えと手動更新の案内](install.md)を旧 ZIP のリリースページ冒頭にも掲載してください。修正を含む v0.3.0 の DMG を使い、旧名での修正版 ZIP は配布しません。
+署名付きの更新情報は [Okineko v0.3.0](https://github.com/keimvm/shelf-app/releases/tag/v0.3.0)（ビルド 2）から配布しています。以降の公開には前版の署名付き `appcast.xml` が必要です。Shelf v0.2.0 の利用者には、[原本の取り違えと手動更新の案内](install.md)を旧 ZIP のリリースページ冒頭にも掲載してください。修正を含む最新の DMG を使い、旧名での修正版 ZIP は配布しません。
 
 ### 正式版の署名と公証を準備する
 
