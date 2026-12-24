@@ -12,7 +12,7 @@ final class ShelfMotionTests {
     private let area = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
     private var time: CFTimeInterval = 100
     private static let frame = 1.0 / 120
-    private var shelf: Shelf { controller.shelf }
+    private var shelf: Shelf { controller.current.shelf }
     private var motion: PanelMotion { controller.motion }
     private var content: ShelfViewController { controller.viewController! }
     private var pocket: PocketView { content.pocket }
@@ -20,7 +20,7 @@ final class ShelfMotionTests {
     private var panel: NSWindow { content.view.window! }
 
     init() {
-        controller = ShelfController(storage: files.storage)
+        controller = ShelfController(testing: files.storage)
         motion.clock = { [unowned self] in time }
         motion.reducesMotion = { false }
     }
@@ -47,7 +47,7 @@ final class ShelfMotionTests {
     }
 
     private func dropText(_ count: Int) throws {
-        for _ in 0..<count { _ = try clipboard.dropText("Note", into: shelf, using: controller.reader) }
+        for _ in 0..<count { _ = try clipboard.dropText("Note", into: shelf, using: controller.current.reader) }
     }
 
     /// What the animation shows: the share of the full size, and how opaque it is.
@@ -215,11 +215,11 @@ final class ShelfMotionTests {
         try Data().write(to: files.storage.root)
         try #require(pocket.onDrop?(clipboard.board) == false)
         // The cat has no room for the reason.
-        #expect(controller.isOpen && !content.isUnused && !panel.isKeyWindow)
+        #expect(controller.isOpen && !content.cat.status.isUnused && !panel.isKeyWindow)
         controller.hide()
         advance(0.1)
         unfold(near: point(0.3))
-        #expect(content.isUnused)
+        #expect(content.cat.status.isUnused)
     }
 
     @Test func callingTheCatElsewhereMovesItWithoutRestartingTheAnimation() {

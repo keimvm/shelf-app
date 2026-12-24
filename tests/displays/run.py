@@ -20,24 +20,10 @@ TARGET = os.uname().machine + "-apple-macos14.0"
 LSREGISTER = ("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister")
 STAGE_MANAGER = ("com.apple.WindowManager", "GloballyEnabled")
 DOCK = [("com.apple.dock", "autohide"), ("com.apple.dock", "orientation")]
-INJECTIONS = {
-    "Shelf/App/AppDelegate.swift": [
-        ("        let preferences = Preferences()\n", "        Remote.prepare(preferences)\n"),
-        ("        self.statusItemController = statusItemController\n", "        Remote.start(shelf, statusItemController, shelfHotKey)\n"),
-    ],
-}
-OPENED = [("private let statusItem = ", "let statusItem = "), ("private var settings: ", "var settings: ")]
 
 
 def run(*command, **options):
     return subprocess.run(command, check=True, **options)
-
-
-def replace(path, old, new):
-    text = path.read_text()
-    if text.count(old) != 1:
-        raise SystemExit(f"{path.name} に検証用のコードを入れる箇所がありません: {old.strip()}")
-    path.write_text(text.replace(old, new))
 
 
 def build():
@@ -48,13 +34,7 @@ def build():
         folder.mkdir(parents=True)
     for folder in ("Shelf", "Shelf.xcodeproj"):
         shutil.copytree(folder, source / folder)
-    for name in ("Commands.swift", "Remote.swift"):
-        shutil.copy(HERE / name, source / "Shelf/App")
-    for path, changes in INJECTIONS.items():
-        for anchor, added in changes:
-            replace(source / path, anchor, anchor + added)
-    for old, new in OPENED:
-        replace(source / "Shelf/App/StatusItemController.swift", old, new)
+    run(sys.executable, "tests/prepare.py", "displays", source / "Shelf")
     run("xcodebuild", "-quiet", "-project", source / "Shelf.xcodeproj", "-scheme", "Shelf", "-configuration", "Release",
         "-destination", "platform=macOS,arch=" + os.uname().machine, "-derivedDataPath", BUILD / "dd",
         "-clonedSourcePackagesDirPath", BUILD / "packages", "build", "ONLY_ACTIVE_ARCH=YES",

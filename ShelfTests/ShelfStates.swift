@@ -40,12 +40,20 @@ enum DisplayOption: String, CaseIterable {
     }
 }
 
+extension ShelfViewController {
+    /// Standalone windows in the layout and interaction tests have no ShelfController to forward updates.
+    convenience init(testing cat: Cat, transfers: ResultTransfers = ResultTransfers(), clipboard: any ShelfClipboard) {
+        self.init(cat: cat, transfers: transfers, clipboard: { clipboard })
+        cat.onChange = { [weak self] change in self?.update(change) }
+    }
+}
+
 /// A shelf brought into one state by the same callbacks as in the app.
 @MainActor
 final class ShelfSample {
     private struct Missing: Error {}
 
-    let shelf = Shelf()
+    let shelf: Shelf
     let view: ShelfViewController
     private let storage: TemporaryStorage
     private let reader: InboundReader
@@ -56,10 +64,10 @@ final class ShelfSample {
     /// Creates its files in `root`, which the caller deletes. `prepare` puts the view into a window.
     init(_ state: ShelfState, in root: URL, prepare: (ShelfViewController) -> Void) async throws {
         storage = TemporaryStorage(root: root.appendingPathComponent(UUID().uuidString, isDirectory: true))
-        reader = InboundReader(storage: storage)
-        view = ShelfViewController(shelf: shelf, reader: reader, clipboard: board)
-        shelf.onChange = { [weak view] in view?.reload() }
-        reader.onPendingFilesChanged = { [weak view] in view?.updateNotices() }
+        let cat = Cat(storage: storage)
+        shelf = cat.shelf
+        reader = cat.reader
+        view = ShelfViewController(testing: cat, clipboard: board)
         view.shelfLayout = ShelfLayout(columns: 6, cardSize: .large)
         prepare(view)
         try await enter(state)
@@ -68,8 +76,8 @@ final class ShelfSample {
 
     /// Ends the work and the access that the state has left open.
     func close() async {
-        let task = view.zipTask
-        view.cancelZIPCreation()
+        let task = view.cat.workbench.zipTask
+        view.cat.workbench.cancelZIPCreation()
         resume.signal()
         await task?.value
         view.view.window?.orderOut(nil)
@@ -87,8 +95,11 @@ final class ShelfSample {
         case .cards, .keeping, .undo, .restored:
             for name in names { try drop(name) }
             for index in 1...9 { try drop("写真 \(index).png") }
-            if state == .keeping { view.keepsItems = true }
-            if state == .undo { view.undoCount = 12 }
+            if state == .keeping { view.cat.keepsItems = true }
+            if state == .undo {
+                for index in 1...12 { try drop("控え \(index).txt") }
+                view.cat.remove(shelf.items.suffix(12).map(\.id))
+            }
             if state == .restored { view.confirmUndo(count: 12, at: 0) }
         case .text, .preview, .copied, .html, .failedTransfer:
             try write("引用\n二行目の本文です。\n" + String(repeating: "長い本文は折り返して表示します。", count: 12))
@@ -125,17 +136,17 @@ final class ShelfSample {
             case .zipping, .zipped, .zipFailed:
                 let resume = state == .zipping ? resume : nil
                 if state == .zipFailed {
-                    view.makeArchive = { _ in
+                    view.cat.workbench.makeArchive = { _ in
                         throw ZIPArchive.Failure(index: 1, reason: "見つかりません：" + ItemProblem.missing.advice)
                     }
                 } else if let resume {
-                    view.makeArchive = { items in
+                    view.cat.workbench.makeArchive = { items in
                         resume.wait()
                         return try ZIPArchive.make(items)
                     }
                 }
                 try press("ZIP にまとめる")
-                if state != .zipping { await view.zipTask?.value }
+                if state != .zipping { await view.cat.workbench.zipTask?.value }
                 if state == .zipped { try press("中身") }
             default: break
             }
@@ -161,7 +172,7 @@ final class ShelfSample {
             for name in names { try drop(name) }
             let urls = shelf.items.map(\.url)
             var end: ((NSDragOperation) -> Void)?
-            view.startDragging = { _, _, _, source in end = source.end }
+            view.dragSession.startDragging = { _, _, _, source in end = source.end }
             guard let event = NSEvent.mouseEvent(with: .leftMouseDragged, location: .zero, modifierFlags: [], timestamp: 0,
                                                  windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
             else { throw Missing() }
@@ -177,7 +188,7 @@ final class ShelfSample {
 
     private func failTransfer() throws {
         var writers: [Any] = []
-        view.startDragging = { _, items, _, _ in writers = items.map(\.item) }
+        view.dragSession.startDragging = { _, items, _, _ in writers = items.map(\.item) }
         guard let result = descendants(ShelfDragOriginView.self).first(where: { $0.accessibilityLabel()?.hasSuffix("ドラッグしてコピー") == true }),
               let event = NSEvent.mouseEvent(with: .leftMouseDragged, location: .zero, modifierFlags: [], timestamp: 0,
                                              windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)

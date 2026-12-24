@@ -32,9 +32,8 @@ PLIST
 (
     cd "$work"
     # Capturing the windows of the own process without asking needs macOS 14.4.
-    "$root/scripts/build-check.sh" "$bin" "$root/$src/run.sh" \
+    "$root/scripts/build-check.sh" "$bin" "$root/$src/run.sh" --shelf "$root/Shelf" \
         -O -target "$(uname -m)-apple-macos14.4" -- \
-        "$root"/Shelf/Items/*.swift "$root"/Shelf/Shelf/*.swift \
         "$root"/ShelfTests/ShelfStates.swift "$root"/ShelfTests/DeferredPromiseReceiver.swift "$root"/ShelfTests/Legibility.swift \
         "$root/$src/Gallery.swift"
 )

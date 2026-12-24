@@ -36,7 +36,7 @@
 
 ## 仕組みと範囲
 
-- 毎回専用の Bundle ID を付け、製品と同じ `Shelf/Items` と `Shelf/Shelf` を Sandbox 内で動かす。インストール済みの Okineko とコンテナを共有しない。シェルフは画面の外に置き、カードとボタンには合成したマウスイベントを直接送る。
+- 毎回専用の Bundle ID を付け、製品の `Items`、`Cats`、`Views`、`Windows` を Sandbox 内で動かす。インストール済みの Okineko とコンテナを共有しない。シェルフは画面の外に置き、カードとボタンには合成したマウスイベントを直接送る。
 - 原本の受け渡しには専用のペーストボードを使う。[Peer.swift](Peer.swift) を Sandbox の外と中の両方で動かし、受け取った URL を読む。保存先の照合には Sandbox の外でコピーしたものを使う。
 - macOS のドラッグ、実際のケーブルの抜去、別の Mac や NAS は含まない。Finder と Web ページには、画面のロックを解除して `/usr/bin/python3 tests/direct-drag/apps.py --originals` で渡す。
 - 異常終了でディスクが残ったら、`mount` で `/Volumes/OKN` から始まるものを探し、`hdiutil detach` で外す。

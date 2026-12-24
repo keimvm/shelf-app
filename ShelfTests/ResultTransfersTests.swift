@@ -40,10 +40,10 @@ final class ResultTransfersTests {
 
     @Test func clearingTheShelfAndRestartingCannotReclaimTheRecipientsCopy() throws {
         let source = TestFiles()
-        let shelf = ShelfController(storage: source.storage, transfers: transfers)
+        let shelf = ShelfController(testing: source.storage, transfers: transfers)
         let text = "一行目\r\n二行目\n"
         let input = try source.storage.write(Data(text.utf8), named: "source.txt")
-        shelf.shelf.append([.generated(input, .text)])
+        shelf.current.shelf.append([.generated(input, .text)])
         let html = FileResult.html(try input.readText())
         let first = transfers.offer(html)
         let delayed = transfers.offer(html)
@@ -51,15 +51,15 @@ final class ResultTransfersTests {
         delayed.end(.copy)
         let copy = try files.storage.makeFolder().appendingPathComponent("index.html")
         try first.provider.write(to: copy)
-        #expect(shelf.shelf.items.map(\.id) == [input.id])
+        #expect(shelf.current.shelf.items.map(\.id) == [input.id])
         #expect(try manager.contentsOfDirectory(atPath: source.storage.root.path) == ["source.txt"])
 
         let active = transfers.offer(html)
         active.end(.copy)
         let concurrent = try files.storage.makeFolder().appendingPathComponent("index.html")
         try active.provider.write(to: concurrent) { [transfers] in
-            shelf.clear()
-            shelf.finishRemoval()
+            shelf.current.clear()
+            shelf.current.finishRemoval()
             #expect(transfers.counts == (waiting: 1, writing: 1))
         }
         #expect(transfers.counts == (waiting: 1, writing: 0))
@@ -180,7 +180,7 @@ final class ResultTransfersTests {
         try Data("existing".utf8).write(to: taken)
         for quitBeforeWrite in [true, false] {
             var answers: [Bool] = []
-            let termination = ResultTermination { answers.append($0) }
+            let termination = AppTermination { answers.append($0) }
             let offer = termination.transfers.offer(.html("new"))
             offer.end(.copy)
             runMainLoopOnce()
@@ -203,7 +203,7 @@ final class ResultTransfersTests {
 
     @Test func quittingWaitsForAnAnswerAfterAFailedWrite() throws {
         var answers: [Bool] = []
-        let termination = ResultTermination { answers.append($0) }
+        let termination = AppTermination { answers.append($0) }
         func panel() -> NSWindow? { NSApp.windows.first { $0.title == "Okineko を終了" && $0.isVisible } }
         func labels() throws -> [String] {
             try #require(panel()?.contentView).descendants.compactMap { $0 as? NSTextField }.map(\.stringValue)

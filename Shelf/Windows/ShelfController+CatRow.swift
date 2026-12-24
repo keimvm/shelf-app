@@ -16,7 +16,7 @@ extension ShelfController {
     private var others: [UUID] { cats.filter { $0 !== current }.map(\.id) }
 
     private var extras: [CatRow.Member] {
-        store == nil ? [] : cats.count > 1 || !sleeping.isEmpty ? [.newcomer, .box] : [.newcomer]
+        workspaces.store == nil ? [] : cats.count > 1 || !workspaces.sleeping.isEmpty ? [.newcomer, .box] : [.newcomer]
     }
 
     /// Beside `point`, on the side where all cats have room.
@@ -143,14 +143,16 @@ extension ShelfController {
     /// What the outline and the box say follows what the cats have.
     func updateCompany() {
         guard let view = rowPanel?.row else { return }
+        let takesOver = workspaces.takesOver
+        let canRegister = workspaces.canRegister
         view.newcomer.title = takesOver ? "作業場にする" : "新しい作業場"
         view.newcomer.isEnabled = canRegister
         view.newcomer.toolTip = canRegister
             ? takesOver ? "いま広げている項目を作業場に移す" : "空の作業場を作る" : "受信が終わると、作業場にできます"
-        view.box.sleepers = sleeping.map(\.coat)
+        view.box.sleepers = workspaces.sleeping.map(\.coat)
     }
 
-    func resetCompanyDrag() { cats.forEach { $0.resetDrag() } }
+    func resetCompanyDrag() { views.values.forEach { $0.small?.resetDrag() } }
 
     func isCompany(at point: CGPoint) -> Bool {
         guard company != .none, let rowPanel, rowPanel.isVisible else { return false }
@@ -160,7 +162,7 @@ extension ShelfController {
     /// The picture of a cat that takes a drop at `point`.
     func target(at point: CGPoint) -> DropTargetView? {
         if company != .none, let id = rowPanel?.row.cat(at: point), let cat = cats.first(where: { $0.id == id }), cat !== current {
-            return cat.small
+            return small(of: cat)
         }
         return viewController?.pocket
     }
@@ -169,7 +171,7 @@ extension ShelfController {
         let panel = CatRowPanel(pocket: pocketPanel)
         panel.row.newcomer.onPress = { [weak self] in self?.register() }
         panel.row.box.onPress = { [weak self] in self?.toggleBox() }
-        panel.row.box.accepts = { [weak self] id in self?.cats.first { $0.id == id }.map { $0.isWorkspace && $0.reader.pendingFileCount == 0 } ?? false }
+        panel.row.box.accepts = { [weak self] id in self?.cats.first { $0.id == id }?.canRest == true }
         panel.row.box.onCat = { [weak self] id in
             if let cat = self?.cats.first(where: { $0.id == id }) { self?.rest(cat) }
         }
@@ -179,20 +181,31 @@ extension ShelfController {
     }
 
     /// The picture of a cat that is not in use.
-    private func small(of cat: Cat) -> PocketView {
-        let small = cat.small
-        guard small.onPress == nil else { return small }
+    func small(of cat: Cat) -> PocketView {
+        if let small = views[cat.id]?.small { return small }
+        let small = PocketView(coat: cat.coat, isSmall: true)
+        small.dragHint = cat.isWorkspace ? "箱へドラッグすると休む" : ""
+        small.show(cat.status)
         small.onPress = { [weak self, weak cat] in if let cat { self?.use(cat) } }
         small.onDrop = { [weak self, weak cat] board in
             guard let self, let cat else { return false }
-            return content(of: cat).receive(board)
+            appear()
+            views[cat.id]?.content?.beginOperation()
+            let accepted = cat.receive(board) { [weak self, weak cat] result, done in
+                if let cat { self?.confirm(result, done: done, on: cat) }
+            }
+            if accepted { didReceive(on: cat) }
+            return accepted
         }
-        small.acceptsItems = { [weak self, weak cat] ids in cat.map { self?.canMove(ids, to: $0) == true } ?? false }
-        small.onItems = { [weak self, weak cat] items in cat.map { self?.move(items, to: $0) == true } ?? false }
+        acceptMoves(on: small, to: cat)
         small.onTargeted = { [weak self] in self?.spreadLater() }
         small.papers.onDragOut = { [weak self, weak cat, weak small] event in
             guard let self, let cat, let small else { return }
-            content(of: cat).dragEverything(from: small, event: event)
+            guard let handover = Handover(cat.shelf.items.map(\.id), from: cat) else { return }
+            cat.failure = nil
+            views[cat.id]?.content?.beginOperation()
+            dragSession.begin(handover, scope: .all, from: small, event: event) { small.sheet(for: $0.id)?.paper }
+            spreadCompany()
         }
         // Only the big one moves all of them.
         small.face.onDrag = { [weak self, weak cat] event in if let cat, cat.isWorkspace { self?.carry(cat, event: event) } }
@@ -201,14 +214,15 @@ extension ShelfController {
             menuItems(for: cat).forEach(menu.addItem)
             small.menu = menu
         }
-        cat.updateSmall()
+        views[cat.id, default: CatViews()].small = small
         return small
     }
 
-    private func tag(of cat: Cat) -> NameTag {
-        let tag = cat.tag
+    func tag(of cat: Cat) -> NameTag {
+        let tag = views[cat.id]?.tag ?? NameTag(cat.name)
         tag.hint = cat === current && cat.isWorkspace ? "クリックで名前を変える" : ""
         if tag.onPress == nil {
+            views[cat.id, default: CatViews()].tag = tag
             tag.onPress = { [weak self, weak cat] in
                 guard let self, let cat else { return }
                 cat === current ? rename(cat) : use(cat)
@@ -271,100 +285,44 @@ extension ShelfController {
 
     // MARK: From one cat to another (F37)
 
-    private func owner(of ids: [ShelfItem.ID]) -> Cat? {
-        cats.first { cat in cat.shelf.items.contains { ids.contains($0.id) } }
+    private func acceptMoves(on target: DropTargetView, to cat: Cat) {
+        target.acceptsItems = { [weak self, weak cat] ids in cat.map { self?.workspaces.canMove(ids, to: $0) == true } ?? false }
+        target.onItems = { [weak self, weak cat] items in cat.map { self?.move(items, to: $0) == true } ?? false }
     }
 
-    func canMove(_ ids: [ShelfItem.ID], to cat: Cat) -> Bool { owner(of: ids).map { $0 !== cat } ?? false }
-
-    /// Lets another cat have the items, after the ones that it has. Returns whether it got any.
     @discardableResult
     func move(_ offered: [ShelfItem], to cat: Cat) -> Bool {
-        let ids = offered.map(\.id)
-        guard let source = owner(of: ids), source !== cat, cats.contains(where: { $0 === cat }) else { return false }
-        // A save can give the same card a different file while the drag or menu is in progress.
-        let current = source.shelf.refreshedItems(ids).byID
-        let items = offered.compactMap { item -> ShelfItem? in
-            guard item.isAvailable, let now = current[item.id], now.isAvailable, now.identity == item.identity else { return nil }
-            return now
-        }
-        guard !items.isEmpty else { return false }
-        let result: Shelf.AppendResult
-        do {
-            let copies = try copies(of: items, for: cat)
-            result = take(items, as: copies, from: source, to: cat)
-        } catch {
-            content(of: source).failure = ShelfNotice(failedToMove: WriteFailure(error))
-            return false
-        }
-        content(of: cat).confirmMove(result)
-        // Until the list on the disk has the copies, only the files before them would be found after a crash.
-        if save() { source.handedOut.discard(items.compactMap(\.generatedFile)) }
-        hideLaterIfEmpty(source, forUndo: false)
+        guard let moved = workspaces.move(offered, to: cat) else { return false }
+        if cat.failure == nil { views[cat.id]?.content?.beginOperation() }
+        confirm(moved.result, done: "移動", on: cat)
+        hideLaterIfEmpty(moved.source, forUndo: false)
         didReceive(on: cat)
         return true
     }
 
-    /// The items with copies of the files that Okineko made. Nothing has changed if that does not work, and a receiver can
-    /// go on reading what it was handed.
-    private func copies(of items: [ShelfItem], for cat: Cat) throws -> [ShelfItem] {
-        var copies: [ShelfItem] = []
-        do {
-            for item in items {
-                guard case .generated(let file, let kind) = item else {
-                    copies.append(item)
-                    continue
-                }
-                copies.append(.generated(try cat.storage.copy(file, ownFolder: kind == .promise), kind))
-            }
-        } catch {
-            copies.compactMap(\.generatedFile).forEach(cat.storage.discard)
-            throw error
+    /// A small cat can receive a drop or a move before its shelf has ever been opened.
+    private func confirm(_ result: Shelf.AppendResult, done: String, on cat: Cat) {
+        if let content = views[cat.id]?.content {
+            content.confirm(result, done: done)
+        } else if result.addedCount > 0 {
+            views[cat.id]?.small?.confirm("\(result.addedCount)件\(done)")
+        } else if result.firstDuplicateID != nil {
+            views[cat.id]?.small?.confirm("追加済み")
         }
-        return copies
-    }
-
-    private func take(_ items: [ShelfItem], as copies: [ShelfItem], from source: Cat, to cat: Cat) -> Shelf.AppendResult {
-        guard let removal = source.shelf.removeForUndo(items.map(\.id)) else { return .init() }
-        return cat.shelf.append(copies, takingOver: removal)
     }
 
     // MARK: Workspaces (F33)
 
-    /// What lies on the open shelf becomes the workspace. Without anything there, or beside another workspace, it is empty.
-    private var takesOver: Bool { current === hand && !hand.shelf.items.isEmpty }
-    private var canRegister: Bool { store != nil && current.reader.pendingFileCount == 0 }
-
-    private var names: [String] { cats.compactMap(\.workspace?.name) + sleeping.map(\.name) }
-
     /// Makes a workspace and lets the user give it another name.
     @discardableResult
     func register() -> Cat? {
-        guard let store, canRegister else { return nil }
-        // Registering the whole shelf also keeps the cards of originals that cannot be reached (F33).
-        let items = takesOver ? hand.shelf.refreshedItems(hand.shelf.items.map(\.id)).filter {
-            $0.generatedFile?.isAvailable != false
-        } : []
-        let taken = cats.compactMap(\.workspace?.coat) + sleeping.map(\.coat)
-        let workspace = Workspace(name: Workspace.suggestedName(for: items, besides: names), coat: .next(besides: taken))
-        let cat = Cat(workspace, storage: store.storage(for: workspace.id), grace: waits.handedOut)
-        connect(cat)
-        do {
-            let copies = try copies(of: items, for: cat)
-            if !items.isEmpty {
-                finishRemoval(of: hand)
-                _ = take(items, as: copies, from: hand, to: cat)
-                hand.handedOut.discard(items.compactMap(\.generatedFile))
-            }
-        } catch {
-            content(of: hand).failure = ShelfNotice(failedToRegister: WriteFailure(error))
-            return nil
-        }
+        finishNaming()
+        let earlier = current
         var before = spots
+        guard let cat = workspaces.register() else { return nil }
+        connect(cat)
         before[.cat(cat.id)] = before[.newcomer]
-        cats.append(cat)
-        use(cat, from: before)
-        save()
+        showCurrent(insteadOf: earlier, opening: true, from: before)
         rename(cat)
         return cat
     }
@@ -372,18 +330,16 @@ extension ShelfController {
     /// Lets the user type the name under the cat. The app in front stays there (P2).
     func rename(_ cat: Cat) {
         guard cat.isWorkspace, isVisible else { return }
+        let tag = tag(of: cat)
         // A cat behind the one in use shows its name only under the open shelf.
-        if company == .none || cat.tag.superview == nil { open() }
-        guard let rowPanel, rowPanel.isVisible, cat.tag.window === rowPanel else { return }
+        if company == .none || tag.superview == nil { open() }
+        guard let rowPanel, rowPanel.isVisible, tag.window === rowPanel else { return }
         let hadKeys = panel?.isKeyWindow == true
         rowPanel.canTakeKeyboard = true
         // As for the shelf, makeKey() alone can leave the keys in the other app.
         rowPanel.makeKeyAndOrderFront(nil)
-        cat.tag.edit { [weak self, weak cat, weak rowPanel] name in
-            if let name, let cat {
-                cat.rename(name)
-                self?.saveLater()
-            }
+        tag.edit { [weak self, weak cat, weak rowPanel] name in
+            if let name { cat?.rename(name) }
             guard let rowPanel, rowPanel.isKeyWindow else { return }
             if hadKeys, let content = self?.viewController {
                 content.takeKeyboard()
@@ -396,7 +352,7 @@ extension ShelfController {
 
     private var naming: NameTag? {
         guard let rowPanel, rowPanel.canTakeKeyboard else { return nil }
-        return cats.lazy.map(\.tag).first { $0.isEditing }
+        return views.values.lazy.compactMap(\.tag).first { $0.isEditing }
     }
 
     func finishNaming() { naming?.finishEditing() }
@@ -415,57 +371,44 @@ extension ShelfController {
         delete.toolTip = "シェルフを空にすると選べます"
         return [
             ActionMenuItem(title: "名前を変える") { [weak self, weak cat] in if let cat { self?.rename(cat) } },
-            ActionMenuItem(title: "箱で休ませる", isAvailable: { [weak cat] in cat?.reader.pendingFileCount == 0 }) { [weak self, weak cat] in
+            ActionMenuItem(title: "箱で休ませる", isAvailable: { [weak cat] in cat?.canRest == true }) { [weak self, weak cat] in
                 if let cat { self?.rest(cat) }
             },
             delete,
         ]
     }
 
-    /// Does away with an empty workspace. Its folder goes when the app quits, as what was handed over can still be read.
-    func delete(_ cat: Cat) {
-        guard cat.isWorkspace, cat.isEmpty else { return }
-        finishRemoval(of: cat)
-        leave(cat)
-        save()
-    }
-
-    /// Takes a cat out of the row. The one before it follows on the shelf.
-    private func leave(_ cat: Cat) {
-        guard let index = cats.firstIndex(where: { $0 === cat }), index > 0 else { return }
-        finishNaming()
-        let before = spots
-        cats.remove(at: index)
-        if cat === current { return use(cats[index - 1], opening: false, from: before) }
-        if isOpen, let area { placeShelf(in: area) } else { placeCompany() }
-        showCompany(from: before)
-    }
-
     // MARK: The box (F36)
 
-    /// Lets the cat of finished work sleep. It remembers what it has, but holds on to no original.
-    func rest(_ cat: Cat) {
-        guard cat.isWorkspace, cat.reader.pendingFileCount == 0, cats.contains(where: { $0 === cat }) else { return }
-        cat.content?.cancelZIPCreation()
-        sleeping.append(cat)
-        leave(cat)
-        cat.rest()
+    func delete(_ cat: Cat) { leave(cat, using: workspaces.delete) }
+    func rest(_ cat: Cat) { leave(cat, using: workspaces.rest) }
+
+    private func leave(_ cat: Cat, using operation: (Cat) -> Bool) {
+        finishNaming()
+        let earlier = current
+        let before = spots
+        guard operation(cat) else { return }
+        cat.onChange = nil
+        if cat === earlier {
+            showCurrent(insteadOf: earlier, opening: false, from: before)
+        } else {
+            if isOpen, let area { placeShelf(in: area) } else { placeCompany() }
+            showCompany(from: before)
+        }
+        views[cat.id] = nil
         updateCompany()
         if let content = viewController, content.cover != nil { showBox(in: content) }
-        save()
     }
 
     /// Wakes a cat, which comes last in the row.
     func wake(_ id: UUID) {
-        guard let index = sleeping.firstIndex(where: { $0.id == id }) else { return }
+        finishNaming()
+        let earlier = current
         var before = spots
+        guard let cat = workspaces.wake(id) else { return }
         before[.cat(id)] = before[.box]
-        let cat = sleeping.remove(at: index)
-        cat.wake()
         connect(cat)
-        cats.append(cat)
-        use(cat, from: before)
-        save()
+        showCurrent(insteadOf: earlier, opening: true, from: before)
     }
 
     func toggleBox() {
@@ -476,7 +419,7 @@ extension ShelfController {
     }
 
     private func showBox(in content: ShelfViewController) {
-        let view = SleepingCatsView(resting.map { entry in
+        let view = SleepingCatsView(workspaces.resting.map { entry in
             SleepingCatsView.Sleeper(id: entry.workspace.id, name: entry.workspace.name, coat: entry.workspace.coat,
                                      count: entry.items.count, since: entry.workspace.restingSince ?? .now)
         }) { [weak content] in content?.cover = nil }
@@ -486,7 +429,7 @@ extension ShelfController {
 
     /// Starts the drag that takes a small cat to the box.
     private func carry(_ cat: Cat, event: NSEvent) {
-        let small = cat.small
+        let small = small(of: cat)
         let writer = NSPasteboardItem()
         writer.setString(cat.id.uuidString, forType: CatDragSource.type)
         let item = NSDraggingItem(pasteboardWriter: writer)
@@ -503,19 +446,16 @@ extension ShelfController {
         small.beginDraggingSession(with: [item], event: event, source: source)
     }
 
-    // MARK: Until the next start (F34)
+    // MARK: The open shelf
 
     /// What the shelf reports about the cat besides its items.
     func connect(_ content: ShelfViewController, of cat: Cat) {
-        if cat.isWorkspace { content.pocket.title = cat.title }
         content.workspaceMenuItems = { [weak self, weak cat] in cat.flatMap { self?.menuItems(for: $0) } ?? [] }
-        if store != nil { content.onSwitch = { [weak self] step in self?.switchCat(by: step) } }
+        if workspaces.store != nil { content.onSwitch = { [weak self] step in self?.switchCat(by: step) } }
         content.onConfirm = { [weak self, weak cat] text in
-            if let cat, cat !== self?.current { cat.small.confirm(text) }
+            if let cat, cat !== self?.current { self?.views[cat.id]?.small?.confirm(text) }
         }
-        content.onStatus = { [weak cat] in cat?.updateSmall() }
-        content.acceptsItems = { [weak self, weak cat] ids in cat.map { self?.canMove(ids, to: $0) == true } ?? false }
-        content.onItems = { [weak self, weak cat] items in cat.map { self?.move(items, to: $0) == true } ?? false }
+        for target in content.dropTargets { acceptMoves(on: target, to: cat) }
         content.otherCats = { [weak self, weak cat] in
             guard let self, let cat else { return [] }
             // The open row keeps the hand first, then the workspaces in this order.
@@ -528,69 +468,5 @@ extension ShelfController {
         }
         content.pocket.onTargeted = { [weak self] in self?.spreadLater() }
         content.onCover = { [weak self] in self?.rowPanel?.row.box.isOpen = self?.viewController?.cover != nil }
-        if cat === hand, store?.hasUnreadList == true { content.failure = .unreadWorkspaces }
-    }
-
-    /// Brings back the workspaces of the last run. It does not wait for the originals.
-    func loadWorkspaces() {
-        guard let store else { return }
-        let contents = store.load()
-        store.cleanUp(keeping: contents)
-        for entry in contents.entries {
-            let cat = Cat(entry, storage: store.storage(for: entry.workspace.id), grace: waits.handedOut)
-            guard entry.workspace.restingSince == nil else {
-                sleeping.append(cat)
-                continue
-            }
-            connect(cat)
-            cats.append(cat)
-        }
-        current = cats.first { $0.id == contents.current } ?? hand
-        if store.needsRecovery { saveLater() }
-    }
-
-    private var contents: WorkspaceStore.Contents {
-        WorkspaceStore.Contents(current: current.workspace?.id, entries: cats.compactMap(\.entry) + resting)
-    }
-
-    /// Several changes in a row are written once.
-    func saveLater() {
-        guard store != nil, !savesLater else { return }
-        savesLater = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            if self?.savesLater == true { self?.save() }
-        }
-    }
-
-    /// Returns whether the disk has everything.
-    @discardableResult
-    func save(reporting: Bool = true) -> Bool {
-        savesLater = false
-        guard let store else { return true }
-        do {
-            try store.save(contents)
-            if let saveProblem {
-                for cat in cats where cat.content?.failure == saveProblem { cat.content?.failure = nil }
-            }
-            saveProblem = nil
-            hasToldSaveProblem = false
-            return true
-        } catch {
-            saveProblem = ShelfNotice(failedToSaveWorkspaces: WriteFailure(error))
-            if reporting { showSaveProblem() }
-            return false
-        }
-    }
-
-    /// A delayed write can fail after the user has put the shelf away.
-    func showSaveProblem() {
-        guard let saveProblem, !hasToldSaveProblem, isVisible, let viewController else { return }
-        hasToldSaveProblem = true
-        viewController.failure = saveProblem
-    }
-
-    /// Writes down what is left to write, and deletes the files that no workspace has any more.
-    func finishWorkspaces() {
-        if save(reporting: false) { store?.cleanUp(keeping: contents) }
     }
 }

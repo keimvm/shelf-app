@@ -59,6 +59,8 @@ status=0
 declared=0
 promises_pid=
 if [ "$#" -eq 0 ]; then
+    tests/paste/build.sh > "$work/paste.log" 2>&1 &
+    paste_pid=$!
     "$promises" &
     promises_pid=$!
     # Only build the apps; running them needs a drag by hand or the screen.
@@ -82,6 +84,9 @@ if [ "$#" -eq 0 ]; then
         'ShelfControllerTests/expiredUndoDeletesOnlyTheGeneratedFiles()' \
         'ZIPSelectionTests/cancelledWorkCannotPublishEvenWhenTheSameSelectionReturns(_:)'
     run_tests Shelf skip "$@" || status=$?
+    # Use the app build's Sparkle and generated asset symbols. Never run the instrumented copies here.
+    /usr/bin/python3 tests/prepare.py check &
+    probes_pid=$!
     run_tests MainRunLoop only "$@" || status=$?
 else
     run_tests Shelf only "$@" || status=$?
@@ -181,11 +186,18 @@ wait_for() {
     }
 }
 if [ -n "$promises_pid" ]; then
+    if wait "$paste_pid"; then
+        echo "専用ボードでペーストを確認しました。"
+    else
+        cat "$work/paste.log" >&2
+        status=1
+    fi
     wait_for "$promises_pid" "File Promise の検証"
     wait_for "$result_lifetime_pid" "HTML 転送の検証用アプリのビルド"
     wait_for "$appearance_pid" "表示の比較用アプリのビルド"
     wait_for "$performance_pid" "性能の計測コードの確認"
     wait_for "$shake_pid" "シェイクの計測ツールの確認"
+    wait_for "$probes_pid" "検証コードの型検査"
 fi
 if [ "$status" -ne 0 ]; then
     echo "テストの記録は $work にあります。" >&2

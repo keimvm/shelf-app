@@ -10,12 +10,12 @@ final class PocketTests {
     private let clipboard = TestClipboard()
     private let controller: ShelfController
     private let point: CGPoint
-    private var shelf: Shelf { controller.shelf }
+    private var shelf: Shelf { controller.current.shelf }
     private var content: ShelfViewController { controller.viewController! }
     private var pocket: PocketView { content.pocket }
 
     init() {
-        controller = ShelfController(storage: files.storage)
+        controller = ShelfController(testing: files.storage)
         controller.motion.reducesMotion = { true }
         let area = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         point = CGPoint(x: area.midX, y: area.midY)
@@ -116,7 +116,7 @@ final class PocketTests {
     @Test func keptItemsLeaveTheCatAndTheShelfAsTheyWere() throws {
         let items = try add("1.txt", "2.txt", "3.txt")
         controller.show(near: point)
-        content.keepsItems = true
+        content.cat.keepsItems = true
         for _ in 1...2 {
             let drag = try content.drag(pocket.papers)
             #expect(drag.writers as? [URL] == items.map(\.url))
@@ -133,7 +133,7 @@ final class PocketTests {
             drag.end(.copy)
             #expect(controller.isOpen && content.selectedIDs == [items[2].id, items[0].id])
         }
-        content.keepsItems = false
+        content.cat.keepsItems = false
         controller.fold()
         try content.drag(pocket.papers).end(.copy)
         #expect(shelf.items.isEmpty && !controller.isVisible)
@@ -144,7 +144,7 @@ final class PocketTests {
         controller.unfold(near: point)
         content.startKeyboard()
         try #require(content.focus.isShown)
-        controller.takeOut([items[0].id])
+        controller.current.takeOut([items[0].id])
         #expect(controller.isOpen)
     }
 
@@ -162,9 +162,9 @@ final class PocketTests {
 
     @Test func aFileThatDidNotArriveMarksTheCatWithoutOpeningIt() async throws {
         controller.show(near: point)
-        let receiver = try controller.reader.receive(["late.txt"], into: shelf)
+        let receiver = try controller.current.reader.receive(["late.txt"], into: shelf)
         #expect(shownTexts == ["受信待ち 1件"] && !pocket.face.showsBell)
-        await receiver.deliver(to: controller.reader, error: CocoaError(.fileWriteUnknown))
+        await receiver.deliver(to: controller.current.reader, error: CocoaError(.fileWriteUnknown))
         #expect(!controller.isOpen && pocket.face.hasProblem && pocket.face.showsBell && shownTexts.isEmpty)
         #expect(pocket.face.accessibilityHelp()?.contains("確認が必要") == true)
         #expect(pocket.hitTest(CGPoint(x: 74, y: 20)) === pocket.face)
@@ -180,7 +180,7 @@ final class PocketTests {
         #expect(pocket.onDrop?(clipboard.board) == true)
         #expect(shelf.items.count == 1 && pocket.face.count == 1 && !controller.isOpen)
         #expect(shownTexts == ["1件追加しました"])
-        controller.clear()
+        controller.current.clear()
         #expect(pocket.papers.isHidden && !pocket.undoButton.isHidden)
         #expect(pocket.undoButton.accessibilityLabel() == "外した1件を元に戻す")
         pocket.undoButton.performClick(nil)
@@ -200,7 +200,7 @@ final class PocketTests {
         for isOn in [true, false] {
             menu.performActionForItem(at: 3)
             menu.delegate?.menuNeedsUpdate?(menu)
-            #expect(content.keepsItems == isOn && menu.items[3].state == (isOn ? .on : .off))
+            #expect(content.cat.keepsItems == isOn && menu.items[3].state == (isOn ? .on : .off))
             #expect(pocket.face.isPinned == isOn && pocket.papers.toolTip?.contains("残ります") == isOn)
             #expect(menu.items.count == 5)
         }
@@ -288,13 +288,13 @@ final class PocketTests {
     @Test func theClipboardDriverCanClickTheThirdCardWithTheToolsOpen() throws {
         controller.layout = ShelfLayout(columns: 4, cardSize: .tiny)
         controller.unfold(near: point)
-        let one = try clipboard.dropText("test", into: shelf, using: controller.reader)
-        _ = try clipboard.dropText("test", into: shelf, using: controller.reader)
+        let one = try clipboard.dropText("test", into: shelf, using: controller.current.reader)
+        _ = try clipboard.dropText("test", into: shelf, using: controller.current.reader)
         clipboard.board.clearContents()
         try #require(clipboard.board.setString("https://example.invalid", forType: .URL))
-        let accepted = controller.reader.read(clipboard.board) { self.shelf.append($0) }
+        let accepted = controller.current.reader.read(clipboard.board) { self.shelf.append($0) }
         try #require(accepted && shelf.items.last?.url.pathExtension == "webloc")
-        _ = try clipboard.dropText("test", into: shelf, using: controller.reader)
+        _ = try clipboard.dropText("test", into: shelf, using: controller.current.reader)
         content.select(one.id, command: true)
         content.view.layoutSubtreeIfNeeded()
         let strip = content.strip
@@ -310,7 +310,7 @@ final class PocketTests {
     func thePagerStaysAboveTheCatOnShortScreens(height: Int) throws {
         let bounds = CGRect(x: -10000, y: -10000, width: 1280, height: CGFloat(height))
         controller.screens = { [ScreenArea(frame: bounds, visibleFrame: bounds)] }
-        for i in 0...5 { _ = try clipboard.dropText("sample \(i)", into: shelf, using: controller.reader) }
+        for i in 0...5 { _ = try clipboard.dropText("sample \(i)", into: shelf, using: controller.current.reader) }
         controller.unfold(near: CGPoint(x: bounds.midX - 106, y: bounds.midY))
         content.selectAllButton.performClick(nil)
         try content.press("Markdown にまとめる")

@@ -23,7 +23,6 @@ BUILD = Path("build/performance").resolve()
 BUNDLE_ID = "dev.keimvm.OkinekoPerformance"
 BOARDS = BUNDLE_ID + "."
 ARCH = os.uname().machine
-DELEGATE = "Shelf/App/AppDelegate.swift"
 
 RESULTS = BUILD / "results"
 
@@ -82,23 +81,14 @@ def output(*command):
     return subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
 
 
-def starting_measurement(delegate):
-    anchor = "        self.shelf = shelf\n"
-    if delegate.count(anchor) != 1:
-        raise SystemExit(f"{DELEGATE} の計測を始める位置を確認してください。")
-    return delegate.replace(anchor, anchor + """\
-        if let mode = ProcessInfo.processInfo.environment["OKINEKO_MEASURE"] { Measurement.start(mode, shelf) }
-""")
-
-
 def check(options):
     """scripts/test.sh runs this, so that a change to the shelf cannot leave the measurement broken."""
     subprocess.run([sys.executable, "-B", HERE / "test_run.py"], check=True)
-    starting_measurement(Path(DELEGATE).read_text())
-    swiftc = ["xcrun", "swiftc", "-typecheck", "-swift-version", "6", "-target", ARCH + "-apple-macos14.0"]
-    sources = [path for folder in ("Items", "Shelf", "Drag") for path in sorted(Path("Shelf", folder).glob("*.swift"))]
-    subprocess.run([*swiftc, *sources, HERE / "Measurement.swift"], check=True)
-    subprocess.run([*swiftc, "-parse-as-library", HERE / "Samples.swift"], check=True)
+    target = ["-target", ARCH + "-apple-macos14.0"]
+    subprocess.run(["scripts/build-check.sh", "--typecheck", "--comparison", "Shelf", *target, "--",
+                    *sorted(Path("Shelf/Drag").glob("*.swift")), HERE / "Measurement.swift"], check=True)
+    subprocess.run(["xcrun", "swiftc", "-typecheck", "-swift-version", "6", "-parse-as-library", *target,
+                    HERE / "Samples.swift"], check=True)
     print("性能の計測コードは現在のシェルフに対応しています。")
 
 
@@ -117,9 +107,7 @@ def build(ref=None):
     else:
         for folder in ["Shelf", "Shelf.xcodeproj"]:
             shutil.copytree(folder, source / folder)
-    shutil.copy(HERE / "Measurement.swift", source / "Shelf/App")
-    delegate = source / DELEGATE
-    delegate.write_text(starting_measurement(delegate.read_text()))
+    subprocess.run([sys.executable, "tests/prepare.py", "performance", source / "Shelf"], check=True)
     subprocess.run(["xcodebuild", "-quiet", "-project", source / "Shelf.xcodeproj", "-scheme", "Shelf",
                     "-configuration", "Release", "-destination", "platform=macOS,arch=" + ARCH,
                     "-derivedDataPath", source / "dd", "-clonedSourcePackagesDirPath", BUILD / "packages",

@@ -12,17 +12,12 @@ final class ToolPane: BackedStack {
 
     var onAction: ((Action) -> Void)?
     var onDragResult: ((FileResult, ShelfDragPreview, NSEvent) -> Void)?
-    /// Goes up each time the buttons are replaced. An action that refreshes the files can check it
-    /// afterwards to see whether what was pressed is still shown.
-    private(set) var generation = 0
     private(set) weak var resultOrigin: ShelfDragOriginView?
     private weak var orderList: SelectionList?
     private weak var previewScroll: NSScrollView?
     /// Only the buttons now shown. A press can end after its button was replaced.
     private var buttonActions: [NSButton: Action] = [:]
     private var lastTool: Action?
-    private var settings = ToolSettings()
-    private var shelfLayout = ShelfLayout()
 
     init() {
         super.init(frame: .zero)
@@ -91,9 +86,6 @@ final class ToolPane: BackedStack {
     }
 
     func show(_ selection: ShelfSelection?, settings: ToolSettings, layout: ShelfLayout) {
-        generation += 1
-        self.settings = settings
-        shelfLayout = layout
         arrangedSubviews.forEach { $0.removeFromSuperview() }
         buttonActions = [:]
         orderList = nil
@@ -112,9 +104,9 @@ final class ToolPane: BackedStack {
         let actions = NSStackView.row([spacer], spacing: 8)
         actions.setCustomSpacing(0, after: spacer)
         func addResult(_ result: FileResult, count: Int = 1) {
-            let origin = fileDragOrigin(for: result, count: count)
+            let origin = fileDragOrigin(for: result, count: count, layout: layout)
             // With two small cards the result and the return buttons need separate rows.
-            if shelfLayout.size.width < 412 {
+            if layout.size.width < 412 {
                 right.addArrangedSubview(origin)
             } else {
                 actions.addArrangedSubview(origin)
@@ -125,7 +117,7 @@ final class ToolPane: BackedStack {
 
         switch selection.body {
         case .text(let text):
-            right.addRow(preview(of: text))
+            right.addRow(preview(of: text, layout: layout))
             actions.addArrangedSubview(button("キャンセル", .cancel))
             actions.addArrangedSubview(copyButton("コピー"))
         case .creatingZIP:
@@ -138,7 +130,7 @@ final class ToolPane: BackedStack {
                 let entries = archive.names.enumerated().map { index, name in
                     "\(index + 1). \(name.singleLineFilename)"
                 }
-                left.addRow(preview(of: entries.joined(separator: "\n")))
+                left.addRow(preview(of: entries.joined(separator: "\n"), layout: layout))
             }
             let contents = button("中身", .toggleContents)
             contents.isOn = expanded
@@ -158,7 +150,7 @@ final class ToolPane: BackedStack {
             if omitted > 0 { summary.stringValue += "・\(omitted)件除外" }
             actions.addArrangedSubview(button("キャンセル", .cancel))
             if included > 0 {
-                right.addRow(self.preview(of: preview.body))
+                right.addRow(self.preview(of: preview.body, layout: layout))
                 actions.addArrangedSubview(copyButton(included == count ? "コピー" : "\(included)件のみコピー"))
             }
         case .idle, .failed:
@@ -169,7 +161,7 @@ final class ToolPane: BackedStack {
             }
             if case .failed(let message, let item) = selection.body {
                 let notice = ShelfNotice(source: "ツールの結果", title: item, names: [item].compactMap { $0 }, message: message)
-                right.addRow(ShelfNoticeRow(notice, width: shelfLayout.toolWidth, size: 12))
+                right.addRow(ShelfNoticeRow(notice, width: layout.toolWidth, size: 12))
             }
             let visible = selection.input.map { settings.visible(for: $0) } ?? []
             let candidates = visible.filter { $0 != .markdown || selection.items.contains(where: \.supportsMarkdown) }
@@ -186,26 +178,26 @@ final class ToolPane: BackedStack {
                 hint.font = .systemFont(ofSize: 12, weight: .medium)
                 hint.textColor = .shelfSecondary
                 hint.alignment = .right
-                hint.preferredMaxLayoutWidth = shelfLayout.toolWidth
+                hint.preferredMaxLayoutWidth = layout.toolWidth
                 right.addRow(hint)
             } else {
-                let buttons = candidates.map { toolButton($0, for: selection) }
+                let buttons = candidates.map { toolButton($0, for: selection, settings: settings) }
                 if buttons.count == 1 {
-                    buttons[0].widthAnchor.constraint(equalToConstant: min(280, shelfLayout.toolWidth)).isActive = true
+                    buttons[0].widthAnchor.constraint(equalToConstant: min(280, layout.toolWidth)).isActive = true
                     right.addArrangedSubview(buttons[0])
                 } else {
                     let group = NSStackView.row(buttons)
                     group.distribution = .fillEqually
-                    if shelfLayout.compactTools { group.orientation = .vertical; group.alignment = .trailing }
+                    if layout.compactTools { group.orientation = .vertical; group.alignment = .trailing }
                     right.addRow(group)
-                    if shelfLayout.compactTools {
+                    if layout.compactTools {
                         for button in buttons { button.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true }
                     }
                 }
             }
         }
         if actions.arrangedSubviews.count > 1 {
-            if shelfLayout.narrowTools && actions.fittingSize.width > shelfLayout.toolWidth {
+            if layout.narrowTools && actions.fittingSize.width > layout.toolWidth {
                 spacer.removeFromSuperview()
                 actions.orientation = .vertical
                 actions.alignment = .trailing
@@ -216,7 +208,7 @@ final class ToolPane: BackedStack {
         header.addArrangedSubview(gap)
         header.setCustomSpacing(0, after: gap)
         header.addArrangedSubview(button("選択解除", style: .quiet, .clearSelection))
-        if shelfLayout.narrowTools && header.fittingSize.width > shelfLayout.toolWidth {
+        if layout.narrowTools && header.fittingSize.width > layout.toolWidth {
             title.removeFromSuperview()
             left.insertArrangedSubview(title, at: 0)
         }
@@ -226,10 +218,10 @@ final class ToolPane: BackedStack {
             orderList = list
         }
 
-        let content = NSStackView.row([], spacing: shelfLayout.wideTools ? 16 : 8)
+        let content = NSStackView.row([], spacing: layout.wideTools ? 16 : 8)
         content.edgeInsets = NSEdgeInsets(top: 0, left: 18, bottom: 0, right: 18)
         addRow(content)
-        if shelfLayout.wideTools {
+        if layout.wideTools {
             content.addArrangedSubview(left)
             content.addArrangedSubview(right)
             left.widthAnchor.constraint(equalToConstant: 288).isActive = true
@@ -253,7 +245,7 @@ final class ToolPane: BackedStack {
         return copy
     }
 
-    private func toolButton(_ tool: ShelfTool, for selection: ShelfSelection) -> NSButton {
+    private func toolButton(_ tool: ShelfTool, for selection: ShelfSelection, settings: ToolSettings) -> NSButton {
         let detail: String
         switch tool {
         case .text:
@@ -275,7 +267,7 @@ final class ToolPane: BackedStack {
         return bind(ShelfButton(tool: tool, detail: detail, target: self, action: #selector(press(_:))), to: .tool(tool))
     }
 
-    private func fileDragOrigin(for result: FileResult, count: Int) -> ShelfDragOriginView {
+    private func fileDragOrigin(for result: FileResult, count: Int, layout: ShelfLayout) -> ShelfDragOriginView {
         let origin = ShelfDragOriginView()
         resultOrigin = origin
         let image = NSWorkspace.shared.icon(for: result.type)
@@ -283,10 +275,10 @@ final class ToolPane: BackedStack {
         icon.unregisterDraggedTypes()
         icon.imageScaling = .scaleProportionallyUpOrDown
         let name = settingsLabel(result.name, size: 15, weight: .semibold)
-        let action = shelfLayout.compactTools ? "ドラッグしてコピー" : "何度でもドラッグしてコピー"
+        let action = layout.compactTools ? "ドラッグしてコピー" : "何度でもドラッグしてコピー"
         let detail = switch count {
         case 1: action
-        case _ where shelfLayout.narrowTools: "\(count)件収録・ドラッグ"
+        case _ where layout.narrowTools: "\(count)件収録・ドラッグ"
         default: "\(count)件収録・\(action)"
         }
         let hint = settingsLabel(detail, size: 11, color: .shelfSecondary)
@@ -299,7 +291,7 @@ final class ToolPane: BackedStack {
         NSLayoutConstraint.activate([
             icon.widthAnchor.constraint(equalToConstant: 40),
             icon.heightAnchor.constraint(equalToConstant: 40),
-            origin.widthAnchor.constraint(equalToConstant: min(shelfLayout.toolWidth, shelfLayout.compactTools ? 262 : 350)),
+            origin.widthAnchor.constraint(equalToConstant: min(layout.toolWidth, layout.compactTools ? 262 : 350)),
         ])
         origin.setAccessibilityElement(true)
         origin.setAccessibilityRole(.group)
@@ -313,7 +305,7 @@ final class ToolPane: BackedStack {
         return origin
     }
 
-    private func preview(of text: String) -> NSScrollView {
+    private func preview(of text: String, layout: ShelfLayout) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
         previewScroll = scroll
         let body = scroll.documentView as! NSTextView
@@ -327,7 +319,7 @@ final class ToolPane: BackedStack {
         scroll.wantsLayer = true
         scroll.layer?.cornerRadius = 12
         scroll.layer?.masksToBounds = true
-        scroll.heightAnchor.constraint(equalToConstant: shelfLayout.wideTools ? 122 : 90).isActive = true
+        scroll.heightAnchor.constraint(equalToConstant: layout.wideTools ? 122 : 90).isActive = true
         return scroll
     }
 }

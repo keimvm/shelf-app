@@ -78,7 +78,7 @@ final class SelectionList: NSScrollView {
 private extension MarkdownPreview.Reason {
     var message: String {
         switch self {
-        case .removed: "棚から削除済み"
+        case .removed: "シェルフから外れました"
         case .unsupported: "対象外の種類"
         case .tooLarge: "サイズ上限超過"
         case .invalidText: "不正なテキスト"

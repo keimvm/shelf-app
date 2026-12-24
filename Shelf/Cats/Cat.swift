@@ -1,0 +1,216 @@
+import AppKit
+
+/// One cat with what it holds: the black one for what is at hand (F31), or a workspace (F33).
+@MainActor
+final class Cat {
+    let id: UUID
+    let shelf: Shelf
+    let reader: InboundReader
+    let workbench: Workbench
+    let handedOut: HandedOutFiles
+    var storage: TemporaryStorage { reader.storage }
+    nonisolated static let defaultUndoInterval: TimeInterval = 30
+    private let undoInterval: TimeInterval
+    private let log = DiagnosticLog("shelf")
+
+    /// Nil for what is at hand. A sleeping workspace keeps its record, undo deadline and file protection.
+    private(set) var workspace: Workspace?
+    private var sleepingItems: [SavedItem]?
+    var coat: Coat { workspace?.coat ?? .kuro }
+    var name: String { workspace?.name ?? "手元" }
+    var isWorkspace: Bool { workspace != nil }
+    var isEmpty: Bool { shelf.items.isEmpty && reader.pendingFileCount == 0 }
+    var canRest: Bool { isWorkspace && reader.pendingFileCount == 0 && sleepingItems == nil }
+
+    /// Durable changes are saved even if nobody is looking at this cat.
+    var onEdit: (() -> Void)?
+    enum Change {
+        case items, name, reception, keeping
+        case notices(announcing: ShelfNotice?)
+        case removed, expired, restored(count: Int, at: Int), handedOut
+    }
+    var onChange: ((Change) -> Void)?
+
+    init(_ workspace: Workspace? = nil, storage: TemporaryStorage, grace: TimeInterval = HandedOutFiles.grace,
+         undo: TimeInterval = Cat.defaultUndoInterval) {
+        self.workspace = workspace
+        id = workspace?.id ?? UUID()
+        shelf = Shelf(followsSaves: workspace != nil)
+        reader = InboundReader(storage: storage)
+        workbench = Workbench(shelf: shelf)
+        handedOut = HandedOutFiles(storage: storage, grace: grace)
+        undoInterval = undo
+        shelf.onChange = { [weak self] in
+            guard let self else { return }
+            workbench.refresh()
+            onEdit?()
+            onChange?(.items)
+        }
+        reader.onPendingFilesChanged = { [weak self] in self?.onChange?(.reception) }
+    }
+
+    func rename(_ name: String) {
+        guard isWorkspace, name != self.name else { return }
+        workspace?.name = name
+        onEdit?()
+        onChange?(.name)
+    }
+
+    // MARK: What the cat has to tell
+
+    private var keepsAtHand = false
+    var keepsItems: Bool {
+        get { isWorkspace || keepsAtHand }
+        set {
+            guard !isWorkspace, newValue != keepsAtHand else { return }
+            keepsAtHand = newValue
+            onChange?(.keeping)
+        }
+    }
+    var failure: ShelfNotice? {
+        didSet { if failure != oldValue { onChange?(.notices(announcing: failure)) } }
+    }
+    private var transferFailures: [ResultTransfers.Failure] = [] {
+        didSet { if !oldValue.isEmpty || !transferFailures.isEmpty { onChange?(.notices(announcing: nil)) } }
+    }
+
+    var status: CatStatus {
+        let reception = reader.promiseStatus
+        let shown = workbench.selection?.body.result?.id
+        var notices = reception.failures.map(ShelfNotice.init)
+        if let failure { notices.append(failure) }
+        for problem in transferFailures {
+            let notice = ShelfNotice(problem, canRetry: problem.resultID == shown)
+            if !notices.contains(notice) { notices.append(notice) }
+        }
+        return CatStatus(name: name, isWorkspace: isWorkspace, items: shelf.items, keepsItems: keepsItems,
+                         pending: reception.pending, failed: reception.failed, notices: notices, undoCount: undoCount)
+    }
+
+    /// The next step on the selection answers all failures. Folding keeps those of the displayed result.
+    func dismissTransferFailures(keepingResult: Bool = false) {
+        let shown = keepingResult ? workbench.selection?.body.result?.id : nil
+        transferFailures.removeAll { $0.resultID != shown }
+    }
+
+    /// The transfer and its snapshot outlive the selection, the cat and any views (F17).
+    func offer(_ result: FileResult, via transfers: ResultTransfers) -> ResultTransfers.Offer {
+        let earlier = Set(transferFailures.filter { $0.resultID == result.id }.map(\.id))
+        return transfers.offer(result) { [weak self] failure in
+            guard let self else { return }
+            transferFailures = transferFailures.filter { !earlier.contains($0.id) } + [failure].compactMap { $0 }
+        }
+    }
+
+    /// Promised files arrive later, sometimes after the user has gone on to another operation.
+    @discardableResult
+    func receive(_ board: NSPasteboard, confirm: @escaping (Shelf.AppendResult, String) -> Void = { _, _ in }) -> Bool {
+        failure = nil
+        return reader.read(board, onSaveFailure: { failure = ShelfNotice(refusedDrop: $0) }) { [shelf, log] items in
+            log.info("Received", items.map(\.logName))
+            let promised = items.first.map { if case .generated(_, .promise) = $0 { true } else { false } } ?? false
+            confirm(shelf.append(items), promised ? "受信" : "追加")
+        }
+    }
+
+    func paste(from clipboard: any ShelfClipboard) -> Shelf.AppendResult? {
+        failure = nil
+        switch reader.readPaste(clipboard) {
+        case .success(let item): return shelf.append([item])
+        case .failure(let error):
+            failure = ShelfNotice(error)
+            return nil
+        }
+    }
+
+    // MARK: Taking out and removing (F6, F9, F14)
+
+    private var removal: Shelf.Removal?
+    var undoCount: Int { removal?.items.count ?? 0 }
+    var canRestoreFiles: Bool { removal?.items.contains { $0.generatedFile != nil } == true }
+
+    func takeOut(_ ids: [ShelfItem.ID]) {
+        let taken = shelf.remove(ids)
+        guard !taken.isEmpty else { return }
+        handedOut.release(taken.compactMap(\.generatedFile))
+        onChange?(.handedOut)
+    }
+
+    func remove(_ ids: [ShelfItem.ID]) {
+        guard let next = shelf.removeForUndo(ids) else { return }
+        discardRemoval()
+        removal = next
+        failure = nil
+        onChange?(.removed)
+        DispatchQueue.main.asyncAfter(deadline: .now() + undoInterval) { [weak self, weak next] in
+            if let next, self?.removal === next { self?.finishRemoval() }
+        }
+    }
+
+    func clear() { remove(shelf.items.map(\.id)) }
+
+    func undoRemoval() {
+        guard let removal, sleepingItems == nil else { return }
+        self.removal = nil
+        let index = shelf.restore(removal)
+        failure = nil
+        onChange?(.restored(count: removal.items.count, at: index))
+    }
+
+    private func discardRemoval() {
+        handedOut.discard(removal?.items.compactMap(\.generatedFile) ?? [])
+        removal = nil
+    }
+
+    func finishRemoval() {
+        guard removal != nil else { return }
+        discardRemoval()
+        onChange?(.expired)
+    }
+
+    // MARK: Until the next start of the app (F34)
+
+    /// Brings back a workspace from an earlier run. Its originals are looked for meanwhile.
+    convenience init(_ entry: WorkspaceStore.Entry, storage: TemporaryStorage, grace: TimeInterval, undo: TimeInterval = Cat.defaultUndoInterval) {
+        self.init(entry.workspace, storage: storage, grace: grace, undo: undo)
+        sleepingItems = entry.items
+        if entry.workspace.restingSince == nil { wake() }
+    }
+
+    func rest() {
+        workbench.clear()
+        sleepingItems = entry?.items
+        workspace?.restingSince = .now
+        shelf.putAway()
+        removal?.releaseAccess()
+        failure = nil
+        transferFailures = []
+    }
+
+    func wake() {
+        guard let sleepingItems else { return }
+        self.sleepingItems = nil
+        workspace?.restingSince = nil
+        shelf.load(sleepingItems.map { item in
+            switch item {
+            case .original(let record): return .file(FileReference(record))
+            case .generated(let record):
+                let (url, owned) = storage.recordedFile(at: record.path)
+                let identity = owned?.record == record.identity ? owned : nil
+                return .generated(GeneratedFile(id: record.id, url: url, identity: identity, cardPreview: record.cardPreview), record.kind)
+            }
+        })
+    }
+
+    var entry: WorkspaceStore.Entry? {
+        guard let workspace else { return nil }
+        return WorkspaceStore.Entry(workspace: workspace, items: sleepingItems ?? shelf.items.map { item in
+            switch item {
+            case .file(let reference): .original(reference.record)
+            case .generated(let file, let kind):
+                .generated(GeneratedFile.Record(id: file.id, path: storage.path(of: file.url), identity: file.identity?.record,
+                                                kind: kind, cardPreview: file.cardPreview))
+            }
+        })
+    }
+}

@@ -70,7 +70,7 @@ final class ShelfButton: NSButton, PointedView {
         let name = settingsLabel(tool.title, weight: .semibold)
         let hint = settingsLabel(detail, size: 11, color: .shelfSecondary)
         setAccessibilityHelp(detail)
-        let badge = tool.badge(color: tool == .zip ? .systemOrange : nil)
+        let badge = tool.badge()
         badge.contentView?.unregisterDraggedTypes()
         embed(NSStackView.row([badge, NSStackView.column([name, hint], spacing: 2), NSView()]), horizontal: 12)
         heightAnchor.constraint(equalToConstant: 57).isActive = true

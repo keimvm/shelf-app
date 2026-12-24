@@ -2,6 +2,12 @@
 set -eu
 cd "$(dirname "$0")"
 
+here=$PWD
+root=$(cd ../.. && pwd)
+mkdir -p build
+work=$(mktemp -d build/run.XXXXXXXX)
+trap 'rm -rf "$work"' EXIT
+
 build() {
     name="$1"
     shift
@@ -22,15 +28,19 @@ build() {
 </dict>
 </plist>
 EOF
-    swiftc -swift-version 6 -target "$(uname -m)-apple-macosx14.0" -O -whole-module-optimization \
-        Samples.swift "$name/main.swift" "$@" -o "$app/Contents/MacOS/$name"
+    (
+        cd "$work"
+        set -- "$@" --main -target "$(uname -m)-apple-macosx14.0" -O -- "$here/Samples.swift" "$here/$name/main.swift"
+        if [ "$name" = Paste ]; then set -- "$@" "$here/Probe.swift" "$here/Tests.swift"; fi
+        "$root/scripts/build-check.sh" "$here/$app/Contents/MacOS/$name" "$here/build.sh" "$@"
+    )
     codesign --force --sign - --entitlements ../Local.entitlements "$app"
     codesign --verify --strict "$app"
 }
 
 build Source
 [ "${1-}" != Source ] || exit 0
-build Paste ../../Shelf/Shelf/ShelfPanel.swift Probe.swift Tests.swift
+build Paste --shelf "$root/Shelf"
 build/Paste.app/Contents/MacOS/Paste test
 for sample in text web empty unsupported mixed promise missing sibling missingWeb separate; do
     id=$(uuidgen)

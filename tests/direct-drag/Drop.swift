@@ -49,7 +49,7 @@ private enum Drop {
                     try data.write(to: originals.appendingPathComponent(name))
                     print("sent", final, Drop.digest(data))
                 }
-                controller.shelf.append(["first.bin", "second.bin", "third"].map {
+                controller.current.shelf.append(["first.bin", "second.bin", "third"].map {
                     .file(FileReference(url: originals.appendingPathComponent($0)))
                 })
             } else {
@@ -69,7 +69,7 @@ private enum Drop {
                 try storage.record(items.last!)
             }
             for file in files { print("sent", file.path, Drop.digest(try Data(contentsOf: file.url))) }
-            if !sendsOriginals { controller.shelf.append(items.map { .generated($0, .promise) }) }
+            if !sendsOriginals { controller.current.shelf.append(items.map { .generated($0, .promise) }) }
 
             let earlier = Set(Self.windows().map(\.id))
             print("ready")
@@ -141,7 +141,7 @@ private enum Drop {
             Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [self] _ in
                 MainActor.assumeIsolated {
                     if end == nil {
-                        guard controller.shelf.items.isEmpty else {
+                        guard controller.current.shelf.items.isEmpty else {
                             if .now - start > .seconds(20) { fail("the drop was not accepted") }
                             return
                         }
@@ -188,7 +188,7 @@ private enum Drop {
         }
 
         private func finish() {
-            let storage = controller.reader.storage
+            let storage = controller.current.storage
             print("left", files.count { FileManager.default.fileExists(atPath: $0.url.path) })
             storage.removeAll()
             try? FileManager.default.removeItem(at: originals)

@@ -27,8 +27,7 @@ extension SettingsWindow {
     }
 
     private func applySize(_ layout: ShelfLayout) {
-        preferences.shelfLayout = layout
-        shelf.layout = layout
+        updateShelf { $0.shelfLayout = layout }
         render()
     }
 

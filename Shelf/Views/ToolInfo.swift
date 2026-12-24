@@ -13,7 +13,7 @@ extension ShelfTool {
             ("arrow.down.doc", .systemIndigo, "引用や出典を選択順にまとめます。",
              "2件以上選ぶと、テキストを引用、Web リンクを出典、HTML ファイルをコードとしてまとめます。コピーの前に除外した項目を確認できます。")
         case .zip:
-            ("doc.zipper", .systemPurple, "選んだ項目を1つの ZIP にします。",
+            ("doc.zipper", .systemOrange, "選んだ項目を1つの ZIP にします。",
              "2件以上、合計 \(ZIPArchive.sizeLimitDescription)までのファイルを選択順にまとめます。同名のファイルには連番を付けます。フォルダやシンボリックリンクが含まれると作成できません。")
         case .copyLink:
             ("link", .systemBlue, "リンク先の URL をコピーします。",
@@ -33,11 +33,11 @@ extension ShelfTool {
     }
 
     @MainActor
-    func badge(size: CGFloat = 34, color: NSColor? = nil) -> NSBox {
+    func badge(size: CGFloat = 34) -> NSBox {
         let box = NSBox()
         box.boxType = .custom
         box.borderWidth = 0
-        box.fillColor = color ?? info.color
+        box.fillColor = info.color
         box.cornerRadius = size * 0.27
         box.contentViewMargins = .zero
         let icon = NSImageView()

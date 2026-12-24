@@ -9,7 +9,7 @@ import Foundation
 @MainActor
 final class HandedOutFiles {
     /// Time between the end of the drag, or the last use found, and the next look.
-    static let grace: TimeInterval = 30
+    nonisolated static let grace: TimeInterval = 30
     /// A receiver may never read a file. Looks for it get rarer, up to this interval.
     static let longestWait: TimeInterval = 600
 

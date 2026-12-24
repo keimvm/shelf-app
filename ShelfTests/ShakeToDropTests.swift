@@ -43,7 +43,7 @@ final class ShakeToDropTests {
     private let controller: ShelfController
 
     init() {
-        controller = ShelfController(storage: files.storage)
+        controller = ShelfController(testing: files.storage)
     }
 
     isolated deinit {
@@ -87,7 +87,7 @@ final class ShakeToDropTests {
         #expect(shelf.performDragOperation(drag))
         #expect(drag.pasteboardUses == 1)
         #expect(provider.requests.contains(type))
-        #expect(controller.shelf.items.count == 1)
+        #expect(controller.current.shelf.items.count == 1)
         shelf.draggingEnded(drag)
         monitor.handle(.up, at: start, time: 1, inThisApp: false)
     }

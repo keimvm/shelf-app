@@ -26,14 +26,6 @@ CONTAINER = Path.home() / "Library/Containers" / BUNDLE_ID / "Data"
 SUBSYSTEM = "dev.keimvm.Shelf"
 LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 POSITION = re.compile(r"\d\.(15625|28125)")  # The digits of Trial.coordinate.
-TRANSPARENT = ("        hidesOnDeactivate = false\n", "        alphaValue = 0\n")
-CHANGES = {
-    "Shelf/App/AppDelegate.swift": [
-        ("GlobalDragMonitor(sensitivity: { preferences.shakeSensitivity }", ", dragChangeCount: { Trial.dragChanges }"),
-        ("        updater.controller.startUpdater()\n", "        Trial.start(shelf, dragMonitor)\n")],
-    "Shelf/Shelf/OverlayPanel.swift": [TRANSPARENT],
-    "Shelf/Shelf/ShelfQuickLookPanel.swift": [TRANSPARENT],
-}
 # What the product logs, by step of Trial.swift. Without these lines, finding nothing in the log would mean nothing.
 EXPECTED = [
     ("起動", "info", "Launched"),
@@ -88,16 +80,7 @@ def build(ref):
     else:
         for folder in ("Shelf", "Shelf.xcodeproj"):
             shutil.copytree(folder, source / folder)
-    shutil.copy(HERE / "Trial.swift", source / "Shelf/App")
-    receiver = Path("ShelfTests/DeferredPromiseReceiver.swift").read_text()
-    (source / "Shelf/App/Receiver.swift").write_text(receiver.replace("@testable import Shelf\n", ""))
-    for path, changes in CHANGES.items():
-        text = (source / path).read_text()
-        for anchor, added in changes:
-            if text.count(anchor) != 1:
-                raise SystemExit(f"{path} に検証用のコードを入れる箇所がありません: {anchor.strip()}")
-            text = text.replace(anchor, anchor + added)
-        (source / path).write_text(text)
+    run(sys.executable, "tests/prepare.py", "logs", source / "Shelf")
     entitlements = source / "Shelf/Resources/Shelf.entitlements"
     rights = plistlib.loads(entitlements.read_bytes())
     rights["com.apple.security.temporary-exception.files.absolute-path.read-write"] = ["/Volumes/"]
@@ -105,7 +88,7 @@ def build(ref):
     run("xcodebuild", "-quiet", "-project", source / "Shelf.xcodeproj", "-scheme", "Shelf", "-configuration", "Release",
         "-destination", "platform=macOS,arch=" + os.uname().machine, "-derivedDataPath", source / "dd",
         "-clonedSourcePackagesDirPath", BUILD / "packages", "build", "ONLY_ACTIVE_ARCH=YES",
-        "PRODUCT_BUNDLE_IDENTIFIER=" + BUNDLE_ID, "PRODUCT_NAME=" + NAME)
+        "PRODUCT_BUNDLE_IDENTIFIER=" + BUNDLE_ID, "PRODUCT_NAME=" + NAME, "PRODUCT_MODULE_NAME=" + NAME)
     app = source / f"dd/Build/Products/Release/{NAME}.app"
     if plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleIdentifier"] != BUNDLE_ID:
         raise SystemExit("検証専用の Bundle ID になっていません。")

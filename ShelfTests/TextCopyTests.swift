@@ -5,16 +5,17 @@ import Testing
 @MainActor
 final class TextCopyTests {
     private let files = TestFiles()
-    private let shelf = Shelf()
+    private let shelf: Shelf
     private let pasteboard = NSPasteboard.withUniqueName()
     private let controller: ShelfViewController
     private let window: NSWindow
 
     init() {
+        let cat = Cat(storage: files.storage)
+        shelf = cat.shelf
         pasteboard.setString("keep", forType: .string)
-        controller = ShelfViewController(shelf: shelf, reader: InboundReader(storage: files.storage), clipboard: pasteboard)
+        controller = ShelfViewController(testing: cat, clipboard: pasteboard)
         window = controller.makeTestWindow(height: 400)
-        shelf.onChange = { [weak controller] in controller?.reload() }
     }
 
     isolated deinit {
@@ -467,11 +468,12 @@ extension TextCopyTests {
         let second = try add("second")
         try select([0, 1])
         try controller.press("Markdown にまとめる")
+        let reload = shelf.onChange
         shelf.onChange = { [controller] in
-            controller.reload()
+            reload?()
             controller.pickOnly(first.id)
         }
-        defer { shelf.onChange = nil }
+        defer { shelf.onChange = reload }
         try FileManager.default.removeItem(at: second.url)
         try controller.press("コピー")
         #expect(controller.selectedIDs == [first.id])

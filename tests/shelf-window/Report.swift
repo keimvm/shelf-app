@@ -79,7 +79,7 @@ enum Report {
     }
 
     private static func state() {
-        let shelf = controller.shelf
+        let shelf = controller.current.shelf
         var card: [Double] = []
         if controller.isOpen, let view = controller.viewController, let window = view.view.window,
            let cell = view.collectionView.item(at: IndexPath(item: 0, section: 0))?.view {
@@ -89,7 +89,7 @@ enum Report {
         line("state", [
             "card": card,
             "visible": controller.isVisible, "items": shelf.items.map { (try? Data(contentsOf: $0.url))?.base64EncodedString() ?? "" },
-            "pending": controller.reader.pendingFileCount, "key": NSApp.keyWindow != nil,
+            "pending": controller.current.reader.pendingFileCount, "key": NSApp.keyWindow != nil,
             "front": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil",
         ])
     }
@@ -115,14 +115,14 @@ enum Report {
             controller.open()
             controller.motion.finish()
         case "add":
-            let file = try! controller.reader.storage.write(Data("Kept".utf8), named: "Kept.txt")
-            controller.shelf.append([.generated(file, .text)])
+            let file = try! controller.current.storage.write(Data("Kept".utf8), named: "Kept.txt")
+            controller.current.shelf.append([.generated(file, .text)])
         case "reset":
             controller.hidesWhenEmpty = true
             tracing = false
             shakesNext = false
-            controller.clear()
-            controller.finishRemoval()
+            controller.current.clear()
+            controller.current.finishRemoval()
             controller.hide()
             controller.motion.finish()
         case "keepEmpty": controller.hidesWhenEmpty = false

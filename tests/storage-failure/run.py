@@ -18,8 +18,7 @@ Path("build/storage-failure").mkdir(parents=True, exist_ok=True)
 trial = tempfile.TemporaryDirectory(prefix="run.", dir=root / "build/storage-failure")
 work = Path(trial.name)
 binary = work / "check"
-sources = sorted(root.glob("Shelf/Items/*.swift")) + sorted(root.glob("Shelf/Shelf/*.swift"))
-build = subprocess.run(["sh", root / "scripts/build-check.sh", binary, source / "run.py", "--", *sources,
+build = subprocess.run(["sh", root / "scripts/build-check.sh", binary, source / "run.py", "--cats", root / "Shelf", "--",
                         root / "ShelfTests/DeferredPromiseReceiver.swift", source / "StorageFailure.swift"], cwd=work)
 if build.returncode:
     raise SystemExit("ビルドできませんでした")

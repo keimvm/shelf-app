@@ -5,20 +5,8 @@ mkdir -p build
 work=$(mktemp -d "$PWD/build/run.XXXXXXXX")
 id=dev.keimvm.ShelfIntegration.${work##*.}
 cp -R ../../Shelf ../../Shelf.xcodeproj "$work/"
+/usr/bin/python3 ../prepare.py integration "$work/Shelf"
 cd "$work"
-
-view=Shelf/Shelf/ShelfViewController.swift
-grep -qF 'suppliedClipboard ?? NSPasteboard.general' "$view"
-sed -i '' 's/NSPasteboard\.general/NSPasteboard(name: .init(Bundle.main.bundleIdentifier!))/' "$view"
-grep -qF 'NSPasteboard(name: .init(Bundle.main.bundleIdentifier!))' "$view"
-if grep -rF 'NSPasteboard.general' Shelf; then exit 1; fi
-sed -i '' 's/statusItem.button?.title = .*/statusItem.button?.title = "検証"/' Shelf/App/StatusItemController.swift
-grep -qF 'title = "検証"' Shelf/App/StatusItemController.swift
-sed -i '' '/let shelf = ShelfController(/a\
-        shelf.show(near: NSEvent.mouseLocation)\
-        shelf.open()
-' Shelf/App/AppDelegate.swift
-grep -qF 'shelf.show(near: NSEvent.mouseLocation)' Shelf/App/AppDelegate.swift
 xcodebuild -project Shelf.xcodeproj -scheme Shelf -configuration Release \
     -destination 'generic/platform=macOS' -derivedDataPath "$work/dd" \
     -quiet build PRODUCT_BUNDLE_IDENTIFIER="$id"

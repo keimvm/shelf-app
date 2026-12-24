@@ -1,7 +1,8 @@
 import AppKit
 
+/// One decision for a normal quit or a restart requested by the updater. A transfer may outlive either request.
 @MainActor
-final class ResultTermination {
+final class AppTermination {
     private(set) lazy var transfers = ResultTransfers { [weak self] in self?.update($0) }
     private var panel: TransferPanel?
     private let answer: (Bool) -> Void
@@ -10,7 +11,58 @@ final class ResultTermination {
         self.answer = answer
     }
 
-    func requestQuit() -> NSApplication.TerminateReply {
+    private enum Restart { case idle, requested, confirming }
+    private var restart = Restart.idle
+
+    func requestRestart() -> Bool {
+        guard restart == .idle else { return false }
+        restart = .requested
+        return true
+    }
+
+    func endUpdateSession() {
+        if restart == .requested { restart = .idle }
+    }
+
+    func requestQuit(with shelf: ShelfController? = nil,
+                     present: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }) -> NSApplication.TerminateReply {
+        guard restart != .confirming else { return .terminateCancel }
+        let updating = restart == .requested
+        defer { restart = .idle }
+        if let shelf {
+            shelf.finishNaming()
+            let workspaces = shelf.workspaces
+            let saved = workspaces.save(reporting: false)
+            if !saved || updating && workspaces.hasTemporaryItems {
+                restart = .confirming
+                let alert = confirmation(for: workspaces, saved: saved, updating: updating)
+                guard present(alert) == .alertSecondButtonReturn else { return .terminateCancel }
+            }
+            for cat in workspaces.cats { cat.workbench.cancelZIPCreation() }
+        }
+        return waitForTransfers()
+    }
+
+    private func confirmation(for workspaces: WorkspaceController, saved: Bool, updating: Bool) -> NSAlert {
+        let alert = NSAlert()
+        if !saved {
+            alert.messageText = "作業場の変更を保存できませんでした"
+            alert.informativeText = "このまま終了すると、保存できなかった変更が失われることがあります。"
+                + (workspaces.hasTemporaryItems ? "手元の項目と受信中のファイルも失われます。" : "")
+                + "キャンセルして保存先や Mac の空き容量を確認してください。"
+        } else {
+            let hasWorkspaces = workspaces.cats.count > 1
+            alert.messageText = hasWorkspaces ? "手元を空にして Okineko を再起動しますか？" : "シェルフを空にして Okineko を再起動しますか？"
+            alert.informativeText = hasWorkspaces
+                ? "アップデートのために再起動すると、手元の項目と受信中のファイルは失われます。作業場の項目と元のファイルは残ります。"
+                : "アップデートのために再起動すると、シェルフの項目と受信中のファイルは失われます。元のファイルは残ります。"
+        }
+        alert.addButton(withTitle: "キャンセル").keyEquivalent = "\r"
+        alert.addButton(withTitle: updating ? "再起動してアップデート" : "このまま終了")
+        return alert
+    }
+
+    private func waitForTransfers() -> NSApplication.TerminateReply {
         let counts = transfers.countsForTermination
         guard counts.waiting + counts.writing > 0 else { return .terminateNow }
         if panel == nil {

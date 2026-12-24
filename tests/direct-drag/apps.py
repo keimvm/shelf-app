@@ -33,14 +33,13 @@ product = root
 if options.revision:
     product = work / "product"
     product.mkdir()
-    archive = subprocess.run(["git", "archive", options.revision, "Shelf/Items", "Shelf/Shelf"], check=True, stdout=subprocess.PIPE)
+    archive = subprocess.run(["git", "archive", options.revision, "Shelf"], check=True, stdout=subprocess.PIPE)
     subprocess.run(["tar", "-x", "-C", product], input=archive.stdout, check=True)
 
 (work / "bin").mkdir()
 binary = work / "bin/Drop"
-sources = sorted(product.glob("Shelf/Items/*.swift")) + sorted(product.glob("Shelf/Shelf/*.swift"))
-build = subprocess.run(["sh", root / "scripts/build-check.sh", binary, source / "apps.py",
-                        "-O", "-target", os.uname().machine + "-apple-macos14.0", "--", *sources, source / "Drop.swift"], cwd=work)
+build = subprocess.run(["sh", root / "scripts/build-check.sh", binary, source / "apps.py", "--comparison", product / "Shelf",
+                        "-O", "-target", os.uname().machine + "-apple-macos14.0", "--", source / "Drop.swift"], cwd=work)
 if build.returncode:
     raise SystemExit("ビルドできませんでした")
 

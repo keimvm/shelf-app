@@ -16,7 +16,7 @@ final class ShakenShelfTests {
     private let elsewhere: CGPoint
 
     init() {
-        controller = ShelfController(storage: files.storage)
+        controller = ShelfController(testing: files.storage)
         controller.motion.reducesMotion = { true }
         let area = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         point = CGPoint(x: area.minX + 80, y: area.midY)
@@ -109,19 +109,19 @@ final class ShakenShelfTests {
     }
 
     @Test func staysWithItemsFromBefore() throws {
-        _ = try clipboard.dropText("Note", into: controller.shelf, using: controller.reader)
+        _ = try clipboard.dropText("Note", into: controller.current.shelf, using: controller.current.reader)
         beginDrag()
         release(at: elsewhere)
         #expect(controller.isVisible)
     }
 
     @Test func staysWhileAFileIsArrivingAndToTellThatItDidNot() async throws {
-        let receiver = try controller.reader.receive(["late.txt"], into: controller.shelf)
+        let receiver = try controller.current.reader.receive(["late.txt"], into: controller.current.shelf)
         beginDrag()
         release(at: elsewhere)
         #expect(controller.isVisible)
         controller.hide()
-        await receiver.deliver(to: controller.reader, error: CocoaError(.userCancelled))
+        await receiver.deliver(to: controller.current.reader, error: CocoaError(.userCancelled))
         beginDrag()
         release(at: elsewhere)
         #expect(controller.isVisible)
@@ -136,7 +136,7 @@ final class ShakenShelfTests {
         #expect(!dropView.performDragOperation(drag))
         dropView.draggingEnded(drag)
         release(at: overShelf)
-        #expect(controller.isVisible && controller.shelf.items.isEmpty)
+        #expect(controller.isVisible && controller.current.shelf.items.isEmpty)
     }
 
     enum Event: CaseIterable { case release, exit, drop, end }
@@ -162,10 +162,10 @@ final class ShakenShelfTests {
                 }
             }
             #expect(controller.isVisible)
-            #expect(try controller.shelf.items.map { try String(contentsOf: $0.url, encoding: .utf8) } == ["Dropped"])
+            #expect(try controller.current.shelf.items.map { try String(contentsOf: $0.url, encoding: .utf8) } == ["Dropped"])
             #expect(controller.viewController?.pocket.window?.isVisible == true)
-            controller.clear()
-            controller.finishRemoval()
+            controller.current.clear()
+            controller.current.finishRemoval()
             controller.hide()
             controller.motion.finish()
         }
@@ -229,7 +229,7 @@ final class ShakenShelfTests {
         }
         dropView.draggingEnded(drag)
         #expect(controller.isVisible == !cancelled)
-        #expect(controller.shelf.items.isEmpty == cancelled)
+        #expect(controller.current.shelf.items.isEmpty == cancelled)
     }
 
     @Test func aLaterUnshakenDragCannotCancelAnUnconfirmedDrop() {
@@ -259,11 +259,11 @@ final class ShakenShelfTests {
         let drag = drag(over: overShelf)
         _ = dropView.draggingEntered(drag)
         release(at: overShelf)
-        let receiver = try controller.reader.receive(["late.txt"], into: controller.shelf)
+        let receiver = try controller.current.reader.receive(["late.txt"], into: controller.current.shelf)
         dropView.draggingExited(drag)
         dropView.draggingEnded(drag)
         #expect(controller.isVisible)
-        await receiver.deliver(to: controller.reader, error: CocoaError(.userCancelled))
+        await receiver.deliver(to: controller.current.reader, error: CocoaError(.userCancelled))
         #expect(controller.isVisible)
     }
 

@@ -35,6 +35,12 @@ enum Report {
     /// The samples are the test's own, so their contents can be compared byte for byte.
     static func encoded(_ data: Data) -> String { data.base64EncodedString() }
 
+    static func state(_ cat: Cat) -> String {
+        let items = cat.shelf.items
+        let selected = cat.workbench.selectedIDs.map { id in items.firstIndex { $0.id == id } ?? -1 }
+        return "items=\(items.count) selected=\(selected)"
+    }
+
     static func paste(_ state: String, read: () -> Result<ShelfItem, InboundReader.PasteError>) -> Result<ShelfItem, InboundReader.PasteError> {
         line("paste begin access=\(access) \(state) \(focus)")
         let start = ContinuousClock.now

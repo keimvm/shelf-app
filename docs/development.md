@@ -35,7 +35,13 @@ Shelf v0.2.0 と Okineko v0.3.0 はこの制限に従わず、互いの一時フ
 scripts/test.sh
 ```
 
-引数なしで Swift の全テスト、[File Promise の受信と削除の検証](../.agents/skills/promise-lifetime/SKILL.md)、[HTML 転送の検証用アプリ](../tests/result-lifetime/README.md)と[表示の比較用アプリ](../tests/appearance/README.md)のビルド、[性能の計測コード](../tests/performance/README.md)の型検査と判定テスト、[シェイクの計測ツール](../tests/shake/README.md)のビルドと集計テストを並行して実行します。`ShelfTests` に宣言したテストの件数と、成功した件数が一致することも調べます。すべて成功すると終了コードは 0 です。テストのホストはショートカットを登録せず、利用中の一時ファイルも清掃しません。
+引数なしで次を検証します。すべて成功すると終了コードは 0 です。テストのホストはショートカットを登録せず、利用中の一時ファイルも清掃しません。
+
+- Swift の全テストを実行し、`ShelfTests` に宣言した件数と成功した件数が一致するか確認します。
+- [File Promise の受信と削除](../.agents/skills/promise-lifetime/SKILL.md)と[専用ボードでのペースト](../tests/paste/README.md)を検証します。一般クリップボードは使いません。
+- [HTML 転送](../tests/result-lifetime/README.md)と[表示の比較](../tests/appearance/README.md)に使うアプリをビルドし、[性能](../tests/performance/README.md)と[シェイク](../tests/shake/README.md)の計測コードと集計を検査します。
+- 画面のコードを含めずに、`Items` 単体、`Drag` と診断ログ、`Items` と `Cats` の組み合わせをそれぞれ型検査します。
+- [検証用アプリの準備](../tests/prepare.py)を実際のビルドと同じ手順でソースのコピーに適用し、起動せずに型検査します。検証用の設定やクリップボードは、コピーの `main.swift` から [AppSession](../Shelf/App/AppSession.swift) に渡します。
 
 全件実行では、[最小化・再表示・遅延削除の 3 件](verification.md#39-全件テストとメインスレッドの待ち時間2026-12-21)、[ZIP 作成のキャンセル](verification.md#zip-作成のキャンセル)、時間の経過で一時ファイルやシェルフが消えることを待つテストを、他のテストの後に別プロセスで 1 件ずつ実行します。Xcode から直接実行した場合や、テスト名を指定した場合は分けません。
 
@@ -52,6 +58,7 @@ scripts/test.sh
 | 渡した一時ファイルの利用の検出と削除 | `scripts/test.sh HandedOutFilesTests` |
 | 猫の顔と紙の操作、開閉、鈴の表示、全件の取り出し | `scripts/test.sh PocketTests` |
 | 猫とシェルフの開閉の途中の操作と、シェイクで出した空のシェルフ | `scripts/test.sh ShelfMotionTests ShakenShelfTests` |
+| 画面を開かずに選択・コピー・ZIP 作成・直接ドラッグ・休止を確かめる | `scripts/test.sh CatLifecycleTests` |
 | 猫の重なりと並び方、作業場の登録・切り替え・仕分け・箱、猫の間の移動、次回への保存 | `scripts/test.sh CatRowTests CatsTests WorkspaceTests` |
 | キーボードだけの操作、キー入力を返す時点、2 つのショートカットの区別 | `scripts/test.sh ShelfKeyboardTests KeyboardShortcutTests HotKeyTests SettingsWindowTests` |
 | テキストのコピーと Markdown | `scripts/test.sh TextCopyTests MarkdownTests` |
@@ -79,7 +86,7 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 
 ### macOS や他のアプリとの動作を確かめる
 
-[検証記録](verification.md)で、対象の操作、OS、試作と製品の違いを確認します。[tests/](../tests/) には、必要なときに個別に実行する実機検証を置いています。`scripts/test.sh` では実行しません。
+[検証記録](verification.md)で、対象の操作、OS、試作と製品の違いを確認します。[tests/](../tests/) には、必要なときに個別に実行する実機検証を置いています。実際のキー入力、アプリ間のドラッグ、性能計測は `scripts/test.sh` の範囲外です。
 
 画面とボタンはまず Computer Use で確認し、実ドラッグやフォーカス移動の再現には XCUITest を使います。コピーの成否は保存先の内容で判定します。
 
@@ -91,7 +98,7 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 - [製品で一般クリップボードから追加し、入力先と許可を確かめる](../tests/clipboard/README.md)。クリップボード、ポインタ、キー入力を使うので、個人のデータがない Mac だけで実行します。
 - [複数の画面、Spaces、混んだメニューバーでシェルフと設定画面の位置を調べる](../tests/displays/README.md)。`quiet` はポインタと入力先を変えずに数秒で終わります。`all --take-over` は画面、ポインタ、入力先を数分間占有し、Stage Manager も切り替えるので、作業中の Mac では実行しないでください。
 - [明るい書類や写真の前で、文字とボタンの読みやすさを比べる](../tests/appearance/README.md)。色、文字、余白、カードの上の通知を変更したら実行します。`draw` は画面に何も出さずに画像を保存します。
-- [応答時間、待機負荷、メモリの増加を測る](../tests/performance/README.md)。カードの描画、項目の追加、取り出し、ZIP を変更したら、`--against origin/main` で前後を比べます。[基準機での実測と採用した基準](verification.md#44-待機負荷応答時間大量ファイルの基準852026-12-23)を参照してください。
+- [応答時間、待機負荷、メモリの増加を測る](../tests/performance/README.md)。カードの描画、項目の追加、取り出し、ZIP を変更したら、`/usr/bin/python3 tests/performance/run.py timing --against origin/main` で前後を比べます。[基準機での実測と採用した基準](verification.md#44-待機負荷応答時間大量ファイルの基準852026-12-23)を参照してください。
 - [シェイクの出しやすさと誤検知を、実際の手の動きで測る](../tests/shake/README.md)には、`/usr/bin/python3 tests/shake/run.py record` を実行します。装置と画面の組み合わせ 1 つにつき 22 回ドラッグします。感度の値を変えるときは、保存した記録に候補の値を当てて前後を比べます。
 - [実ドラッグの途中でシェルフを開閉する](../tests/shelf-window/README.md)には、画面のロックを解除して `tests/shelf-window/run.sh run` を実行します。約 4 分間、ポインタとキーが自動で動きます。シェイクの後始末や開閉の演出を変更したら実行します。`run.sh check` はポインタとキーに触れず、続けざまの開閉だけを約 1 分で調べます。
 - [キーが元のアプリに届くかを、実際のキー入力で調べる](../tests/keyboard/README.md)。シェルフの表示、クリック、キーボード操作の後と、日本語入力の途中を試します。`tests/keyboard/run.sh build` と `check` は作業中でも実行できます。`run` は約 2 分間、ポインタ、キー入力、クリップボードを占有するので、使う人の了承を得てから実行してください。入力先、ショートカット、キー操作を変更したら実行します。

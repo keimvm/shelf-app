@@ -19,9 +19,8 @@ failures = []
 
 (work / "bin").mkdir()
 binary = work / "bin/Workspaces"
-sources = sorted(root.glob("Shelf/Items/*.swift")) + sorted(root.glob("Shelf/Shelf/*.swift"))
-subprocess.run(["sh", root / "scripts/build-check.sh", binary, root / "tests/workspaces/run.py",
-                "-O", "-target", os.uname().machine + "-apple-macos14.0", "--", *sources, root / "tests/workspaces/Workspaces.swift"],
+subprocess.run(["sh", root / "scripts/build-check.sh", binary, root / "tests/workspaces/run.py", "--cats", root / "Shelf",
+                "-O", "-target", os.uname().machine + "-apple-macos14.0", "--", root / "tests/workspaces/Workspaces.swift"],
                cwd=work, check=True)
 # Without entitlements it is another app.
 subprocess.run(["codesign", "--force", "--sign", "-", binary], check=True)
