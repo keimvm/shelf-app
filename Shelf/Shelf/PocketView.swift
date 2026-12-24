@@ -8,7 +8,7 @@ final class PocketView: DropTargetView {
     static let size = CGSize(width: 148, height: 172)
     /// Without the papers, which lie on the open shelf.
     static let openHeight: CGFloat = 134
-    /// Where the lower edge of the open shelf is. The tips of the ears reach 12 pt over it.
+    /// Where the lower edge of the open shelf is. The tips of the ears reach over it.
     static let shelfLine: CGFloat = 121
     static let smallSize = CGSize(width: 88, height: 100)
     static let smallScale: CGFloat = 0.58
@@ -289,7 +289,8 @@ final class CatFaceView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, let superview else { return nil }
         let point = convert(point, from: superview)
-        return CatShape.head.placed(place).contains(point) || bellIsVisible && bell.contains(point) ? self : nil
+        let head = CatShape.head.placed(CatShape.transform(chin: chinPoint, scale: scale))
+        return head.contains(point) || bellIsVisible && bell.contains(point) ? self : nil
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -318,17 +319,14 @@ final class CatFaceView: NSView {
 
     // MARK: Drawing
 
-    /// From the coordinates of the icon to those of this view.
-    private var place: AffineTransform {
-        CatShape.placed(chin: NSPoint(x: center.x, y: center.y - Self.chin * scale), unit: CatShape.unit * scale)
-    }
+    private var chinPoint: NSPoint { NSPoint(x: center.x, y: center.y - Self.chin * scale) }
 
     private var bellIsVisible: Bool { showsBell && (count > 0 || hasProblem) }
 
     private var bell: NSRect {
         let height = 28 * bellScale
         let width = max(height, ceil(bellText.size().width) + pinWidth + 14 * bellScale)
-        return NSRect(x: center.x - width / 2, y: center.y + (1.475 - Self.chin) * scale - height / 2, width: width, height: height)
+        return NSRect(x: center.x - width / 2, y: chinPoint.y + 1.475 * scale - height / 2, width: width, height: height)
     }
 
     /// The room for the pin before the count. What there is to read comes first.
@@ -345,13 +343,17 @@ final class CatFaceView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let place = place
-        let floor = place.transform(NSPoint(x: 10, y: 17.4))
-        let shadow = NSRect(x: floor.x - 70 * scale, y: floor.y - 18 * scale, width: 140 * scale, height: 36 * scale)
-        NSGradient(starting: NSColor(rgb: 0x0a1c3c, alpha: 0.42), ending: NSColor(rgb: 0x0a1c3c, alpha: 0))?
-            .draw(in: NSBezierPath(ovalIn: shadow), relativeCenterPosition: .zero)
+        // Scale the gradient itself so it fades to transparent along both axes.
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSAffineTransform()
+        shadow.translateX(by: chinPoint.x, yBy: chinPoint.y + 3 * scale)
+        shadow.scaleX(by: 65 * scale, yBy: 16 * scale)
+        shadow.concat()
+        NSGradient(starting: NSColor(rgb: 0x081735, alpha: 0.3), ending: NSColor(rgb: 0x081735, alpha: 0))?
+            .draw(fromCenter: .zero, radius: 0, toCenter: .zero, radius: 1, options: [])
+        NSGraphicsContext.restoreGraphicsState()
 
-        CatHead(coat: coat, isTargeted: isTargeted, isAsleep: isAsleep).draw(at: place, scale: scale)
+        CatHead(coat: coat, isTargeted: isTargeted, isAsleep: isAsleep).draw(at: chinPoint, scale: scale)
 
         guard bellIsVisible else { return }
         let bell = bell

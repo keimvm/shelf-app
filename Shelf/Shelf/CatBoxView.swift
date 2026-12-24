@@ -97,7 +97,7 @@ final class CatBoxView: NSView {
         for (index, coat) in shown.enumerated() {
             let x: CGFloat = shown.count == 1 ? 0 : index == 0 ? -14 : 14
             let chin = place.transform(NSPoint(x: x, y: isOpen ? -22 : -19))
-            CatHead(coat: coat, isAsleep: true).draw(at: CatShape.placed(chin: chin, unit: CatShape.unit * 0.36), scale: 0.36)
+            CatHead(coat: coat, isAsleep: true).draw(at: chin, scale: 0.36)
         }
 
         let flap: (x: Int, y: Int) = isOpen || isTargeted ? (47, -17) : (43, -27)
