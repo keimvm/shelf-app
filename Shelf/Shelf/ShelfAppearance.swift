@@ -7,8 +7,8 @@ extension NSAppearance {
     var isDark: Bool { bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
 }
 
-/// What the shelf shows is behind glass, so the colors must work over anything (verification.md §48).
-/// Text is only put on `shelfPlate`, `shelfBacking` or a card.
+/// The shelf is almost opaque, but bright or dark things behind it still tint it (verification.md §48).
+/// Text is only put on that background, on `shelfPlate` or on `shelfBacking`.
 extension NSColor {
     private static func shelf(light: NSColor, dark: NSColor, highContrastLight: NSColor? = nil,
                               highContrastDark: NSColor? = nil) -> NSColor {

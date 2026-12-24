@@ -50,7 +50,8 @@ scripts/test.sh
 | ドラッグの検知とシェイクの判定、ドロップ前に内容を読まないこと | `scripts/test.sh ShakeDetectorTests GlobalDragMonitorTests ShakeToDropTests` |
 | 応答しないディスクやサーバーの待ち方 | `scripts/test.sh VolumeQueuesTests` |
 | 渡した一時ファイルの利用の検出と削除 | `scripts/test.sh HandedOutFilesTests` |
-| シェルフの開閉の途中の操作と、シェイクで出した空のシェルフ | `scripts/test.sh ShelfMotionTests ShakenShelfTests` |
+| 猫の顔と紙の操作、開閉、鈴の表示、全件の取り出し | `scripts/test.sh PocketTests` |
+| 猫とシェルフの開閉の途中の操作と、シェイクで出した空のシェルフ | `scripts/test.sh ShelfMotionTests ShakenShelfTests` |
 | キーボードだけの操作、キー入力を返す時点、2 つのショートカットの区別 | `scripts/test.sh ShelfKeyboardTests KeyboardShortcutTests HotKeyTests SettingsWindowTests` |
 | テキストのコピーと Markdown | `scripts/test.sh TextCopyTests MarkdownTests` |
 | シェルフの操作と HTML・ZIP の転送 | `scripts/test.sh ShelfViewControllerTests ResultTransfersTests` |

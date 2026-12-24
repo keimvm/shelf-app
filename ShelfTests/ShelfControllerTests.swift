@@ -1215,6 +1215,7 @@ extension ShelfControllerTests {
         let reduced = panel.frame.size
         changeScreens(to: [tall])
         #expect(panel.frame.size == reduced)
+        controller.fold()
         controller.unfold(near: CGPoint(x: tall.frame.minX, y: tall.frame.midY))
         #expect(view.shelfLayout == controller.layout)
         #expect(panel.frame.height == opened)
