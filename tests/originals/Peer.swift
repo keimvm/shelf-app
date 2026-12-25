@@ -18,6 +18,10 @@ enum Peer {
             case "offer":
                 board.clearContents()
                 precondition(board.writeObjects(words.dropFirst(2).map { URL(fileURLWithPath: $0) as NSURL }))
+            case "drag":
+                let target = CGPoint(x: Double(words[1])!, y: Double(words[2])!)
+                let files = words.dropFirst(3).map { URL(fileURLWithPath: $0) }
+                MainActor.assumeIsolated { reply["operation"] = RealDrag().run(files, to: target).map { "\($0.rawValue)" } ?? "" }
             case "copy":
                 // Read the board as late as a destination can, then copy like Finder does.
                 let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [NSURL] ?? []
@@ -33,6 +37,8 @@ enum Peer {
                 }
             case "read":
                 let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [NSURL] ?? []
+                // Reading the board started access to each, and this process outlasts many drags (verification.md §64).
+                defer { urls.forEach { ($0 as URL).stopAccessingSecurityScopedResource() } }
                 for (index, url) in urls.enumerated() {
                     let text = try? String(contentsOf: url as URL, encoding: .utf8)
                     reply["\(index)"] = "\(url.filePathURL?.lastPathComponent ?? "gone")=\(text ?? "unreadable")"
@@ -61,5 +67,68 @@ enum Peer {
             }
             print(String(decoding: try JSONSerialization.data(withJSONObject: reply), as: UTF8.self))
         }
+    }
+}
+
+/// A drag that macOS carries to another app. Its events are posted in this process only, which needs no permission to
+/// control the Mac. The pointer moves to the destination and back.
+@MainActor
+final class RealDrag: NSObject, NSDraggingSource {
+    private var operation: NSDragOperation?
+
+    func run(_ files: [URL], to target: CGPoint) -> NSDragOperation? {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let pointer = CGEvent(source: nil)!.location
+        let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 40, height: 40), styleMask: [.borderless, .nonactivatingPanel],
+                             backing: .buffered, defer: false)
+        DispatchQueue.main.async { [self] in
+            window.orderFrontRegardless()
+            begin(files, in: window, to: target)
+        }
+        let limit = Timer.scheduledTimer(withTimeInterval: 20, repeats: false) { [self] _ in MainActor.assumeIsolated { stop() } }
+        app.run()
+        limit.invalidate()
+        CGWarpMouseCursorPosition(pointer)
+        window.orderOut(nil)
+        return operation
+    }
+
+    private func begin(_ files: [URL], in window: NSWindow, to target: CGPoint) {
+        let view = window.contentView!
+        let items = files.map { file in
+            let item = NSDraggingItem(pasteboardWriter: file as NSURL)
+            item.setDraggingFrame(view.bounds, contents: nil)
+            return item
+        }
+        view.beginDraggingSession(with: items, event: event(.leftMouseDragged, at: .zero, in: window.windowNumber), source: self)
+        let point = NSPoint(x: target.x, y: NSScreen.screens[0].frame.height - target.y)
+        // Until it has ended, the drag can take more than one event to notice that the button is up.
+        for step in 0...100 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4 + Double(step) * 0.1) { [self] in
+                guard operation == nil else { return }
+                CGWarpMouseCursorPosition(target)
+                NSApp.postEvent(event(step < 10 ? .leftMouseDragged : .leftMouseUp, at: point, in: 0), atStart: false)
+            }
+        }
+    }
+
+    private func event(_ type: NSEvent.EventType, at point: NSPoint, in window: Int) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: window, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt point: NSPoint, operation: NSDragOperation) {
+        self.operation = operation
+        stop()
+    }
+
+    /// `run` returns only after another event.
+    private func stop() {
+        NSApp.stop(nil)
+        NSApp.postEvent(.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                    context: nil, subtype: 0, data1: 0, data2: 0)!, atStart: false)
     }
 }

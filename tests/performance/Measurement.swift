@@ -97,7 +97,8 @@ final class Measurement {
         wait(seconds: 0.3)
 
         record("add 1", drop("files1"))
-        record("add 1 to 1 (duplicate)", ["ms": time { precondition(dropView.onDrop!(board("files1"))); commit() }])
+        let again = board("files1")
+        record("add 1 to 1 (duplicate)", ["ms": time { precondition(dropView.onDrop!(again)); commit() }])
         precondition(shelf.items.count == 1)
         clear()
         record("add 10", drop("files10"))
@@ -128,7 +129,8 @@ final class Measurement {
         clear()
 
         _ = pictures { drop("photos") }
-        record("add 1 to 20 photos", pictures { precondition(dropView.onDrop!(board("photo"))) })
+        let photo = board("photo")
+        record("add 1 to 20 photos", pictures { precondition(dropView.onDrop!(photo)) })
         check(shelf.items, samples["photos"]! + samples["photo"]!)
         controller.remove([shelf.items[20].id])
         _ = pictures {}
@@ -196,15 +198,22 @@ final class Measurement {
 
     private var dropView: ShelfDropView { descendants(ShelfDropView.self)[0] }
 
-    private func board(_ name: String) -> NSPasteboard { NSPasteboard(name: .init(prefix + name)) }
+    /// Every drag fills its pasteboard anew. AppKit starts access to a file only once for the same contents (verification.md §64).
+    private func board(_ name: String) -> NSPasteboard {
+        let board = NSPasteboard(name: .init(prefix + name))
+        board.clearContents()
+        wait { board.pasteboardItems?.count == self.samples[name]!.count }
+        return board
+    }
 
     /// From the drop until the new cards are committed to the display.
     @discardableResult
     private func drop(_ name: String) -> [String: Double] {
         let before = shelf.items.count
+        let board = board(name)
         let ms = autoreleasepool {
             time {
-                precondition(dropView.onDrop!(board(name)))
+                precondition(dropView.onDrop!(board))
                 commit()
             }
         }

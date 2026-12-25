@@ -23,7 +23,8 @@ struct FileReference: Equatable, Sendable {
         self.init(url: url, id: UUID())
     }
 
-    private init(url: URL, id: UUID) {
+    /// At the limit of access, no bookmark can be made. An `earlier` one still leads back to the same file (§64).
+    private init(url: URL, id: UUID, earlier: Data? = nil) {
         self.id = id
         var url = url
         url.removeAllCachedResourceValues()
@@ -34,7 +35,7 @@ struct FileReference: Equatable, Sendable {
         fileReferenceURL = CFURLCreateFileReferenceURL(nil, url as CFURL, nil)?.takeRetainedValue() as NSURL?
         volume = Volume(containing: url)
         problem = fileReferenceURL == nil ? .missing : Self.problem(at: url)
-        bookmark = Self.bookmark(for: url)
+        bookmark = Self.bookmark(for: url) ?? earlier
     }
 
     /// Remembers a dropped file without looking at it. `refreshed` does that.
@@ -162,7 +163,8 @@ struct FileReference: Equatable, Sendable {
             }
             copy.url = current
             copy.identity = seen ?? identity
-            if copy.isAvailable, resolved?.isStale == true, let fresh = Self.bookmark(for: current) {
+            // One that was dropped again has had no access before, or a bookmark to another file at its old path.
+            if copy.isAvailable, resolved?.url != current || resolved?.isStale == true, let fresh = Self.bookmark(for: current) {
                 copy.bookmark = fresh
             }
             return copy
@@ -174,12 +176,18 @@ struct FileReference: Equatable, Sendable {
         try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
     }
 
-    private func resolveBookmark() -> (url: URL, isStale: Bool)? {
+    private func resolveBookmark(_ scope: URL.BookmarkResolutionOptions = .withSecurityScope) -> (url: URL, isStale: Bool)? {
         var isStale = false
         guard let bookmark, let url = try? URL(
-            resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI, .withoutMounting],
+            resolvingBookmarkData: bookmark, options: [scope, .withoutUI, .withoutMounting],
             relativeTo: nil, bookmarkDataIsStale: &isStale) else { return nil }
         return (url, isStale)
+    }
+
+    /// Whether the bookmark leads to the original, as far as that shows without its access.
+    var isFoundByBookmark: Bool {
+        guard let found = fileReferenceURL?.filePathURL else { return false }
+        return resolveBookmark([])?.url == found
     }
 
     private func lost() -> FileReference {
@@ -193,7 +201,7 @@ struct FileReference: Equatable, Sendable {
         guard let volume else { return lost() }
         if let resolved = resolveBookmark() {
             startAccess(resolved.url)
-            let found = FileReference(url: resolved.url, id: id)
+            let found = FileReference(url: resolved.url, id: id, earlier: bookmark)
             if volume.isSame(as: found.volume), let identity, found.identity?.isSameAfterRemount(as: identity) == true {
                 return found
             }
@@ -209,7 +217,7 @@ struct FileReference: Equatable, Sendable {
         let resolved = resolveBookmark()?.url
         if let resolved { startAccess(resolved) }
         for place in [resolved, url].compactMap(\.self) {
-            let found = FileReference(url: place, id: id)
+            let found = FileReference(url: place, id: id, earlier: bookmark)
             // FAT32 can reuse both the number and the creation time for a different file (§46).
             guard let identity, let seen = found.identity, let volume = found.volume, volume.uuid == uuid,
                   volume.hasPersistentIDs else { continue }

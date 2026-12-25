@@ -1,34 +1,4 @@
 import Foundation
-import os
-
-/// A volume can finish looking up an original before the main thread accepts the answer. The cat must be able
-/// to release that access immediately as well as prevent later work from starting it again (F36).
-private final class PendingAccess: Sendable {
-    /// Nil once the cat has gone to sleep. Two overlapping checks can start access to the same URL.
-    private let urls = OSAllocatedUnfairLock<[UUID: URL]?>(initialState: [:])
-
-    func start(_ url: URL) -> UUID? {
-        urls.withLock { pending in
-            guard pending != nil, url.startAccessingSecurityScopedResource() else { return nil }
-            let token = UUID()
-            pending?[token] = url
-            return token
-        }
-    }
-
-    func take(_ token: UUID?) -> URL? {
-        guard let token else { return nil }
-        return urls.withLock { $0?.removeValue(forKey: token) }
-    }
-
-    func cancel() {
-        let remaining = urls.withLock { pending in
-            defer { pending = nil }
-            return pending
-        }
-        remaining?.values.forEach { $0.stopAccessingSecurityScopedResource() }
-    }
-}
 
 /// The items on the shelf, in the order they were put there.
 @MainActor final class Shelf {
@@ -39,9 +9,8 @@ private final class PendingAccess: Sendable {
     /// Called with the items whose files were written to, after `onChange` if something else changed as well.
     var onRewrite: (([ShelfItem]) -> Void)?
 
-    /// Security-scoped URLs resolved from bookmarks whose access is held while their item is on the shelf.
-    private var accessedURLs: [ShelfItem.ID: URL] = [:]
-    private var pendingAccess = PendingAccess()
+    /// One for each original on the shelf.
+    private var access: [ShelfItem.ID: OriginalAccess] = [:]
     private var openedDocuments: [ShelfItem.ID: OpenedDocument] = [:]
 
     let volumes = VolumeQueues()
@@ -89,6 +58,10 @@ private final class PendingAccess: Sendable {
     func append(_ newItems: [ShelfItem], takingOver removal: Removal? = nil) -> AppendResult {
         var result = AppendResult()
         guard !newItems.isEmpty else { return result }
+        for case .file(let original) in newItems where access[original.id] == nil {
+            // AppKit started access to the files of a drop when it read their URLs.
+            access[original.id] = removal?.access.removeValue(forKey: original.id) ?? OriginalAccess(dropped: original.url)
+        }
         let checkOriginals = removal != nil || items.count + newItems.count > 1
         lazy var addingOriginals = newItems.contains { $0.original != nil }
         lazy var incomingURLs = Set(newItems.map(\.url))
@@ -105,14 +78,9 @@ private final class PendingAccess: Sendable {
             if checkOriginals, let original = item.original {
                 let location = original.location
                 let duplicate = originals[location]
-                if let removal {
-                    let retained = duplicate ?? item.id
-                    if accessedURLs[retained] == nil {
-                        accessedURLs[retained] = removal.accessedURLs.removeValue(forKey: item.id)
-                    }
-                    if removal.opened.contains(item.id) { opened.insert(retained) }
-                }
+                if removal?.opened.contains(item.id) == true { opened.insert(duplicate ?? item.id) }
                 if let duplicate {
+                    mergeAccess(of: item.id, into: duplicate)
                     result.firstDuplicateID = result.firstDuplicateID ?? duplicate
                     continue
                 }
@@ -130,6 +98,12 @@ private final class PendingAccess: Sendable {
         return result
     }
 
+    /// Two items turned out to be the same original, and only one stays.
+    private func mergeAccess(of id: ShelfItem.ID, into retained: ShelfItem.ID) {
+        guard id != retained, let retained = access[retained] else { return }
+        access.removeValue(forKey: id)?.merge(into: retained)
+    }
+
     @discardableResult
     func remove(_ ids: [ShelfItem.ID]) -> [ShelfItem] {
         removeForUndo(ids)?.items ?? []
@@ -139,7 +113,7 @@ private final class PendingAccess: Sendable {
     final class Removal {
         private(set) var items: [ShelfItem]
         fileprivate let order: [ShelfItem.ID]
-        fileprivate var accessedURLs: [ShelfItem.ID: URL] = [:]
+        fileprivate var access: [ShelfItem.ID: OriginalAccess] = [:]
         fileprivate var opened: Set<ShelfItem.ID> = []
 
         fileprivate init(_ items: [ShelfItem], order: [ShelfItem.ID]) {
@@ -147,14 +121,12 @@ private final class PendingAccess: Sendable {
             self.order = order
         }
 
-        deinit {
-            accessedURLs.values.forEach { $0.stopAccessingSecurityScopedResource() }
-        }
+        deinit { access.values.forEach { $0.end() } }
 
         /// A sleeping workspace keeps its undo deadline but must reacquire access on undo.
         func releaseAccess() {
-            accessedURLs.values.forEach { $0.stopAccessingSecurityScopedResource() }
-            accessedURLs.removeAll()
+            access.values.forEach { $0.end() }
+            access.removeAll()
             items = items.map { item in
                 guard case .file(let reference) = item else { return item }
                 return .file(FileReference(reference.record))
@@ -184,7 +156,7 @@ private final class PendingAccess: Sendable {
                 removal.opened.insert(item.id)
                 stopObserving(item.id)
             }
-            removal.accessedURLs[item.id] = accessedURLs.removeValue(forKey: item.id)
+            removal.access[item.id] = access.removeValue(forKey: item.id)
         }
         onChange?()
         return removal
@@ -194,8 +166,9 @@ private final class PendingAccess: Sendable {
     /// stays one item and takes its old place. Returns the index of the first item put back.
     @discardableResult
     func restore(_ removal: Removal) -> Int {
-        accessedURLs.merge(removal.accessedURLs) { current, _ in current }
-        removal.accessedURLs.removeAll()
+        for case .file(let original) in removal.items {
+            access[original.id] = removal.access.removeValue(forKey: original.id) ?? OriginalAccess()
+        }
         let earlier = items + removal.items
         let looked = glanced(at: earlier).byID
         items = items.map { looked[$0.id] ?? $0 }
@@ -204,7 +177,7 @@ private final class PendingAccess: Sendable {
         let restored = removal.items.map { item -> ShelfItem in
             let item = looked[item.id] ?? item
             guard let original = item.original, let again = added[original.location] else { return item }
-            accessedURLs.removeValue(forKey: item.id)?.stopAccessingSecurityScopedResource()
+            mergeAccess(of: item.id, into: again.id)
             return again
         }
         let rewritten = Self.rewritten(from: earlier, to: items + restored)
@@ -222,6 +195,7 @@ private final class PendingAccess: Sendable {
     /// Puts back the items of an earlier run (F34). It does not wait for the originals, which are looked for meanwhile.
     func load(_ saved: [ShelfItem]) {
         items = saved
+        for case .file(let original) in saved { access[original.id] = OriginalAccess() }
         _ = refresh(saved.map(\.id)) { refreshed($0, by: .now()) }
     }
 
@@ -342,34 +316,27 @@ private final class PendingAccess: Sendable {
     private struct Answer: Sendable {
         let asked: FileReference
         let found: FileReference
-        /// Access that was started for `found` and is not yet kept in `accessedURLs`.
-        let access: UUID?
+        let access: OriginalAccess?
     }
 
     private func refreshed(_ current: [ShelfItem], by deadline: DispatchTime) -> [ShelfItem] {
         let checks = Dictionary(grouping: current.compactMap(\.original), by: volumeOf).compactMap { volume, asked in
-            volumes.start(on: volume) { [accessedURLs, followsSaves, pendingAccess] in
+            volumes.start(on: volume) { [access, followsSaves] in
                 asked.map { reference in
-                    if let found = reference.atKnownLocation { return Answer(asked: reference, found: found, access: nil) }
-                    var access: UUID?
-                    let found = reference.refreshed(followingSaves: followsSaves) { url in
-                        if accessedURLs[reference.id] != url { access = pendingAccess.start(url) }
-                    }
-                    return Answer(asked: reference, found: found, access: access)
+                    let access = access[reference.id]
+                    return Answer(asked: reference, found: access?.refreshed(reference, followingSaves: followsSaves) ?? reference,
+                                  access: access)
                 }
             }
         }
         var found: [ShelfItem.ID: FileReference] = [:]
         for check in checks {
-            let answers = volumes.finish(check, by: deadline) { [weak self, pendingAccess] answers in
+            let answers = volumes.finish(check, by: deadline) { [weak self] answers in
                 guard let self else { return }
                 // After a quick sleep and wake, only retry items waiting for the volume.
-                adopt(self.pendingAccess === pendingAccess ? answers : [])
+                adopt(answers.filter { $0.access === self.access[$0.asked.id] })
             }
-            for answer in answers ?? [] {
-                keepAccess(of: answer)
-                found[answer.asked.id] = answer.found
-            }
+            for answer in answers ?? [] { found[answer.asked.id] = answer.found }
         }
         return current.map { item in
             switch item {
@@ -382,15 +349,6 @@ private final class PendingAccess: Sendable {
         }
     }
 
-    private func keepAccess(of answer: Answer) {
-        guard let access = pendingAccess.take(answer.access) else { return }
-        guard answer.found.isAvailable, answer.found.url == access else {
-            access.stopAccessingSecurityScopedResource()
-            return
-        }
-        accessedURLs.updateValue(access, forKey: answer.asked.id)?.stopAccessingSecurityScopedResource()
-    }
-
     /// Takes answers that came after the wait was over.
     private func adopt(_ answers: [Answer]) {
         var current = items
@@ -398,11 +356,7 @@ private final class PendingAccess: Sendable {
             // The item can have been removed or looked at again, or a save can have given it a newer reference.
             guard let index = current.firstIndex(where: { $0.id == answer.asked.id }),
                   current[index].version == answer.asked.version,
-                  [answer.asked, answer.asked.with(.unanswered)].contains(current[index].original) else {
-                pendingAccess.take(answer.access)?.stopAccessingSecurityScopedResource()
-                continue
-            }
-            keepAccess(of: answer)
+                  [answer.asked, answer.asked.with(.unanswered)].contains(current[index].original) else { continue }
             current[index] = .file(answer.found)
         }
         _ = update(to: current)
@@ -422,12 +376,10 @@ private final class PendingAccess: Sendable {
     }
 
     func releaseAccess() {
-        pendingAccess.cancel()
-        pendingAccess = PendingAccess()
+        access.values.forEach { $0.end() }
+        access.removeAll()
         openedDocuments.values.forEach { NSFileCoordinator.removeFilePresenter($0) }
         openedDocuments.removeAll()
-        accessedURLs.values.forEach { $0.stopAccessingSecurityScopedResource() }
-        accessedURLs.removeAll()
     }
 }
 

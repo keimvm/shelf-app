@@ -11,36 +11,51 @@ enum Samples {
         switch arguments[1] {
         case "make": try await make(in: folder)
         case "offer":
-            try offer(folder, prefix: arguments[3])
+            let contents = try contents(of: folder), prefix = arguments[3]
+            // Without its source, the pasteboard can lack access to the last files. Input ends with run.py.
+            Thread.detachNewThread {
+                while readLine() != nil {}
+                boards.forEach { NSPasteboard(name: .init(prefix + $0)).releaseGlobally() }
+                exit(0)
+            }
+            var offered: [String: Int] = [:]
+            func offerAgain() {
+                for name in boards {
+                    let board = NSPasteboard(name: .init(prefix + name))
+                    // The app clears a board to have it filled again.
+                    if offered[name] != board.changeCount { offered[name] = offer(contents[name]!, on: board) }
+                }
+            }
+            offerAgain()
             print("ready")
             fflush(stdout)
-            // Without its source, the pasteboard can lack access to the last files. Input ends with run.py.
-            while readLine() != nil {}
-            boards.forEach { NSPasteboard(name: .init(arguments[3] + $0)).releaseGlobally() }
+            while true {
+                usleep(10_000)
+                offerAgain()
+            }
         default: fatalError("usage: samples make|offer FOLDER [PREFIX]")
         }
     }
 
     static let boards = ["files100", "files10", "files1", "text", "movie", "pdf", "photos", "photo", "large"]
 
-    static func offer(_ folder: URL, prefix: String) throws {
-        let small = try files(in: folder.appending(path: "small"))
-        let contents: [String: [URL]] = [
-            "files100": small, "files10": Array(small.prefix(10)), "files1": [folder.appending(path: "extra.txt")],
-            "movie": [folder.appending(path: "movie.mp4")], "pdf": [folder.appending(path: "report.pdf")],
-            "photos": try files(in: folder.appending(path: "photos")), "photo": [folder.appending(path: "photo.jpg")],
-            "large": try files(in: folder.appending(path: "large")),
+    static func contents(of folder: URL) throws -> [String: [any NSPasteboardWriting]] {
+        let small = try files(in: folder.appending(path: "small")) as [NSURL]
+        return [
+            "files100": small, "files10": Array(small.prefix(10)), "files1": [folder.appending(path: "extra.txt") as NSURL],
+            "movie": [folder.appending(path: "movie.mp4") as NSURL], "pdf": [folder.appending(path: "report.pdf") as NSURL],
+            "photos": try files(in: folder.appending(path: "photos")) as [NSURL],
+            "photo": [folder.appending(path: "photo.jpg") as NSURL],
+            "large": try files(in: folder.appending(path: "large")) as [NSURL],
+            "text": [try String(contentsOf: folder.appending(path: "long.txt"), encoding: .utf8) as NSString],
         ]
-        for name in boards {
-            let board = NSPasteboard(name: .init(prefix + name))
-            board.clearContents()
-            if let urls = contents[name] {
-                precondition(board.writeObjects(urls as [NSURL]))
-            } else {
-                let text = try String(contentsOf: folder.appending(path: "long.txt"), encoding: .utf8)
-                precondition(board.setString(text, forType: .string))
-            }
-        }
+    }
+
+    /// Returns the change count to compare with later.
+    static func offer(_ contents: [any NSPasteboardWriting], on board: NSPasteboard) -> Int {
+        board.clearContents()
+        precondition(board.writeObjects(contents))
+        return board.changeCount
     }
 
     static func files(in folder: URL) throws -> [URL] {

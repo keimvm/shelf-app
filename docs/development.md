@@ -121,9 +121,9 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 - [キーが元のアプリに届くかを、実際のキー入力で調べる](../tests/keyboard/README.md)。シェルフの表示、クリック、キーボード操作の後と、日本語入力の途中を試します。`tests/keyboard/run.sh build` と `check` は作業中でも実行できます。`run` は約 2 分間、ポインタ、キー入力、クリップボードを占有するので、使う人の了承を得てから実行してください。入力先、ショートカット、キー操作を変更したら実行します。
 - [渡した一時ファイルを遅い受け取り先が読み終えられるか調べる](../tests/direct-drag/run.py)には、`/usr/bin/python3 tests/direct-drag/run.py` を実行します。約 5 分かかります。製品のドラッグ処理が書いた URL を、別の Sandbox で動く受信側が時間を変えて読みます。`--revision コミット` を付けると、そのコミットの製品コードで同じ表を作れます。
 - [渡した一時ファイルを Finder と Web ページに落とす](../tests/direct-drag/apps.py)には、画面のロックを解除して `/usr/bin/python3 tests/direct-drag/apps.py` を実行します。約 2 分かかります。最初の十数秒はポインタが自動で動くので、マウスに触れずに待ちます。同名のファイルがない専用フォルダと、40 MB のディスクイメージだけを使います。`--mail` を付けると、代わりにメールの新規メッセージに落とします。添付を手で戻して照合し、最後に保存せずに閉じます。送信はしません。
-- [ドラッグ中の原本の差し替え、ディスクの取り外し、応答しないサーバー、iCloud Drive を試す](../tests/originals/README.md)。原本の照合、待ち時間、使えない項目の表示を変更したら実行します。Finder と Web ページには `/usr/bin/python3 tests/direct-drag/apps.py --originals` で渡し、ドロップの直前に改名した原本と、元の名前で作った別のファイルを区別できるか調べます。
+- [ドラッグ中の原本の差し替え、ディスクの取り外し、応答しないサーバー、多くの原本、iCloud Drive を試す](../tests/originals/README.md)。原本の照合、アクセス権、待ち時間、使えない項目の表示を変更したら実行します。Finder と Web ページには `/usr/bin/python3 tests/direct-drag/apps.py --originals` で渡し、ドロップの直前に改名した原本と、元の名前で作った別のファイルを区別できるか調べます。
 - [容量不足、強制終了、再マウントを試す](../tests/storage-failure/run.py)には、`/usr/bin/python3 tests/storage-failure/run.py` を実行します。24 MB のディスクイメージだけを満杯にし、Mac のディスクは使い切りません。
-- [作業場が起動し直しても残るか調べる](../tests/workspaces/run.py)には、`/usr/bin/python3 tests/workspaces/run.py` を実行します。毎回専用の Bundle ID を発行し、終了している間に原本を改名、移動、上書き保存、差し替えます。箱に入れた後のアクセス権も確かめます。ファイル番号を再利用する場合の照合には、使い捨ての FAT32 のディスクイメージをマウントし、試験後に取り外します。ウインドウは出しません。
+- [作業場が起動し直しても残るか調べる](../tests/workspaces/run.py)には、`/usr/bin/python3 tests/workspaces/run.py` を実行します。毎回専用の Bundle ID を発行し、終了している間に原本を改名、移動、上書き保存、差し替えます。箱に入れた後のアクセス権と、同時に使える件数を超えたときの復帰も確かめます。ファイル番号を再利用する場合の照合には、使い捨ての FAT32 のディスクイメージをマウントし、試験後に取り外します。ウインドウは出しません。
 - [同時起動と異常終了後の清掃を調べる](../tests/storage-lifetime/run.py)には、タグ `v0.2.0` と `v0.3.0` のある作業ツリーで `/usr/bin/python3 tests/storage-lifetime/run.py` を実行します。毎回専用の Bundle ID を発行し、開発版のコピーと両タグの清掃処理を同じ Sandbox コンテナで動かします。
 - [ログにファイル名、本文、座標が残らないか調べる](../tests/logs/README.md)には、`/usr/bin/python3 tests/logs/run.py` を実行します。2 分あまりかかり、ポインタや入力先には触れません。ログ、エラーの扱い、一時ファイルの置き場所を変更したら実行します。
 

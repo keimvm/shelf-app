@@ -38,6 +38,17 @@ enum Workspaces {
         var couldReadWhileResting: Bool?
     }
 
+    /// A thousand originals take longer than the shelf waits for them.
+    @MainActor
+    private static func settle(_ controller: WorkspaceController) async throws {
+        guard controller.cats.contains(where: { $0.shelf.items.count > 100 }) else { return }
+        for _ in 0..<200 where controller.cats.contains(where: { $0.shelf.items.contains { $0.problem == .unanswered } }) {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        controller.cats.forEach { $0.shelf.refreshFiles() }
+        try await Task.sleep(for: .seconds(2))
+    }
+
     @MainActor
     private static func run(_ arguments: [String]) async throws {
         guard let container = ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"], container == Bundle.main.bundleIdentifier
@@ -76,6 +87,20 @@ enum Workspaces {
             controller.wake(cat.id)
             cat.undoRemoval()
         case "wake": controller.wake(controller.resting[0].workspace.id)
+        case "crowd":
+            // Each of them fits, but not both.
+            for name in arguments[1...2] {
+                controller.use(controller.hand)
+                guard controller.hand.receive(NSPasteboard(name: .init(name))), let cat = controller.register()
+                else { fatalError("\(name) を作業場にできません") }
+                cat.rename(name)
+                try await settle(controller)
+                controller.rest(cat)
+            }
+            for name in arguments[1...2] { controller.wake(controller.resting.first { $0.workspace.name == name }!.workspace.id) }
+        case "relieve":
+            try await settle(controller)
+            controller.rest(controller.cats[1])
         case "move":
             // By way of the hand, where nothing is written down.
             let source = controller.current
@@ -94,6 +119,7 @@ enum Workspaces {
         }
         // Several changes are written together a moment later.
         try await Task.sleep(for: .seconds(1))
+        try await settle(controller)
         let cats = controller.cats.map { cat in
             Shown.Cat(name: cat.name, items: cat.shelf.refreshedItems(cat.shelf.items.map(\.id)).map { item in
                 Shown.Item(name: item.url.lastPathComponent, problem: item.problem.map { "\($0)" },

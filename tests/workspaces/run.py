@@ -142,6 +142,35 @@ check("原本", {file.name: file.read_text() for file in originals.rglob("*.txt"
       {"そのまま.txt": "そのまま", "改名後.txt": "改名", "移動.txt": "移動", "保存.txt": "保存後", "上書き.txt": "上書き後",
        "差し替え.txt": "別のファイル", "見積.txt": "見積"})
 
+# More originals than macOS gives access to at a time (verification.md §64).
+crowds = {}
+for name in ("一組目", "二組目"):
+    folder = work / name
+    folder.mkdir()
+    crowds[name + "-" + uuid.uuid4().hex] = [folder / f"{index:04}-{'x' * 120}.txt" for index in range(1000)]
+for name, files in crowds.items():
+    for file in files:
+        file.write_text(file.name)
+
+
+def readable(shown):
+    return {cat["name"]: sum(item.get("text") == item["name"] for item in cat["items"]) for cat in shown["cats"]
+            if cat["name"] in crowds}
+
+
+one, two = crowds
+with handing(one, *crowds[one]), handing(two, *crowds[two]), running(update, "crowd", one, two) as shown:
+    print(f"  合わせて 2,000 件の作業場を起こすと読める件数 {list(readable(shown).values())}")
+    check("合わせて上限まで読める", 1000 < sum(readable(shown).values()) < 2000, True)
+with running(update, "show") as shown:
+    check("起動し直しても上限まで読める", 1000 < sum(readable(shown).values()) < 2000, True)
+with running(update, "relieve") as shown:
+    check("一方を箱に入れると、もう一方はすべて読める", (shown["resting"], readable(shown)), ([one], {two: 1000}))
+with running(update, "wake"):
+    pass
+with running(update, "forget") as shown:
+    check("上限を試した作業場を片付ける", (list(contents(shown)), shown["resting"]), (["手元"], []))
+
 # Give the two files the same creation time. FAT32 also reuses the file number.
 volume = work / "volume"
 volume.mkdir()

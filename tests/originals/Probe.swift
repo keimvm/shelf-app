@@ -111,6 +111,18 @@ enum Probe {
             cell(words[1])!.onQuickLook!(shelf.items[index(words[1])].id)
         case "clear":
             controller.clear()
+        case "place":
+            // On the screen, for a drag that macOS carries. The point counts from the top left, as the pointer does.
+            controller.hide()
+            controller.screens = { ScreenArea.current }
+            controller.show(near: NSScreen.screens[0].visibleFrame.center)
+            controller.open()
+            let point = drop.window!.convertPoint(toScreen: drop.convert(NSPoint(x: drop.bounds.midX, y: drop.bounds.midY), to: nil))
+            reply["point"] = [point.x, NSScreen.screens[0].frame.height - point.y]
+        case "undo":
+            controller.current.undoRemoval()
+        case "contents":
+            reply["contents"] = shelf.items.map { (try? String(contentsOf: $0.url, encoding: .utf8)) ?? "" }
         case "state":
             break
         default:
@@ -123,10 +135,12 @@ enum Probe {
         reply["between"] = between
         reply["cards"] = shelf.items.indices.map { index -> [String: Any] in
             let item = shelf.items[index]
-            guard let cell = cell("\(index)") else { return ["name": item.name, "available": item.isAvailable] }
+            let known: [String: Any] = ["name": item.name, "available": item.isAvailable, "problem": item.problem?.title ?? "",
+                                        "folder": item.url.deletingLastPathComponent().lastPathComponent]
+            guard let cell = cell("\(index)") else { return known }
             let labels = descendants(cell.view).compactMap { $0 as? NSTextField }.filter { !$0.isHidden }.map(\.stringValue)
-            return ["name": item.name, "available": item.isAvailable, "labels": labels, "thumbnail": cell.paper.picture != nil,
-                    "spoken": cell.view.accessibilityLabel() ?? "", "help": cell.view.accessibilityHelp() ?? ""]
+            return known.merging(["labels": labels, "thumbnail": cell.paper.picture != nil,
+                                  "spoken": cell.view.accessibilityLabel() ?? "", "help": cell.view.accessibilityHelp() ?? ""]) { $1 }
         }
         reply["pane"] = descendants(viewController.view).filter { !$0.isHiddenOrHasHiddenAncestor && !($0.isDescendant(of: grid)) }.compactMap {
             ($0 as? NSTextField)?.stringValue ?? ($0 as? NSTextView)?.string ?? ($0 as? NSButton)?.title
