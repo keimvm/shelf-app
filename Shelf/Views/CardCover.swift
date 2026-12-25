@@ -15,20 +15,34 @@ enum CardCover: Sendable {
         static let limit = 32 * 1024 * 1024
 
         var read: @MainActor (URL, FileIdentity?) async -> CardCover = { await Loader.shared.load($0, identity: $1) }
+        /// Everything that is on a shelf or can still come back. Only their covers stay.
+        var heldItems: (@MainActor () -> [ShelfItem])?
+
+        /// Hard links share a version, but the extension decides how a file is read.
+        private struct Key: Hashable {
+            private let version: FileIdentity.Version
+            private let ext: String
+
+            init?(_ item: ShelfItem) {
+                guard let version = item.version else { return nil }
+                self.version = version
+                ext = item.url.pathExtension.lowercased()
+            }
+        }
 
         private struct Entry {
             let cover: CardCover
             let size: Int
             var lastUse: Int
         }
-        private var entries: [FileIdentity.Version: Entry] = [:]
+        private var entries: [Key: Entry] = [:]
         private var size = 0
         private var uses = 0
 
         func cover(of item: ShelfItem) -> CardCover? {
-            guard let version = item.version, let entry = entries[version] else { return nil }
+            guard let key = Key(item), let entry = entries[key] else { return nil }
             uses += 1
-            entries[version]?.lastUse = uses
+            entries[key]?.lastUse = uses
             return entry.cover
         }
 
@@ -37,20 +51,24 @@ enum CardCover: Sendable {
         func keep(_ cover: CardCover, of item: ShelfItem) {
             // What could not be read now might be read the next time.
             if case .file = cover { return }
-            guard let version = item.version else { return }
+            guard let key = Key(item) else { return }
+            // The item can have gone while its file was read.
+            if let heldItems, !heldItems().contains(where: { Key($0) == key }) { return }
             uses += 1
             let entry = Entry(cover: cover, size: cover.size, lastUse: uses)
-            size += entry.size - (entries.updateValue(entry, forKey: version)?.size ?? 0)
+            size += entry.size - (entries.updateValue(entry, forKey: key)?.size ?? 0)
             while size > Self.limit, let oldest = entries.min(by: { $0.value.lastUse < $1.value.lastUse })?.key { remove(oldest) }
         }
 
-        func forgetAll(but items: [ShelfItem]) {
-            let kept = Set(items.compactMap(\.version))
-            for version in entries.keys where !kept.contains(version) { remove(version) }
+        /// Has to follow every write and everything that takes an item away for good.
+        func forgetUnheld() {
+            guard let heldItems else { return }
+            let held = Set(heldItems().compactMap(Key.init))
+            for key in entries.keys where !held.contains(key) { remove(key) }
         }
 
-        private func remove(_ version: FileIdentity.Version) {
-            size -= entries.removeValue(forKey: version)?.size ?? 0
+        private func remove(_ key: Key) {
+            size -= entries.removeValue(forKey: key)?.size ?? 0
         }
     }
 

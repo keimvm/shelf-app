@@ -308,6 +308,8 @@ extension ShelfController {
     @discardableResult
     func move(_ offered: [ShelfItem], to cat: Cat) -> Bool {
         guard let moved = workspaces.move(offered, to: cat) else { return false }
+        // The other cat got copies of the files that Okineko made.
+        forgetCovers()
         if cat.failure == nil { views[cat.id]?.content?.beginOperation() }
         confirm(moved.result, done: "移動", on: cat)
         hideLaterIfEmpty(moved.source, forUndo: false)
@@ -339,6 +341,7 @@ extension ShelfController {
         var before = spots
         guard let cat = workspaces.register() else { return nil }
         connect(cat)
+        forgetCovers()
         before[.cat(cat.id)] = before[.newcomer]
         showCurrent(insteadOf: earlier, opening: true, from: before)
         rename(cat)

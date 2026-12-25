@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Testing
 @testable import Shelf
 
@@ -150,5 +151,99 @@ final class KeptCoverTests: ShelfControllerFixture {
         let other = ShelfItem.file(FileReference(url: try files.makeFile("other.png")))
         store.keep(.file, of: other)
         #expect(store.cover(of: other) == nil)
+    }
+
+    /// It looks at the file before the preview shows it, so the card has to follow.
+    @Test func anArrowShowsAWriteOnTheCardAsWell() async throws {
+        try await addFiles("a.txt", "b.txt")
+        content.toggleQuickLook(shelf.items[0].id)
+        let panel = try #require(content.quickLookPanel)
+        defer { panel.close() }
+        let oldB = shelf.items[1]
+        try overwrite(oldB.url, with: "B.TXT")
+        try press(kVK_RightArrow)
+        try #require(panel.item.id == oldB.id && panel.item.version != oldB.version)
+        #expect(shelf.items[1].version == panel.item.version)
+        #expect(!shown.contains("b.txt"))
+        #expect(covers.cover(of: oldB) == nil)
+        try await waitUntil { !shown.contains(nil) }
+        #expect(shown == ["a.txt", "B.TXT", "a.txt", "B.TXT"])
+    }
+
+    /// The cards are made anew for the new file, which must not hide the write.
+    @Test func addingAnotherFileDiscardsTheOldCover() async throws {
+        try await addFiles("a.txt")
+        let oldA = shelf.items[0]
+        try overwrite(oldA.url, with: "A.TXT")
+        try await addFiles("b.txt")
+        try #require(shown == ["A.TXT", "b.txt", "A.TXT", "b.txt"])
+        #expect(covers.cover(of: oldA) == nil)
+    }
+
+    @Test func undoAfterAWriteDiscardsTheOldCover() async throws {
+        try await addFiles("a.txt")
+        let oldA = shelf.items[0]
+        controller.current.remove([oldA.id])
+        try overwrite(oldA.url, with: "A.TXT")
+        controller.current.undoRemoval()
+        try await waitUntil { !shown.contains(nil) }
+        try #require(shown == ["A.TXT", "A.TXT"])
+        #expect(covers.cover(of: oldA) == nil)
+    }
+
+    /// Most apps put a new file in the place of the old one.
+    @Test func aSafeSaveDiscardsTheOldCover() async throws {
+        try await addFiles("a.txt")
+        let old = shelf.items[0]
+        shelf.observeSaves(of: try #require(old.original))
+        let replacement = try files.makeFile("new.txt", contents: "A.TXT")
+        try await coordinatedWrite(to: old.url) { url in
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: replacement)
+        }
+        try await waitUntil { shown == ["A.TXT", "A.TXT"] }
+        try #require(shelf.items[0].identity != old.identity)
+        #expect(covers.cover(of: old) == nil)
+    }
+
+    /// Both names lead to the same contents, but the cover of an HTML file has nothing of its text.
+    @Test func hardLinksWithDistinctFormatsShowTheirOwnCovers() async throws {
+        let url = try files.makeFile("a.txt", contents: "private excerpt")
+        let html = url.deletingLastPathComponent().appendingPathComponent("b.html")
+        try FileManager.default.linkItem(at: url, to: html)
+        shelf.append([.file(FileReference(unchecked: url))])
+        try await waitUntil { shown == ["private excerpt", "private excerpt"] }
+        shelf.append([.file(FileReference(unchecked: html))])
+        try #require(shelf.items.map(\.name) == ["a.txt", "b.html"])
+        let card = try content.cell(1)
+        let paper = try #require(pocket.sheet(for: shelf.items[1].id))
+        try await waitUntil { card.paper.isSheet && paper.paper.isSheet }
+        for cover in [card.paper.cover, paper.paper.cover] {
+            if case .html = cover { continue }
+            Issue.record("Expected the HTML cover, got \(cover)")
+        }
+    }
+
+    @Test func aLateReadCannotBringBackAHandedOutCover() async throws {
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        var paused = 0
+        covers.read = { [readFile] url, identity in
+            let ready = await readFile(url, identity)
+            paused += 1
+            for await _ in gate {}
+            paused -= 1
+            return ready
+        }
+        try addFile("late.txt", contents: "late")
+        let item = shelf.items[0]
+        _ = shown
+        try await waitUntil { paused > 0 }
+        let handover = try #require(Handover([item.id], from: controller.current))
+        handover.finish(accepted: true)
+        try #require(shelf.items.isEmpty && covers.cover(of: item) == nil)
+        release.finish()
+        try await waitUntil { paused == 0 }
+        await drainMainQueue()
+        #expect(covers.cover(of: item) == nil)
     }
 }

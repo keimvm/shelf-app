@@ -491,17 +491,3 @@ import Testing
 private func presenterCount(at url: URL) -> Int {
     NSFileCoordinator.filePresenters.count { $0.presentedItemURL == url }
 }
-
-private func coordinatedWrite(
-    to url: URL, options: NSFileCoordinator.WritingOptions = [], write: @escaping @Sendable (URL) throws -> Void
-) async throws {
-    try await Task.detached {
-        var error: NSError?
-        var result: Result<Void, Error>?
-        NSFileCoordinator().coordinate(writingItemAt: url, options: options, error: &error) { target in
-            result = Result { try write(target) }
-        }
-        if let error { throw error }
-        try #require(result).get()
-    }.value
-}

@@ -98,6 +98,7 @@ final class ShelfController {
         workspaces = WorkspaceController(storage: storage, store: store, clock: clock)
         workspaces.onSaveFailure = { [weak self] in self?.showSaveProblem() }
         cats.forEach(connect)
+        CardCover.Store.shared.heldItems = { [weak self] in self?.cats.flatMap(\.heldItems) ?? [] }
         NotificationCenter.default.addObserver(
             self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
@@ -157,7 +158,7 @@ final class ShelfController {
     }
 
     /// Nothing of an item stays once it cannot come back (P4), nor of what its file held before a write.
-    func forgetCovers() { CardCover.Store.shared.forgetAll(but: cats.flatMap(\.heldItems)) }
+    func forgetCovers() { CardCover.Store.shared.forgetUnheld() }
 
     private func announce(_ failure: ShelfNotice) {
         announce([failure.title, failure.message].compactMap(\.self).joined(separator: "、"))

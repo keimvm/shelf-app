@@ -36,7 +36,7 @@ private final class PendingAccess: Sendable {
 
     /// Called after `items` changes.
     var onChange: (() -> Void)?
-    /// Called with the items whose files were written to, when nothing else about `items` changed.
+    /// Called with the items whose files were written to, after `onChange` if something else changed as well.
     var onRewrite: (([ShelfItem]) -> Void)?
 
     /// Security-scoped URLs resolved from bookmarks whose access is held while their item is on the shelf.
@@ -122,11 +122,8 @@ private final class PendingAccess: Sendable {
             items.append(item)
             result.addedCount += 1
         }
-        if itemsChanged || result.addedCount > 0 {
-            onChange?()
-        } else if !rewritten.isEmpty {
-            onRewrite?(rewritten)
-        }
+        if itemsChanged || result.addedCount > 0 { onChange?() }
+        if !rewritten.isEmpty { onRewrite?(rewritten) }
         if !opened.isEmpty {
             for case .file(let reference) in items where opened.contains(reference.id) { observeSaves(of: reference) }
         }
@@ -199,7 +196,8 @@ private final class PendingAccess: Sendable {
     func restore(_ removal: Removal) -> Int {
         accessedURLs.merge(removal.accessedURLs) { current, _ in current }
         removal.accessedURLs.removeAll()
-        let looked = glanced(at: items + removal.items).byID
+        let earlier = items + removal.items
+        let looked = glanced(at: earlier).byID
         items = items.map { looked[$0.id] ?? $0 }
         let added = Dictionary(items.compactMap { item in item.original.map { ($0.location, item) } },
                                uniquingKeysWith: { first, _ in first })
@@ -209,10 +207,12 @@ private final class PendingAccess: Sendable {
             accessedURLs.removeValue(forKey: item.id)?.stopAccessingSecurityScopedResource()
             return again
         }
+        let rewritten = Self.rewritten(from: earlier, to: items + restored)
         let byID = items.byID.merging(zip(removal.items.map(\.id), restored)) { current, _ in current }
         var placed: Set<ShelfItem.ID> = []
         items = (removal.order.compactMap { byID[$0] } + items).filter { placed.insert($0.id).inserted }
         onChange?()
+        if !rewritten.isEmpty { onRewrite?(rewritten) }
         for case .file(let reference) in restored where removal.opened.contains(reference.id) {
             observeSaves(of: reference)
         }
@@ -263,7 +263,7 @@ private final class PendingAccess: Sendable {
                 checked += refreshed(Array(remaining), by: deadline - Self.glance)
                 break
             }
-            if checked.isEmpty, item == next, item.canQuickLook { return item }
+            if checked.isEmpty, item.looksLike(next), item.canQuickLook { return item }
             checked.append(item)
             remaining.removeFirst()
             if item.canQuickLook { break }
@@ -309,13 +309,10 @@ private final class PendingAccess: Sendable {
         let itemsChanged = current != items
         let rewritten = Self.rewritten(from: items, to: current)
         items = current
-        guard itemsChanged else {
-            if !rewritten.isEmpty { onRewrite?(rewritten) }
-            return false
-        }
-        guard let onChange else { return false }
-        onChange()
-        return true
+        let onChange = itemsChanged ? onChange : nil
+        onChange?()
+        if !rewritten.isEmpty { onRewrite?(rewritten) }
+        return onChange != nil
     }
 
     private static func rewritten(from earlier: [ShelfItem], to current: [ShelfItem]) -> [ShelfItem] {
@@ -468,8 +465,9 @@ private extension Shelf {
                 stop()
                 return
             }
-            shelf.items[index] = .file(saved)
-            shelf.onChange?()
+            var current = shelf.items
+            current[index] = .file(saved)
+            _ = shelf.update(to: current)
         }
 
         nonisolated func presentedItemDidMove(to newURL: URL) {
