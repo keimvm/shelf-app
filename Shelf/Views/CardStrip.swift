@@ -24,10 +24,7 @@ final class CardStrip: NSScrollView {
     var onScroll: (() -> Void)?
     var onBackgroundPress: (() -> Void)?
 
-    private let clock: MainClock
-
-    init(cardSize: CGSize, clock: MainClock) {
-        self.clock = clock
+    init(cardSize: CGSize) {
         super.init(frame: .zero)
         setAccessibilityLabel("カード一覧")
         flow.scrollDirection = .horizontal
@@ -78,7 +75,7 @@ final class CardStrip: NSScrollView {
 
     /// Keep the same first card, or stay at the end if the strip was scrolled all the way there.
     func resize(to layout: ShelfLayout, updatePanel: () -> Void) {
-        dismissDuplicate()
+        markDuplicate(at: nil)
         let atEnd = contentView.bounds.minX > 0 && contentView.bounds.maxX >= cards.bounds.width - 1
         let first = firstIndex
         flow.itemSize = layout.cardSize.size
@@ -90,7 +87,7 @@ final class CardStrip: NSScrollView {
     }
 
     func reload(count: Int) {
-        dismissDuplicate()
+        markDuplicate(at: nil)
         let added = count > self.count
         self.count = count
         cards.reloadData()
@@ -111,27 +108,23 @@ final class CardStrip: NSScrollView {
         scrolled()
     }
 
-    @discardableResult
-    func reveal(at index: Int) -> NSRect? {
-        let path = IndexPath(item: index, section: 0)
-        guard let frame = cards.layoutAttributesForItem(at: path)?.frame else { return nil }
+    func reveal(at index: Int) {
+        guard let frame = frame(at: index) else { return }
         cards.scrollToVisible(frame.insetBy(dx: -ShelfLayout.inset, dy: 0))
         cards.layoutSubtreeIfNeeded()
-        return frame
     }
 
-    func revealDuplicate(at index: Int) {
-        guard let frame = reveal(at: index) else { return }
+    private func frame(at index: Int) -> NSRect? {
+        cards.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame
+    }
 
-        dismissDuplicate()
+    /// Says on the card that it was there already. It has to be told anew after the cards were laid out again.
+    func markDuplicate(at index: Int?) {
+        duplicateBadge?.removeFromSuperview()
+        guard let frame = index.flatMap(frame) else { return }
         let badge = DuplicateBadge(over: contentView.convert(frame, from: cards))
         contentView.addSubview(badge)
         duplicateBadge = badge
-        clock.after(MainClock.confirmation) { [weak badge] in badge?.removeFromSuperview() }
-    }
-
-    func dismissDuplicate() {
-        duplicateBadge?.removeFromSuperview()
     }
 
     @objc private func page(_ sender: NSButton) {

@@ -111,7 +111,7 @@ final class KeyboardShortcutTests: ShelfControllerFixture {
         if !startsBefore { controller.toggleKeyboard(near: point) }
         time.advance(by: 25)
         #expect(controller.isVisible)
-        for _ in 1...5 where content.focusedButton !== content.undoButton { try press(kVK_Tab) }
+        for _ in 1...5 where content.focusedButton !== content.footer.undoButton { try press(kVK_Tab) }
         try press(kVK_Return)
         #expect(shelf.items == [item])
 

@@ -38,9 +38,7 @@ final class PocketView: DropTargetView {
     private(set) lazy var hideButton = ShelfButton("", symbol: "minus", radius: Self.hideButtonSize / 2, style: .card,
                                                    target: self, action: #selector(hide(_:)))
     private static let hideButtonSize: CGFloat = 23
-    private let clock: MainClock
-    private var dismissal: DispatchWorkItem?
-    private var confirmation = ""
+    private var success = ""
     private var reception = ""
     private var undoCount = 0
     private var availableCount = 0
@@ -78,9 +76,8 @@ final class PocketView: DropTargetView {
     /// Other cats look out on the left, where the button would cover them.
     var hidesOnRight = false { didSet { if hidesOnRight != oldValue { placeHideButton() } } }
 
-    init(coat: Coat = .kuro, isSmall: Bool = false, clock: MainClock = MainClock()) {
+    init(coat: Coat = .kuro, isSmall: Bool = false) {
         self.isSmall = isSmall
-        self.clock = clock
         scale = isSmall ? Self.smallScale : 1
         center = isSmall ? CGPoint(x: 44, y: 45.5) : CGPoint(x: 74, y: 78)
         face = CatFaceView(coat: coat, scale: scale, bellScale: isSmall ? 0.72 : 1)
@@ -147,6 +144,7 @@ final class PocketView: DropTargetView {
         if !isSmall, undoCount != status.undoCount { offerUndo(of: status.undoCount) }
         let grew = items.count > face.count
         availableCount = status.availableCount
+        success = (isSmall ? status.result?.short.replacingOccurrences(of: "\n", with: "") : status.result?.text) ?? ""
         reception = status.pending == 0 ? "" : (isSmall ? "" : "受信待ち ") + "\(status.pending)件"
         face.count = items.count
         face.hasProblem = status.hasProblem
@@ -185,20 +183,6 @@ final class PocketView: DropTargetView {
 
     // MARK: What it tells
 
-    /// Shows a success for a moment. The open shelf does so itself.
-    func confirm(_ text: String) {
-        dismissal?.cancel()
-        confirmation = text
-        updateParts()
-        dismissal = clock.after(MainClock.confirmation) { [weak self] in self?.dismiss() }
-    }
-
-    func dismiss() {
-        dismissal?.cancel()
-        confirmation = ""
-        updateParts()
-    }
-
     private func offerUndo(of count: Int) {
         undoCount = count
         undoButton.title = "\(count)件を戻す"
@@ -209,11 +193,12 @@ final class PocketView: DropTargetView {
 
     private func updateParts() {
         papers.isHidden = isOpen || sheets.isEmpty || isBehind
-        let text = confirmation.isEmpty ? reception : confirmation
+        // The open shelf tells both itself.
+        let text = success.isEmpty ? reception : success
         message.isHidden = isOpen || text.isEmpty || isBehind
         label.stringValue = text
-        symbol.isHidden = confirmation.isEmpty
-        progress.isHidden = !confirmation.isEmpty
+        symbol.isHidden = success.isEmpty
+        progress.isHidden = !success.isEmpty
         undoButton.isHidden = isOpen || undoCount == 0 || !message.isHidden
         // The open shelf has a button of its own.
         if !isSmall { hideButton.isHidden = isOpen || !isHovered }

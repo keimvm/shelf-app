@@ -30,7 +30,9 @@ final class Cat {
         /// The files of these items were written to.
         case rewritten([ShelfItem])
         case notices(announcing: ShelfNotice?, isLate: Bool = false)
-        case removed, expired, restored(count: Int, at: Int), handedOut
+        /// Whoever draws the cat anew finds what still counts in `status`. Only a new result is announced.
+        case result(announcing: CatResult?)
+        case removed, expired, restored, handedOut
     }
     var onChange: ((Change) -> Void)?
 
@@ -82,6 +84,8 @@ final class Cat {
         failure = notice
     }
 
+    private var result: CatResult?
+    private var resultEnd: DispatchWorkItem? { willSet { resultEnd?.cancel() } }
     private var transferFailures: [ResultTransfers.Failure] = [] {
         didSet { if !oldValue.isEmpty || !transferFailures.isEmpty { onChange?(.notices(announcing: nil)) } }
     }
@@ -96,7 +100,32 @@ final class Cat {
             if !notices.contains(notice) { notices.append(notice) }
         }
         return CatStatus(name: name, isWorkspace: isWorkspace, items: shelf.items, keepsItems: keepsItems,
-                         pending: reception.pending, failed: reception.failed, notices: notices, undoCount: undoCount)
+                         pending: reception.pending, failed: reception.failed, notices: notices, undoCount: undoCount,
+                         result: result)
+    }
+
+    /// What is told about the last operation ends where the next one starts. Arriving files are not one.
+    func beginOperation() {
+        failure = nil
+        endResult()
+    }
+
+    /// Tells a success for a moment, whether or not the cat has a window.
+    func confirm(_ result: CatResult) {
+        self.result = result
+        resultEnd = clock.after(MainClock.confirmation) { [weak self] in self?.endResult() }
+        onChange?(.result(announcing: result))
+    }
+
+    func confirm(_ appended: Shelf.AppendResult, done: String) {
+        if let result = CatResult(appended, done: done) { confirm(result) }
+    }
+
+    func endResult() {
+        resultEnd = nil
+        guard result != nil else { return }
+        result = nil
+        onChange?(.result(announcing: nil))
     }
 
     /// The next step on the selection answers all failures. Folding keeps those of the displayed result.
@@ -116,22 +145,21 @@ final class Cat {
 
     /// Promised files arrive later, sometimes after the user has gone on to another operation.
     @discardableResult
-    func receive(_ board: NSPasteboard, confirm: @escaping (Shelf.AppendResult, String) -> Void = { _, _ in }) -> Bool {
-        failure = nil
-        return reader.read(board, onSaveFailure: { failure = ShelfNotice(refusedDrop: $0) }) { [shelf, log] items in
+    func receive(_ board: NSPasteboard) -> Bool {
+        beginOperation()
+        return reader.read(board, onSaveFailure: { failure = ShelfNotice(refusedDrop: $0) }) { [weak self, shelf, log] items in
             log.info("Received", items.map(\.logName))
             let promised = items.first.map { if case .generated(_, .promise) = $0 { true } else { false } } ?? false
-            confirm(shelf.append(items), promised ? "受信" : "追加")
+            let appended = shelf.append(items)
+            self?.confirm(appended, done: promised ? "受信" : "追加")
         }
     }
 
-    func paste(from clipboard: any ShelfClipboard) -> Shelf.AppendResult? {
-        failure = nil
+    func paste(from clipboard: any ShelfClipboard) {
+        beginOperation()
         switch reader.readPaste(clipboard) {
-        case .success(let item): return shelf.append([item])
-        case .failure(let error):
-            failure = ShelfNotice(error)
-            return nil
+        case .success(let item): confirm(shelf.append([item]), done: "追加")
+        case .failure(let error): failure = ShelfNotice(error)
         }
     }
 
@@ -154,7 +182,7 @@ final class Cat {
         guard let next = shelf.removeForUndo(ids) else { return }
         discardRemoval()
         removal = next
-        failure = nil
+        beginOperation()
         onChange?(.removed)
         clock.after(Self.undoInterval) { [weak self, weak next] in
             if let next, self?.removal === next { self?.finishRemoval() }
@@ -167,8 +195,9 @@ final class Cat {
         guard let removal, sleepingItems == nil else { return }
         self.removal = nil
         let index = shelf.restore(removal)
-        failure = nil
-        onChange?(.restored(count: removal.items.count, at: index))
+        beginOperation()
+        onChange?(.restored)
+        confirm(.restored(removal.items.count, from: shelf.items.dropFirst(index).first?.id))
     }
 
     private func discardRemoval() {
@@ -197,7 +226,7 @@ final class Cat {
         workspace?.restingSince = .now
         shelf.putAway()
         removal?.releaseAccess()
-        failure = nil
+        beginOperation()
         transferFailures = []
     }
 

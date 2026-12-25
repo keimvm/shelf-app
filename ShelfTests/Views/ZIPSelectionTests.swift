@@ -84,7 +84,7 @@ final class ZIPSelectionTests: ShelfViewFixture {
         try select(2, 1)
         let papers = try #require(controller.dragAllOrigin)
         func check(_ title: String, available: Int = 3) {
-            #expect(controller.selectAllButton.title == title && controller.selectAllButton.accessibilityLabel() == title)
+            #expect(controller.footer.selectAllButton.title == title && controller.footer.selectAllButton.accessibilityLabel() == title)
             #expect(papers.accessibilityLabel() == "ドラッグで渡せる全\(available)件をコピー")
         }
         check("全選択")
@@ -305,6 +305,6 @@ final class ZIPSelectionTests: ShelfViewFixture {
         drag.end(.copy)
         #expect(shelf.items.isEmpty)
         #expect(controller.selectedIDs.isEmpty)
-        #expect(controller.dragAllOrigin?.isHidden == true && controller.selectAllButton.isHidden)
+        #expect(controller.dragAllOrigin?.isHidden == true && controller.footer.selectAllButton.isHidden)
     }
 }

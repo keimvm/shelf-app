@@ -199,8 +199,8 @@ final class Gallery: NSObject, NSApplicationDelegate {
             let cat = Cat(Workspace(name: name, coat: coat), storage: storage)
             let small = PocketView(coat: coat, isSmall: true)
             cat.shelf.append([.generated(try storage.write(Data("\(name)の本文".utf8), named: "\(name).txt"), .text)])
+            if company == .spread, coat == .mike { cat.confirm(.init(addedCount: 1), done: "追加") }
             small.show(cat.status)
-            if company == .spread, coat == .mike { small.confirm("1件追加") }
             return CatRowView.Resident(id: cat.id, small: small, tag: company == .stacked ? nil : NameTag(name))
         }
         let hand = UUID()

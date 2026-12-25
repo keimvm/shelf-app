@@ -289,7 +289,7 @@ final class CardTests: ShelfViewFixture {
     func keepingCanBeTurnedOnAndSeenInEverySize(columns: Int) throws {
         controller.shelfLayout = ShelfLayout(columns: columns)
         controller.view.layoutSubtreeIfNeeded()
-        let button = controller.keepButton
+        let button = controller.footer.keepButton
         #expect(button.isHidden == (columns == 2))
         try addFile("a.txt")
         controller.reload()

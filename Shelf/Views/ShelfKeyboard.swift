@@ -150,7 +150,7 @@ extension ShelfViewController {
 
     /// The tools come first, as they are about the cards that were just picked.
     private var controls: [ShelfButton] {
-        tools.buttons + [hideButton, pasteButton, keepButton, undoButton, selectAllButton].filter(\.canBePressed)
+        tools.buttons + footer.buttons.filter(\.canBePressed)
     }
 
     private func moveCard(by step: Int) {
@@ -236,7 +236,7 @@ extension ShelfViewController {
         focus.follow(shelf.items.map(\.id))
         guard focus.isShown else { return }
         if let button = focus.button, controls.contains(button) { return }
-        if let card = focus.card ?? cardsInView.first { focus.mark(card) } else { focus.mark(pasteButton) }
+        if let card = focus.card ?? cardsInView.first { focus.mark(card) } else { focus.mark(footer.pasteButton) }
     }
 
     private func cell(for id: ShelfItem.ID) -> ShelfItemView? {

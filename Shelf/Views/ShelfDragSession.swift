@@ -5,12 +5,18 @@ import AppKit
 final class ShelfDragSession {
     private let log = DiagnosticLog("shelf")
     private var dragSource: ShelfDragSource?
+    /// Called when a drag of items has begun. The result of a tool is of no use to the other cats.
+    var onTakeOut: (() -> Void)?
     var startDragging: (NSView, [NSDraggingItem], NSEvent, ShelfDragSource) -> Void = { view, items, event, source in
         view.beginDraggingSession(with: items, event: event, source: source)
     }
 
-    func begin(_ handover: Handover, scope: ShelfDragPreview.Scope, from source: NSView, event: NSEvent,
-               paper: (ShelfItem) -> CardPaper?) {
+    /// Takes items out of a cat, from a card or from the papers of either size (F6). Nothing begins without one that
+    /// can be handed over.
+    func takeOut(_ ids: [ShelfItem.ID], of cat: Cat, scope: ShelfDragPreview.Scope, from source: NSView, event: NSEvent,
+                 paper: (ShelfItem) -> CardPaper?) {
+        guard let handover = Handover(ids, from: cat) else { return }
+        cat.beginOperation()
         let available = handover.items
         let papers = available.prefix(3).map { paper($0) ?? CardPaper(icon: $0.icon) }
         let preview = ShelfDragPreview(title: scope.title(count: available.count), detail: available[0].name.singleLineFilename, papers: papers)
@@ -19,6 +25,7 @@ final class ShelfDragSession {
             handover.finish(accepted: !operation.isEmpty)
         }
         log.info("Drag out began", available.map(\.logName))
+        onTakeOut?()
     }
 
     func begin(_ items: [NSDraggingItem], carrying: [ShelfItem] = [], preview: ShelfDragPreview,

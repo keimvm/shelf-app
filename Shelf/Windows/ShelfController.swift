@@ -98,6 +98,7 @@ final class ShelfController {
         self.clock = clock
         workspaces = WorkspaceController(storage: storage, store: store, clock: clock)
         workspaces.onSaveFailure = { [weak self] in self?.showSaveProblem() }
+        dragSession.onTakeOut = { [weak self] in self?.spreadCompany() }
         cats.forEach(connect)
         CardCover.Store.shared.heldItems = { [weak self] in self?.cats.flatMap(\.heldItems) ?? [] }
         NotificationCenter.default.addObserver(
@@ -135,6 +136,7 @@ final class ShelfController {
                     announce(failure)
                 }
                 if isVisible { use(cat) }
+            case .result(let result): if let result { announce(result.text) }
             case .removed:
                 forgetCovers()
                 guard cat === hand else { return }
@@ -221,6 +223,8 @@ final class ShelfController {
         resetDrag()
         guard let pocketPanel, isVisible else { return }
         fold()
+        // Folding does so for an open shelf only.
+        current.endResult()
         dismissCompany()
         viewController?.pocket.cancelPress()
         motion.close(pocketPanel)
@@ -349,12 +353,6 @@ final class ShelfController {
             isOpen ? fold() : open()
         }
         content.onHide = { [weak self] in self?.hide() }
-        // A drop can still arrive after its drag has ended and the shelf has begun to close.
-        content.onDrop = { [weak self] in self?.appear() }
-        content.onAcceptedDrop = { [weak self, weak cat] in
-            if let cat { self?.didReceive(on: cat) }
-        }
-        content.onGrab = { [weak self] in self?.spreadCompany() }
         content.onSizeChange = { [weak self, weak cat] in
             guard let self, let cat, cat === current, let area else { return }
             if isOpen { fitCards(in: area.height) }
@@ -406,7 +404,7 @@ final class ShelfController {
         let hadKeys = panel.isKeyWindow
         let marked = views[earlier.id]?.content?.focus.isShown == true
         if let left = views[earlier.id]?.content {
-            left.prepareToFold()
+            left.prepareToLeave()
             left.focus.hide()
             left.pocket.cancelPress()
             left.pocket.isOpen = false

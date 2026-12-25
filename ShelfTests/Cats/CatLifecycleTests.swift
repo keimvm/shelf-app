@@ -41,6 +41,29 @@ struct CatLifecycleTests {
         #expect(empty.isUnused && empty.items.isEmpty && empty.name != cat.name)
     }
 
+    @Test func aSuccessEndsWithItsTimeOrTheNextOperation() {
+        let time = TestClock()
+        let cat = Cat(storage: files.storage, clock: time.clock)
+        let clipboard = TestClipboard()
+        clipboard.board.setString("本文", forType: .string)
+        cat.paste(from: clipboard)
+        time.advance(by: 1.5)
+        #expect(cat.status.result?.text == "1件追加しました")
+        time.advance(by: 0.1)
+        #expect(cat.status.result == nil)
+
+        // The end of the first success does not cut the second one short.
+        cat.paste(from: clipboard)
+        time.advance(by: 1)
+        cat.clear()
+        #expect(cat.status.result == nil)
+        cat.undoRemoval()
+        time.advance(by: 1)
+        #expect(cat.status.result?.text == "2件を戻しました")
+        time.advance(by: 0.6)
+        #expect(cat.status.result == nil)
+    }
+
     @Test func registeringAndMovingTreatMissingOriginalsAndUndoDifferently() throws {
         let manager = workspaces()
         let other = try #require(manager.register())

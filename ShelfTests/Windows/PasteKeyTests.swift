@@ -71,7 +71,7 @@ final class PasteKeyTests: ShelfControllerFixture {
         #expect(shelf.items.isEmpty && clipboard.metadataReads == 0)
 
         let bounds = view.view.bounds
-        let center = NSPoint(x: bounds.midX, y: (bounds.height - ShelfViewController.footerHeight) / 2 + ShelfViewController.footerHeight)
+        let center = NSPoint(x: bounds.midX, y: (bounds.height - ShelfFooter.height) / 2 + ShelfFooter.height)
         #expect(try takesKeyboard(at: center))
         #expect(try takesKeyboard(at: NSPoint(x: 5, y: center.y)))
         #expect(clipboard.metadataReads == 0)
