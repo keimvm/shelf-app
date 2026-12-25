@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Testing
 @testable import Shelf
 
@@ -49,6 +50,17 @@ final class CatBoxTests: CatsFixture {
         let cover = try #require(content.cover)
         #expect(cover.descendants.contains { $0.accessibilityLabel()?.hasPrefix("first、") == true })
         #expect(!cover.texts.contains("箱は空です"))
+    }
+
+    @Test func escapeClosesTheBoxBeforeItHidesAllCats() throws {
+        try makeCat("会社案内")
+        controller.toggleKeyboard(near: point)
+        controller.toggleBox()
+        try #require(content.cover != nil && controller.rowPanel?.isVisible == true)
+        try press(kVK_Escape)
+        #expect(content.cover == nil && !row.box.isOpen && controller.isOpen)
+        try press(kVK_Escape)
+        #expect(!controller.isVisible && controller.rowPanel?.isVisible == false && NSApp.keyWindow == nil)
     }
 
     @Test func aCatWaitsForItsFilesBeforeItSleeps() async throws {

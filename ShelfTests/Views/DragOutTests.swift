@@ -88,12 +88,9 @@ final class DragOutTests: ShelfViewFixture {
         #expect(messages.contains { $0.contains("1件は渡せたか未確認です") })
     }
 
-    @Test func draggingAfterReorderingTakesOutJustTheTwoSelectedFiles() throws {
+    @Test func draggingAfterPickingACardAgainUsesTheNewOrder() throws {
         let (a, b, c) = try selectThirdThenFirst()
-        try controller.press("選択順")
-        let up = try #require(controller.view.descendants(of: NSButton.self).first { $0.title == "↑" && $0.tag == 1 })
-        up.performClick(nil)
-
+        try select(2, 2)
         let drag = try controller.drag(controller.card(named: c.name))
         let urls = try #require(drag.writers as? [URL])
         #expect(urls == [a.url, c.url])

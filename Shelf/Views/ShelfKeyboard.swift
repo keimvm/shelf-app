@@ -4,7 +4,7 @@ import Carbon.HIToolbox
 /// What a key does while the shelf has the keyboard (F30). ⌘A, ⌘O and ⌘V come to `ShelfDropView`.
 enum ShelfKey {
     case previousCard, nextCard, previousControl, nextControl
-    case pick, look, menu, leave
+    case pick, look, menu, close
 
     init?(_ event: NSEvent) {
         let code = Int(event.keyCode)
@@ -19,7 +19,7 @@ enum ShelfKey {
         case (kVK_Return, []), (kVK_ANSI_KeypadEnter, []): self = .pick
         case (kVK_Return, .control): self = .menu
         case (kVK_Space, []): self = .look
-        case (kVK_Escape, []): self = .leave
+        case (kVK_Escape, []): self = .close
         default: return nil
         }
     }
@@ -28,7 +28,7 @@ enum ShelfKey {
     var repeats: Bool {
         switch self {
         case .previousCard, .nextCard, .previousControl, .nextControl: true
-        case .pick, .look, .menu, .leave: false
+        case .pick, .look, .menu, .close: false
         }
     }
 }
@@ -108,7 +108,7 @@ extension ShelfViewController {
 
     private func perform(_ key: ShelfKey) -> Bool {
         // The cards and buttons cannot be seen then.
-        if cover != nil, key != .leave { return true }
+        if cover != nil, key != .close { return true }
         switch key {
         case .previousCard: moveCard(by: -1)
         case .nextCard: moveCard(by: 1)
@@ -122,7 +122,7 @@ extension ShelfViewController {
             if !press() { look() }
         case .menu:
             return showCardMenu()
-        case .leave:
+        case .close:
             if let quickLookPanel {
                 quickLookPanel.close()
             } else if cover != nil {
@@ -130,7 +130,7 @@ extension ShelfViewController {
             } else if tools.button(for: .cancel) != nil {
                 perform(.cancel)
             } else {
-                (view.window as? ShelfPanel)?.releaseKeyboard()
+                onHide?()
             }
         }
         return true

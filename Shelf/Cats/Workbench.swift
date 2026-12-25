@@ -30,7 +30,7 @@ final class Workbench {
     isolated deinit { zipTask?.cancel() }
 
     func select(_ ids: [ShelfItem.ID]) {
-        selection = ShelfSelection(ids, in: shelf.items, showsOrder: selection?.showsOrder == true)
+        selection = ShelfSelection(ids, in: shelf.items)
     }
 
     func toggle(_ id: ShelfItem.ID) {
@@ -51,15 +51,6 @@ final class Workbench {
         select(Set(selectedIDs).isSuperset(of: ids) ? [] : ids)
     }
 
-    func moveUp(from index: Int) {
-        var ids = selectedIDs
-        guard index > 0, ids.indices.contains(index) else { return }
-        ids.swapAt(index, index - 1)
-        selection = ShelfSelection(ids, in: shelf.items, showsOrder: true)
-    }
-
-    func toggleOrder() { selection?.showsOrder.toggle() }
-
     func toggleContents() {
         guard case .zip(let archive, let expanded) = selection?.body else { return }
         selection?.body = .zip(archive, showsContents: !expanded)
@@ -72,7 +63,7 @@ final class Workbench {
     /// Unrelated additions and removals leave the current result and any running ZIP alone.
     func refresh() {
         guard let selection else { return }
-        var current = ShelfSelection(selection.ids, in: shelf.items, showsOrder: selection.showsOrder)
+        var current = ShelfSelection(selection.ids, in: shelf.items)
         guard current?.items != selection.items else { return }
         if current?.ids == selection.ids, case .markdown = selection.body {
             current?.body = .failed("項目が変わりました。再度確認してください")
@@ -110,7 +101,7 @@ final class Workbench {
 
     func makeZIP() {
         let ids = selectedIDs
-        guard var current = ShelfSelection(ids, in: shelf.refreshedItems(ids), showsOrder: selection?.showsOrder == true),
+        guard var current = ShelfSelection(ids, in: shelf.refreshedItems(ids)),
               current.ids == ids, selectedIDs == ids, zipTask == nil else { return }
         let items = current.items
         zipTask = Task.detached(priority: .userInitiated) { [weak self, makeArchive] in

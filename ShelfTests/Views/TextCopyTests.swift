@@ -249,7 +249,7 @@ final class TextCopyTests: ShelfViewFixture {
         #expect(controller.button("Markdown にまとめる") != nil)
     }
 
-    @Test func markdownFollowsTheCorrectedOrderAndCopiesExactlyThePreview() throws {
+    @Test func markdownFollowsTheOrderPickedAnewAndCopiesExactlyThePreview() throws {
         let html = try files.storage.write(Data("<p>例</p>".utf8), named: "Report.HTM")
         let plist = try PropertyListSerialization.data(fromPropertyList: ["URL": "https://example.org/"], format: .xml, options: 0)
         let link = try files.storage.write(plist, named: "Source.webloc")
@@ -264,15 +264,14 @@ final class TextCopyTests: ShelfViewFixture {
         #expect(controller.button("HTML ファイルにする") == nil)
         try controller.press("Markdown にまとめる")
         let stale = try #require(controller.button("コピー"))
-        let up = try #require(controller.view.descendants(of: NSButton.self).first { $0.title == "↑" && $0.tag == 1 })
-        up.performClick(nil)
+        try select(1, 1, 0, 0)
         #expect(preview == nil)
         let order = [note.id, link.id, before[0].id]
         #expect(controller.selectedIDs == order)
+        try controller.press("Markdown にまとめる")
         #expect(messages.contains("1. Note.txt"))
         #expect(messages.contains("2. Source.webloc"))
         #expect(messages.contains("3. Report.HTM"))
-        try controller.press("Markdown にまとめる")
         let expected = "引用\n\n```text\n\(quote)```\n\n出典：<https://example.org/>\n\nファイル名：` Report.HTM `\n\n```html\n<p>例</p>\n```"
         let text = try #require(preview)
         #expect(text.string.utf8.elementsEqual(expected.utf8))

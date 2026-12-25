@@ -23,10 +23,9 @@ struct ShelfSelection {
     let availableCount: Int
     let input: ToolInput?
     var body: Body = .idle
-    var showsOrder = false
 
     /// Leaves out IDs that are no longer in `source`; nil if none is left.
-    init?(_ ids: [ShelfItem.ID], in source: [ShelfItem], showsOrder: Bool) {
+    init?(_ ids: [ShelfItem.ID], in source: [ShelfItem]) {
         let byID = source.byID
         items = ids.compactMap { byID[$0] }
         guard let first = items.first else { return nil }
@@ -34,7 +33,6 @@ struct ShelfSelection {
         availableCount = items.count(where: \.isAvailable)
         if items.count > 1 {
             input = .multiple
-            self.showsOrder = showsOrder
         } else {
             input = first.toolInput
             if case .generated(_, .text) = first, !first.isAvailable { body = .failed("本文を読み込めません") }

@@ -12,6 +12,8 @@ final class ShelfKeyboardTests {
     private let reader: InboundReader
     private let view: ShelfViewController
     private let panel: ShelfPanel
+    /// How often the shelf has asked to be hidden.
+    private var hides = 0
 
     init() {
         let cat = Cat(storage: files.storage)
@@ -24,6 +26,7 @@ final class ShelfKeyboardTests {
         view.onSizeChange = { [weak panel, weak view] in
             if let view { panel?.setContentSize(view.panelSize) }
         }
+        view.onHide = { [weak self] in self?.hides += 1 }
         panel.orderFrontRegardless()
     }
 
@@ -383,10 +386,9 @@ final class ShelfKeyboardTests {
         try press(kVK_RightArrow)
         #expect(marked == [ids[2]] && view.focusedElement === card(2))
         try view.cell(0).onSelect?(ids[0], true)
-        #expect(marked.isEmpty)
+        #expect(marked.isEmpty && hides == 0)
         try press(kVK_Escape)
-        #expect(!panel.isKeyWindow && NSApp.keyWindow == nil && panel.isVisible)
-        #expect(view.selectedIDs == [ids[1], ids[0]])
+        #expect(hides == 1 && view.selectedIDs == [ids[1], ids[0]])
     }
 
     /// The button with the focus can be gone after a click, and Return must not go to a card that has no mark then.
@@ -409,8 +411,7 @@ final class ShelfKeyboardTests {
         #expect(marked == [ids[1]])
     }
 
-    @Test func escapeGoesBackOneStepAtATimeAndThenGivesTheKeyboardBack() throws {
-        let front = NSWorkspace.shared.frontmostApplication
+    @Test func escapeGoesBackOneStepAtATimeAndThenHidesTheShelf() throws {
         let ids = try add("note.text", "1.txt")
         view.startKeyboard()
         try press(kVK_Return)
@@ -424,19 +425,31 @@ final class ShelfKeyboardTests {
         #expect(view.textPreview != nil)
         try press(kVK_Escape)
         #expect(view.textPreview == nil && panel.isKeyWindow && marked == [ids[1]])
+        try press(kVK_Escape, repeating: true)
+        for flags in [NSEvent.ModifierFlags.shift, .command, .option, .control] { try press(kVK_Escape, flags) }
+        #expect(hides == 0)
         try press(kVK_Escape)
+        #expect(hides == 1 && view.selectedIDs == [ids[0]] && shelf.items.count == 2)
+    }
+
+    @Test func onlyAClickOrTheShortcutTakesTheKeyboardAgain() throws {
+        let front = NSWorkspace.shared.frontmostApplication
+        let ids = try add("note.text", "1.txt")
+        view.startKeyboard()
+        try press(kVK_Return)
+        try press(kVK_RightArrow)
+        panel.releaseKeyboard()
         #expect(!panel.isKeyWindow && NSApp.keyWindow == nil && !NSApp.isActive)
         #expect(panel.isVisible && marked.isEmpty && view.focusedElement == nil)
         #expect(view.selectedIDs == [ids[0]] && shelf.items.count == 2)
         #expect(NSWorkspace.shared.frontmostApplication == front)
-        // Nothing but a click or the shortcut gives it the keyboard again.
         panel.makeKeyAndOrderFront(nil)
         #expect(!panel.isKeyWindow)
         try press(kVK_Return)
         #expect(view.selectedIDs == [ids[0]])
         view.startKeyboard()
         #expect(panel.isKeyWindow && marked == [ids[1]])
-        try press(kVK_Escape)
+        panel.releaseKeyboard()
         try #require(!panel.isKeyWindow)
         try click(view.cell(0).view)
         #expect(panel.isKeyWindow && marked.isEmpty)
@@ -465,9 +478,9 @@ final class ShelfKeyboardTests {
         try #require(view.button("中身") != nil)
         view.startKeyboard()
         try press(kVK_Escape)
-        #expect(view.button("中身") == nil && panel.isKeyWindow && view.selectedIDs.count == 2)
+        #expect(view.button("中身") == nil && panel.isKeyWindow && view.selectedIDs.count == 2 && hides == 0)
         try press(kVK_Escape)
-        #expect(!panel.isKeyWindow)
+        #expect(hides == 1)
     }
 
     @Test func tabGoesThroughEveryButtonThatCanBePressedAndBackToTheCards() throws {
@@ -546,24 +559,6 @@ final class ShelfKeyboardTests {
         try press(kVK_Tab, .shift)
         try press(kVK_Return)
         #expect(view.selectedIDs.isEmpty && focusedButtons.isEmpty && marked.count == 1)
-    }
-
-    @Test func movingAnItemUpKeepsTheFocusOnIt() throws {
-        let ids = try add("1.txt", "2.txt", "3.txt")
-        view.startKeyboard()
-        try press(kVK_ANSI_A, .command)
-        try press(kVK_Tab)
-        try press(kVK_Return)
-        #expect(focusedTitle == "選択順")
-        try press(kVK_Tab)
-        try press(kVK_Tab)
-        try press(kVK_Tab)
-        #expect(focusedButtons.first?.tag == 2)
-        try press(kVK_Return)
-        #expect(view.selectedIDs == [ids[0], ids[2], ids[1]] && focusedButtons.first?.tag == 1)
-        try press(kVK_Return)
-        #expect(view.selectedIDs == [ids[2], ids[0], ids[1]])
-        #expect(focusedButtons.count == 1 && marked.isEmpty)
     }
 
     @Test func theMarkStaysWithItsItemAndPassesOnWhenThatIsTakenOff() throws {

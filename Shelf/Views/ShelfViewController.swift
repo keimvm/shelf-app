@@ -19,7 +19,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private static let keepTitle = "渡しても残す"
     private static let noticeInset = ShelfLayout.inset + 8
 
-    /// Called when the hide button is clicked.
+    /// Called when the hide button is clicked, or when Esc has nothing else to close.
     var onHide: (() -> Void)?
     /// Called when the cat is clicked.
     var onPocketPress: (() -> Void)?
@@ -688,8 +688,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     func perform(_ action: ToolPane.Action) {
         switch action {
-        case .toggleContents, .toggleOrder, .copyPreview: beginOperation()
-        case .tool, .cancel, .moveUp, .clearSelection: dismissNotices()
+        case .toggleContents, .copyPreview: beginOperation()
+        case .tool, .cancel, .clearSelection: dismissNotices()
         }
         switch action {
         case .tool(.text): workbench.previewText()
@@ -702,23 +702,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             if workbench.copyPreview(to: clipboard()) { confirmCopy() }
         case .cancel: workbench.cancel()
         case .toggleContents: workbench.toggleContents()
-        case .toggleOrder: workbench.toggleOrder()
-        case .moveUp(let index): moveSelectionUp(from: index)
         case .clearSelection: workbench.clear()
         }
     }
 
     private func confirmCopy() { confirm("コピーしました", short: "コピー\n完了") }
-
-    private func moveSelectionUp(from index: Int) {
-        guard index > 0, selectedIDs.indices.contains(index) else { return }
-        let followsItem = focus.button.flatMap(tools.action) == .moveUp(index)
-        workbench.moveUp(from: index)
-        if followsItem, let next = tools.button(for: .moveUp(index - 1)) { focus.mark(next) }
-        view.layoutSubtreeIfNeeded()
-        tools.revealMoveUp(to: index - 1)
-        confirm("\(index)番目に移動しました", short: "\(index)番に\n移動")
-    }
 
     private func renderTools() {
         let focused = focus.button.flatMap(tools.action)
