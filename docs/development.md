@@ -90,6 +90,8 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 
 画面とボタンはまず Computer Use で確認し、実ドラッグやフォーカス移動の再現には XCUITest を使います。コピーの成否は保存先の内容で判定します。
 
+ポインタやキーを自動で動かす検証では、実行するターミナルに許可が要ります。macOS 27.3 では、**システム設定 > プライバシーとセキュリティ > システムとアプリの保護の上書き** にターミナルを追加し、**システム保護を上書き** を選びます。**アクセシビリティ** の一覧には追加できません。全データの読み書きや入力の監視まで含む広い許可なので、検証が終わったら外してください。
+
 - [100 件から選んだ資料だけを Markdown の確認時に読み取るか調べる](../tests/markdown/README.md)。終了まで前面アプリを切り替えないでください。
 - [テキストを選び、Markdown をコピーし、HTML を Safari と Finder に渡す](../tests/integration/README.md)。専用ボードを使うので、一般クリップボードの許可画面は検証できません。
 - [リリース候補から Finder、メール、Safari に渡す](../tests/integration/README.md#3-件から選んだ-2-件を渡す)。原本、メールの添付、保存したファイル、展開後の内容を照合します。
@@ -100,7 +102,7 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 - [明るい書類や写真の前で、文字とボタンの読みやすさを比べる](../tests/appearance/README.md)。色、文字、余白、カードの上の通知を変更したら実行します。`draw` は画面に何も出さずに画像を保存します。
 - [応答時間、待機負荷、メモリの増加を測る](../tests/performance/README.md)。カードの描画、項目の追加、取り出し、ZIP を変更したら、`/usr/bin/python3 tests/performance/run.py timing --against origin/main` で前後を比べます。[基準機での実測と採用した基準](verification.md#44-待機負荷応答時間大量ファイルの基準852026-12-23)を参照してください。
 - [シェイクの出しやすさと誤検知を、実際の手の動きで測る](../tests/shake/README.md)には、`/usr/bin/python3 tests/shake/run.py record` を実行します。装置と画面の組み合わせ 1 つにつき 22 回ドラッグします。感度の値を変えるときは、保存した記録に候補の値を当てて前後を比べます。
-- [実ドラッグの途中でシェルフを開閉する](../tests/shelf-window/README.md)には、画面のロックを解除して `tests/shelf-window/run.sh run` を実行します。約 4 分間、ポインタとキーが自動で動きます。シェイクの後始末や開閉の演出を変更したら実行します。`run.sh check` はポインタとキーに触れず、続けざまの開閉だけを約 1 分で調べます。
+- [実ドラッグの途中でシェルフを開閉する](../tests/shelf-window/README.md)には、画面のロックを解除して `tests/shelf-window/run.sh run` を実行します。約 3 分間、ポインタとキーが自動で動きます。シェイクの後始末や開閉の演出を変更したら実行します。`run.sh check` はポインタとキーに触れず、続けざまの開閉だけを約 1 分で調べます。
 - [キーが元のアプリに届くかを、実際のキー入力で調べる](../tests/keyboard/README.md)。シェルフの表示、クリック、キーボード操作の後と、日本語入力の途中を試します。`tests/keyboard/run.sh build` と `check` は作業中でも実行できます。`run` は約 2 分間、ポインタ、キー入力、クリップボードを占有するので、使う人の了承を得てから実行してください。入力先、ショートカット、キー操作を変更したら実行します。
 - [渡した一時ファイルを遅い受け取り先が読み終えられるか調べる](../tests/direct-drag/run.py)には、`/usr/bin/python3 tests/direct-drag/run.py` を実行します。約 5 分かかります。製品のドラッグ処理が書いた URL を、別の Sandbox で動く受信側が時間を変えて読みます。`--revision コミット` を付けると、そのコミットの製品コードで同じ表を作れます。
 - [渡した一時ファイルを Finder と Web ページに落とす](../tests/direct-drag/apps.py)には、画面のロックを解除して `/usr/bin/python3 tests/direct-drag/apps.py` を実行します。約 2 分かかります。最初の十数秒はポインタが自動で動くので、マウスに触れずに待ちます。同名のファイルがない専用フォルダと、40 MB のディスクイメージだけを使います。`--mail` を付けると、代わりにメールの新規メッセージに落とします。添付を手で戻して照合し、最後に保存せずに閉じます。送信はしません。
