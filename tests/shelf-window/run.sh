@@ -37,7 +37,7 @@ xcodebuild -project "$build/source/Shelf.xcodeproj" -scheme Shelf -configuration
 product=$build/dd/Build/Products/Release/$name.app
 test "$(plutil -extract CFBundleIdentifier raw "$product/Contents/Info.plist")" = "$id"
 
-target=$(uname -m)-apple-macos14.0
+target=$(uname -m)-apple-macos26.0
 xcrun swiftc -swift-version 6 -parse-as-library -target "$target" "$here/Peer.swift" -o "$build/peer"
 for role in Source Receiver; do
     app=$build/apps/$role.app
@@ -45,7 +45,7 @@ for role in Source Receiver; do
     cp "$build/peer" "$app/Contents/MacOS/$role"
     plutil -create xml1 "$app/Contents/Info.plist"
     for pair in CFBundleExecutable:$role CFBundleIdentifier:$id.$role CFBundleName:$role CFBundlePackageType:APPL \
-        CFBundleVersion:1 LSMinimumSystemVersion:14.0; do
+        CFBundleVersion:1 LSMinimumSystemVersion:26.0; do
         plutil -insert "${pair%%:*}" -string "${pair#*:}" "$app/Contents/Info.plist"
     done
     plutil -insert LSUIElement -bool true "$app/Contents/Info.plist"

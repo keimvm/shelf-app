@@ -101,8 +101,7 @@ extension ShelfViewController {
         return true
     }
 
-    /// The context menu key of macOS 15 and later. It is ⌃Return unless the user chose another one.
-    @available(macOS 15.0, *)
+    /// The context menu key of macOS. It is ⌃Return unless the user chose another one.
     override func showContextMenuForSelection(_ sender: Any?) {
         if !showCardMenu() { super.showContextMenuForSelection(sender) }
     }

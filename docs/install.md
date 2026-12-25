@@ -1,6 +1,6 @@
 ## Okineko をインストールする
 
-macOS 14 以降の Apple Silicon と Intel の Mac に対応しています。
+macOS 26 以降の Apple Silicon の Mac に対応しています。Intel Mac には対応していません。
 
 **入れる前に**　Okineko が何を読み、どこに残し、何と通信するかは[プライバシーの説明](https://github.com/keimvm/shelf-app/blob/v0.4.0/docs/privacy.md)で確認できます。置いたファイルやテキストを外へ送ることはなく、通信するのは GitHub でのアップデートの確認とダウンロードだけです。
 

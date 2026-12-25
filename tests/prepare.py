@@ -129,12 +129,12 @@ def check():
     """Only type check. No app launches or access to the user's input, clipboard or data."""
     build = ROOT / "build/DerivedData.noindex/Build"
     symbols = build / "Intermediates.noindex/Shelf.build/Debug/Shelf.build/DerivedSources/GeneratedAssetSymbols.swift"
-    swift = ["xcrun", "swiftc", "-swift-version", "6", "-target", os.uname().machine + "-apple-macos14.0",
+    swift = ["xcrun", "swiftc", "-swift-version", "6", "-target", os.uname().machine + "-apple-macos26.0",
              "-whole-module-optimization", "-typecheck"]
     product = ROOT / "Shelf"
     def check_group(group, *files):
         subprocess.run([ROOT / "scripts/build-check.sh", "--typecheck", group, product,
-                        "-target", os.uname().machine + "-apple-macos14.0", "--", *files], check=True)
+                        "-target", os.uname().machine + "-apple-macos26.0", "--", *files], check=True)
 
     check_group("--items")
     check_group("--drag")

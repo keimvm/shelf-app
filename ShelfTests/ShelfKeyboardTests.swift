@@ -650,13 +650,11 @@ final class ShelfKeyboardTests {
         view.cat.undoRemoval()
         #expect(shelf.items.map(\.id) == ids)
         // Another combination chosen in System Settings arrives like this.
-        if #available(macOS 15.0, *) {
-            NSApp.sendAction(#selector(NSResponder.showContextMenuForSelection(_:)), to: panel.firstResponder, from: nil)
-            #expect(menus.count == 2)
-        }
+        NSApp.sendAction(#selector(NSResponder.showContextMenuForSelection(_:)), to: panel.firstResponder, from: nil)
+        #expect(menus.count == 2)
         try press(kVK_Tab)
         try press(kVK_Return, .control)
-        #expect(focusedButtons.count == 1 && menus.count == (ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 15 ? 1 : 2))
+        #expect(focusedButtons.count == 1 && menus.count == 2)
     }
 
     @Test func voiceOverIsToldWhatTheKeysActOn() throws {

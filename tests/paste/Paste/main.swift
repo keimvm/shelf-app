@@ -83,13 +83,13 @@ final class PanelView: NSView {
 
     @objc func pasteSample() {
         observe("before-paste")
-        if #available(macOS 15.4, *) { report("accessBefore=\(NSPasteboard.general.accessBehavior.rawValue)") }
+        report("accessBefore=\(NSPasteboard.general.accessBehavior.rawValue)")
         let result = switch probe.paste() {
         case .text: "text"
         case .web: "web"
         case nil: "none"
         }
-        if #available(macOS 15.4, *) { report("accessAfter=\(NSPasteboard.general.accessBehavior.rawValue)") }
+        report("accessAfter=\(NSPasteboard.general.accessBehavior.rawValue)")
         status.stringValue = "追加 \(probe.accepted) 件 • 直前の結果 \(result)"
         observe("result=\(result)")
         let attempt = probe.attempts

@@ -69,9 +69,10 @@ trial 'Sparkle の版が Package.resolved と異なります。' \
 trial 'Contents/Frameworks/Sparkle.framework/XPCServices/Installer.xpc/Contents/MacOS/Installer がありません。' \
     "rm -r $sparkle/Versions/B/XPCServices/Installer.xpc &&
      codesign --force --sign - --options runtime $sparkle && sign"
-trial 'Contents/MacOS/Okineko に arm64 と x86_64 の両方が入っていません。' \
-    'lipo Okineko.app/Contents/MacOS/Okineko -thin arm64 -output ../thin && mv ../thin Okineko.app/Contents/MacOS/Okineko && sign'
-trial 'Contents/Frameworks/Sparkle.framework/Autoupdate に arm64 と x86_64 の両方が入っていません。' \
+trial 'Contents/MacOS/Okineko に arm64 以外が入っています。' \
+    "lipo $sparkle/Versions/B/Autoupdate -thin x86_64 -output ../thin &&
+     lipo -create Okineko.app/Contents/MacOS/Okineko ../thin -output ../both && mv ../both Okineko.app/Contents/MacOS/Okineko && sign"
+trial 'Contents/Frameworks/Sparkle.framework/Autoupdate に arm64 が入っていません。' \
     "lipo $sparkle/Versions/B/Autoupdate -thin x86_64 -output ../thin && mv ../thin $sparkle/Versions/B/Autoupdate &&
      codesign --force --sign - --options runtime $sparkle && sign"
 trial 'Contents/MacOS/Okineko の Hardened Runtime が無効です。' 'sign 0'

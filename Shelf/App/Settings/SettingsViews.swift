@@ -92,23 +92,9 @@ final class ShelfPreview: NSView {
     init(content: NSView, size: NSSize = NSSize(width: 360, height: 122), radius: CGFloat = 22) {
         super.init(frame: .zero)
         setAccessibilityLabel("シェルフのプレビュー")
-        let panel: NSView
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            glass.cornerRadius = radius
-            glass.contentView = content
-            panel = glass
-        } else {
-            let material = NSVisualEffectView()
-            material.blendingMode = .withinWindow
-            material.state = .active
-            material.material = .popover
-            material.wantsLayer = true
-            material.layer?.cornerRadius = radius
-            material.layer?.masksToBounds = true
-            material.embed(content)
-            panel = material
-        }
+        let panel = NSGlassEffectView()
+        panel.cornerRadius = radius
+        panel.contentView = content
         addSubview(panel)
         panel.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([

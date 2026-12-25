@@ -84,7 +84,7 @@ def output(*command):
 def check(options):
     """scripts/test.sh runs this, so that a change to the shelf cannot leave the measurement broken."""
     subprocess.run([sys.executable, "-B", HERE / "test_run.py"], check=True)
-    target = ["-target", ARCH + "-apple-macos14.0"]
+    target = ["-target", ARCH + "-apple-macos26.0"]
     subprocess.run(["scripts/build-check.sh", "--typecheck", "--comparison", "Shelf", *target, "--",
                     *sorted(Path("Shelf/Drag").glob("*.swift")), HERE / "Measurement.swift"], check=True)
     subprocess.run(["xcrun", "swiftc", "-typecheck", "-swift-version", "6", "-parse-as-library", *target,
@@ -127,7 +127,7 @@ def make_samples():
         shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir(parents=True)
         subprocess.run(["xcrun", "swiftc", "-swift-version", "6", "-parse-as-library", "-O",
-                        "-target", ARCH + "-apple-macos14.0", source, "-o", tool], check=True)
+                        "-target", ARCH + "-apple-macos26.0", source, "-o", tool], check=True)
         subprocess.run([tool, "make", folder], check=True)
     return tool, folder
 

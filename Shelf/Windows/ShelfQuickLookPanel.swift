@@ -56,7 +56,7 @@ final class ShelfQuickLookPanel: NSPanel {
         openAccessory.layoutAttribute = .trailing
         // Without a toolbar, a long title runs on under the accessory (verification.md §60).
         let toolbar = NSToolbar()
-        if #available(macOS 15.0, *) { toolbar.allowsDisplayModeCustomization = false }
+        toolbar.allowsDisplayModeCustomization = false
         self.toolbar = toolbar
         toolbarStyle = .unifiedCompact
         addTitlebarAccessoryViewController(openAccessory)

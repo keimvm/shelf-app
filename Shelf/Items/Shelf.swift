@@ -463,7 +463,6 @@ private extension Shelf {
             completionHandler(nil)
         }
 
-        @available(macOS 14.4, *)
         nonisolated func accommodatePresentedItemEviction(completionHandler: @escaping @Sendable (Error?) -> Void) {
             MainActor.assumeIsolated { stop() }
             completionHandler(nil)

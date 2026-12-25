@@ -33,7 +33,7 @@ tests/paste/build.sh
 
 ## 許可表示と本文の取得失敗を区別する
 
-macOS 15.4 以降では、**ペースト** を押したときだけ、読み取り前後の [accessBehavior](https://developer.apple.com/documentation/appkit/nspasteboard/accessbehavior-swift.enum) を `accessBefore` と `accessAfter` に記録する。0 は既定、1 は確認、2 は常に許可、3 は常に拒否。設定値だけでは今回の操作を許可・拒否したか判定できない。確認画面が出た場合は選択肢ごとに同じ試料をコピーし直し、次の点を調べる。
+**ペースト** を押したときだけ、読み取り前後の [accessBehavior](https://developer.apple.com/documentation/appkit/nspasteboard/accessbehavior-swift.enum) を `accessBefore` と `accessAfter` に記録する。0 は既定、1 は確認、2 は常に許可、3 は常に拒否。設定値だけでは今回の操作を許可・拒否したか判定できない。確認画面が出た場合は選択肢ごとに同じ試料をコピーし直し、次の点を調べる。
 
 - 許可した **text** では `result=text` となり、`accepted` が 1 増える。
 - 拒否・キャンセルしたときは `result=none` となり、`accepted` は変わらない。

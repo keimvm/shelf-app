@@ -59,13 +59,12 @@ for binary in Contents/MacOS/Okineko "$sparkle/Sparkle" "$sparkle/Autoupdate" \
     "$sparkle/XPCServices/Installer.xpc/Contents/MacOS/Installer" \
     "$sparkle/XPCServices/Downloader.xpc/Contents/MacOS/Downloader"; do
     [ -x "$copy/$binary" ] || fail "$binary がありません。"
-    case "$(lipo -archs "$copy/$binary")" in
-        "arm64 x86_64"|"x86_64 arm64") ;;
-        *) fail "$binary に arm64 と x86_64 の両方が入っていません。" ;;
-    esac
+    lipo "$copy/$binary" -verify_arch arm64 || fail "$binary に arm64 が入っていません。"
     case "$(codesign -dv "$copy/$binary" 2>&1)" in
         *"flags="*runtime*) ;;
         *) fail "$binary の Hardened Runtime が無効です。" ;;
     esac
 done
-echo "$dmg の配置データ、ビルド元との一致、署名、権限、Sparkle、arm64 と x86_64 の収録を確認しました。"
+# generate_appcast offers the update only to Apple silicon when the app has no other architecture.
+[ "$(lipo -archs "$copy/Contents/MacOS/Okineko")" = arm64 ] || fail "Contents/MacOS/Okineko に arm64 以外が入っています。"
+echo "$dmg の配置データ、ビルド元との一致、署名、権限、Sparkle、arm64 の収録を確認しました。"

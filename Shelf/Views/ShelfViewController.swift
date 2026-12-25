@@ -202,17 +202,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         background.layer?.cornerRadius = 28
         background.layer?.cornerCurve = .continuous
         background.layer?.masksToBounds = true
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            glass.cornerRadius = 28
-            background.embed(glass)
-        } else {
-            let material = NSVisualEffectView()
-            material.material = .popover
-            material.blendingMode = .behindWindow
-            material.state = .active
-            background.embed(material)
-        }
+        let glass = NSGlassEffectView()
+        glass.cornerRadius = 28
+        background.embed(glass)
 
         for target in dropTargets {
             target.onDrop = { [weak self] in self?.receive($0) ?? false }
