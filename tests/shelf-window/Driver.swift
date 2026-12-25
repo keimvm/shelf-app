@@ -37,7 +37,7 @@ enum Driver {
             signals.append(source)
         }
         guard !usesInput || CGPreflightPostEventAccess() else {
-            print("FAIL このプロセスには、ポインタとキーを操作する許可（アクセシビリティ）がありません")
+            print("FAIL このプロセスには、ポインタとキーを操作する許可がありません。付け方は docs/development.md にあります")
             exit(1)
         }
         let start = ContinuousClock.now
@@ -358,6 +358,7 @@ enum Driver {
         if !hasEnded() {
             // Tells a drop that waits for the next event from one that is lost.
             expect(false, "離した後にポインタが止まったままでも、4 秒以内にドラッグが終わる")
+            await sampleStacks()
             let nudged = CACurrentMediaTime()
             Input.mouse(.mouseMoved, at: CGPoint(x: at.x + 1, y: at.y))
             if await until("ドラッグの終了", seconds: 12, hasEnded) {
@@ -365,6 +366,8 @@ enum Driver {
             }
         }
         await pause(1.2)
+        let ended = source.events("ended", from: sourceCount).first?["time"] as? Double
+        measure("離してからドラッグの終了まで", ended.map { ($0 - released) * 1000 })
 
         let state = await command("report")
         let events = product.events[count...]
@@ -403,6 +406,24 @@ enum Driver {
             measure("離してから消えるまで", (gone["time"] as! Double - released) * 1000)
         }
         await checkFocus(state, "")
+    }
+
+    /// Shows whether the product or the source is busy while a drop does not arrive.
+    static func sampleStacks() async {
+        let number = results.count
+        let samples = [("product", product), ("source", source)].compactMap { name, app -> Process? in
+            guard let id = app.running?.processIdentifier else { return nil }
+            let sample = Process()
+            sample.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+            sample.arguments = ["\(id)", "1", "-file", record.appendingPathComponent("\(name)-\(number).sample.txt").path]
+            sample.standardOutput = FileHandle.nullDevice
+            sample.standardError = FileHandle.nullDevice
+            return (try? sample.run()).map { sample }
+        }
+        for sample in samples {
+            while sample.isRunning { await pause(0.05) }
+            if sample.terminationStatus != 0 { print("       スタックを記録できませんでした") }
+        }
     }
 
     // MARK: Focus
