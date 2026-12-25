@@ -37,6 +37,8 @@ enum Peer {
                 }
             case "read":
                 let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [NSURL] ?? []
+                // Reading the board started access to each, and this process outlasts many drags (verification.md §64).
+                defer { urls.forEach { ($0 as URL).stopAccessingSecurityScopedResource() } }
                 for (index, url) in urls.enumerated() {
                     let text = try? String(contentsOf: url as URL, encoding: .utf8)
                     reply["\(index)"] = "\(url.filePathURL?.lastPathComponent ?? "gone")=\(text ?? "unreadable")"

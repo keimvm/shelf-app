@@ -111,7 +111,7 @@ class Trial:
     def receive(self):
         """Copy what the drag offers, and return the names and contents that reached the folder.
 
-        A destination in the sandbox reads it too. It may get less, but nothing else.
+        A destination in the sandbox reads it too. It may get less, but nothing else. `boxed` is what it got.
         """
         folder = Path(tempfile.mkdtemp(dir=self.work))
         self.peer("copy", self.outgoing, folder, limit=200)
@@ -385,13 +385,37 @@ def everything(reply):
     return all(card["available"] for card in reply["cards"])
 
 
+def answered(reply):
+    """Whether the shelf has looked at every original, whatever it found."""
+    return all(card["problem"] != "応答待ち" for card in reply["cards"])
+
+
 def many(work, built):
     """Put, empty, move, hand out and undo more originals than macOS lets one process have access to at a time."""
     def usable(reply):
         return [card["name"] for card in reply["cards"] if card["available"]]
 
-    def arrived(files):
-        return {file.name: file.name.encode() for file in files}
+    def place(t, files):
+        """Put the files on the shelf. Return how many cards there are, and how many originals can be read."""
+        t.put(*files)
+        return len(t.settle(answered)["cards"]), sum(map(bool, t.shelf("contents")["contents"]))
+
+    def begin(t):
+        """Drag every card. The shelf refuses while it is still looking at the originals, as after a drop."""
+        tries = []
+        t.settle(lambda _: tries.append(t.begin()) or tries[-1])
+        return tries[-1]
+
+    def deliver(t, files, text, begun=None):
+        """Hand out every card, and compare the names and contents that both destinations got with the originals."""
+        if begun is None:
+            begun = begin(t)
+        got = t.receive() if begun else {}
+        boxed = t.boxed if begun else set()
+        check(got == {file.name: file.name.encode() for file in files}, f"{text}: {len(got)} 件が届く")
+        check(boxed == {f"{name}={name}" for name in names(files)},
+              f"{text}: Sandbox 内の受け手は {len([one for one in boxed if not one.endswith('=unreadable')])} 件を読める")
+        return t.end()["cards"]
 
     def move(t, files, name):
         """Rename the folder they are in, and wait until the shelf has found them all."""
@@ -403,11 +427,25 @@ def many(work, built):
     with Trial(work, built) as t:
         read = []
         for start in range(0, len(files), 200):
-            t.put(*files[start:start + 200])
-            t.settle(everything, limit=2)
-            read.append(sum(map(bool, t.shelf("contents")["contents"])))
+            read.append(place(t, files[start:start + 200]))
             t.shelf("clear")
-        check(read == [200] * 30, f"200 件を置いて空にする操作を 30 回: 読めた件数 {sorted(set(read))}")
+        check(read == [(200, 200)] * 30, f"200 件を置いて空にする操作を 30 回: 置けた件数と読めた件数 {sorted(set(read))}")
+
+    # The shelf finds a few duplicates before it adds them, and many only later.
+    for count, rounds in ((50, 40), (900, 3)):
+        with Trial(work, built) as t:
+            read, left = [], []
+            for number in range(rounds):
+                files = make_many(work / f"again-{count}-{number}", count)
+                read.append(place(t, files))
+                t.put(*files)
+                if number == rounds - 1:
+                    left = deliver(t, files, f"{count} 件を 2 度ずつ置いて渡す")
+                else:
+                    begin(t)
+                    t.end()
+            check(read == [(count, count)] * rounds and not left,
+                  f"{count} 件を 2 度ずつ置いて渡す操作を {rounds} 回: 置けた件数と読めた件数 {sorted(set(read))}")
 
     files = make_many(work / "moved", 1000)
     with Trial(work, built) as t:
@@ -422,12 +460,11 @@ def many(work, built):
         t.settle(everything)
         read = t.shelf("contents")["contents"]
         check(read == names(files), f"外して元に戻す: 読めた {sum(map(bool, read))} 件")
-        begun = t.begin()
+        begun = begin(t)
         left = len(t.end()["cards"])
         # The shelf has let go of the originals before anyone reads the drag.
-        got = t.receive() if begun else None
-        check(left == 0 and got == arrived(files), f"渡して外れた後に受け取り先が読む: {len(got or {})} 件")
-        check(len([text for text in t.boxed if text.endswith("=unreadable")]) == 0, "Sandbox 内の受け手も全件を読める")
+        check(left == 0, f"渡すと残るのは {left} 件")
+        deliver(t, files, "渡して外れた後に受け取り先が読む", begun)
         # Renaming a folder above the originals is what macOS may go on counting.
         for number in (2, 3):
             files = make_many(work / f"moved{number}", 1000)
@@ -435,27 +472,30 @@ def many(work, built):
             reply = t.settle(everything)
             check(usable(reply) == names(files), f"続けて別の 1,000 件を置く: 使える {len(usable(reply))} 件")
             move(t, files, f"moved{number}-elsewhere")
-            check(t.take() == arrived(files), "移動して渡す")
+            deliver(t, files, "移動して渡す")
 
     files = make_many(work / "limit", 2000)
     with Trial(work, built) as t:
         t.put(*files)
-        time.sleep(2)
-        reply = t.shelf("state")
+        reply = t.settle(answered)
         fits = usable(reply)
         rest = [file for file in files if file.name not in set(fits)]
         shown = {card["problem"] for card in reply["cards"] if not card["available"]}
         note(f"2,000 件を一度に置く: 使える {len(fits)} 件")
         check(len(reply["cards"]) == 2000 and shown == {"読み取れません"}, f"使えない {len(rest)} 件は {shown} と表示して残る")
-        got = t.take()
+        t.put(*files)
+        begin(t)
+        t.end("cancel")
         reply = t.shelf("state")
-        check(got is not None and sorted(got) == fits and [card["name"] for card in reply["cards"]] == names(rest),
-              f"渡すと使えない {len(reply['cards'])} 件だけが残る")
+        read = [name for name in t.shelf("contents")["contents"] if name]
+        check(len(reply["cards"]) == 2000 and usable(reply) == fits == read, f"同じ 2,000 件をもう一度置く: 先に使えた {len(read)} 件を読める")
+        left = deliver(t, [file for file in files if file.name in set(fits)], "使える分を渡す")
+        check([card["name"] for card in left] == names(rest), f"渡すと使えない {len(left)} 件だけが残る")
         t.put(*rest)
         reply = t.settle(everything)
         check(usable(reply) == names(rest), f"残りを置き直すと、同じカードで {len(usable(reply))} 件を使える")
         move(t, rest, "limit-elsewhere")
-        check(t.take() == arrived(rest), "その後に原本を移動しても渡せる")
+        deliver(t, rest, "その後に原本を移動して渡す")
 
 
 def drags(work, built, by_hand):

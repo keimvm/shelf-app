@@ -51,10 +51,11 @@ final class OriginalAccess: Sendable {
         lookUps.withLock {
             let found = reference.isAtKnownLocation ? reference : lookUp(reference, followingSaves: followingSaves)
             // While that lasts, even resolving the bookmark with its scope makes macOS count the file for good.
+            // After a second drop, so does the access that the first one's bookmark gave. All of it ends first (§64).
             guard started.withLock({ !$0.dropped.isEmpty }), found.isFoundByBookmark else { return found }
             stop(started.withLock { started in
-                defer { started.dropped = [] }
-                return started.dropped
+                defer { (started.dropped, started.resolved) = ([], []) }
+                return started.dropped + started.resolved
             })
             return lookUp(found, followingSaves: followingSaves)
         }
