@@ -175,6 +175,25 @@ struct FileReferenceTests {
         #expect(refresh(lost).url.lastPathComponent == "moved.txt")
     }
 
+    /// Beyond the limit of access, a file has no bookmark until it is dropped again (verification.md §64).
+    @Test func aFileThatCanBeReadAgainGetsABookmark() throws {
+        let original = try files.makeFile("a.txt")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: original.path)
+        let unreadable = refresh(FileReference(unchecked: original))
+        try #require(unreadable.problem == .unreadable && unreadable.bookmark == nil)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: original.path)
+        let readable = refresh(unreadable)
+        #expect(readable.isAvailable && readable.isFoundByBookmark)
+    }
+
+    @Test func aRecordKeepsItsBookmarkWhileTheFileCannotBeRead() throws {
+        let original = try files.makeFile("a.txt")
+        let record = FileReference(url: original).record
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: original.path)
+        let unreadable = refresh(FileReference(record))
+        #expect(unreadable.problem == .unreadable && unreadable.record.bookmark != nil)
+    }
+
     @Test func accessIsStartedOnTheResolvedURL() throws {
         let reference = FileReference(url: try files.makeFile("a.txt"))
         var accessed: [URL] = []
