@@ -23,7 +23,8 @@ sys.path.insert(0, str(HERE))
 sys.dont_write_bytecode = True
 from webdav import Server  # noqa: E402
 
-ARCH = os.uname().machine
+TARGET = ["-O", "-target", os.uname().machine + "-apple-macos26.0", "--"]
+LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 SLOW = 1000  # ms. Longer than this and the shelf feels stuck.
 failures = []
 notes = []
@@ -86,13 +87,14 @@ class Trial:
         self.shelf, self.peer, self.reader = Process(probe), Process(peer), Process(reader)
         self.board = bundle_id + ".in"
         self.outgoing = bundle_id + ".out"
+        self.opened = bundle_id + ".Opener"
         self.archive = Path(self.shelf("home", limit=30)["home"]) / "last.zip"
 
     def __enter__(self):
         return self
 
     def __exit__(self, *_):
-        for board in (self.board, self.outgoing):
+        for board in (self.board, self.outgoing, self.opened):
             self.peer.send("release", board)
         for process in (self.shelf, self.peer, self.reader):
             process.close()
@@ -181,30 +183,58 @@ def build(work, ref):
         archive = subprocess.run(["git", "archive", ref, "Shelf"], cwd=ROOT, check=True, stdout=subprocess.PIPE).stdout
         tarfile.open(fileobj=io.BytesIO(archive)).extractall(source)
     bundle_id = "dev.keimvm.OriginalsTrial." + uuid.uuid4().hex
-
-    def bundle(name, suffix=""):
-        contents = work / f"{name}.app/Contents"
-        (contents / "MacOS").mkdir(parents=True)
-        (contents / "Info.plist").write_bytes(plistlib.dumps(dict(
-            CFBundleIdentifier=bundle_id + suffix, CFBundleExecutable=name, CFBundlePackageType="APPL", LSUIElement=True)))
-        return contents / "MacOS" / name
-
-    def sign(binary):
-        app = binary.parents[2]
-        run("codesign", "--force", "--sign", "-", "--entitlements", ROOT / "tests/Local.entitlements", app, stderr=subprocess.DEVNULL)
-        run("codesign", "--verify", "--strict", app)
-
-    binary, reader, peer = bundle("Originals"), bundle("Reader", ".Reader"), work / "peer"
-    target = ["-O", "-target", ARCH + "-apple-macos26.0", "--"]
-    for name, inputs, output in (("probe", ["--comparison", source / "Shelf", *target, HERE / "Probe.swift"], binary),
-                                 ("peer", [*target, HERE / "Peer.swift"], peer)):
-        folder = HERE / "build" / name
-        folder.mkdir(parents=True, exist_ok=True)
-        run(ROOT / "scripts/build-check.sh", output, HERE / "run.py", *inputs, cwd=folder)
+    binary = bundle(work, "Originals", bundle_id, LSUIElement=True, OpenedType=file_type(bundle_id))
+    reader, peer = bundle(work, "Reader", bundle_id + ".Reader", LSUIElement=True), work / "peer"
+    compile_program("probe", binary, "--comparison", source / "Shelf", *TARGET, HERE / "Probe.swift")
+    compile_program("peer", peer, *TARGET, HERE / "Peer.swift")
     shutil.copy(peer, reader)
     sign(binary)
     sign(reader)
     return binary, peer, reader, bundle_id
+
+
+def bundle(folder, name, bundle_id, **info):
+    contents = folder / f"{name}.app/Contents"
+    (contents / "MacOS").mkdir(parents=True)
+    (contents / "Info.plist").write_bytes(plistlib.dumps(dict(
+        CFBundleIdentifier=bundle_id, CFBundleExecutable=name, CFBundlePackageType="APPL", **info)))
+    return contents / "MacOS" / name
+
+
+def compile_program(name, output, *inputs):
+    folder = HERE / "build" / name
+    folder.mkdir(parents=True, exist_ok=True)
+    run(ROOT / "scripts/build-check.sh", output, HERE / "run.py", *inputs, cwd=folder)
+
+
+def sign(binary):
+    app = binary.parents[2]
+    run("codesign", "--force", "--sign", "-", "--entitlements", ROOT / "tests/Local.entitlements", app, stderr=subprocess.DEVNULL)
+    run("codesign", "--verify", "--strict", app)
+
+
+def file_type(bundle_id):
+    """An extension that no other app opens."""
+    return "okn" + bundle_id[-8:]
+
+
+@contextmanager
+def opener(bundle_id):
+    """Have macOS start Opener for the files of this run."""
+    # It starts no app in a temporary folder for a file.
+    folder = HERE / "build" / bundle_id
+    app = folder / "Opener.app"
+    try:
+        # In the background, it leaves the keyboard alone.
+        binary = bundle(folder, "Opener", bundle_id + ".Opener", LSBackgroundOnly=True, CFBundleDocumentTypes=[dict(
+            CFBundleTypeName="Trial", CFBundleTypeRole="Viewer", LSHandlerRank="Owner", CFBundleTypeExtensions=[file_type(bundle_id)])])
+        compile_program("opener", binary, *TARGET, HERE / "Opener.swift")
+        sign(binary)
+        run(LSREGISTER, "-f", app)
+        yield
+    finally:
+        subprocess.run([LSREGISTER, "-u", app], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 # Volumes. A disk image is an external disk to macOS, but pulling a cable is not the same as detaching it.
@@ -518,12 +548,12 @@ def drags(work, built, by_hand):
 
 
 @contextmanager
-def server(work, files):
+def server(work, files, writable=False):
     """A WebDAV server and a way to mount it."""
     root = Path(tempfile.mkdtemp(dir=work))
     for name, content in files.items():
         (root / name).write_bytes(content)
-    dav = Server(root)
+    dav = Server(root, writable=writable)
     point = Path(tempfile.mkdtemp(dir=work))
 
     def mount():
@@ -539,6 +569,19 @@ def server(work, files):
         dav.shutdown()
 
 
+def stalled(t, dav, *words):
+    """Send a command while the server does not answer. Let the server go on if the shelf is stuck with it."""
+    t.shelf.send(*words)
+    reply = t.shelf.answer(8)
+    if reply is None:
+        note("止まっている処理 " + " ← ".join(frame.split("(")[0] for frame in reversed(t.stack()[-6:])))
+        dav.flowing.set()
+        reply = t.shelf.answer(200)
+        dav.flowing.clear()
+    reply["worst"] = max(reply["ms"], reply["between"])
+    return reply
+
+
 def network(work, built):
     """Slow down, stall, cut off and reconnect a server while other cards are used."""
     picture = (ROOT / "Shelf/Resources/Assets.xcassets/AppIcon.appiconset/icon_128x128.png").read_bytes()
@@ -548,18 +591,6 @@ def network(work, built):
     (local / "kept.html").write_text("<p>KEPT</p>")
     (local / "kept.png").write_bytes(picture)
     files = {"a.txt": b"ORIGINAL", "a.html": b"<p>ORIGINAL</p>", "a.png": picture}
-
-    def stalled(t, dav, *words):
-        """Send a command while the server does not answer. Let the server go on if the shelf is stuck with it."""
-        t.shelf.send(*words)
-        reply = t.shelf.answer(8)
-        if reply is None:
-            note("止まっている処理 " + " ← ".join(frame.split("(")[0] for frame in reversed(t.stack()[-6:])))
-            dav.flowing.set()
-            reply = t.shelf.answer(200)
-            dav.flowing.clear()
-        reply["worst"] = max(reply["ms"], reply["between"])
-        return reply
 
     for delay in (0.1, 0.4, 1.5):
         with server(work, files) as (dav, point, _), Trial(work, built) as t:
@@ -636,6 +667,91 @@ def network(work, built):
         t.shelf("clear")
         t.put(point / "a.txt")
         check(t.take("drag", 0) == {"a.txt": b"ORIGINAL"}, "置き直すと渡せる")
+
+    with opener(built[3]):
+        opening(work, built, local / "kept.txt")
+
+
+def opening(work, built, kept):
+    """Open the original with a real app while the server is slow or stalled, and save it."""
+    def waits(reply):
+        return any("サーバーの応答を待っています" in text for text in reply["pane"])
+
+    name = "a." + file_type(built[3])
+    for delay in (1.5, None):
+        label = f"応答 {delay} 秒" if delay else "無応答"
+        with server(work, {name: b"ORIGINAL"}) as (dav, point, _), Trial(work, built) as t:
+            t.put(point / name, kept)
+            t.settle(lambda reply: problem(reply, 0) is None)
+            t.shelf("click", 0)
+            if delay:
+                dav.delay = delay
+            else:
+                dav.flowing.clear()
+            reply = stalled(t, dav, "open", 0)
+            check(reply["opened"] == [str(point / name)] and reply["worst"] < SLOW, f"{label}: 開く {reply['ms']:.0f} ms")
+            start, worst = time.monotonic(), 0
+            while True:
+                reply = t.shelf("state", limit=200)
+                worst = max(worst, reply["ms"], reply["between"])
+                if waits(reply) or time.monotonic() - start > 3:
+                    break
+                time.sleep(0.05)
+            check(waits(reply), f"{label}: {time.monotonic() - start:.1f} 秒後に応答を待っていると出る")
+            reply = stalled(t, dav, "drag", 1)
+            check(bool(reply.get("title")) and t.receive() == {"kept.txt": b"KEPT"}, f"{label}: 待つ間も手元の項目を渡せる（{reply['worst']:.0f} ms）")
+            t.end("cancel")
+            worst = max(worst, reply["worst"])
+            # The drag has taken the notice away. It comes back, and has to go once the file is open.
+            reply = stalled(t, dav, "open", 0)
+            check(reply["opened"] == [] and waits(reply), f"{label}: もう一度開こうとしても、待っていると出るだけで開かない（{reply['worst']:.0f} ms）")
+            check(reply["following"] == 0, f"{label}: 開くまでは保存に追従しない")
+            worst = max(worst, reply["worst"])
+            dav.flowing.set()
+            start = time.monotonic()
+            while True:
+                reply = t.shelf("state", limit=200)
+                worst = max(worst, reply["ms"], reply["between"])
+                if reply["read"] or time.monotonic() - start > 60:
+                    break
+                time.sleep(0.05)
+            check(reply["read"] == "ORIGINAL", f"{label}: アプリに届いた内容が一致する {reply['read']}")
+            reply = t.settle(lambda reply: not waits(reply) and reply["following"], limit=5)
+            check(not waits(reply) and reply["following"] == 1, f"{label}: 開いたら案内が消え、保存に追従する")
+            check(worst < SLOW, f"{label}: 開き終わるまでのメインスレッドの停止は最長 {worst:.0f} ms")
+
+    for how, words in (("into", None), ("told", "置き直しが必要")):
+        label = "同じファイルに保存" if how == "into" else "新しいファイルに置き換えて保存"
+        with server(work, {name: b"ORIGINAL"}, writable=True) as (dav, point, _), Trial(work, built) as t:
+            t.put(point / name)
+            t.settle(lambda reply: problem(reply, 0) is None)
+            t.shelf("click", 0)
+            t.shelf("open", 0, limit=200)
+            reply = t.settle(lambda reply: reply["read"] and reply["following"], limit=60)
+            check(reply["read"] == "ORIGINAL" and reply["following"] == 1, f"{label}: 開いた原本の保存に追従している")
+            dav.delay = 1.5
+            t.peer.send("save", point / name, "EDITED", how)
+            saved, worst, start = None, 0, time.monotonic()
+            until = start + 200
+            while time.monotonic() < until:
+                reply = t.shelf("state", limit=200)
+                worst = max(worst, reply["ms"], reply["between"])
+                if saved is None and (saved := t.peer.answer(0.05)) is not None:
+                    took = time.monotonic() - start
+                    # macOS tells the shelf about half a second after the save, and the shelf then asks the server.
+                    until = time.monotonic() + 8
+                time.sleep(0.05)
+            check(saved == {}, f"{label}: " + ("保存が終わらない" if saved is None else f"{took:.1f} 秒で保存できた {saved or ''}"))
+            check(worst < SLOW, f"{label}: メインスレッドの停止は最長 {worst:.0f} ms")
+            dav.delay = 0
+            t.shelf("hover", limit=200)
+            start = time.monotonic()
+            # The shelf stops following once it has seen that another document is there.
+            reply = t.settle(lambda reply: reply["following"] == (words is None))
+            check(problem(reply, 0) == words and reply["following"] == (words is None),
+                  f"{label}: 表示 {problem(reply, 0) or '使える'}・{time.monotonic() - start:.1f} 秒後に追従 {reply['following']} 件")
+            if words is None:
+                check(t.take("drag", 0) == {name: b"EDITED"}, f"{label}: 同じカードから保存後の内容を渡せる")
 
 
 def cloud(work, built, folder):
@@ -715,7 +831,7 @@ def main():
     finally:
         eject_all(work)
         shutil.rmtree(work, ignore_errors=True)
-        for suffix in ("", ".Reader") if built else ():
+        for suffix in ("", ".Reader", ".Opener") if built else ():
             # macOS keeps the container's own record of itself. The files in it can go.
             shutil.rmtree(Path.home() / "Library/Containers" / (built[3] + suffix) / "Data", ignore_errors=True)
     print(f"{len(failures)} 件が期待と異なりました" if failures else "すべて期待どおりでした")

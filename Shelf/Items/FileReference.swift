@@ -98,18 +98,11 @@ struct FileReference: Equatable, Sendable {
         return copy
     }
 
-    var verifiedCreationDate: Date? {
-        guard let identity, !identity.isDirectory, isAtKnownLocation,
-              let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
-              FileIdentity(url) == identity else { return nil }
-        return attributes[.creationDate] as? Date
-    }
-
     // A safe save can replace the inode while preserving the document's creation date.
-    func afterCoordinatedWrite(createdAt date: Date) -> FileReference? {
+    func afterCoordinatedWrite() -> FileReference? {
         let saved = FileReference(url: url, id: id)
-        guard saved.verifiedCreationDate == date,
-              saved.identity == identity || fileReferenceURL?.filePathURL == nil else { return nil }
+        guard let identity, let now = saved.identity, !now.isDirectory, now.creationDate == identity.creationDate,
+              saved.isAtKnownLocation, now == identity || fileReferenceURL?.filePathURL == nil else { return nil }
         return saved
     }
 

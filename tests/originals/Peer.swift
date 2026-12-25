@@ -44,17 +44,19 @@ enum Peer {
                     reply["\(index)"] = "\(url.filePathURL?.lastPathComponent ?? "gone")=\(text ?? "unreadable")"
                 }
             case "save":
-                // Writes a new file and swaps it in, with or without telling the apps that show the document.
+                // Writes a new file and swaps it in, with or without telling the apps that show the document. Or writes into it.
                 let document = URL(fileURLWithPath: words[1])
                 func swap(_ url: URL) throws {
                     let new = url.deletingLastPathComponent().appendingPathComponent(".new-" + url.lastPathComponent)
                     try Data(words[2].utf8).write(to: new)
                     _ = try FileManager.default.replaceItemAt(url, withItemAt: new)
                 }
-                if words[3] == "told" {
+                if words[3] != "untold" {
                     var failure: NSError?
                     NSFileCoordinator().coordinate(writingItemAt: document, options: [], error: &failure) { url in
-                        do { try swap(url) } catch { reply["error"] = "\(error)" }
+                        do {
+                            if words[3] == "told" { try swap(url) } else { try Data(words[2].utf8).write(to: url) }
+                        } catch { reply["error"] = "\(error)" }
                     }
                     if let failure { reply["error"] = "\(failure)" }
                 } else {

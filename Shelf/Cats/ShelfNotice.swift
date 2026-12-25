@@ -68,6 +68,12 @@ extension ShelfNotice {
         source: "作業場の読み込みの結果",
         message: "前回までの作業場の一覧を読み込めませんでした。記録と中身は消さずに残してあります")
 
+    /// macOS cannot be told to give up, so the file still opens when the server answers.
+    init(waitingToOpen name: String) {
+        self.init(source: "原本を開く操作の結果", title: name, names: [name],
+                  message: "サーバーの応答を待っています。応答があれば開きます")
+    }
+
     init(failedToOpen name: String) {
         self.init(source: "原本を開く操作の結果", title: name, names: [name],
                   message: "開けませんでした。右クリックで Finder に表示し、そこから開いてください")

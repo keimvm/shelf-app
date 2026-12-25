@@ -170,15 +170,73 @@ final class CardClickTests: ShelfViewFixture {
     @Test func failedFolderOpenShowsFeedbackAndLeavesTheCardOnTheShelf() throws {
         let folder = FileReference(url: try files.storage.makeFolder())
         shelf.append([.file(folder)])
-        controller.openFile = { url in
+        controller.openFile = { url, finish in
             #expect(url == folder.url)
-            return false
+            finish(false)
         }
         try click(0)
         try click(0, count: 2)
         #expect(messages.contains("開けませんでした。右クリックで Finder に表示し、そこから開いてください"))
         #expect(controller.selectedIDs.isEmpty)
         #expect(shelf.items.map(\.id) == [folder.id])
+    }
+
+    private func doubleClick(_ index: Int) throws {
+        try click(index)
+        try click(index, count: 2)
+    }
+
+    /// A server can take long to answer, and an app to start.
+    @Test func anOriginalThatIsStillOpeningIsNotOpenedAgain() throws {
+        try addFile("a.txt")
+        try addFile("b.txt")
+        var asked: [String] = []
+        var finish: [@MainActor (Bool) -> Void] = []
+        controller.openFile = { url, done in
+            asked.append(url.lastPathComponent)
+            finish.append(done)
+        }
+        try doubleClick(0)
+        try doubleClick(0)
+        // The others can be opened meanwhile.
+        try doubleClick(1)
+        #expect(asked == ["a.txt", "b.txt"])
+        // The Dock already shows an app that takes long to start.
+        let before = messages
+        time.advance(by: 5)
+        #expect(messages == before && cat.failure == nil)
+        try #require(finish.count == 2)
+        finish[0](true)
+        try doubleClick(0)
+        try doubleClick(1)
+        #expect(asked == ["a.txt", "b.txt", "a.txt"])
+    }
+
+    @Test(arguments: [false, true])
+    func aFailureThatComesLateIsToldOnlyWhileTheCardIsThere(removed: Bool) throws {
+        let file = try addFile("a.txt")
+        var finish: (@MainActor (Bool) -> Void)?
+        controller.openFile = { finish = $1 }
+        try doubleClick(0)
+        let reason = "開けませんでした。右クリックで Finder に表示し、そこから開いてください"
+        #expect(!messages.contains(reason))
+        if removed { cat.remove([file.id]) }
+        let fail = try #require(finish)
+        fail(false)
+        #expect(messages.contains(reason) == !removed)
+    }
+
+    /// Saves are followed for what was opened from the shelf, and that is known only from the answer.
+    @Test(arguments: [false, true])
+    func onlyAnOriginalThatOpenedIsFollowed(isOpen: Bool) throws {
+        let file = try addFile("a.txt")
+        var finish: (@MainActor (Bool) -> Void)?
+        controller.openFile = { finish = $1 }
+        try doubleClick(0)
+        #expect(presenterCount(at: file.url) == 0)
+        let answer = try #require(finish)
+        answer(isOpen)
+        #expect(presenterCount(at: file.url) == (isOpen ? 1 : 0))
     }
 
     @Test func doubleClickLeavesGeneratedItemsAsTheyWere() throws {

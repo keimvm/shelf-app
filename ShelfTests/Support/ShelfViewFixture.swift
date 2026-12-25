@@ -25,9 +25,9 @@ class ShelfViewFixture {
         window = controller.makeTestWindow()
         // Selecting a card opens the tools. In a window left at its old height they would cover the card.
         controller.onSizeChange = { [unowned self] in window.setContentSize(controller.panelSize) }
-        controller.openFile = { [unowned self] url in
+        controller.openFile = { [unowned self] url, finish in
             opened.append(url)
-            return true
+            finish(true)
         }
     }
 

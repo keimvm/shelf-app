@@ -23,6 +23,7 @@ final class ShelfController {
     var viewController: ShelfViewController? { views[current.id]?.content }
     let dragSession = ShelfDragSession()
     private let transfers: ResultTransfers
+    private(set) lazy var opening = OpeningOriginals { [weak self] in self?.cats ?? [] }
     private let clipboard: () -> any ShelfClipboard
     let clock: MainClock
     /// Where the pointer is. A shelf under it does not hide by itself.
@@ -127,8 +128,8 @@ final class ShelfController {
                 guard cat === hand else { return }
                 if emptiedWhileReceiving { hideIfEmpty(cat) }
                 else if cat.reader.pendingFileCount > 0 { delayedHide = nil }
-            case .notices(let failure):
-                guard let failure else { return }
+            case .notices(let failure, let isLate):
+                guard let failure, !isLate || cat === current else { return }
                 if let content = view?.content {
                     content.cover = nil
                     announce(failure)
@@ -340,7 +341,7 @@ final class ShelfController {
     @discardableResult
     func content(of cat: Cat) -> ShelfViewController {
         if let content = views[cat.id]?.content { return content }
-        let content = ShelfViewController(cat: cat, transfers: transfers, clipboard: clipboard, dragSession: dragSession)
+        let content = ShelfViewController(cat: cat, transfers: transfers, opening: opening, clipboard: clipboard, dragSession: dragSession)
         content.shelfLayout = layout
         content.toolSettings = toolSettings
         content.onPocketPress = { [weak self] in

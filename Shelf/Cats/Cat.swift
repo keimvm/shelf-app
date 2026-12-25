@@ -29,7 +29,7 @@ final class Cat {
         case items, name, reception, keeping
         /// The files of these items were written to.
         case rewritten([ShelfItem])
-        case notices(announcing: ShelfNotice?)
+        case notices(announcing: ShelfNotice?, isLate: Bool = false)
         case removed, expired, restored(count: Int, at: Int), handedOut
     }
     var onChange: ((Change) -> Void)?
@@ -71,8 +71,17 @@ final class Cat {
         }
     }
     var failure: ShelfNotice? {
-        didSet { if failure != oldValue { onChange?(.notices(announcing: failure)) } }
+        didSet { if failure != oldValue { onChange?(.notices(announcing: failure, isLate: isLate)) } }
     }
+    private var isLate = false
+
+    /// Tells about something that was begun earlier. By now the user can be with another cat, which stays in use.
+    func failLate(_ notice: ShelfNotice?) {
+        isLate = true
+        defer { isLate = false }
+        failure = notice
+    }
+
     private var transferFailures: [ResultTransfers.Failure] = [] {
         didSet { if !oldValue.isEmpty || !transferFailures.isEmpty { onChange?(.notices(announcing: nil)) } }
     }

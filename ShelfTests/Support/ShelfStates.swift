@@ -159,7 +159,7 @@ final class ShelfSample {
             try press("ペースト")
         case .failedOpen:
             try drop(names[0])
-            view.openFile = { _ in false }
+            view.openFile = { $1(false) }
             try select(0)
             try cell(0).onOpen?(shelf.items[0].id)
         case .unconfirmed:
