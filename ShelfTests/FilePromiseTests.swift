@@ -11,7 +11,8 @@ final class FilePromiseTests {
     private let notReceived = "届きませんでした。元のアプリからもう一度ドラッグしてください"
 
     init() {
-        controller = ShelfController(testing: files.storage)
+        // Other suites can occupy the main thread for longer than a removal can be undone. No test here waits for that.
+        controller = ShelfController(testing: files.storage, waits: .init(undo: 3600))
         let frame = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         controller.unfold(near: CGPoint(x: frame.minX, y: frame.midY))
     }
@@ -80,7 +81,7 @@ final class FilePromiseTests {
         let receiver = try reader.receive(["failed.html", "late.html"], into: shelf)
         let view = try #require(controller.viewController)
         let panel = try #require(view.view.window)
-        let screen = try #require(panel.screen?.visibleFrame)
+        let screen = controller.useRoomyScreen()
         controller.unfold(near: CGPoint(x: screen.minX, y: screen.minY))
         let cards = try #require(view.view.descendants.compactMap { $0 as? NSCollectionView }.first)
         let grid = try #require(cards.enclosingScrollView)

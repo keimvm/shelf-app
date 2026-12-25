@@ -106,6 +106,8 @@ final class CatsTests {
     // MARK: Without a workspace
 
     @Test func aloneTheBlackCatIsAsItWas() throws {
+        let point = controller.useRoomyScreen().center
+        setPointer(point)
         controller.show(near: point)
         #expect(seats == ["手元"] && controller.rowPanel == nil && controller.watch == nil)
         controller.open()
