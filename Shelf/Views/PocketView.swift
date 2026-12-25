@@ -165,7 +165,7 @@ final class PocketView: DropTargetView {
             sheet.tilt = place.tilt
             sheet.setFrameOrigin(NSPoint(x: center.x + (place.x - 50) * scale,
                                          y: center.y + (place.y - 50) * scale - papers.frame.minY))
-            if sheet.item != item { sheet.show(item, icon: item.icon) }
+            if sheet.item?.looksLike(item) != true { sheet.show(item, icon: item.icon) }
         }
         updateParts()
         updateLabel()

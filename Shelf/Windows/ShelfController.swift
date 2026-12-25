@@ -98,6 +98,7 @@ final class ShelfController {
         workspaces = WorkspaceController(storage: storage, store: store, clock: clock)
         workspaces.onSaveFailure = { [weak self] in self?.showSaveProblem() }
         cats.forEach(connect)
+        CardCover.Store.shared.heldItems = { [weak self] in self?.cats.flatMap(\.heldItems) ?? [] }
         NotificationCenter.default.addObserver(
             self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
@@ -120,6 +121,7 @@ final class ShelfController {
                 onChange?()
             case .name: view?.tag?.text = cat.name
             case .keeping: break
+            case .rewritten: forgetCovers()
             case .reception:
                 updateCompany()
                 guard cat === hand else { return }
@@ -133,11 +135,13 @@ final class ShelfController {
                 }
                 if isVisible { use(cat) }
             case .removed:
+                forgetCovers()
                 guard cat === hand else { return }
                 delayedHide = nil
                 if cat.canRestoreFiles { hideLaterIfEmpty(cat, forUndo: true) }
                 hideIfEmpty(cat)
             case .expired:
+                forgetCovers()
                 if cat === hand, delayedHide?.forUndo == true {
                     delayedHide = nil
                     hideIfEmpty(cat)
@@ -145,12 +149,16 @@ final class ShelfController {
             case .restored:
                 if cat === current { delayedHide = nil }
             case .handedOut:
+                forgetCovers()
                 delayedHide = nil
                 hideIfEmpty(cat)
                 if cat === current, viewController?.focus.isShown != true { fold() }
             }
         }
     }
+
+    /// Nothing of an item stays once it cannot come back (P4), nor of what its file held before a write.
+    func forgetCovers() { CardCover.Store.shared.forgetUnheld() }
 
     private func announce(_ failure: ShelfNotice) {
         announce([failure.title, failure.message].compactMap(\.self).joined(separator: "、"))

@@ -37,13 +37,15 @@ enum Samples {
         }
     }
 
-    static let boards = ["files100", "files10", "files1", "text", "movie", "pdf", "large"]
+    static let boards = ["files100", "files10", "files1", "text", "movie", "pdf", "photos", "photo", "large"]
 
     static func contents(of folder: URL) throws -> [String: [any NSPasteboardWriting]] {
         let small = try files(in: folder.appending(path: "small")) as [NSURL]
         return [
             "files100": small, "files10": Array(small.prefix(10)), "files1": [folder.appending(path: "extra.txt") as NSURL],
             "movie": [folder.appending(path: "movie.mp4") as NSURL], "pdf": [folder.appending(path: "report.pdf") as NSURL],
+            "photos": try files(in: folder.appending(path: "photos")) as [NSURL],
+            "photo": [folder.appending(path: "photo.jpg") as NSURL],
             "large": try files(in: folder.appending(path: "large")) as [NSURL],
             "text": [try String(contentsOf: folder.appending(path: "long.txt"), encoding: .utf8) as NSString],
         ]
@@ -62,8 +64,8 @@ enum Samples {
     }
 
     static func make(in folder: URL) async throws {
-        let small = folder.appending(path: "small"), large = folder.appending(path: "large")
-        for folder in [small, large] {
+        let small = folder.appending(path: "small"), large = folder.appending(path: "large"), photos = folder.appending(path: "photos")
+        for folder in [small, large, photos] {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         }
         // 25 of each kind that a card reads differently.
@@ -90,6 +92,8 @@ enum Samples {
             }
             try data.write(to: large.appending(path: "large-\(index).bin"))
         }
+        for index in 0..<20 { try photo(photos.appending(path: String(format: "photo-%02d.jpg", index)), using: &random) }
+        try photo(folder.appending(path: "photo.jpg"), using: &random)
         try pdf(folder.appending(path: "report.pdf"), pages: 100)
         try await movie(folder.appending(path: "movie.mp4"))
     }
@@ -103,6 +107,20 @@ enum Samples {
                    ending: .white)!.draw(in: NSRect(x: 0, y: 0, width: 1200, height: 900), angle: 45)
         NSGraphicsContext.current = nil
         return image.representation(using: .png, properties: [:])!
+    }
+
+    /// 12 megapixels with some grain, which make a few MB like a photo from a phone.
+    static func photo(_ url: URL, using random: inout SeededGenerator) throws {
+        let grain = Data((0..<672 * 504).map { _ in UInt8.random(in: 0...255, using: &random) })
+        let context = CGContext(data: nil, width: 4032, height: 3024, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.interpolationQuality = .high
+        context.draw(CGImage(width: 672, height: 504, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: 672,
+                             space: CGColorSpaceCreateDeviceGray(), bitmapInfo: [], provider: CGDataProvider(data: grain as CFData)!,
+                             decode: nil, shouldInterpolate: true, intent: .defaultIntent)!,
+                     in: CGRect(x: 0, y: 0, width: 4032, height: 3024))
+        let image = NSBitmapImageRep(cgImage: context.makeImage()!)
+        try image.representation(using: .jpeg, properties: [.compressionFactor: 0.8])!.write(to: url)
     }
 
     /// The middle of every page is blue, which the measurement looks for.
@@ -164,7 +182,7 @@ enum Samples {
 }
 
 /// SplitMix64, so that every Mac makes the same bytes.
-private struct SeededGenerator: RandomNumberGenerator {
+struct SeededGenerator: RandomNumberGenerator {
     var state: UInt64
     mutating func next() -> UInt64 {
         state &+= 0x9e37_79b9_7f4a_7c15

@@ -128,6 +128,16 @@ final class Measurement {
         record("cover pdf", cover("pdf", red: 0, blue: 1))
         clear()
 
+        _ = pictures { drop("photos") }
+        let photo = board("photo")
+        record("add 1 to 20 photos", pictures { precondition(dropView.onDrop!(photo)) })
+        check(shelf.items, samples["photos"]! + samples["photo"]!)
+        controller.remove([shelf.items[20].id])
+        _ = pictures {}
+        record("undo 1 of 21 photos", pictures { controller.undoRemoval() })
+        precondition(shelf.items.count == 21)
+        clear()
+
         for (name, board) in [("zip 100", "files100"), ("zip 60 MiB", "large")] {
             drop(board)
             press("全選択")
@@ -261,6 +271,23 @@ final class Measurement {
         let color = image.colorAt(x: image.pixelsWide / 2, y: image.pixelsHigh / 2)!.usingColorSpace(.sRGB)!
         precondition(abs(color.redComponent - red) < 0.15 && abs(color.blueComponent - blue) < 0.15 && color.greenComponent < 0.2)
         return ["ms": (end - start) * 1000, "stall": max(ms, stall)]
+    }
+
+    /// From a change until all the cards and the papers of the cat show their pictures.
+    private func pictures(after change: () -> Void) -> [String: Double] {
+        let start = CACurrentMediaTime()
+        autoreleasepool {
+            change()
+            commit()
+        }
+        let changed = CACurrentMediaTime()
+        let stall = wait {
+            let cards = strip.cards.visibleItems().compactMap { ($0 as? ShelfItemView)?.paper }
+            let papers = cat.papers.subviews.compactMap { ($0 as? ShelfCardPreview)?.paper }
+            return (cards + papers).allSatisfy { $0.picture != nil }
+        }
+        commit()
+        return ["ms": (CACurrentMediaTime() - start) * 1000, "stall": max((changed - start) * 1000, stall)]
     }
 
     /// From pressing the button until the result is shown.

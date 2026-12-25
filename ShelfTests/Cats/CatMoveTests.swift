@@ -65,6 +65,26 @@ final class CatMoveTests: CatsFixture {
         #expect(hand.shelf.items.isEmpty && cat.shelf.items.count == 2 && controller.isOpen)
     }
 
+    /// The other cat gets a copy, so nothing leads to the old file any more.
+    @Test(arguments: [false, true])
+    func theCoverOfAReceivedFileDoesNotStayBehind(registering: Bool) async throws {
+        let cat = try makeCat("会社案内")
+        controller.use(hand)
+        controller.unfold(near: point)
+        hand.shelf.append([.generated(GeneratedFile(url: try files.makeFile("a.txt")), .promise)])
+        let received = try #require(hand.shelf.items.first)
+        let covers = CardCover.Store.shared
+        content.view.layoutSubtreeIfNeeded()
+        try await waitUntil { covers.cover(of: received) != nil }
+        if registering {
+            try #require(controller.register() != nil)
+        } else {
+            #expect(controller.move([received], to: cat))
+        }
+        try #require(hand.shelf.items.isEmpty)
+        #expect(covers.cover(of: received) == nil)
+    }
+
     @Test func theMenuMovesTheSelectionInItsOrder() throws {
         let cats = try ["会社案内", "見積"].map(makeCat)
         controller.use(cats[0])

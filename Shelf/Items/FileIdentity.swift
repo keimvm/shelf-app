@@ -15,6 +15,29 @@ struct FileIdentity: Equatable, Sendable {
     let device: dev_t
     private let number: ino_t
     private let created: timespec
+    /// Not part of `==`, as a file that was written to is still the same one. Nil for a record of an earlier run.
+    let version: Version?
+
+    /// Tells what a file holds now from what it held before.
+    ///
+    /// An app can put the modification date back. The time of the last change of any kind still moves then.
+    struct Version: Hashable, Sendable {
+        private let device: dev_t
+        private let number: ino_t
+        private let size: off_t
+        private let modified: Int
+        private let changed: Int
+
+        fileprivate init(_ info: stat) {
+            // A file can have any date, even one that does not fit.
+            func nanoseconds(_ time: timespec) -> Int { time.tv_sec &* 1_000_000_000 &+ time.tv_nsec }
+            device = info.st_dev
+            number = info.st_ino
+            size = info.st_size
+            modified = nanoseconds(info.st_mtimespec)
+            changed = nanoseconds(info.st_ctimespec)
+        }
+    }
 
     init?(_ url: URL) {
         var info = stat()
@@ -30,6 +53,7 @@ struct FileIdentity: Equatable, Sendable {
         device = info.st_dev
         number = info.st_ino
         created = info.st_birthtimespec
+        version = Version(info)
     }
 
     /// What stays with the file, whatever device number its volume gets.
@@ -51,6 +75,7 @@ struct FileIdentity: Equatable, Sendable {
         device = 0
         number = record.number
         created = timespec(tv_sec: record.created, tv_nsec: record.createdNanoseconds)
+        version = nil
     }
 
     static func == (one: FileIdentity, other: FileIdentity) -> Bool {

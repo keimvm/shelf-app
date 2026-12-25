@@ -1,4 +1,5 @@
 import Foundation
+import Testing
 @testable import Shelf
 
 /// Files of one test, which are deleted with it.
@@ -20,6 +21,21 @@ final class TestFiles {
     deinit {
         try? FileManager.default.removeItem(at: storage.root)
     }
+}
+
+/// Writes as an app does that lets the others know.
+func coordinatedWrite(
+    to url: URL, options: NSFileCoordinator.WritingOptions = [], write: @escaping @Sendable (URL) throws -> Void
+) async throws {
+    try await Task.detached {
+        var error: NSError?
+        var result: Result<Void, Error>?
+        NSFileCoordinator().coordinate(writingItemAt: url, options: options, error: &error) { target in
+            result = Result { try write(target) }
+        }
+        if let error { throw error }
+        try #require(result).get()
+    }.value
 }
 
 /// Settings of one test. They stay in memory, as macOS leaves an empty file for every domain, even a removed one.

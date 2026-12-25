@@ -37,7 +37,8 @@ LIMITS = {
     **{(op, "fps"): (60, 60) for op in FRAME_OPS},
 }
 COMPARE_ONLY = ("add 1 to 1 (duplicate)", "add 100", "remove 101", "add long text", "preview long text",
-                "cover movie", "cover pdf", "zip 100", "zip 60 MiB", "cancel zip", "remove while loading")
+                "cover movie", "cover pdf", "add 1 to 20 photos", "undo 1 of 21 photos", "zip 100", "zip 60 MiB",
+                "cancel zip", "remove while loading")
 # Average CPU must be strictly below the limit. Footprint is recorded in MiB.
 IDLE_LIMITS = {"起動しただけ": (0.1, 50_000_000 / 2**20), "100 件を置いて非表示": (0.1, None),
                "100 件を置いて表示": (0.1, None)}
@@ -139,6 +140,7 @@ def digests(folder):
     return dict(files100=small, files10=small[:10], files1=[entry(folder / "extra.txt")],
                 text=[entry(folder / "long.txt")], movie=[entry(folder / "movie.mp4")],
                 pdf=[entry(folder / "report.pdf")],
+                photos=[entry(path) for path in sorted((folder / "photos").iterdir())], photo=[entry(folder / "photo.jpg")],
                 large=[entry(path) for path in sorted((folder / "large").iterdir())])
 
 

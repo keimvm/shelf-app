@@ -39,6 +39,7 @@ Release 版に[計測コード](Measurement.swift)を加えたコピーを `buil
 | `remove 101`、`remove while loading` | 全件を外してから画面に反映するまで。後者は動画の表紙を読み込んでいる途中で外す |
 | `add long text`、`preview long text` | 約 1 MB のテキストの保存と、本文の確認 |
 | `cover movie`、`cover pdf` | ドロップから、カードに動画のコマや 1 ページ目が出るまで |
+| `add 1 to 20 photos`、`undo 1 of 21 photos` | 約 12 メガピクセルの写真 1 枚の追加または取り消しから、見えているカードと猫の頭の上の紙に写真が揃うまで |
 | `zip 100`、`zip 60 MiB` | **ZIP にまとめる** を押してから結果が出るまで |
 | `cancel zip` | **キャンセル** を押してから、ツールをまた使えるまで。記録の `stop` は裏の処理が止まるまで |
 

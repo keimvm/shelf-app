@@ -8,6 +8,78 @@ enum CardCover: Sendable {
     case image(CGImage), video(CGImage), pdf(CGImage)
     case html, folder, file, missing
 
+    /// Keeps the covers of files that have not been written to since, so that drawing the cards anew does not read them again.
+    @MainActor final class Store {
+        static let shared = Store()
+        /// In bytes, enough for about 40 photos.
+        static let limit = 32 * 1024 * 1024
+
+        var read: @MainActor (URL, FileIdentity?) async -> CardCover = { await Loader.shared.load($0, identity: $1) }
+        /// Everything that is on a shelf or can still come back. Only their covers stay.
+        var heldItems: (@MainActor () -> [ShelfItem])?
+
+        /// Hard links share a version, but the extension decides how a file is read.
+        private struct Key: Hashable {
+            private let version: FileIdentity.Version
+            private let ext: String
+
+            init?(_ item: ShelfItem) {
+                guard let version = item.version else { return nil }
+                self.version = version
+                ext = item.url.pathExtension.lowercased()
+            }
+        }
+
+        private struct Entry {
+            let cover: CardCover
+            let size: Int
+            var lastUse: Int
+        }
+        private var entries: [Key: Entry] = [:]
+        private var size = 0
+        private var uses = 0
+
+        func cover(of item: ShelfItem) -> CardCover? {
+            guard let key = Key(item), let entry = entries[key] else { return nil }
+            uses += 1
+            entries[key]?.lastUse = uses
+            return entry.cover
+        }
+
+        /// The cover has to be read after the shelf looked at `item`. If the file was written to in between, the next look
+        /// gives the item another version, so a cover never stays with later contents.
+        func keep(_ cover: CardCover, of item: ShelfItem) {
+            // What could not be read now might be read the next time.
+            if case .file = cover { return }
+            guard let key = Key(item) else { return }
+            // The item can have gone while its file was read.
+            if let heldItems, !heldItems().contains(where: { Key($0) == key }) { return }
+            uses += 1
+            let entry = Entry(cover: cover, size: cover.size, lastUse: uses)
+            size += entry.size - (entries.updateValue(entry, forKey: key)?.size ?? 0)
+            while size > Self.limit, let oldest = entries.min(by: { $0.value.lastUse < $1.value.lastUse })?.key { remove(oldest) }
+        }
+
+        /// Has to follow every write and everything that takes an item away for good.
+        func forgetUnheld() {
+            guard let heldItems else { return }
+            let held = Set(heldItems().compactMap(Key.init))
+            for key in entries.keys where !held.contains(key) { remove(key) }
+        }
+
+        private func remove(_ key: Key) {
+            size -= entries.removeValue(forKey: key)?.size ?? 0
+        }
+    }
+
+    /// The bytes in memory. Only pictures take much.
+    private var size: Int {
+        switch self {
+        case .image(let image), .video(let image), .pdf(let image): image.bytesPerRow * image.height
+        case .text, .web, .excerpt, .html, .folder, .file, .missing: 1024
+        }
+    }
+
     /// Reads one file at a time on each disk or server, so one that does not answer holds up only its own covers.
     ///
     /// A cover never makes iCloud Drive download a file.

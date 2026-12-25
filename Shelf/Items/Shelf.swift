@@ -6,6 +6,8 @@ import Foundation
 
     /// Called after `items` changes.
     var onChange: (() -> Void)?
+    /// Called with the items whose files were written to, after `onChange` if something else changed as well.
+    var onRewrite: (([ShelfItem]) -> Void)?
 
     /// One for each original on the shelf.
     private var access: [ShelfItem.ID: OriginalAccess] = [:]
@@ -68,6 +70,7 @@ import Foundation
         let looked = glanced(at: affected + newItems.filter { $0.original?.isChecked == false }).byID
         let current = items.map { looked[$0.id] ?? $0 }
         let itemsChanged = current != items
+        let rewritten = Self.rewritten(from: items, to: current)
         items = current
         for case .file(let original) in current { originals[original.location] = original.id }
         var opened: Set<ShelfItem.ID> = []
@@ -88,6 +91,7 @@ import Foundation
             result.addedCount += 1
         }
         if itemsChanged || result.addedCount > 0 { onChange?() }
+        if !rewritten.isEmpty { onRewrite?(rewritten) }
         if !opened.isEmpty {
             for case .file(let reference) in items where opened.contains(reference.id) { observeSaves(of: reference) }
         }
@@ -165,7 +169,8 @@ import Foundation
         for case .file(let original) in removal.items {
             access[original.id] = removal.access.removeValue(forKey: original.id) ?? OriginalAccess()
         }
-        let looked = glanced(at: items + removal.items).byID
+        let earlier = items + removal.items
+        let looked = glanced(at: earlier).byID
         items = items.map { looked[$0.id] ?? $0 }
         let added = Dictionary(items.compactMap { item in item.original.map { ($0.location, item) } },
                                uniquingKeysWith: { first, _ in first })
@@ -175,10 +180,12 @@ import Foundation
             mergeAccess(of: item.id, into: again.id)
             return again
         }
+        let rewritten = Self.rewritten(from: earlier, to: items + restored)
         let byID = items.byID.merging(zip(removal.items.map(\.id), restored)) { current, _ in current }
         var placed: Set<ShelfItem.ID> = []
         items = (removal.order.compactMap { byID[$0] } + items).filter { placed.insert($0.id).inserted }
         onChange?()
+        if !rewritten.isEmpty { onRewrite?(rewritten) }
         for case .file(let reference) in restored where removal.opened.contains(reference.id) {
             observeSaves(of: reference)
         }
@@ -230,7 +237,7 @@ import Foundation
                 checked += refreshed(Array(remaining), by: deadline - Self.glance)
                 break
             }
-            if checked.isEmpty, item == next, item.canQuickLook { return item }
+            if checked.isEmpty, item.looksLike(next), item.canQuickLook { return item }
             checked.append(item)
             remaining.removeFirst()
             if item.canQuickLook { break }
@@ -264,16 +271,26 @@ import Foundation
         return look()
     }
 
-    /// Whether a change was sent to the shelf's observer.
+    /// Whether a change of the items was sent to the shelf's observer.
     @discardableResult
     private func publish(_ found: [ShelfItem]) -> Bool {
         let byID = found.byID
-        let current = items.map { byID[$0.id] ?? $0 }
-        guard current != items else { return false }
+        return update(to: items.map { byID[$0.id] ?? $0 })
+    }
+
+    /// A file that is being written to has another version at every look. That redraws its card and leaves the others alone.
+    private func update(to current: [ShelfItem]) -> Bool {
+        let itemsChanged = current != items
+        let rewritten = Self.rewritten(from: items, to: current)
         items = current
-        guard let onChange else { return false }
-        onChange()
-        return true
+        let onChange = itemsChanged ? onChange : nil
+        onChange?()
+        if !rewritten.isEmpty { onRewrite?(rewritten) }
+        return onChange != nil
+    }
+
+    private static func rewritten(from earlier: [ShelfItem], to current: [ShelfItem]) -> [ShelfItem] {
+        zip(earlier, current).filter { $0.version != $1.version }.map(\.1)
     }
 
     /// A server that is only slow would change its cards for a moment each time the pointer comes over the shelf.
@@ -338,13 +355,11 @@ import Foundation
         for answer in answers {
             // The item can have been removed or looked at again, or a save can have given it a newer reference.
             guard let index = current.firstIndex(where: { $0.id == answer.asked.id }),
+                  current[index].version == answer.asked.version,
                   [answer.asked, answer.asked.with(.unanswered)].contains(current[index].original) else { continue }
             current[index] = .file(answer.found)
         }
-        if current != items {
-            items = current
-            onChange?()
-        }
+        _ = update(to: current)
         // The volume was not asked about these while it did not answer.
         let waiting = items.filter { $0.problem == .unanswered }.map(\.id)
         if !waiting.isEmpty { _ = refresh(waiting, glanced(at:)) }
@@ -402,8 +417,9 @@ private extension Shelf {
                 stop()
                 return
             }
-            shelf.items[index] = .file(saved)
-            shelf.onChange?()
+            var current = shelf.items
+            current[index] = .file(saved)
+            _ = shelf.update(to: current)
         }
 
         nonisolated func presentedItemDidMove(to newURL: URL) {

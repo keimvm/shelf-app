@@ -49,7 +49,7 @@ final class OriginalAccess: Sendable {
     /// Call this on the queue of its volume, which may not answer.
     func refreshed(_ reference: FileReference, followingSaves: Bool) -> FileReference {
         lookUps.withLock {
-            let found = reference.isAtKnownLocation ? reference : lookUp(reference, followingSaves: followingSaves)
+            let found = reference.atKnownLocation ?? lookUp(reference, followingSaves: followingSaves)
             // While that lasts, even resolving the bookmark with its scope makes macOS count the file for good.
             // After a second drop, so does the access that the first one's bookmark gave. All of it ends first (§64).
             guard started.withLock({ !$0.dropped.isEmpty }), found.isFoundByBookmark else { return found }

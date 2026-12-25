@@ -225,6 +225,29 @@ import Testing
         #expect(changes == 1)
     }
 
+    /// It stays the same item, so nothing but its card has to follow.
+    @Test func refreshTellsOfAWriteOnce() throws {
+        let received = GeneratedFile(url: try files.makeFile("received.txt"))
+        shelf.append([.file(FileReference(url: try files.makeFile("a.txt"))), .file(FileReference(url: try files.makeFile("b.txt"))),
+                      .generated(received, .promise)])
+        let before = shelf.items
+        var changes = 0
+        var rewritten: [String] = []
+        shelf.onChange = { changes += 1 }
+        shelf.onRewrite = { rewritten += $0.map(\.name) }
+        for item in [before[0], before[2]] {
+            let handle = try FileHandle(forWritingTo: item.url)
+            try handle.write(contentsOf: Data("y".utf8))
+            try handle.close()
+        }
+
+        shelf.refreshFiles()
+        #expect(rewritten == ["a.txt", "received.txt"] && changes == 0)
+        #expect(shelf.items == before && zip(shelf.items, before).map { $0.looksLike($1) } == [false, true, false])
+        shelf.refreshFiles()
+        #expect(rewritten.count == 2)
+    }
+
     @Test(arguments: [false, true])
     func refreshFollowsOriginalWhenRenamed(reuseOldPath: Bool) throws {
         let original = try files.makeFile("report.txt", contents: "ORIGINAL")
@@ -467,18 +490,4 @@ import Testing
 
 private func presenterCount(at url: URL) -> Int {
     NSFileCoordinator.filePresenters.count { $0.presentedItemURL == url }
-}
-
-private func coordinatedWrite(
-    to url: URL, options: NSFileCoordinator.WritingOptions = [], write: @escaping @Sendable (URL) throws -> Void
-) async throws {
-    try await Task.detached {
-        var error: NSError?
-        var result: Result<Void, Error>?
-        NSFileCoordinator().coordinate(writingItemAt: url, options: options, error: &error) { target in
-            result = Result { try write(target) }
-        }
-        if let error { throw error }
-        try #require(result).get()
-    }.value
 }
