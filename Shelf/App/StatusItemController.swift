@@ -3,12 +3,14 @@ import ServiceManagement
 import Sparkle
 
 /// Menu bar item (F1). Its icon shows whether anything is at hand and how many items, so hidden
-/// items are not forgotten. The menu shows or hides the shelf, empties it, and holds the settings.
+/// items are not forgotten. The menu shows or hides the shelf, empties it, and holds the settings and the way to help.
 /// What the workspaces keep is not counted, as it is meant to stay (F33).
 @MainActor
 final class StatusItemController: NSObject, NSMenuDelegate {
     /// Called with the new value when shaking is turned on or off.
     var onShakeChanged: ((Bool) -> Void)?
+    var openPage: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    private(set) lazy var menu = makeMenu()
 
     private let updater: AppUpdater
     private let preferences: Preferences
@@ -38,7 +40,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         super.init()
 
         statusItem.button?.imagePosition = .imageLeading
-        statusItem.menu = makeMenu()
+        statusItem.menu = menu
         updater.onChange = { [weak self] in self?.update() }
         update()
     }
@@ -100,6 +102,19 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         add(automaticItem, symbol: "calendar", to: menu)
         menu.addItem(.separator())
 
+        let about = NSMenuItem(title: "Okineko について", action: #selector(showAbout), keyEquivalent: "")
+        add(about, symbol: "info.circle", to: menu)
+        // Nothing about the app or the Mac is added to the addresses (F38).
+        for (title, symbol, page) in [
+            ("使い方", "book", "#readme"),
+            ("不具合を報告…", "exclamationmark.bubble", "/issues/new?template=bug_report.yml"),
+        ] {
+            let item = NSMenuItem(title: title, action: #selector(showPage(_:)), keyEquivalent: "")
+            item.representedObject = URL(string: "https://github.com/keimvm/shelf-app" + page)
+            add(item, symbol: symbol, to: menu)
+        }
+        menu.addItem(.separator())
+
         let quit = NSMenuItem(title: "Okineko を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         add(quit, symbol: "power", to: menu)
         quit.target = NSApp
@@ -148,18 +163,34 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     @objc func showSettings() {
-        if settings == nil {
-            let window = SettingsWindow(
-                preferences: preferences, shelf: shelf,
-                registeredShortcut: { [shelfHotKey] in shelfHotKey.hotKey },
-                registeredKeyboardShortcut: { [keyboardHotKey] in keyboardHotKey.hotKey })
-            window.changeShortcut = { [unowned self] in changeShortcut() }
-            window.changeKeyboardShortcut = { [unowned self] in changeKeyboardShortcut() }
-            window.toggleShake = { [unowned self] in toggleShake() }
-            window.toggleLogin = { [unowned self] in toggleOpenAtLogin() }
-            settings = window
-        }
-        settings?.showWindow(nil)
+        let settings = settingsWindow()
+        if settings.page == .about { settings.navigate(to: .general) }
+        settings.showWindow(nil)
+    }
+
+    @objc private func showAbout() {
+        let settings = settingsWindow()
+        settings.navigate(to: .about)
+        settings.showWindow(nil)
+    }
+
+    private func settingsWindow() -> SettingsWindow {
+        if let settings { return settings }
+        let window = SettingsWindow(
+            preferences: preferences, shelf: shelf,
+            registeredShortcut: { [shelfHotKey] in shelfHotKey.hotKey },
+            registeredKeyboardShortcut: { [keyboardHotKey] in keyboardHotKey.hotKey })
+        window.changeShortcut = { [unowned self] in changeShortcut() }
+        window.changeKeyboardShortcut = { [unowned self] in changeKeyboardShortcut() }
+        window.toggleShake = { [unowned self] in toggleShake() }
+        window.toggleLogin = { [unowned self] in toggleOpenAtLogin() }
+        settings = window
+        return window
+    }
+
+    @objc private func showPage(_ sender: NSMenuItem) {
+        guard let page = sender.representedObject as? URL else { return }
+        openPage(page)
     }
 
     @objc private func changeShortcut() {

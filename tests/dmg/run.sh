@@ -63,6 +63,7 @@ trial 'アプリの権限が Shelf/Resources/Shelf.entitlements と異なりま�
      sign && mv ../saved.plist ../app.plist'
 trial 'アプリに権限が設定されていません。' 'codesign --force --sign - --options runtime Okineko.app'
 trial 'Sparkle のライセンスがありません。' 'rm Okineko.app/Contents/Resources/Sparkle-LICENSE.txt && sign'
+trial 'Okineko のライセンスが LICENSE と異なります。' 'echo x >> Okineko.app/Contents/Resources/Okineko-LICENSE.txt && sign'
 trial 'Sparkle の版が Package.resolved と異なります。' \
     "plutil -replace CFBundleShortVersionString -string 1.0 $sparkle/Versions/B/Resources/Info.plist &&
      codesign --force --sign - --options runtime $sparkle && sign"

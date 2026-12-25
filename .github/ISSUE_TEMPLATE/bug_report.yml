@@ -1,0 +1,50 @@
+# 配布済みの Okineko がこのファイル名を指定して開くので、名前を変えない（docs/PRD.md の F38）。
+# 尋ねる項目を変えるときは、docs/privacy.md の「診断情報」と docs/PRD.md の N11 も合わせる。
+name: 不具合を報告
+description: Okineko が思ったとおりに動かないときに知らせる
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **この報告は誰でも読めます。** ファイル名、フォルダ名、置いたテキストやリンクの内容は書かないでください。「PDF を 3 件」のように、種類と件数で十分です。画面の写真を付けるときも、名前や本文が写っていないか確かめてください。
+  - type: input
+    id: version
+    attributes:
+      label: Okineko の版
+      description: メニューバーの猫の「Okineko について」に出ます。この項目がない版では、Finder で Okineko を選んで ⌘I を押し、「バージョン」を見てください。
+      placeholder: 0.4.0（ビルド 4）
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS の版
+      description: アップルメニューの「この Mac について」に出ます。
+      placeholder: "27.3"
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac の種類
+      description: 同じ「この Mac について」に出ます。シリアル番号は書かないでください。
+      placeholder: MacBook Air（M3）
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 行った操作
+      description: 何をして、どうなったかを順に書いてください。渡した先や置く元のアプリも分かると助かります。
+      placeholder: |
+        1. Finder から画像を 2 件置いた
+        2. 頭の上の紙をメールの新規メッセージにドラッグした
+        3. 1 件しか添付されなかった
+    validations:
+      required: true
+  - type: textarea
+    id: message
+    attributes:
+      label: 画面に出た文
+      description: Okineko や macOS が出した文があれば、ファイル名を除いて書いてください。何も出なければ空のままで構いません。
