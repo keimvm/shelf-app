@@ -267,6 +267,30 @@ final class CatsTests {
         #expect(!controller.isVisible && controller.rowPanel?.isVisible == false)
     }
 
+    /// A click that is meant for a cat behind the one in use must not hide them all.
+    @Test func theButtonThatHidesThemStaysOffTheCatsBehind() throws {
+        let cats = try ["会社案内", "見積"].map(makeCat)
+        let bounds = controller.useRoomyScreen()
+        for toRight in [true, false, true] {
+            controller.show(near: CGPoint(x: toRight ? bounds.minX + 100 : bounds.maxX - 50, y: bounds.midY))
+            try #require(controller.company == .stacked(toRight: toRight))
+            let button = content.pocket.hideButton
+            #expect((button.frame.midX < content.pocket.bounds.midX) == toRight)
+            #expect(row.cat(at: try middle(of: button)) == nil)
+            // It stays on that side for whichever cat is in front, and while the others are side by side.
+            controller.use(hand, opening: false)
+            #expect(content.pocket.hidesOnRight == !toRight)
+            controller.spreadCompany()
+            #expect(content.pocket.hidesOnRight == !toRight)
+            controller.use(cats[1], opening: false)
+            controller.hide()
+        }
+        controller.show(near: CGPoint(x: bounds.maxX - 50, y: bounds.midY))
+        #expect(content.pocket.hidesOnRight)
+        cats.forEach(controller.rest)
+        #expect(controller.current === hand && controller.isVisible && !content.pocket.hidesOnRight)
+    }
+
     @Test func theOpenShelfStaysWhereItIsWhileTheCatsChange() throws {
         let cats = try ["会社案内", "見積", "撮影"].map(makeCat)
         controller.unfold(near: CGPoint(x: point.x * 2, y: point.y))

@@ -5,7 +5,12 @@ import AppKit
 /// It never takes the keyboard. `ignoresMouseEvents` is never set, as macOS lets clicks through the transparent parts of a
 /// window only as long as nothing has set it.
 final class PocketPanel: OverlayPanel, FoldingPanel {
-    var pocket: PocketView { didSet { contentView = pocket } }
+    var pocket: PocketView {
+        didSet {
+            oldValue.isHovered = false
+            contentView = pocket
+        }
+    }
 
     init(_ pocket: PocketView) {
         self.pocket = pocket
@@ -15,6 +20,10 @@ final class PocketPanel: OverlayPanel, FoldingPanel {
     }
 
     func appear() { orderFrontRegardless() }
-    func disappear() { orderOut(nil) }
+    func disappear() {
+        orderOut(nil)
+        // It comes back somewhere else.
+        pocket.isHovered = false
+    }
     func draw(openness: CGFloat) { pocket.draw(openness: openness) }
 }

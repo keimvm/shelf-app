@@ -208,6 +208,44 @@ final class PocketTests {
         #expect(!controller.isVisible && shelf.items.count == 1)
     }
 
+    @Test func theButtonThatHidesTheCatIsOnlyThereUnderThePointer() throws {
+        let items = try add("1.txt")
+        controller.show(near: point)
+        let window = try #require(pocket.window)
+        func movePointer(to place: NSPoint) throws {
+            content.pointer = { [unowned window] in window.convertPoint(toScreen: place) }
+            content.mouseMoved(with: try event(.mouseMoved, in: pocket))
+        }
+        let button = pocket.hideButton
+        let middle = NSPoint(x: button.frame.midX, y: button.frame.midY)
+        #expect(pocket.bounds.contains(button.frame))
+        #expect(button.isHidden && pocket.hitTest(middle) == nil)
+        try movePointer(to: nose)
+        #expect(!button.isHidden && !button.isPointed && pocket.hitTest(nose) === pocket.face)
+        // On the way there the pointer can leave the head.
+        let corner = NSPoint(x: 1, y: 1)
+        try movePointer(to: corner)
+        #expect(!button.isHidden && pocket.hitTest(corner) == nil)
+        try movePointer(to: middle)
+        #expect(pocket.hitTest(middle) === button && button.isPointed && button.acceptsFirstMouse(for: nil))
+
+        // The open shelf has a button of its own.
+        controller.open()
+        #expect(button.isHidden && !content.hideButton.isHidden)
+        controller.fold()
+        #expect(!button.isHidden)
+        try movePointer(to: NSPoint(x: -1, y: middle.y))
+        #expect(button.isHidden && !button.isPointed)
+
+        try movePointer(to: middle)
+        let front = NSWorkspace.shared.frontmostApplication
+        button.performClick(nil)
+        #expect(!controller.isVisible && shelf.items == items)
+        #expect(NSWorkspace.shared.frontmostApplication == front)
+        controller.show(near: point)
+        #expect(controller.isVisible && !controller.isOpen && button.isHidden)
+    }
+
     @Test func toolsOpenAboveTheCardsWithoutMovingThem() throws {
         let items = try add("1.html", "2.html")
         controller.unfold(near: controller.useRoomyScreen().center)

@@ -65,9 +65,18 @@ extension ShelfController {
         return spots
     }
 
+    /// Whether the other cats are on the left of the folded one in use.
+    private var isCompanyOnLeft: Bool {
+        switch company {
+        case .stacked(let toRight), .spread(let toRight): !toRight && !others.isEmpty
+        case .none, .open: false
+        }
+    }
+
     /// Puts the other cats where they belong beside the one in use.
     func placeCompany(_ openRow: CatRow? = nil) {
         guard let pocketPanel else { return }
+        pocketPanel.pocket.hidesOnRight = isCompanyOnLeft
         let middle = pocketPanel.frame.midX
         switch company {
         case .none: return
