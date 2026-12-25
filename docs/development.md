@@ -66,6 +66,7 @@ scripts/test.sh
 | ZIP の作成と展開、同名・差し替え・上限・キャンセル・選択変更 | `scripts/test.sh ZIPArchiveTests ZIPSelectionTests` |
 | 結果が消える時点、ボタンの状態、全サイズでの重なり、文字のコントラスト | `scripts/test.sh ShelfAppearanceTests` |
 | 更新の署名設定と再起動の確認 | `scripts/test.sh AppUpdaterTests` |
+| 設定画面、版とライセンスの表示、メニューから開くページ | `scripts/test.sh SettingsWindowTests` |
 | 受信と削除の順序だけ | `scripts/test.sh promises` |
 
 スイート名やテスト名は空白で区切ります。複数指定しても `xcodebuild` は 1 回です。指定した名前が 1 つでも実行されなければ失敗します。`promises` は単独で使います。
@@ -172,6 +173,7 @@ tests/dmg/run.sh
 
 - ビルド元とのファイルの一致、アプリ名、Bundle ID
 - 署名と Hardened Runtime。権限は [Entitlements](../Shelf/Resources/Shelf.entitlements) と過不足なく一致すること
+- Okineko のライセンス。[表示用の写し](../Shelf/Resources/Okineko-LICENSE.txt)が [LICENSE](../LICENSE) と一致すること
 - Sparkle のライセンスと補助プロセス。版は `Package.resolved` と一致すること
 - アプリの実行ファイルが `arm64` だけで、Sparkle の実行ファイルが `arm64` を含むこと
 

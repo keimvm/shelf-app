@@ -142,6 +142,11 @@ Finder から置いたファイルは原本を参照します。カードを右�
 
 Okineko は初めて開いた直後と、その後は起動中に毎日、GitHub Releases で更新を確認します。猫の横に ↑ が付いたら、必要なものを保存してから **アップデートを確認…** で更新します。手動でのみ確認するには **毎日アップデートを確認** をオフにします。
 
+## 困ったとき、使うのをやめるとき
+
+- **不具合を報告する**　[報告用のページ](https://github.com/keimvm/shelf-app/issues/new?template=bug_report.yml)に、版、行った操作、画面に出た文を書いてください。GitHub のアカウントが必要です。報告は誰でも読めるので、ファイル名や本文は書かないでください。
+- **アプリを消す**　Okineko をゴミ箱に入れるだけでは、作業場の中身と設定が Mac に残ります。[アプリとデータを消す手順](docs/install.md#アプリとデータを消す)に従ってください。原本は消えません。
+
 ---
 
 [リリース一覧](https://github.com/keimvm/shelf-app/releases) · [インストールと移行](docs/install.md) · [プライバシー](docs/privacy.md) · [開発版の操作ガイド](docs/tools.md) · [ビルドとテスト](docs/development.md) · [製品仕様](docs/PRD.md) · [検証記録](docs/verification.md) · [MIT ライセンス](LICENSE)

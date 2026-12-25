@@ -19,13 +19,14 @@ private final class SettingsPanel: NSPanel {
 
 final class SettingsWindow: NSWindowController, NSWindowDelegate {
     enum Page: CaseIterable {
-        case general, shelf, catalog, images, text, web, files, multiple
+        case general, shelf, catalog, about, images, text, web, files, multiple
 
         var title: String {
             switch self {
             case .general: "一般"
             case .shelf: "シェルフ"
             case .catalog: "ツール管理"
+            case .about: "Okineko について"
             case .images: "画像"
             case .text: "テキスト"
             case .web: "Web リンク"
@@ -39,6 +40,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             case .general: ("gearshape", .secondaryLabelColor)
             case .shelf: ("tray", .systemBlue)
             case .catalog: ("square.grid.2x2", .systemIndigo)
+            case .about: ("info.circle", .secondaryLabelColor)
             case .images: ("photo", .systemBlue)
             case .text: ("textformat", .systemTeal)
             case .web: ("link", .systemCyan)
@@ -49,7 +51,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
         var inputs: [ToolInput] {
             switch self {
-            case .general, .shelf, .catalog: []
+            case .general, .shelf, .catalog, .about: []
             case .images: [.png, .jpeg, .heic]
             case .text: [.text]
             case .web: [.web]
@@ -225,6 +227,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             showCatalog()
         } else if page == .shelf {
             showShelf()
+        } else if page == .about {
+            showAbout()
         } else {
             showGeneral()
         }

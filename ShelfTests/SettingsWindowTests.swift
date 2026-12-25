@@ -315,6 +315,44 @@ final class SettingsWindowTests {
         window.close()
     }
 
+    @Test func menuShowsTheVersionAndTheLicensesAndOpensThePages() throws {
+        let others = NSApp.windows
+        let controller = StatusItemController(
+            preferences: Preferences(defaults: defaults.defaults), shelfHotKey: GlobalHotKey(id: 1), keyboardHotKey: GlobalHotKey(id: 2),
+            shelf: shelf, updater: AppUpdater(termination: AppTermination()))
+        var opened: [String] = []
+        controller.openPage = { opened.append($0.absoluteString) }
+        func choose(_ title: String) throws {
+            let index = controller.menu.indexOfItem(withTitle: title)
+            try #require(index >= 0, "Missing item \(title)")
+            controller.menu.performActionForItem(at: index)
+        }
+        try choose("Okineko について")
+        let window = try #require(NSApp.windows.first { $0.title == "Okineko 設定" && $0.isVisible && !others.contains($0) })
+        defer { window.close() }
+        #expect(window.isKeyWindow)
+        let root = try #require(window.contentView)
+        root.layoutSubtreeIfNeeded()
+        let info = try #require(Bundle.main.infoDictionary)
+        let version = try "\(#require(info["CFBundleShortVersionString"]))（ビルド \(#require(info["CFBundleVersion"]))）"
+        #expect(root.descendants.contains { ($0 as? NSTextField)?.stringValue == version })
+        let licenses = root.descendants.compactMap { $0 as? NSTextView }
+        #expect(licenses.map { $0.string.components(separatedBy: "\n").first { $0.hasPrefix("Copyright") } }
+            == ["Copyright (c) 2026 keimvm", "Copyright (c) 2006-2013 Andy Matuschak."])
+        for case let view? in licenses.map(\.enclosingScrollView) + [root.descendants.last { $0 is SettingsButton }] {
+            #expect(root.bounds.contains(view.convert(view.bounds, to: root)))
+        }
+
+        try choose("設定…")
+        #expect(window.isVisible && !root.descendants.contains { $0 is NSTextView })
+        #expect(root.descendants.contains { $0.accessibilityLabel() == "表示モード" })
+        #expect(opened.isEmpty)
+        try choose("使い方")
+        try choose("不具合を報告…")
+        #expect(opened == ["https://github.com/keimvm/shelf-app#readme",
+                           "https://github.com/keimvm/shelf-app/issues/new?template=bug_report.yml"])
+    }
+
     @Test func settingsReopenAndControlAnExistingSelection() throws {
         let file = try files.storage.write(Data("テキスト".utf8), named: "Note.txt")
         shelf.current.shelf.append([.generated(file, .text)])

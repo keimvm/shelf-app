@@ -50,6 +50,7 @@ diff "$work/expected.plist" "$work/actual.plist" >&2 ||
     fail "アプリの権限が Shelf/Resources/Shelf.entitlements と異なります。"
 
 [ -s "$copy/Contents/Resources/Sparkle-LICENSE.txt" ] || fail "Sparkle のライセンスがありません。"
+cmp -s LICENSE "$copy/Contents/Resources/Okineko-LICENSE.txt" || fail "Okineko のライセンスが LICENSE と異なります。"
 sparkle=Contents/Frameworks/Sparkle.framework
 resolved=Shelf.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 [ "$(plutil -extract CFBundleShortVersionString raw "$copy/$sparkle/Resources/Info.plist")" = \
