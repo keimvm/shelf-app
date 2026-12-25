@@ -211,6 +211,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
         pocket.onPress = { [weak self] in self?.onPocketPress?() }
         pocket.onUndo = { [weak cat] in cat?.undoRemoval() }
+        pocket.onHide = { [weak self] in self?.onHide?() }
         pocket.papers.onDragOut = { [weak self] event in
             guard let self else { return }
             beginDragOut(shelf.items.map(\.id), scope: .all, from: pocket, event: event)
@@ -789,8 +790,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     /// Marks what is under the pointer as such, and nothing else.
     private func updateHover() {
         guard let window = view.window, let superview = view.superview else { return }
-        let location = window.convertPoint(fromScreen: pointer())
-        defer { pointed = view.hitTest(superview.convert(location, from: nil)) as? any PointedView }
+        let pointer = pointer()
+        let location = window.convertPoint(fromScreen: pointer)
+        // The cat is in front of the shelf.
+        let onCat = pocket.updateHover(at: pointer)
+        defer { pointed = (onCat ?? view.hitTest(superview.convert(location, from: nil))) as? any PointedView }
         let point = collectionView.convert(location, from: nil)
         let hovered = strip.interactiveCardArea.contains(point) ? collectionView.indexPathForItem(at: point) : nil
         for indexPath in collectionView.indexPathsForVisibleItems() {

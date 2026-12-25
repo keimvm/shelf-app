@@ -23,6 +23,7 @@ final class PocketView: DropTargetView {
     /// Called when the cat is clicked.
     var onPress: (() -> Void)?
     var onUndo: (() -> Void)?
+    var onHide: (() -> Void)?
 
     let face: CatFaceView
     /// The papers. A drag from here takes everything that can be handed over (F6).
@@ -33,6 +34,10 @@ final class PocketView: DropTargetView {
     private let symbol = settingsIcon("checkmark.circle.fill", color: .shelfSuccess, size: 11)
     private let progress = ProgressMark()
     private(set) lazy var undoButton = ShelfButton("", symbol: "arrow.uturn.backward", radius: 14, target: self, action: #selector(undo(_:)))
+    /// Puts the cats away. As the × of a card, it is only there while the pointer is.
+    private(set) lazy var hideButton = ShelfButton("", symbol: "minus", radius: Self.hideButtonSize / 2, style: .card,
+                                                   target: self, action: #selector(hide(_:)))
+    private static let hideButtonSize: CGFloat = 23
     private var dismissal: Task<Void, Never>?
     private var confirmation = ""
     private var reception = ""
@@ -65,6 +70,12 @@ final class PocketView: DropTargetView {
             updateLabel()
         }
     }
+
+    /// The pointer is over the cat.
+    var isHovered = false { didSet { if isHovered != oldValue { updateParts() } } }
+
+    /// Other cats look out on the left, where the button would cover them.
+    var hidesOnRight = false { didSet { if hidesOnRight != oldValue { placeHideButton() } } }
 
     init(coat: Coat = .kuro, isSmall: Bool = false) {
         self.isSmall = isSmall
@@ -100,6 +111,12 @@ final class PocketView: DropTargetView {
                 part.centerYAnchor.constraint(equalTo: bottomAnchor, constant: isSmall ? -13 : -22),
                 part.widthAnchor.constraint(lessThanOrEqualToConstant: size.width),
             ])
+        }
+        if !isSmall {
+            hideButton.toolTip = "隠す（項目は残ります）"
+            hideButton.setAccessibilityLabel("隠す")
+            addSubview(hideButton)
+            placeHideButton()
         }
         papers.onMenu = { [weak self] in self?.menu }
         updateParts()
@@ -200,10 +217,19 @@ final class PocketView: DropTargetView {
         symbol.isHidden = confirmation.isEmpty
         progress.isHidden = !confirmation.isEmpty
         undoButton.isHidden = isOpen || undoCount == 0 || !message.isHidden
+        // The open shelf has a button of its own.
+        if !isSmall { hideButton.isHidden = isOpen || !isHovered }
         face.showsBell = message.isHidden && undoButton.isHidden && (!isBehind || face.hasProblem)
     }
 
+    /// Beside the jaw, above what is told in the place of the bell.
+    private func placeHideButton() {
+        let size = Self.hideButtonSize
+        hideButton.frame = NSRect(x: center.x + (hidesOnRight ? 56 : -56) - size / 2, y: 45 - size / 2, width: size, height: size)
+    }
+
     @objc private func undo(_ sender: NSButton) { onUndo?() }
+    @objc private func hide(_ sender: NSButton) { onHide?() }
 
     private func updateLabel() {
         let count = face.count
@@ -230,6 +256,18 @@ final class PocketView: DropTargetView {
     func cancelPress() {
         papers.cancelPress()
         face.cancelPress()
+    }
+
+    /// Finds out whether the pointer, at `point` on the screen, is over the cat, and returns what is under it there.
+    func updateHover(at point: CGPoint) -> NSView? {
+        guard let window, window.isVisible, let superview else {
+            isHovered = false
+            return nil
+        }
+        let place = superview.convert(window.convertPoint(fromScreen: point), from: nil)
+        // The whole view, as the way to the button can lead over a transparent part.
+        isHovered = frame.contains(place)
+        return hitTest(place)
     }
 
     // MARK: Motion
