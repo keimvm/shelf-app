@@ -10,6 +10,8 @@ struct CatSpot {
 extension ShelfController {
     /// How far the pointer can go from the cats that sit side by side before they go behind the one in use.
     private static let nearness: CGFloat = 80
+    /// How long they stay after that.
+    private static let patience: TimeInterval = 0.8
 
     // MARK: The row
 
@@ -192,7 +194,7 @@ extension ShelfController {
     /// The picture of a cat that is not in use.
     func small(of cat: Cat) -> PocketView {
         if let small = views[cat.id]?.small { return small }
-        let small = PocketView(coat: cat.coat, isSmall: true)
+        let small = PocketView(coat: cat.coat, isSmall: true, clock: clock)
         small.dragHint = cat.isWorkspace ? "箱へドラッグすると休む" : ""
         small.show(cat.status)
         small.onPress = { [weak self, weak cat] in if let cat { self?.use(cat) } }
@@ -245,17 +247,17 @@ extension ShelfController {
     /// The cats go back behind the one in use when the pointer has turned away. Looking at the place of the pointer now and
     /// then needs no permission, and it ends with the row.
     private func watchPointer() {
-        lastNear = ProcessInfo.processInfo.systemUptime
-        guard watch == nil else { return }
-        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.lookForPointer() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        watch = timer
+        lastNear = clock.now()
+        if watch == nil { watchFurther() }
     }
 
-    func lookForPointer(at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
-        guard case .spread = company, let pocketPanel else { return watch = nil }
+    private func watchFurther() {
+        watch = clock.after(0.2) { [weak self] in self?.lookForPointer() }
+    }
+
+    private func lookForPointer() {
+        watch = nil
+        guard case .spread = company, let pocketPanel else { return }
         let cat = pocketPanel.frame
         let zone = CGRect(x: cat.midX + row.left, y: cat.minY, width: row.right - row.left, height: cat.height)
             .insetBy(dx: -Self.nearness, dy: -Self.nearness)
@@ -263,10 +265,11 @@ extension ShelfController {
             // The menu of a cat is open.
             || RunLoop.main.currentMode == .eventTracking
         if isBusy || zone.contains(pointer()) {
-            lastNear = time
-        } else if time - lastNear >= waits.row {
-            stackCompany()
+            lastNear = clock.now()
+        } else if clock.now() - lastNear >= Self.patience {
+            return stackCompany()
         }
+        watchFurther()
     }
 
     // MARK: Sorting (F35)
@@ -280,13 +283,16 @@ extension ShelfController {
     func didReceive(on cat: Cat) {
         isForDrag = false
         guard case .spread = company else { return }
-        delivery = Task { [weak self, weak cat, waits] in
-            while let cat, cat.reader.pendingFileCount > 0 {
-                try? await Task.sleep(for: .milliseconds(200))
-                if Task.isCancelled { return }
-            }
-            try? await Task.sleep(for: .seconds(waits.delivered))
-            guard !Task.isCancelled, let self else { return }
+        showDelivery(on: cat)
+    }
+
+    private func showDelivery(on cat: Cat?) {
+        if let cat, cat.reader.pendingFileCount > 0 {
+            delivery = clock.after(0.2) { [weak self, weak cat] in self?.showDelivery(on: cat) }
+            return
+        }
+        delivery = clock.after(MainClock.confirmation) { [weak self] in
+            guard let self else { return }
             delivery = nil
             if case .spread = company, cameForDrag, hasNothingToShow { hide() }
         }

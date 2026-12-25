@@ -35,7 +35,7 @@ final class GlobalDragMonitor {
     private let sensitivity: () -> ShakeSensitivity
     private let dragChangeCount: () -> Int
     private let log = DiagnosticLog("drag")
-    private var monitors: [Any] = []
+    private(set) var monitors: [Any] = []
     private var press: (source: Source, detector: ShakeDetector)?
 
     init(sensitivity: @escaping () -> ShakeSensitivity, dragChangeCount: (() -> Int)? = nil) {

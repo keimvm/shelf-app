@@ -9,8 +9,9 @@ final class Cat {
     let workbench: Workbench
     let handedOut: HandedOutFiles
     var storage: TemporaryStorage { reader.storage }
-    nonisolated static let defaultUndoInterval: TimeInterval = 30
-    private let undoInterval: TimeInterval
+    /// How long the last removal can be undone. Its generated files stay until then (F14).
+    static let undoInterval: TimeInterval = 30
+    let clock: MainClock
     private let log = DiagnosticLog("shelf")
 
     /// Nil for what is at hand. A sleeping workspace keeps its record, undo deadline and file protection.
@@ -31,15 +32,14 @@ final class Cat {
     }
     var onChange: ((Change) -> Void)?
 
-    init(_ workspace: Workspace? = nil, storage: TemporaryStorage, grace: TimeInterval = HandedOutFiles.grace,
-         undo: TimeInterval = Cat.defaultUndoInterval) {
+    init(_ workspace: Workspace? = nil, storage: TemporaryStorage, clock: MainClock = MainClock()) {
         self.workspace = workspace
+        self.clock = clock
         id = workspace?.id ?? UUID()
         shelf = Shelf(followsSaves: workspace != nil)
         reader = InboundReader(storage: storage)
         workbench = Workbench(shelf: shelf)
-        handedOut = HandedOutFiles(storage: storage, grace: grace)
-        undoInterval = undo
+        handedOut = HandedOutFiles(storage: storage, clock: clock)
         shelf.onChange = { [weak self] in
             guard let self else { return }
             workbench.refresh()
@@ -142,7 +142,7 @@ final class Cat {
         removal = next
         failure = nil
         onChange?(.removed)
-        DispatchQueue.main.asyncAfter(deadline: .now() + undoInterval) { [weak self, weak next] in
+        clock.after(Self.undoInterval) { [weak self, weak next] in
             if let next, self?.removal === next { self?.finishRemoval() }
         }
     }
@@ -171,8 +171,8 @@ final class Cat {
     // MARK: Until the next start of the app (F34)
 
     /// Brings back a workspace from an earlier run. Its originals are looked for meanwhile.
-    convenience init(_ entry: WorkspaceStore.Entry, storage: TemporaryStorage, grace: TimeInterval, undo: TimeInterval = Cat.defaultUndoInterval) {
-        self.init(entry.workspace, storage: storage, grace: grace, undo: undo)
+    convenience init(_ entry: WorkspaceStore.Entry, storage: TemporaryStorage, clock: MainClock = MainClock()) {
+        self.init(entry.workspace, storage: storage, clock: clock)
         sleepingItems = entry.items
         if entry.workspace.restingSince == nil { wake() }
     }

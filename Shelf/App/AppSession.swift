@@ -11,16 +11,18 @@ struct AppSession {
     let dragMonitor: GlobalDragMonitor
 
     static func start(storage: TemporaryStorage, termination: AppTermination, clipboard: @escaping () -> any ShelfClipboard,
-                      preferences: Preferences = Preferences(), dragChangeCount: (() -> Int)? = nil) -> Self {
+                      preferences: Preferences = Preferences(), store: WorkspaceStore? = makeWorkspaceStore(),
+                      clock: MainClock = MainClock(), makeHotKey: (UInt32) -> GlobalHotKey = { GlobalHotKey(id: $0) },
+                      dragChangeCount: (() -> Int)? = nil) -> Self {
         NSApp.appearance = preferences.appearance.value
-        let shelf = ShelfController(storage: storage, transfers: termination.transfers, store: makeWorkspaceStore(),
+        let shelf = ShelfController(storage: storage, transfers: termination.transfers, store: store, clock: clock,
                                     clipboard: clipboard)
         preferences.apply(to: shelf)
         let updater = AppUpdater(termination: termination)
-        let shelfHotKey = GlobalHotKey(id: 1)
+        let shelfHotKey = makeHotKey(1)
         shelfHotKey.onPress = { shelf.toggle(near: NSEvent.mouseLocation) }
         shelfHotKey.register(preferences.shelfHotKey)
-        let keyboardHotKey = GlobalHotKey(id: 2)
+        let keyboardHotKey = makeHotKey(2)
         keyboardHotKey.onPress = { shelf.toggleKeyboard(near: NSEvent.mouseLocation) }
         keyboardHotKey.register(preferences.keyboardHotKey)
 
@@ -43,7 +45,7 @@ struct AppSession {
     }
 
     /// Without a place for them the app works as it does for someone who has no workspaces.
-    private static func makeWorkspaceStore() -> WorkspaceStore? {
+    static func makeWorkspaceStore() -> WorkspaceStore? {
         do {
             return try WorkspaceStore()
         } catch {

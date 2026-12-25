@@ -67,8 +67,6 @@ return app""")
         copy("Commands.swift", "Remote.swift")
         start("Remote.start(app.shelf, app.menu, app.shelfHotKey)", arguments=", preferences: preferences",
               setup="let preferences = Preferences()\nRemote.prepare(preferences)\n")
-        replace(MENU, "private let statusItem = ", "let statusItem = ")
-        replace(MENU, "private var settings: ", "var settings: ")
     elif name == "keyboard":
         copy("Report.swift")
         start("Report.start(app.shelf, [app.shelfHotKey, app.keyboardHotKey])")
@@ -97,7 +95,7 @@ return app""")
             ("    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {\n", '        Report.drag("perform", sender, self)\n'))
     elif name == "logs":
         copy("Trial.swift")
-        shutil.copy(ROOT / "ShelfTests/DeferredPromiseReceiver.swift", shelf / "App")
+        shutil.copy(ROOT / "ShelfTests/Support/DeferredPromiseReceiver.swift", shelf / "App")
         start("Trial.start(app.shelf, app.dragMonitor)", arguments=", dragChangeCount: { Trial.dragChanges }")
         panels = "Windows" if (shelf / "Windows").is_dir() else "Shelf"
         for file in ("OverlayPanel.swift", "ShelfQuickLookPanel.swift"):
@@ -139,7 +137,7 @@ def check():
     check_group("--items")
     check_group("--drag")
     check_group("--cats", HERE / "workspaces/Workspaces.swift")
-    check_group("--cats", ROOT / "ShelfTests/DeferredPromiseReceiver.swift", HERE / "storage-failure/StorageFailure.swift")
+    check_group("--cats", ROOT / "ShelfTests/Support/DeferredPromiseReceiver.swift", HERE / "storage-failure/StorageFailure.swift")
     check_group("--shelf", HERE / "markdown/Panel.swift")
     for source in ("direct-drag/DirectDrag.swift", "direct-drag/Drop.swift", "originals/Probe.swift"):
         check_group("--comparison", HERE / source)

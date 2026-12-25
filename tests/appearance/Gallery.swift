@@ -196,7 +196,7 @@ final class Gallery: NSObject, NSApplicationDelegate {
     private func companions(_ company: Company, of sample: ShelfSample, beside cat: PocketPanel) throws -> CatRowPanel {
         let storage = TemporaryStorage(root: files.appendingPathComponent(UUID().uuidString, isDirectory: true))
         let cats = try zip(["会社案内のパンフレット", "見積", "撮影", "写真"], [Coat.chatora, .mike, .hachiware, .shiro]).map { name, coat in
-            let cat = Cat(Workspace(name: name, coat: coat), storage: storage, grace: 0)
+            let cat = Cat(Workspace(name: name, coat: coat), storage: storage)
             let small = PocketView(coat: coat, isSmall: true)
             cat.shelf.append([.generated(try storage.write(Data("\(name)の本文".utf8), named: "\(name).txt"), .text)])
             small.show(cat.status)

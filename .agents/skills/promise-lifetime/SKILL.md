@@ -15,14 +15,14 @@ description: Okineko の File Promise で2件を受信するとき、片方の�
 scripts/test.sh promises
 ```
 
-macOS と Xcode が必要。確認環境は macOS 27.3、Xcode 27.3（27C47）、Apple Swift 6.4.4、Swift 6 モード。[check.sh](scripts/check.sh) が製品の Swift ソース、[模擬受信オブジェクト](../../../ShelfTests/DeferredPromiseReceiver.swift)、[検証コード](scripts/PromiseLifetime.swift) を一緒にコンパイルする。入力が同じなら `build/promise-lifetime/` の実行ファイルを再利用する。毎回、各操作列を独立した一時ディレクトリで実行する。アプリの起動や実データは不要。
+macOS と Xcode が必要。確認環境は macOS 27.3、Xcode 27.3（27C47）、Apple Swift 6.4.4、Swift 6 モード。[check.sh](scripts/check.sh) が製品の Swift ソース、[模擬受信オブジェクト](../../../ShelfTests/Support/DeferredPromiseReceiver.swift)、[検証コード](scripts/PromiseLifetime.swift) を一緒にコンパイルする。入力が同じなら `build/promise-lifetime/` の実行ファイルを再利用する。毎回、各操作列を独立した一時ディレクトリで実行する。アプリの起動や実データは不要。
 
 ## 検証の範囲
 
 - 空のシェルフに A・B の2件を一度にドロップする。受信オブジェクトが1個で2件を扱う場合と、2個で1件ずつ扱う場合を調べる。
 - 各ファイルは「書き込み→成功」「書き込み→失敗」「書き込まず失敗」のいずれか。両方の結果が確定するまで、これらの全順序を列挙する。成功した項目があれば、個別に外す・空にする操作も選べる。外した後は、取り消しと取り消し期限の到来をそれぞれ 1 回まで挟む。操作なしを含め各218通り、計436通り。
 - 書き込みの前後、メインアクターでの通知処理の前後、同期的な削除の前後に操作を挟める。各操作後に、受信待ちの保存先がディレクトリとして存在すること、保護対象と取り消せるファイルの内容、一覧の順序、取り消せなくなったファイルが消えたことを確認する。失敗通知の URL は未規定なので受信フォルダを渡す。
-- 提供元は `ShelfTests/FilePromiseTests.swift` と共通の `DeferredPromiseReceiver` で制御する。実アプリ間のドラッグ、OS の通知順の保証、操作途中の並行 I/O、複数ドロップ、同名ファイル、3件以上、取り消しと取り出し後のタイマー自体、終了時の掃除は範囲外。期限の到来は `finishRemoval` の呼び出しで再現する。
+- 提供元は `ShelfTests/Items/FilePromiseTests.swift` と共通の `DeferredPromiseReceiver` で制御する。実アプリ間のドラッグ、OS の通知順の保証、操作途中の並行 I/O、複数ドロップ、同名ファイル、3件以上、取り消しと取り出し後のタイマー自体、終了時の掃除は範囲外。期限の到来は `finishRemoval` の呼び出しで再現する。
 
 ## 結果の読み方
 
@@ -30,7 +30,7 @@ macOS と Xcode が必要。確認環境は macOS 27.3、Xcode 27.3（27C47）�
 - 失敗が1件以上なら終了値 1。各行は最初に条件を破るまでの操作。異なる操作列が同じ途中経過で失敗する場合は1行にまとめる。出力の順に、呼び出し元からその操作が可能か、受信先やファイルをどこで消したかを追う。
 - `Check incomplete`（終了値 2）、ビルド失敗、結果が出ない場合は未検証。受信登録、通知ごとの待ち件数、一覧、実行環境を確認し、検証側の前提が変わったのか製品の挙動が変わったのかを切り分ける。
 
-修正前は24通りで失敗した。たとえば A が届き、B が書き込む前に A を外すと、`discard` が空の受信フォルダも消していた。取り消しの期限が来たら A のファイルを消し、B の受信先は残すのが正しい。ドロップ間の独立性と受信終了後の掃除は `ShelfTests/FilePromiseTests.swift` でも確認する。
+修正前は24通りで失敗した。たとえば A が届き、B が書き込む前に A を外すと、`discard` が空の受信フォルダも消していた。取り消しの期限が来たら A のファイルを消し、B の受信先は残すのが正しい。ドロップ間の独立性と受信終了後の掃除は `ShelfTests/Items/FilePromiseTests.swift` でも確認する。
 
 ## 変更に追従する
 
