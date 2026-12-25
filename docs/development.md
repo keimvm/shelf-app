@@ -138,11 +138,16 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 3. 再び **アップデートを確認…** を選び、今度は再起動します。起動後に手動で確認し、1.0.2 が最新版と表示されたら検証版を終了します。
 4. ターミナルで Control+C を押します。スクリプトが配信を止め、更新先の署名を検証し、配信した新版と内容を比較します。
 
-## リリース公開時の自動検査
+## 公開前の自動検査
 
-[CI](../.github/workflows/ci.yml) は、GitHub Release を[公開したとき](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)だけ、対象タグのコミットで次の 2 つを実行します。プレリリースの公開も対象です。プルリクエストの作成・更新・マージ、ブランチやタグへの push だけでは実行しません。
+[CI](../.github/workflows/ci.yml) は[手動で起動したとき](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)だけ、指定したブランチの先頭のコミットで次の 2 つを実行します。プルリクエストの作成・更新・マージ、push、GitHub Release の公開では実行しません。
 
-**CI は公開後に動きます。** 公開前には手元で[全件テスト](#テストする)と [DMG の検査](#配布用-dmg-を確認する)を済ませてください。CI で検査する DMG は同じソースから作った確認用で、公開した添付ファイルの署名や公証は別途確認します。
+```sh
+gh workflow run ci.yml --ref main
+gh run list --workflow ci.yml --limit 1
+```
+
+**公開するコミットで CI を成功させてから公開します。** [配布スクリプト](../scripts/release.sh)は、HEAD と同じコミットで最後に起動した CI が成功していなければ停止します。同じコミットを検査し直すことになるため、公開後には動かしません。CI で検査する DMG は同じソースから作った確認用で、公開した添付ファイルの署名や公証は別途確認します。
 
 | チェック名 | 内容 | 失敗したとき |
 |---|---|---|
@@ -165,7 +170,7 @@ macOS 27 と Xcode 27.3 のランナー（`xcode-27`）を使います。Xcode �
 | macOS 26 での起動と操作。ランナーは macOS 27 だけです | [検証記録 §61](verification.md#61-対応環境を絞る882026-12-25) の未確認の項目 |
 | 応答時間とメモリ。仮想マシンの値は実機と比べられません | [性能の計測](../tests/performance/README.md) |
 
-この 2 件を `main` の必須チェックに設定すると、プルリクエストに結果が届かずマージできなくなります。リリース公開時だけ実行する間は必須チェックに含めません。
+この 2 件を `main` の必須チェックに設定すると、プルリクエストに結果が届かずマージできなくなります。手動で実行する間は必須チェックに含めません。
 
 ## アイコンを再生成する
 
@@ -227,11 +232,11 @@ tools=build/DerivedData.noindex/SourcePackages/artifacts/sparkle/Sparkle/bin
 
 1. Xcode の Shelf ターゲットで **Version**（`MARKETING_VERSION`）を次のリリース番号に、**Build**（`CURRENT_PROJECT_VERSION`）を前回より大きい整数にします。アプリは Build で新旧を比較します。[受け入れ基準](PRD.md#10-受け入れ基準)、`scripts/test.sh`、[DMG の検査と表示・コピー](#配布用-dmg-を確認する)を確認します。
 2. 配布内容に合わせて[インストール案内](install.md)と[開発版の操作例](tools.md)を更新します。[プライバシーの説明](privacy.md)は、配布するコード、Entitlements、`Info.plist`、Sparkle の版と[照合し](verification.md#54-公開用のプライバシー説明と配布版の照合952026-12-24)、未配布の変更があれば本文に反映し、版と確認日を改めます。変更をコミットして `origin` に push します。GitHub CLI（`gh`）で公開先に認証します。
-3. 正式版は[公証の準備](#正式版の署名と公証を準備する)を済ませ、`scripts/release.sh` を実行します。0.x の試用版を未公証で配布するときだけ `scripts/release.sh --publish-ad-hoc` を使います。
-4. 公開された `Okineko.dmg` と[最新の更新情報](https://github.com/keimvm/shelf-app/releases/latest/download/appcast.xml)を確認します。[README](../README.md) のリンク、インストール手順、アイコン、更新方法を新しい配布版に合わせます。
-5. [GitHub Actions](https://github.com/keimvm/shelf-app/actions/workflows/ci.yml) で公開したタグの[自動検査](#リリース公開時の自動検査)が 2 件とも成功したことを確認します。
+3. 公開するコミットで[自動検査](#公開前の自動検査)を実行し、2 件とも成功するまで待ちます。その後にコミットを追加したら、新しいコミットで実行し直します。
+4. 自動検査に通ったコミットを手元でチェックアウトします。正式版は[公証の準備](#正式版の署名と公証を準備する)を済ませ、`scripts/release.sh` を実行します。0.x の試用版を未公証で配布するときだけ `scripts/release.sh --publish-ad-hoc` を使います。
+5. 公開された `Okineko.dmg` と[最新の更新情報](https://github.com/keimvm/shelf-app/releases/latest/download/appcast.xml)を確認します。[README](../README.md) のリンク、インストール手順、アイコン、更新方法を新しい配布版に合わせます。
 
-[配布スクリプト](../scripts/release.sh)は、未コミットの変更、未 push の HEAD、使用済みのバージョン、署名鍵の不一致、前回の更新情報の署名エラーを検出すると停止します。DMG を作り直し、その DMG と `appcast.xml` に署名して検証します。両方を HEAD の `v<MARKETING_VERSION>` に添付し、最新リリースに設定します。手元の `build/Okineko.dmg` はアップロードしません。
+[配布スクリプト](../scripts/release.sh)は、未コミットの変更、未 push の HEAD、CI が成功していないコミット、使用済みのバージョン、署名鍵の不一致、前回の更新情報の署名エラーを検出すると停止します。DMG を作り直し、その DMG と `appcast.xml` に署名して検証します。両方を HEAD の `v<MARKETING_VERSION>` に添付し、最新リリースに設定します。手元の `build/Okineko.dmg` はアップロードしません。
 
 署名付きの更新情報は [Okineko v0.3.0](https://github.com/keimvm/shelf-app/releases/tag/v0.3.0)（ビルド 2）から配布しています。以降の公開には前版の署名付き `appcast.xml` が必要です。Shelf v0.2.0 の利用者には、[原本の取り違えと手動更新の案内](install.md)を旧 ZIP のリリースページ冒頭にも掲載してください。修正を含む最新の DMG を使い、旧名での修正版 ZIP は配布しません。
 

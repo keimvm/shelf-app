@@ -1,6 +1,7 @@
 #!/bin/sh
 # Publishes Okineko.dmg and its signed Sparkle feed, notarized by default.
 # --dry-run builds an ad hoc copy locally. --publish-ad-hoc publishes an ad hoc build.
+# Publishing requires a successful CI run on HEAD.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -23,6 +24,7 @@ if [ "$mode" = notarized ]; then
 fi
 
 if [ "$mode" != local ]; then
+    repo=keimvm/shelf-app
     commit=$(git rev-parse HEAD)
     if [ -n "$(git status --porcelain)" ]; then
         echo "未コミットの変更があります。コミットしてから実行してください。" >&2
@@ -31,6 +33,22 @@ if [ "$mode" != local ]; then
     git fetch --quiet origin
     if [ -z "$(git branch -r --contains "$commit")" ]; then
         echo "HEAD が GitHub に push されていません。git push してから実行してください。" >&2
+        exit 1
+    fi
+    # Newest run first. Until a run completes, it has no conclusion.
+    ci=$(gh run list --repo "$repo" --workflow ci.yml --event workflow_dispatch --commit "$commit" --limit 1 \
+        --json status,conclusion,url \
+        --jq '.[] | (if .status == "completed" then .conclusion else "running" end) + " " + .url')
+    case "$ci" in
+        "success "*) reason= ;;
+        "") reason="実行されていません。gh workflow run ci.yml --ref <ブランチ> で実行し、" ;;
+        "running "*) reason="まだ終わっていません。" ;;
+        "cancelled "*) reason="取り消されました。もう一度実行し、" ;;
+        *) reason="成功していません（${ci%% *}）。原因を確かめ、" ;;
+    esac
+    if [ -n "$reason" ]; then
+        echo "HEAD（$(git rev-parse --short HEAD)）の CI が${reason}成功してから公開してください。" >&2
+        if [ -n "$ci" ]; then echo "${ci#* }" >&2; fi
         exit 1
     fi
 fi
@@ -44,7 +62,6 @@ if [ "$mode" = ad-hoc ] && [ "${version%%.*}" != 0 ]; then
     exit 1
 fi
 if [ "$mode" != local ]; then
-    repo=keimvm/shelf-app
     releases="https://github.com/$repo/releases"
     tools=build/DerivedData.noindex/SourcePackages/artifacts/sparkle/Sparkle/bin
     account=dev.keimvm.Shelf

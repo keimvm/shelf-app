@@ -115,4 +115,4 @@ Release 版に[計測コード](Measurement.swift)を加えたコピーを `buil
 3. 動画・PDF や ZIP の `stall` が大きければ、ボタン操作やドロップから描画までの同期処理と、完了待ち中のイベントループの遅れを切り分ける。`sample PID 5` の対象は専用の計測プロセスに限る。
 4. メモリの増加は、同じ巡のヒープと footprint、待機後の減少を比較する。専用プロセスで `heap -s --noContent PID` を前半と後半に採り、増えた型と個数を見る。footprint だけが増えたら `vmmap -summary PID` で `Malloc Large (empty)` も比べる。これらの調査中の時間は性能判定に使わない。`watch` 単独ではヒープや保持元を特定できない。
 
-`/usr/bin/python3 tests/performance/run.py check` は計測コードの型検査と[判定テスト](test_run.py)を実行する。GitHub Release 公開時の CI でも `scripts/test.sh` から同じ検査を実行する。仮想マシンの画面と負荷は実機と違うため、時間の合否には使わない。
+`/usr/bin/python3 tests/performance/run.py check` は計測コードの型検査と[判定テスト](test_run.py)を実行する。リリースの公開前に動かす CI でも `scripts/test.sh` から同じ検査を実行する。仮想マシンの画面と負荷は実機と違うため、時間の合否には使わない。
