@@ -367,6 +367,116 @@ def disks(work, built):
         detach(volume)
 
 
+def make_many(folder, count):
+    """Files that contain their name. For macOS their number does not count, but the length of the paths, here about 200."""
+    folder.mkdir()
+    width = 195 - len(str(folder))
+    files = [folder / (f"{index:04}-".ljust(width, "x") + ".txt") for index in range(count)]
+    for file in files:
+        file.write_text(file.name)
+    return files
+
+
+def names(files):
+    return [file.name for file in files]
+
+
+def everything(reply):
+    return all(card["available"] for card in reply["cards"])
+
+
+def many(work, built):
+    """Put, empty, move, hand out and undo more originals than macOS lets one process have access to at a time."""
+    def usable(reply):
+        return [card["name"] for card in reply["cards"] if card["available"]]
+
+    def arrived(files):
+        return {file.name: file.name.encode() for file in files}
+
+    def move(t, files, name):
+        """Rename the folder they are in, and wait until the shelf has found them all."""
+        files[0].parent.rename(work / name)
+        t.shelf("hover", limit=200)
+        t.settle(lambda reply: all(card["folder"] == name for card in reply["cards"]))
+
+    files = make_many(work / "rounds", 6000)
+    with Trial(work, built) as t:
+        read = []
+        for start in range(0, len(files), 200):
+            t.put(*files[start:start + 200])
+            t.settle(everything, limit=2)
+            read.append(sum(map(bool, t.shelf("contents")["contents"])))
+            t.shelf("clear")
+        check(read == [200] * 30, f"200 件を置いて空にする操作を 30 回: 読めた件数 {sorted(set(read))}")
+
+    files = make_many(work / "moved", 1000)
+    with Trial(work, built) as t:
+        t.put(*files)
+        reply = t.settle(everything)
+        check(usable(reply) == names(files), f"1,000 件を置く: 使える {len(usable(reply))} 件")
+        move(t, files, "moved-elsewhere")
+        read = t.shelf("contents")["contents"]
+        check(read == names(files), f"原本をすべて移動する: 読めた {sum(map(bool, read))} 件")
+        t.shelf("clear")
+        t.shelf("undo", limit=200)
+        t.settle(everything)
+        read = t.shelf("contents")["contents"]
+        check(read == names(files), f"外して元に戻す: 読めた {sum(map(bool, read))} 件")
+        begun = t.begin()
+        left = len(t.end()["cards"])
+        # The shelf has let go of the originals before anyone reads the drag.
+        got = t.receive() if begun else None
+        check(left == 0 and got == arrived(files), f"渡して外れた後に受け取り先が読む: {len(got or {})} 件")
+        check(len([text for text in t.boxed if text.endswith("=unreadable")]) == 0, "Sandbox 内の受け手も全件を読める")
+        # Renaming a folder above the originals is what macOS may go on counting.
+        for number in (2, 3):
+            files = make_many(work / f"moved{number}", 1000)
+            t.put(*files)
+            reply = t.settle(everything)
+            check(usable(reply) == names(files), f"続けて別の 1,000 件を置く: 使える {len(usable(reply))} 件")
+            move(t, files, f"moved{number}-elsewhere")
+            check(t.take() == arrived(files), "移動して渡す")
+
+    files = make_many(work / "limit", 2000)
+    with Trial(work, built) as t:
+        t.put(*files)
+        time.sleep(2)
+        reply = t.shelf("state")
+        fits = usable(reply)
+        rest = [file for file in files if file.name not in set(fits)]
+        shown = {card["problem"] for card in reply["cards"] if not card["available"]}
+        note(f"2,000 件を一度に置く: 使える {len(fits)} 件")
+        check(len(reply["cards"]) == 2000 and shown == {"読み取れません"}, f"使えない {len(rest)} 件は {shown} と表示して残る")
+        got = t.take()
+        reply = t.shelf("state")
+        check(got is not None and sorted(got) == fits and [card["name"] for card in reply["cards"]] == names(rest),
+              f"渡すと使えない {len(reply['cards'])} 件だけが残る")
+        t.put(*rest)
+        reply = t.settle(everything)
+        check(usable(reply) == names(rest), f"残りを置き直すと、同じカードで {len(usable(reply))} 件を使える")
+        move(t, rest, "limit-elsewhere")
+        check(t.take() == arrived(rest), "その後に原本を移動しても渡せる")
+
+
+def drags(work, built, by_hand):
+    """Drop more originals in a row than fit at a time, with drags that macOS carries."""
+    count = 700
+    with Trial(work, built) as t:
+        point = t.shelf("place")["point"]
+        time.sleep(1)
+        for number in (1, 2, 3):
+            files = make_many(work / f"{number} 回目", count)
+            if by_hand:
+                run("open", files[0].parent)
+                print(f"  {number} 回目: 開いた Finder のウインドウで ⌘A を押し、{count} 件をシェルフにドラッグしてください", flush=True)
+            else:
+                check(t.peer("drag", *point, *files, limit=30)["operation"] == "1", f"{number} 回目のドラッグ: コピーとして受け取った")
+            reply = t.settle(lambda reply: len(reply["cards"]) == count and everything(reply), limit=300 if by_hand else 20)
+            read = sorted(t.shelf("contents")["contents"])
+            check(read == names(files), f"{number} 回目のドラッグ: {len(reply['cards'])} 件を置き、{sum(map(bool, read))} 件を読めた")
+            t.shelf("clear")
+
+
 @contextmanager
 def server(work, files):
     """A WebDAV server and a way to mount it."""
@@ -538,13 +648,16 @@ def cloud(work, built, folder):
 
 
 def main():
-    trials = {"swaps": swaps, "disks": disks, "network": network}
+    trials = {"swaps": swaps, "many": many, "disks": disks, "network": network}
+    # Not without being asked, as the pointer moves.
+    on_request = {"drags": lambda work, built: drags(work, built, options.by_hand)}
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("trials", nargs="*", help="、".join(trials) + "。指定しなければすべて")
+    parser.add_argument("trials", nargs="*", help="、".join(trials) + "。指定しなければすべて。ポインタを動かす drags は、名前を付けたときだけ")
+    parser.add_argument("--by-hand", action="store_true", help="drags で、自動のドラッグの代わりに Finder から手でドラッグする")
     parser.add_argument("--against", metavar="REF", help="作業中のソースの代わりに、この版のシェルフを調べる")
     parser.add_argument("--icloud", metavar="FOLDER", type=Path, help="iCloud Drive に作る新しいフォルダ。終了時に消す")
     options = parser.parse_args()
-    unknown = set(options.trials) - set(trials)
+    unknown = set(options.trials) - set(trials) - set(on_request)
     if unknown:
         parser.error(f"{'、'.join(unknown)} はありません")
     if options.icloud and options.icloud.exists():
@@ -555,7 +668,7 @@ def main():
         built = build(work, options.against)
         for name in options.trials or ([] if options.icloud else trials):
             print(f"== {name}", flush=True)
-            trials[name](work, built)
+            (trials | on_request)[name](work, built)
         if options.icloud:
             print("== icloud", flush=True)
             cloud(work, built, options.icloud)
