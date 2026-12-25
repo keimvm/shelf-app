@@ -38,6 +38,11 @@ func coordinatedWrite(
     }.value
 }
 
+/// How many cards follow the saves of the file.
+func presenterCount(at url: URL) -> Int {
+    NSFileCoordinator.filePresenters.count { $0.presentedItemURL == url }
+}
+
 /// Settings of one test. They stay in memory, as macOS leaves an empty file for every domain, even a removed one.
 final class TestDefaults: UserDefaults, @unchecked Sendable {
     private var values: [String: Any] = [:]

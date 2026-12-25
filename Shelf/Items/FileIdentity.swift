@@ -91,6 +91,14 @@ struct FileIdentity: Equatable, Sendable {
         isDirectory == other.isDirectory && created.isSame(as: other.created)
     }
 
+    /// The creation date as Foundation gives it, without its look at the extended attributes, which asks a server again.
+    ///
+    /// A safe save copies this rounded date, which can change some nanoseconds of the time itself (verification.md §57).
+    var creationDate: Date {
+        Date(timeIntervalSinceReferenceDate: Double(created.tv_sec) - Date.timeIntervalBetween1970AndReferenceDate
+             + Double(created.tv_nsec) / 1_000_000_000)
+    }
+
     /// Deletes a file or an empty folder, unless another one has taken its place.
     @discardableResult
     func remove(at url: URL) -> Bool {

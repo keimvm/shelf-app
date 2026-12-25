@@ -28,14 +28,17 @@ import Foundation
     /// How long an answer can hold up the main thread: a look at the whole shelf, and something the user asked for.
     private static let glance = DispatchTimeInterval.milliseconds(250)
     static let patience = DispatchTimeInterval.seconds(1)
+    private static let moment = DispatchTimeInterval.milliseconds(100)
 
     isolated deinit {
         releaseAccess()
     }
 
+    /// Trusts the last look at the file. Another one could wait for its server, and each save gets one of its own.
+    /// The app that opened the file can have its answer before the shelf does.
     func observeSaves(of reference: FileReference) {
-        guard openedDocuments[reference.id]?.presentedItemURL != reference.url,
-              items.contains(.file(reference)), reference.verifiedCreationDate != nil else { return }
+        guard openedDocuments[reference.id]?.presentedItemURL != reference.url, items.contains(.file(reference)),
+              reference.isAvailable || reference.problem == .unanswered, reference.identity?.isDirectory == false else { return }
         stopObserving(reference.id)
         let document = OpenedDocument(reference, on: self)
         openedDocuments[reference.id] = document
@@ -218,7 +221,9 @@ import Foundation
 
     /// Refreshes the files of `ids` and returns the items, in the order of the shelf, to read or hand out right away.
     func refreshedItems(_ ids: [ShelfItem.ID]) -> [ShelfItem] {
-        refresh(ids) { refreshed($0, by: .now() + Self.patience) }
+        // All looks share one wait. A disk of this Mac still gets a moment when a server has used it up.
+        let deadline = DispatchTime.now() + Self.patience
+        return refresh(ids) { refreshed($0, by: max(deadline, .now() + Self.moment)) }
     }
 
     /// One arrow press has one budget, including the check just before handing a URL to Quick Look.
@@ -389,6 +394,10 @@ private extension Shelf {
         nonisolated var presentedItemOperationQueue: OperationQueue { .main }
         private weak var shelf: Shelf?
         private let id: ShelfItem.ID
+        /// Where the file is looked at, as its server may not answer.
+        private let queue = VolumeQueues.makeQueue()
+        /// What was begun last. The next save can come before the file has been looked at.
+        private var step: Task<Void, Never>?
 
         init(_ reference: FileReference, on shelf: Shelf) {
             presentedItemURL = reference.url
@@ -398,28 +407,47 @@ private extension Shelf {
 
         nonisolated func relinquishPresentedItem(toWriter writer: @escaping @Sendable ((@Sendable () -> Void)?) -> Void) {
             MainActor.assumeIsolated {
-                guard let original = shelf?.items.first(where: { $0.id == id })?.original,
-                      original.url == presentedItemURL, let date = original.verifiedCreationDate else {
-                    stop()
-                    return writer(nil)
-                }
-                writer { [weak self] in
-                    MainActor.assumeIsolated { self?.reacquire(original, createdAt: date) }
+                then { [self] in
+                    // The app that saves waits for this, and for the same server.
+                    guard let original, await look({ original.isAtKnownLocation }) else {
+                        stop()
+                        return writer(nil)
+                    }
+                    writer { MainActor.assumeIsolated { self.then { await self.reacquire(original) } } }
                 }
             }
         }
 
-        private func reacquire(_ original: FileReference, createdAt date: Date) {
-            guard let shelf, shelf.openedDocuments[id] === self,
-                  let index = shelf.items.firstIndex(where: { $0.id == id }),
-                  shelf.items[index].identity == original.identity else { return }
-            guard let saved = original.afterCoordinatedWrite(createdAt: date) else {
-                stop()
-                return
-            }
+        private func reacquire(_ original: FileReference) async {
+            guard let before = self.original, before.identity == original.identity else { return }
+            let saved = await look { original.afterCoordinatedWrite() }
+            // The item can have been moved, taken off or found again by a refresh meanwhile.
+            guard let shelf, let now = self.original, now.identity == original.identity,
+                  let index = shelf.items.firstIndex(where: { $0.id == id }) else { return }
+            guard let saved else { return stop() }
             var current = shelf.items
             current[index] = .file(saved)
             _ = shelf.update(to: current)
+        }
+
+        /// The item as the shelf knows it, while it is where its saves are followed.
+        private var original: FileReference? {
+            guard let shelf, shelf.openedDocuments[id] === self,
+                  let original = shelf.items.first(where: { $0.id == id })?.original, original.url == presentedItemURL else { return nil }
+            return original
+        }
+
+        private func then(_ next: @escaping @MainActor () async -> Void) {
+            step = Task { [step] in
+                await step?.value
+                await next()
+            }
+        }
+
+        private func look<Seen: Sendable>(_ work: @escaping @Sendable () -> Seen) async -> Seen {
+            await withCheckedContinuation { answer in
+                queue.async { answer.resume(returning: work()) }
+            }
         }
 
         nonisolated func presentedItemDidMove(to newURL: URL) {

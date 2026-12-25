@@ -32,7 +32,7 @@ enum Probe {
         controller.motion.reducesMotion = { true }
         controller.show(near: area.center)
         controller.open()
-        viewController.openFile = { opened.append($0.path); return true }
+        record(&viewController.openFile)
         viewController.startDragging = { _, items, _, source in
             self.source = source
             outgoing.clearContents()
@@ -54,6 +54,23 @@ enum Probe {
         }
         app.run()
     }
+
+    /// Only the files of the `network` trial reach an app. Until §66 the shelf waited for the answer of `openFile`.
+    static func record(_ openFile: inout (URL) -> Bool) {
+        let open = openFile
+        openFile = { opened.append($0.path); return $0.pathExtension == openedType ? open($0) : true }
+    }
+
+    static func record(_ openFile: inout (URL, @escaping @MainActor (Bool) -> Void) -> Void) {
+        let open = openFile
+        openFile = { url, finish in
+            opened.append(url.path)
+            if url.pathExtension == openedType { open(url, finish) } else { finish(true) }
+        }
+    }
+
+    /// The type that run.py made for Opener.
+    static let openedType = Bundle.main.object(forInfoDictionaryKey: "OpenedType") as! String
 
     static func run(_ words: [String], _ watch: MainThreadWatch) {
         let between = watch.longestStall()
@@ -146,6 +163,9 @@ enum Probe {
             ($0 as? NSTextField)?.stringValue ?? ($0 as? NSTextView)?.string ?? ($0 as? NSButton)?.title
         }.filter { !$0.isEmpty }
         reply["preview"] = viewController.quickLookPanel?.item.name ?? ""
+        reply["read"] = NSPasteboard(name: .init(Bundle.main.bundleIdentifier! + ".Opener")).string(forType: .string) ?? ""
+        // How many originals the shelf follows the saves of.
+        reply["following"] = NSFileCoordinator.filePresenters.count
         watch.reset()
         print(String(decoding: try! JSONSerialization.data(withJSONObject: reply), as: UTF8.self))
     }
@@ -193,12 +213,15 @@ final class MainThreadWatch: @unchecked Sendable {
                 let start = ContinuousClock.now
                 let before = lock.withLock { commands }
                 let answered = DispatchSemaphore(value: 0)
-                DispatchQueue.main.async { answered.signal() }
+                // The next command can be right behind this in the queue, so the main thread notes the time itself.
+                DispatchQueue.main.async { [self] in
+                    let waited = ContinuousClock.now - start
+                    let ms = Double(waited.components.attoseconds) / 1e15 + Double(waited.components.seconds) * 1000
+                    // A request that waited for a command says nothing about the time after it.
+                    lock.withLock { if commands == before { longest = max(longest, ms) } }
+                    answered.signal()
+                }
                 answered.wait()
-                let waited = ContinuousClock.now - start
-                let ms = Double(waited.components.attoseconds) / 1e15 + Double(waited.components.seconds) * 1000
-                // A request that waited for a command says nothing about the time after it.
-                lock.withLock { if commands == before { longest = max(longest, ms) } }
                 Thread.sleep(forTimeInterval: 0.01)
             }
         }

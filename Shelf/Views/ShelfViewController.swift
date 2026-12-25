@@ -40,7 +40,16 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     /// What the menus have for a workspace.
     var workspaceMenuItems: () -> [NSMenuItem] = { [] }
     var onSizeChange: (() -> Void)?
-    var openFile: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    /// Tells later whether the file was opened. macOS waits for the server of the file, and for the app to start (verification.md §66).
+    var openFile: OpeningOriginals.Open = { url, finish in
+        let configuration = NSWorkspace.OpenConfiguration()
+        // The shelf says what to do about a file that no app opens.
+        configuration.promptsUserIfNeeded = false
+        NSWorkspace.shared.open(url, configuration: configuration) { app, _ in
+            let isOpen = app != nil
+            DispatchQueue.main.async { finish(isOpen) }
+        }
+    }
     var makeQuickLook: (ShelfItem, NSWindow) -> ShelfQuickLookPanel? = { ShelfQuickLookPanel(item: $0, near: $1) }
     /// Shows the menu of a card for the keys.
     var popUpMenu: (NSMenu, NSView) -> Void = { menu, card in
@@ -110,6 +119,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     var shelf: Shelf { cat.shelf }
     private let transfers: ResultTransfers
+    private let opening: OpeningOriginals
     /// Get the board only when the user pastes or copies.
     private let clipboard: () -> any ShelfClipboard
     /// The cat, which has a window of its own. It shows the same items while the shelf is folded.
@@ -180,10 +190,11 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         toolHeight.constant = min(tools.fittingSize.height, max(0, height - fixed))
     }
 
-    init(cat: Cat, transfers: ResultTransfers = ResultTransfers(), clipboard: @escaping () -> any ShelfClipboard,
-         dragSession: ShelfDragSession = ShelfDragSession()) {
+    init(cat: Cat, transfers: ResultTransfers = ResultTransfers(), opening: OpeningOriginals? = nil,
+         clipboard: @escaping () -> any ShelfClipboard, dragSession: ShelfDragSession = ShelfDragSession()) {
         self.cat = cat
         self.transfers = transfers
+        self.opening = opening ?? OpeningOriginals { [cat] }
         self.dragSession = dragSession
         self.clipboard = clipboard
         pocket = PocketView(coat: cat.coat, clock: cat.clock)
@@ -633,20 +644,20 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     /// Opens the original of a card with its app (F28). Files that Okineko made or received are left alone.
     func openOriginal(_ id: ShelfItem.ID) {
+        guard let original = shelf.items.first(where: { $0.id == id })?.original else { return }
+        // Another request would open it twice.
+        guard !opening.contains(original) else { return opening.showWait(for: original, on: cat) }
         let ids = selectedIDs
-        guard case .file = shelf.items.first(where: { $0.id == id }),
-              case .file(let reference) = shelf.refreshedItem(id: id), reference.isAvailable, reference.identity != nil,
+        guard case .file(let reference) = shelf.refreshedItem(id: id), reference.isAvailable, reference.identity != nil,
               selectedIDs == ids else { return }
         beginOperation()
-        guard openFile(reference.url) else {
-            cat.failure = ShelfNotice(failedToOpen: reference.url.lastPathComponent)
-            return
+        opening.open(reference, with: openFile, clock: cat.clock) { [weak self] in
+            guard let self else { return }
+            // The preview would float above the window that the app opens.
+            if let quickLookPanel, quickLookPanel.item.id == id { quickLookPanel.close() }
+            // An app that is in front already does not take the keys back by itself (verification.md §60).
+            (view.window as? ShelfPanel)?.releaseKeyboard()
         }
-        shelf.observeSaves(of: reference)
-        // The preview would float above the window that the app opens.
-        if let quickLookPanel, quickLookPanel.item.id == id { quickLookPanel.close() }
-        // An app that is in front already does not take the keys back by itself (verification.md §60).
-        (view.window as? ShelfPanel)?.releaseKeyboard()
     }
 
     func toggleQuickLook(_ id: ShelfItem.ID) {

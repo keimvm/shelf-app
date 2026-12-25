@@ -249,7 +249,7 @@ final class PocketTests: ShelfControllerFixture {
         let items = try add("1.txt", "2.txt")
         controller.unfold(near: point)
         var opened: [URL] = []
-        content.openFile = { opened.append($0); return true }
+        content.openFile = { opened.append($0); $1(true) }
         content.select(items[1].id, command: true)
         for index in [0, 1] {
             try content.cell(index).onSelect?(items[index].id, false)
@@ -267,7 +267,7 @@ final class PocketTests: ShelfControllerFixture {
         let panel = try #require(content.view.window)
         let card = try content.cell(0).view
         var opened: [URL] = []
-        content.openFile = { opened.append($0); return true }
+        content.openFile = { opened.append($0); $1(true) }
         let frame = panel.convertToScreen(card.convert(card.bounds, to: nil))
         let at = NSPoint(x: frame.midX, y: frame.maxY - 48)
         func target() -> NSView? {

@@ -340,6 +340,26 @@ import Testing
         #expect(try String(contentsOf: original, encoding: .utf8) == "OTHER")
     }
 
+    /// Each change calls for another look, and a slow server would take its time for every one.
+    @Test func looksAfterAChangeShareOneWait() throws {
+        let near = FileReference(url: try files.makeFile("near.txt"))
+        let far = FileReference(url: try files.makeFile("far.txt"))
+        shelf.append([.file(near), .file(far)])
+        var changes = 0
+        shelf.onChange = { changes += 1 }
+        shelf.volumeOf = { [volumes = shelf.volumes] reference in
+            guard reference.id == far.id else { return "near" }
+            _ = volumes.start(on: "far") { Thread.sleep(forTimeInterval: 0.9) }
+            return "far"
+        }
+        try FileManager.default.moveItem(at: far.url, to: far.url.deletingLastPathComponent().appendingPathComponent("moved.txt"))
+        let start = ContinuousClock.now
+        let found = shelf.refreshedItems([near.id, far.id])
+        // Two looks that both wait take 1.8 seconds.
+        #expect(ContinuousClock.now - start < .milliseconds(1400))
+        #expect(changes == 2 && found.map(\.problem) == [nil, .unanswered] && found[1].name == "moved.txt")
+    }
+
     @Test func takingOutAnotherItemAtTheOldPathKeepsTheTrashedOriginal() throws {
         let directory = try files.storage.directory()
         let trash = directory.appendingPathComponent(".Trash", isDirectory: true)
@@ -418,6 +438,21 @@ import Testing
         #expect(try String(contentsOf: latest.url, encoding: .utf8) == "SECOND")
     }
 
+    /// The second one asks for the file before the shelf has looked at what the first one left.
+    @Test func savesWithoutAPauseAreAllFollowed() async throws {
+        let original = FileReference(url: try files.makeFile("report.txt"))
+        shelf.append([.file(original)])
+        shelf.observeSaves(of: original)
+        let drafts = try (1...4).map { try files.makeFile("draft\($0).txt", contents: "\($0)") }
+        for draft in drafts {
+            try await coordinatedWrite(to: original.url) { _ = try FileManager.default.replaceItemAt($0, withItemAt: draft) }
+        }
+        try await waitUntil { shelf.items.first?.identity == FileIdentity(original.url) }
+        let saved = try #require(shelf.refreshedItem(id: original.id))
+        #expect(saved.isAvailable && presenterCount(at: original.url) == 1)
+        #expect(try String(contentsOf: saved.url, encoding: .utf8) == "4")
+    }
+
     @Test func aLaterWriteCannotAdoptAnUncoordinatedReplacement() async throws {
         let original = FileReference(url: try files.makeFile("report.txt"))
         shelf.append([.file(original)])
@@ -454,6 +489,25 @@ import Testing
         if move { #expect(try String(contentsOf: item.url, encoding: .utf8) == "ORIGINAL") }
     }
 
+    /// A safe save keeps the date as Foundation reads it. A file made less than a microsecond later is another one.
+    @Test func aCoordinatedReplacementNeedsExactlyTheSameCreationDate() async throws {
+        let original = FileReference(url: try files.makeFile("report.txt", contents: "ORIGINAL"))
+        let created = try #require(original.identity).creationDate
+        #expect(try original.url.resourceValues(forKeys: [.creationDateKey]).creationDate == created)
+        shelf.append([.file(original)])
+        shelf.observeSaves(of: original)
+        let seconds = created.timeIntervalSinceReferenceDate
+        let other = Date(timeIntervalSinceReferenceDate: seconds + 5 * seconds.ulp)
+        try await coordinatedWrite(to: original.url) { url in
+            try FileManager.default.removeItem(at: url)
+            try Data("OTHER".utf8).write(to: url)
+            try FileManager.default.setAttributes([.creationDate: other], ofItemAtPath: url.path)
+        }
+        try await waitUntil { presenterCount(at: original.url) == 0 }
+        #expect(FileIdentity(original.url)?.creationDate == other)
+        #expect(shelf.refreshedItem(id: original.id)?.isAvailable == false)
+    }
+
     @Test func deletionNoticeRejectsEvenAReplacementWithTheSameCreationDate() async throws {
         let original = FileReference(url: try files.makeFile("report.txt"))
         let replacement = try files.makeFile("other.txt", contents: "OTHER")
@@ -464,6 +518,25 @@ import Testing
         }
         #expect(presenterCount(at: original.url) == 0)
         #expect(shelf.refreshedItem(id: original.id)?.isAvailable == false)
+    }
+
+    /// The app can have the file while the shelf still waits for the server.
+    @Test func savesOfAnOriginalWithALateServerAreFollowed() async throws {
+        let original = FileReference(url: try files.makeFile("report.txt", contents: "FIRST"))
+        shelf.append([.file(original)])
+        let answered = DispatchSemaphore(value: 0)
+        let work = shelf.volumes.start(on: shelf.volumeOf(original)) { answered.wait() }
+        try #require(work != nil)
+        let late = try #require(shelf.refreshedItem(id: original.id)?.original)
+        shelf.observeSaves(of: late)
+        answered.signal()
+        #expect(late.problem == .unanswered && presenterCount(at: original.url) == 1)
+        try await waitUntil { shelf.items.first?.isAvailable == true }
+
+        let draft = try files.makeFile("draft.txt", contents: "SECOND")
+        try await coordinatedWrite(to: original.url) { _ = try FileManager.default.replaceItemAt($0, withItemAt: draft) }
+        try await waitUntil { shelf.items.first?.identity == FileIdentity(original.url) }
+        #expect(shelf.refreshedItem(id: original.id)?.isAvailable == true)
     }
 
     @Test func observesOnlyOpenedRegularFilesUntilRemoval() throws {
@@ -486,8 +559,4 @@ import Testing
         shelf.remove(shelf.items.map(\.id))
         #expect(presenterCount(at: last.url) == 0)
     }
-}
-
-private func presenterCount(at url: URL) -> Int {
-    NSFileCoordinator.filePresenters.count { $0.presentedItemURL == url }
 }

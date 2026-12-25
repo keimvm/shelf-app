@@ -252,7 +252,7 @@ final class ShelfKeyboardTests {
     @Test func aMarkScrolledOutByAnArrivalCannotOpenAnUnseenOriginal() throws {
         let ids = try add("A.txt", "B.txt", "C.txt", "D.txt")
         var opened: [String] = []
-        view.openFile = { opened.append($0.lastPathComponent); return true }
+        view.openFile = { opened.append($0.lastPathComponent); $1(true) }
         view.select(ids[3], command: true)
         view.startKeyboard()
         try #require(marked == [ids[0]])
@@ -266,7 +266,7 @@ final class ShelfKeyboardTests {
     @Test func onlyThePreviewCanOpenACardOutsideTheVisibleStrip() throws {
         let ids = try add("A.txt", "B.txt", "C.txt", "D.txt", "E.txt", "F.txt")
         var opened: [String] = []
-        view.openFile = { opened.append($0.lastPathComponent); return true }
+        view.openFile = { opened.append($0.lastPathComponent); $1(true) }
         view.startKeyboard()
         try press(kVK_RightArrow)
         try press(kVK_RightArrow)
@@ -287,7 +287,7 @@ final class ShelfKeyboardTests {
     @Test func theKeysStartFromTheCardInThePreview() throws {
         let ids = try add("1.txt", "2.txt", "3.txt", "4.txt")
         var opened: [String] = []
-        view.openFile = { opened.append($0.lastPathComponent); return true }
+        view.openFile = { opened.append($0.lastPathComponent); $1(true) }
         view.startKeyboard()
         try view.cell(2).onQuickLook?(ids[2])
         try press(kVK_ANSI_O, .command)
@@ -304,7 +304,7 @@ final class ShelfKeyboardTests {
     @Test func commandOOpensTheCardThatTheKeysAreAbout() throws {
         let ids = try add("1.txt", "note.text", "2.txt")
         var opened: [String] = []
-        view.openFile = { opened.append($0.lastPathComponent); return true }
+        view.openFile = { opened.append($0.lastPathComponent); $1(true) }
         view.startKeyboard()
         try press(kVK_ANSI_O, .command, repeating: true)
         try press(kVK_ANSI_O, [.command, .shift])
@@ -330,7 +330,7 @@ final class ShelfKeyboardTests {
     @Test func aFileThatDoesNotOpenStaysInThePreview() throws {
         let ids = try add("1.txt", "2.txt")
         let reason = "開けませんでした。右クリックで Finder に表示し、そこから開いてください"
-        view.openFile = { _ in false }
+        view.openFile = { $1(false) }
         view.startKeyboard()
         try press(kVK_Space)
         try press(kVK_ANSI_O, .command)
@@ -340,13 +340,36 @@ final class ShelfKeyboardTests {
         #expect(view.quickLookPanel?.item.id == ids[1] && !view.view.texts.contains(reason))
     }
 
+    /// The keys still work the shelf while a server or a starting app takes its time.
+    @Test func thePreviewAndTheKeysStayUntilTheFileIsOpen() throws {
+        let ids = try add("1.txt", "2.txt")
+        var finish: [@MainActor (Bool) -> Void] = []
+        view.openFile = { finish.append($1) }
+        view.startKeyboard()
+        try press(kVK_Space)
+        try press(kVK_ANSI_O, .command)
+        #expect(view.quickLookPanel?.item.id == ids[0] && panel.isKeyWindow)
+        try #require(finish.count == 1)
+        finish[0](true)
+        #expect(view.quickLookPanel == nil && !panel.isKeyWindow)
+        // By then the preview can be about another file.
+        view.startKeyboard()
+        try press(kVK_Space)
+        try press(kVK_ANSI_O, .command)
+        let opening = try #require(view.quickLookPanel?.item.id)
+        try press(opening == ids[0] ? kVK_RightArrow : kVK_LeftArrow)
+        try #require(finish.count == 2)
+        finish[1](true)
+        #expect(view.quickLookPanel != nil && view.quickLookPanel?.item.id != opening && !panel.isKeyWindow)
+    }
+
     /// The panel never gets the keyboard, so AppKit treats every click on it like the first one on a window behind.
     @Test func theButtonInThePreviewOpensTheFileWithOneClick() throws {
         try add("1.txt", "2.txt")
         let received = ShelfItem.generated(try files.storage.write(Data("x".utf8), named: "received.txt"), .promise)
         shelf.append([received])
         var opened: [String] = []
-        view.openFile = { opened.append($0.lastPathComponent); return true }
+        view.openFile = { opened.append($0.lastPathComponent); $1(true) }
         view.startKeyboard()
         try press(kVK_Space)
         try press(kVK_RightArrow)
