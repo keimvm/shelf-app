@@ -38,7 +38,8 @@ final class PocketView: DropTargetView {
     private(set) lazy var hideButton = ShelfButton("", symbol: "minus", radius: Self.hideButtonSize / 2, style: .card,
                                                    target: self, action: #selector(hide(_:)))
     private static let hideButtonSize: CGFloat = 23
-    private var dismissal: Task<Void, Never>?
+    private let clock: MainClock
+    private var dismissal: DispatchWorkItem?
     private var confirmation = ""
     private var reception = ""
     private var undoCount = 0
@@ -77,8 +78,9 @@ final class PocketView: DropTargetView {
     /// Other cats look out on the left, where the button would cover them.
     var hidesOnRight = false { didSet { if hidesOnRight != oldValue { placeHideButton() } } }
 
-    init(coat: Coat = .kuro, isSmall: Bool = false) {
+    init(coat: Coat = .kuro, isSmall: Bool = false, clock: MainClock = MainClock()) {
         self.isSmall = isSmall
+        self.clock = clock
         scale = isSmall ? Self.smallScale : 1
         center = isSmall ? CGPoint(x: 44, y: 45.5) : CGPoint(x: 74, y: 78)
         face = CatFaceView(coat: coat, scale: scale, bellScale: isSmall ? 0.72 : 1)
@@ -188,11 +190,7 @@ final class PocketView: DropTargetView {
         dismissal?.cancel()
         confirmation = text
         updateParts()
-        dismissal = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1.6))
-            guard !Task.isCancelled else { return }
-            self?.dismiss()
-        }
+        dismissal = clock.after(MainClock.confirmation) { [weak self] in self?.dismiss() }
     }
 
     func dismiss() {

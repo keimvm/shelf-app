@@ -19,7 +19,7 @@ trial = tempfile.TemporaryDirectory(prefix="run.", dir=root / "build/storage-fai
 work = Path(trial.name)
 binary = work / "check"
 build = subprocess.run(["sh", root / "scripts/build-check.sh", binary, source / "run.py", "--cats", root / "Shelf", "--",
-                        root / "ShelfTests/DeferredPromiseReceiver.swift", source / "StorageFailure.swift"], cwd=work)
+                        root / "ShelfTests/Support/DeferredPromiseReceiver.swift", source / "StorageFailure.swift"], cwd=work)
 if build.returncode:
     raise SystemExit("ビルドできませんでした")
 

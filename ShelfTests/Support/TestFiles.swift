@@ -1,0 +1,43 @@
+import Foundation
+@testable import Shelf
+
+/// Files of one test, which are deleted with it.
+final class TestFiles {
+    let storage = makeStorage()
+
+    static func makeStorage() -> TemporaryStorage {
+        // Match Items.noindex. An indexer reading a test file can otherwise count as a receiver (F9).
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ShelfTests-\(UUID().uuidString).noindex", isDirectory: true)
+        return TemporaryStorage(root: root)
+    }
+
+    func makeFile(_ name: String, contents: String = "x") throws -> URL {
+        let url = try storage.directory().appendingPathComponent(name)
+        try Data(contents.utf8).write(to: url)
+        return url
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: storage.root)
+    }
+}
+
+/// Settings of one test. They stay in memory, as macOS leaves an empty file for every domain, even a removed one.
+final class TestDefaults: UserDefaults, @unchecked Sendable {
+    private var values: [String: Any] = [:]
+    private var registered: [String: Any] = [:]
+
+    convenience init() { self.init(suiteName: "ShelfTests")! }
+
+    // The typed accessors, such as `bool(forKey:)`, come here, too.
+    override func object(forKey key: String) -> Any? { values[key] ?? registered[key] }
+
+    override func set(_ value: Any?, forKey key: String) {
+        precondition(value.map { PropertyListSerialization.propertyList($0, isValidFor: .binary) } ?? true, "Not a setting: \(key)")
+        values[key] = value
+    }
+
+    override func removeObject(forKey key: String) { values[key] = nil }
+
+    override func register(defaults: [String: Any]) { registered.merge(defaults) { $1 } }
+}

@@ -106,4 +106,4 @@ cmp A.txt A/index.html && cmp B.txt B/index.html && shasum -a 256 -c originals.s
 
 両方の `cmp` が無出力で成功し、4 ファイルに `OK` と出たら合格。最後に `./board release` で専用ボードを解放する。試料、保存先、ビルドは `tests/integration/build/run.XXXXXXXX/` に残る。再実行時には新しいフォルダを使う。
 
-他アプリを操作せずにビューと転送処理を確かめる場合は、リポジトリのルートで `scripts/test.sh ShelfViewControllerTests ResultTransfersTests` を実行する。
+他アプリを操作せずにビューと転送処理を確かめる場合は、リポジトリのルートで `scripts/test.sh DragOutTests ResultDragTests ResultTransfersTests` を実行する。

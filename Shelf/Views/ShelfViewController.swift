@@ -116,13 +116,13 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     let pocket: PocketView
     /// Where the cat is, from the left edge of the shelf. The shelf unfolds from there.
     var pocketX: CGFloat = 0
-    private let footer = ShelfFooterView()
+    private lazy var footer = ShelfFooterView(clock: cat.clock)
     // Hiding keeps the items, so the button does not look like closing for good.
     private(set) lazy var hideButton = ShelfButton("", symbol: "minus", radius: 15, target: self, action: #selector(hide(_:)))
     private(set) lazy var undoButton = ShelfButton("", symbol: "arrow.uturn.backward", radius: 16,
                                                    target: self, action: #selector(undo(_:)))
     private var foreground: [NSView] = []
-    private(set) lazy var strip = CardStrip(cardSize: shelfLayout.cardSize.size)
+    private(set) lazy var strip = CardStrip(cardSize: shelfLayout.cardSize.size, clock: cat.clock)
     private var cardHints: [ShelfItem.ID: String] = [:]
     var collectionView: NSCollectionView { strip.cards }
     var shelfLayout = ShelfLayout() {
@@ -186,7 +186,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         self.transfers = transfers
         self.dragSession = dragSession
         self.clipboard = clipboard
-        pocket = PocketView(coat: cat.coat)
+        pocket = PocketView(coat: cat.coat, clock: cat.clock)
         super.init(nibName: nil, bundle: nil)
         workbench.onChange = { [weak self] in self?.selectionChanged(from: $0) }
     }
@@ -726,14 +726,12 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         if pickingOriginal, toolsHeight > oldHeight, let window = view.window, let screen = window.screen,
            window.frame.minY + panelSize.height > screen.visibleFrame.maxY {
             toolHeight.constant = oldHeight
-            let expand = DispatchWorkItem { [weak self] in
+            pendingExpansion = cat.clock.after(NSEvent.doubleClickInterval) { [weak self] in
                 guard let self else { return }
                 toolHeight.constant = tools.fittingSize.height
                 onSizeChange?()
                 updateHoverAfterLayout()
             }
-            pendingExpansion = expand
-            DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: expand)
         } else if toolsHeight != oldHeight {
             onSizeChange?()
         }
@@ -967,11 +965,13 @@ private final class ShelfFooterView: NSView {
     private let symbol = settingsIcon("checkmark.circle.fill", color: .shelfSuccess, size: 11)
     private var text = (full: "", short: "")
     private var undoButton: NSView?
-    private var dismissal: Task<Void, Never>?
+    private let clock: MainClock
+    private var dismissal: DispatchWorkItem?
     var offersUndo = false { didSet { update() } }
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
+    init(clock: MainClock) {
+        self.clock = clock
+        super.init(frame: .zero)
         symbol.unregisterDraggedTypes()
         label.alignment = .center
         message.radius = 10
@@ -1002,11 +1002,7 @@ private final class ShelfFooterView: NSView {
         showText()
         message.isHidden = false
         update()
-        dismissal = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1.6))
-            guard !Task.isCancelled else { return }
-            self?.dismiss()
-        }
+        dismissal = clock.after(MainClock.confirmation) { [weak self] in self?.dismiss() }
     }
 
     private func showText() {

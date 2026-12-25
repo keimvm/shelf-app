@@ -1,0 +1,154 @@
+import AppKit
+import Testing
+@testable import Shelf
+
+/// Cats at rest in the box, and those done away with (F36).
+@MainActor
+final class CatBoxTests: CatsFixture {
+    @Test func aCatSleepsInTheBoxUntilItIsPressed() async throws {
+        let cats = try ["会社案内", "見積"].map(makeCat)
+        controller.unfold(near: point)
+        #expect(controller.current === cats[1])
+        let source = CatDragSource(id: cats[0].id) {}
+        clipboard.board.clearContents()
+        let drag = TestDrag(clipboard.board)
+        #expect(row.box.draggingEntered(drag) == [])
+        drag.draggingSource = source
+        #expect(row.box.draggingEntered(drag) == .move && row.box.performDragOperation(drag))
+        await drainMainQueue()
+        #expect(seats == ["手元", "見積", "+", "箱"] && controller.workspaces.resting.map(\.workspace.name) == ["会社案内"])
+        #expect(row.box.label.text == "箱 1" && controller.isOpen)
+
+        // The one in use can go, too. The cat before it follows.
+        controller.rest(cats[1])
+        #expect(controller.current === hand && controller.isOpen && row.box.sleepers.count == 2)
+        #expect(row.box.accessibilityPerformPress())
+        #expect(content.cover != nil && row.box.isOpen)
+        #expect(try #require(content.cover).texts.filter { $0 == "今日まで" }.count == 2)
+        restart()
+        controller.unfold(near: point)
+        controller.toggleBox()
+        let sleeper = try #require(content.cover?.descendants.first { $0.accessibilityLabel()?.hasPrefix("会社案内") == true })
+        #expect(sleeper.accessibilityRole() == .button && sleeper.accessibilityPerformPress())
+        #expect(controller.current.id == cats[0].id && controller.isOpen && content.cover == nil)
+        #expect(seats == ["手元", "会社案内", "+", "箱"] && controller.workspaces.resting.map(\.workspace.name) == ["見積"])
+        #expect(try controller.current.shelf.items.first?.generatedFile?.readText() == "会社案内")
+    }
+
+    @Test func theOpenBoxShowsAnotherCatAsSoonAsItArrives() async throws {
+        let first = try makeCat("first")
+        try makeCat("second")
+        controller.unfold(near: point)
+        controller.toggleBox()
+        try #require(content.cover != nil)
+        let drag = TestDrag(clipboard.board)
+        drag.draggingSource = CatDragSource(id: first.id) {}
+        try #require(row.box.draggingEntered(drag) == .move && row.box.performDragOperation(drag))
+        await drainMainQueue()
+        try #require(controller.workspaces.resting.first?.workspace.id == first.id)
+        let cover = try #require(content.cover)
+        #expect(cover.descendants.contains { $0.accessibilityLabel()?.hasPrefix("first、") == true })
+        #expect(!cover.texts.contains("箱は空です"))
+    }
+
+    @Test func aCatWaitsForItsFilesBeforeItSleeps() async throws {
+        let cat = try makeCat("会社案内")
+        let pending = try cat.reader.receive(["late.txt"], into: cat.shelf)
+        controller.unfold(near: point)
+        #expect(!row.box.accepts(cat.id) && !row.box.accepts(hand.id))
+        #expect(!row.newcomer.isEnabled && controller.register() == nil)
+        controller.rest(cat)
+        controller.delete(cat)
+        #expect(controller.cats.count == 2)
+        _ = try pending.writeNextFile()
+        await pending.deliver(to: cat.reader)
+        #expect(row.box.accepts(cat.id) && row.newcomer.isEnabled && cat.shelf.items.count == 2)
+    }
+
+    @Test func puttingTheCatInTheBoxKeepsTheUndo() throws {
+        let cat = try makeCat("restoreLater")
+        controller.unfold(near: point)
+        let url = try #require(cat.shelf.items.first?.url)
+        controller.current.clear()
+        try #require(controller.current.undoCount == 1)
+        controller.rest(cat)
+        controller.wake(cat.id)
+        #expect(controller.current.undoCount == 1)
+        controller.current.undoRemoval()
+        #expect(controller.current.shelf.items.first?.url == url)
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        controller.current.clear()
+        controller.rest(cat)
+        cat.finishRemoval()
+        controller.wake(cat.id)
+        #expect(controller.current.undoCount == 0 && !FileManager.default.fileExists(atPath: url.path))
+    }
+
+    @Test func restingClearsTheCardsBeforeTheOldShelfLaysOutAgain() throws {
+        let cat = try makeCat("書類")
+        cat.shelf.append(try (0..<12).map { try original("item\($0).txt") })
+        controller.unfold(near: point)
+        let old = content
+        let ids = cat.shelf.items.map(\.id)
+        try #require(old.strip.count == ids.count)
+        old.strip.reveal(at: 0)
+        old.collectionView.collectionViewLayout?.invalidateLayout()
+        controller.rest(cat)
+        try #require(old.strip.count == 0)
+        old.view.layoutSubtreeIfNeeded()
+        #expect(old.collectionView.numberOfItems(inSection: 0) == 0)
+        controller.wake(cat.id)
+        #expect(content.cat.shelf.items.map(\.id) == ids)
+    }
+
+    @Test func droppingOnASleepingCatDoesNotMoveItemsToTheShelfBehindIt() throws {
+        let resting = try makeCat("sleeping")
+        let source = try makeCat("source")
+        controller.rest(resting)
+        controller.use(hand)
+        controller.unfold(near: point)
+        controller.toggleBox()
+        let box = try #require(content.cover)
+        content.view.layoutSubtreeIfNeeded()
+        let sleeper = try #require(box.descendants.first { $0.accessibilityLabel()?.hasPrefix("sleeping、") == true })
+        let p = sleeper.convert(NSPoint(x: sleeper.bounds.midX, y: sleeper.bounds.midY), to: nil)
+        let anchor = try #require(content.view.superview)
+        let hit = try #require(content.view.hitTest(anchor.convert(p, from: nil)))
+        try #require(hit === sleeper)
+        var target: NSView? = hit
+        while let view = target, view.registeredDraggedTypes.isEmpty { target = view.superview }
+        try #require(target === box)
+        try #require(!controller.small(of: source).papers.isHiddenOrHasHiddenAncestor)
+        let papers = try content.drag(controller.small(of: source).papers)
+        #expect(!drop(papers.source, on: box))
+        #expect(source.shelf.items.count == 1)
+        #expect(hand.shelf.items.isEmpty)
+        #expect(content.cover != nil)
+        // A drop from another app still closes the box and adds to the current shelf.
+        clipboard.board.setString("external", forType: .string)
+        let external = TestDrag(clipboard.board, at: p, sequence: 8)
+        try #require(box.draggingEntered(external) == .copy)
+        #expect(box.performDragOperation(external))
+        box.draggingEnded(external)
+        #expect(content.cover == nil)
+        #expect(try hand.shelf.items.first?.generatedFile?.readText() == "external")
+        restart()
+        #expect(controller.cats[1].shelf.items.count == 1)
+    }
+
+    @Test func onlyAnEmptyWorkspaceCanBeDoneAwayWith() throws {
+        let cat = try makeCat("会社案内")
+        controller.unfold(near: point)
+        let item = try #require(controller.menuItems(for: cat).last as? ActionMenuItem)
+        #expect(item.title == "作業場をなくす" && !item.validateMenuItem(item))
+        controller.delete(cat)
+        #expect(controller.cats.count == 2)
+        controller.current.clear()
+        #expect(controller.isVisible && item.validateMenuItem(item) && cat.undoCount == 1)
+        controller.delete(cat)
+        #expect(controller.cats.count == 1 && controller.current === hand && seats == ["手元", "+"])
+        restart()
+        #expect(controller.cats.count == 1)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent("Workspaces.noindex").path).isEmpty)
+    }
+}

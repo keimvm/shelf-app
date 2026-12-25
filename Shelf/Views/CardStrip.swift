@@ -24,7 +24,10 @@ final class CardStrip: NSScrollView {
     var onScroll: (() -> Void)?
     var onBackgroundPress: (() -> Void)?
 
-    init(cardSize: CGSize) {
+    private let clock: MainClock
+
+    init(cardSize: CGSize, clock: MainClock) {
+        self.clock = clock
         super.init(frame: .zero)
         setAccessibilityLabel("カード一覧")
         flow.scrollDirection = .horizontal
@@ -124,10 +127,7 @@ final class CardStrip: NSScrollView {
         let badge = DuplicateBadge(over: contentView.convert(frame, from: cards))
         contentView.addSubview(badge)
         duplicateBadge = badge
-        Task { [weak badge] in
-            try? await Task.sleep(for: .seconds(1.6))
-            badge?.removeFromSuperview()
-        }
+        clock.after(MainClock.confirmation) { [weak badge] in badge?.removeFromSuperview() }
     }
 
     func dismissDuplicate() {

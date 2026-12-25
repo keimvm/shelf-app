@@ -11,6 +11,6 @@ trap 'rm -rf "$work"' EXIT
 (
     cd "$work"
     "$root/scripts/build-check.sh" check "$scripts/check.sh" --cats "$root/Shelf" -- \
-        "$root/ShelfTests/DeferredPromiseReceiver.swift" "$scripts/PromiseLifetime.swift"
+        "$root/ShelfTests/Support/DeferredPromiseReceiver.swift" "$scripts/PromiseLifetime.swift"
 )
 "$work/check" "$work"

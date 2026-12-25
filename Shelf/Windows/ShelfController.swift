@@ -6,18 +6,8 @@ final class ShelfController {
     /// Space between the cursor and the cat shown beside it, so the item under the cursor stays in view.
     static let gap: CGFloat = 32
 
-    struct Waits {
-        /// How long a dragged out generated file stays after its receiver last used it (F9).
-        var handedOut: TimeInterval = HandedOutFiles.grace
-        /// How long the last removal can be undone. Its generated files stay until then (F14).
-        var undo: TimeInterval = Cat.defaultUndoInterval
-        /// How long a shelf emptied of generated files stays up to offer that (F7).
-        var emptied: TimeInterval = 10
-        /// How long the other cats stay side by side after the pointer has left them (F33).
-        var row: TimeInterval = 0.8
-        /// How long a cat that got something shows it before the shaken row goes (F35).
-        var delivered: TimeInterval = 1.6
-    }
+    /// How long a shelf emptied of generated files stays up to offer the undo (F7).
+    static let emptied: TimeInterval = 10
 
     let workspaces: WorkspaceController
     var hand: Cat { workspaces.hand }
@@ -34,7 +24,7 @@ final class ShelfController {
     let dragSession = ShelfDragSession()
     private let transfers: ResultTransfers
     private let clipboard: () -> any ShelfClipboard
-    let waits: Waits
+    let clock: MainClock
     /// Where the pointer is. A shelf under it does not hide by itself.
     var pointer: () -> CGPoint = { NSEvent.mouseLocation }
     var screens: () -> [ScreenArea] = { ScreenArea.current }
@@ -86,9 +76,9 @@ final class ShelfController {
     /// The same, until someone uses the shelf. A cat beside the one in use can get something after the drag.
     var cameForDrag = false
     /// Waits until the user has seen which cat got something.
-    var delivery: Task<Void, Never>? { willSet { delivery?.cancel() } }
+    var delivery: DispatchWorkItem? { willSet { delivery?.cancel() } }
     /// Looks whether the pointer is still at the cats that sit side by side.
-    var watch: Timer? { willSet { watch?.invalidate() } }
+    var watch: DispatchWorkItem? { willSet { watch?.cancel() } }
     /// When it was, last.
     var lastNear: TimeInterval = 0
     /// The cat on its way to the box.
@@ -100,12 +90,12 @@ final class ShelfController {
         willSet { delayedHide?.work.cancel() }
     }
 
-    init(storage: TemporaryStorage, transfers: ResultTransfers = ResultTransfers(), waits: Waits = Waits(),
-         store: WorkspaceStore? = nil, clipboard: @escaping () -> any ShelfClipboard) {
+    init(storage: TemporaryStorage, transfers: ResultTransfers = ResultTransfers(), store: WorkspaceStore? = nil,
+         clock: MainClock = MainClock(), clipboard: @escaping () -> any ShelfClipboard) {
         self.transfers = transfers
         self.clipboard = clipboard
-        self.waits = waits
-        workspaces = WorkspaceController(storage: storage, store: store, grace: waits.handedOut, undo: waits.undo)
+        self.clock = clock
+        workspaces = WorkspaceController(storage: storage, store: store, clock: clock)
         workspaces.onSaveFailure = { [weak self] in self?.showSaveProblem() }
         cats.forEach(connect)
         NotificationCenter.default.addObserver(
@@ -113,7 +103,7 @@ final class ShelfController {
     }
 
     isolated deinit {
-        watch?.invalidate()
+        watch?.cancel()
         delivery?.cancel()
     }
 
@@ -313,7 +303,7 @@ final class ShelfController {
     }
 
     private func hideLater(forUndo: Bool) {
-        let work = DispatchWorkItem { [weak self] in
+        let work = clock.after(Self.emptied) { [weak self] in
             guard let self else { return }
             // Hidden under someone's hands, the shelf would leave the next click or key to the app behind it (P2).
             if contains(pointer()) || viewController?.focus.isShown == true { return hideLater(forUndo: forUndo) }
@@ -321,7 +311,6 @@ final class ShelfController {
             hideIfEmpty(hand)
         }
         delayedHide = (work, forUndo)
-        DispatchQueue.main.asyncAfter(deadline: .now() + waits.emptied, execute: work)
     }
 
     /// Whether `point` (global, bottom-left origin) is over the shelf or a cat. Used to keep shakes over it from

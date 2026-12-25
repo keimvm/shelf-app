@@ -33,7 +33,8 @@ PLIST
     cd "$work"
     "$root/scripts/build-check.sh" "$bin" "$root/$src/run.sh" --shelf "$root/Shelf" \
         -O -target "$(uname -m)-apple-macos26.0" -- \
-        "$root"/ShelfTests/ShelfStates.swift "$root"/ShelfTests/DeferredPromiseReceiver.swift "$root"/ShelfTests/Legibility.swift \
+        "$root"/ShelfTests/Support/ShelfStates.swift "$root"/ShelfTests/Support/DeferredPromiseReceiver.swift "$root"/ShelfTests/Support/Legibility.swift \
+        "$root"/ShelfTests/Support/ViewSearch.swift \
         "$root/$src/Gallery.swift"
 )
 codesign --force --sign - "$app"

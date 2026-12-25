@@ -20,7 +20,7 @@ BUILD = Path("build/shake").resolve()
 RESULTS = BUILD / "results"
 PROGRAMS = BUILD / "programs.noindex"  # Spotlight would register the app again.
 DETECTOR, SENSITIVITY = Path("Shelf/Drag/ShakeDetector.swift"), Path("Shelf/Drag/ShakeSensitivity.swift")
-SAMPLES = Path("ShelfTests/RecordedShakeTests.swift")
+SAMPLES = Path("ShelfTests/Drag/RecordedShakeTests.swift")
 LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
 DEVICES = {"mouse": "マウス", "trackpad": "トラックパッド", "threeFinger": "3 本指"}

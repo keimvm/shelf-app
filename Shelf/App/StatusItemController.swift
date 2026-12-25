@@ -17,7 +17,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private let shelfHotKey: GlobalHotKey
     private let keyboardHotKey: GlobalHotKey
     private let shelf: ShelfController
-    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let toggleItem = NSMenuItem(title: "", action: #selector(toggleShelf(_:)), keyEquivalent: "")
     private let clearItem = NSMenuItem(title: "シェルフを空にする", action: #selector(clearShelf(_:)), keyEquivalent: "")
     private let undoItem = NSMenuItem(title: "外した項目を元に戻す", action: #selector(undoRemoval(_:)), keyEquivalent: "")
@@ -28,7 +28,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         title: "アップデートを確認…", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: "")
     private let automaticItem = NSMenuItem(title: "毎日アップデートを確認", action: #selector(toggleAutomaticChecks), keyEquivalent: "")
     private var shortcutRecorder: HotKeyRecorder?
-    private var settings: SettingsWindow?
+    private(set) var settings: SettingsWindow?
 
     init(preferences: Preferences, shelfHotKey: GlobalHotKey, keyboardHotKey: GlobalHotKey, shelf: ShelfController,
          updater: AppUpdater) {

@@ -3,6 +3,11 @@ import AppKit
 /// The setting itself, as the name of an appearance need not tell (verification.md §48).
 var increasesContrast: Bool { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
 
+extension MainClock {
+    /// How long a success stays in view.
+    static let confirmation: TimeInterval = 1.6
+}
+
 extension NSAppearance {
     var isDark: Bool { bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
 }

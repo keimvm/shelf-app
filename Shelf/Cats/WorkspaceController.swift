@@ -12,20 +12,17 @@ final class WorkspaceController {
     var hasTemporaryItems: Bool { !hand.shelf.items.isEmpty || cats.contains { $0.reader.pendingFileCount > 0 } }
 
     let store: WorkspaceStore?
-    private let grace: TimeInterval
-    private let undo: TimeInterval
+    private let clock: MainClock
 
     private var savesLater = false
     private(set) var saveProblem: ShelfNotice?
     private var hasToldSaveProblem = false
     var onSaveFailure: (() -> Void)?
 
-    init(storage: TemporaryStorage, store: WorkspaceStore?, grace: TimeInterval = HandedOutFiles.grace,
-         undo: TimeInterval = Cat.defaultUndoInterval) {
+    init(storage: TemporaryStorage, store: WorkspaceStore?, clock: MainClock = MainClock()) {
         self.store = store
-        self.grace = grace
-        self.undo = undo
-        hand = Cat(storage: storage, grace: grace, undo: undo)
+        self.clock = clock
+        hand = Cat(storage: storage, clock: clock)
         current = hand
         cats = [hand]
         loadWorkspaces()
@@ -119,7 +116,7 @@ final class WorkspaceController {
         } : []
         let taken = cats.compactMap(\.workspace?.coat) + sleeping.map(\.coat)
         let workspace = Workspace(name: Workspace.suggestedName(for: items, besides: names), coat: .next(besides: taken))
-        let cat = Cat(workspace, storage: store.storage(for: workspace.id), grace: grace, undo: undo)
+        let cat = Cat(workspace, storage: store.storage(for: workspace.id), clock: clock)
         do {
             let copies = try copies(of: items, for: cat)
             if !items.isEmpty {
@@ -184,7 +181,7 @@ final class WorkspaceController {
         let contents = store.load()
         store.cleanUp(keeping: contents)
         for entry in contents.entries {
-            let cat = Cat(entry, storage: store.storage(for: entry.workspace.id), grace: grace, undo: undo)
+            let cat = Cat(entry, storage: store.storage(for: entry.workspace.id), clock: clock)
             guard entry.workspace.restingSince == nil else {
                 sleeping.append(cat)
                 continue
@@ -205,7 +202,7 @@ final class WorkspaceController {
     private func saveLater() {
         guard store != nil, !savesLater else { return }
         savesLater = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+        clock.after(0.5) { [weak self] in
             if self?.savesLater == true { self?.save() }
         }
     }

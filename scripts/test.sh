@@ -25,23 +25,18 @@ for selector do
 done
 
 run_tests() {
-    group=$1
-    filter=$2
-    shift 2
     for selector do
         shift
-        set -- "$@" "-$filter-testing:ShelfTests/$selector"
+        set -- "$@" "-only-testing:ShelfTests/$selector"
     done
-    if [ "$group" = MainRunLoop ]; then set -- "$@" -parallel-testing-enabled NO; fi
     if [ "$repeat" != 1 ]; then set -- "$@" -test-iterations "$repeat"; fi
-    result="$work/$group.xcresult"
     code=0
     xcodebuild test -project Shelf.xcodeproj -scheme Shelf \
         -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build/DerivedData.noindex \
-        -resultBundlePath "$result" -quiet "$@" || code=$?
+        -resultBundlePath "$work/ShelfTests.xcresult" -quiet "$@" || code=$?
     # A failed build leaves no tests to read.
-    if ! xcrun xcresulttool get test-results tests --path "$result" > "$work/$group.json"; then
-        rm "$work/$group.json"
+    if ! xcrun xcresulttool get test-results tests --path "$work/ShelfTests.xcresult" > "$work/tests.json"; then
+        rm "$work/tests.json"
         [ "$code" -ne 0 ] || code=1
     fi
     return "$code"
@@ -75,21 +70,12 @@ if [ "$#" -eq 0 ]; then
     /usr/bin/python3 tests/shake/run.py check &
     shake_pid=$!
     declared=$(grep -rhE '^[^/"]*@Test' ShelfTests | wc -l)
-    # Other suites can occupy the main thread past these tests' deadlines.
-    set -- 'SettingsWindowTests/showingMinimizedSettingsRestoresThePanel()' \
-        'ShelfControllerTests/reopeningDuringHideLeavesOneInteractiveShelf()' \
-        'GeneratedFileTests/delayedCleanupLeavesANewFileAtTheOldPath()' \
-        'HandedOutFilesTests' \
-        'ShelfControllerTests/anEmptiedShelfOffersTheUndoAndHidesOnceThePointerLeaves()' \
-        'ShelfControllerTests/expiredUndoDeletesOnlyTheGeneratedFiles()' \
-        'ZIPSelectionTests/cancelledWorkCannotPublishEvenWhenTheSameSelectionReturns(_:)'
-    run_tests Shelf skip "$@" || status=$?
+fi
+run_tests "$@" || status=$?
+if [ -n "$promises_pid" ]; then
     # Use the app build's Sparkle and generated asset symbols. Never run the instrumented copies here.
     /usr/bin/python3 tests/prepare.py check &
     probes_pid=$!
-    run_tests MainRunLoop only "$@" || status=$?
-else
-    run_tests Shelf only "$@" || status=$?
 fi
 
 # xcodebuild can succeed even when some -only-testing selectors matched nothing or a test did not run.
@@ -128,21 +114,19 @@ expected = list(range(1, repeat + 1))
 passed = set()
 runs = 0
 tests = []
-for path in work.glob("*.json"):
+path = work / "tests.json"
+if path.exists():
     with path.open() as file:
-        group = list(cases(json.load(file)["testNodes"]))
-    if not group and not status:
-        sys.exit(f"{path.stem} に実行されたテストがありません。")
+        tests = list(cases(json.load(file)["testNodes"]))
     # Xcode can mark a parameterized test as failed but only log the issue from a detached task.
-    unreported = [t["nodeIdentifier"] for t in group if t["result"] == "Failed" and not any(failures([t]))]
+    unreported = [t["nodeIdentifier"] for t in tests if t["result"] == "Failed" and not any(failures([t]))]
     if unreported:
         print("失敗したテスト " + ", ".join(unreported), file=sys.stderr)
         log = subprocess.run(["xcrun", "xcresulttool", "get", "log", "--type", "action",
-                              "--path", path.with_suffix(".xcresult")], stdout=subprocess.PIPE)
+                              "--path", work / "ShelfTests.xcresult"], stdout=subprocess.PIPE)
         if log.returncode == 0:
             for line in dict.fromkeys(issue_lines(json.loads(log.stdout))):
                 print(line, file=sys.stderr)
-    tests.extend(group)
 for test in tests:
     for failure in failures([test]):
         at = failure.get("sourceLocation")

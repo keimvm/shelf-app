@@ -9,20 +9,20 @@ import Foundation
 @MainActor
 final class HandedOutFiles {
     /// Time between the end of the drag, or the last use found, and the next look.
-    nonisolated static let grace: TimeInterval = 30
+    static let grace: TimeInterval = 30
     /// A receiver may never read a file. Looks for it get rarer, up to this interval.
     static let longestWait: TimeInterval = 600
 
     private let storage: TemporaryStorage
-    private let grace: TimeInterval
+    private let clock: MainClock
     private var offered: [ShelfItem.ID: FileUse] = [:]
     /// After a successful drag that leaves a card on the shelf, a local preview or ZIP can look just like
     /// the receiver reading it. Leave the file to the cleanup at quit, even after another drag or removal.
     private var kept: Set<ShelfItem.ID> = []
 
-    init(storage: TemporaryStorage, grace: TimeInterval = HandedOutFiles.grace) {
+    init(storage: TemporaryStorage, clock: MainClock) {
         self.storage = storage
-        self.grace = grace
+        self.clock = clock
     }
 
     /// Call before a drag starts. The receiver can read a file before the drag ends.
@@ -45,7 +45,7 @@ final class HandedOutFiles {
         for file in files where kept.remove(file.id) == nil {
             waiting.append((file, offered.removeValue(forKey: file.id) ?? FileUse(of: file.url)))
         }
-        look(at: waiting, after: grace)
+        look(at: waiting, after: Self.grace)
     }
 
     /// Manual removal has become final. Only files never handed out can go immediately.
@@ -58,15 +58,14 @@ final class HandedOutFiles {
 
     private func look(at files: [(GeneratedFile, FileUse)], after wait: TimeInterval) {
         guard !files.isEmpty else { return }
-        // This clock stops while the Mac sleeps, as the receiver does.
-        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+        clock.after(wait) { [weak self] in
             guard let self else { return }
             var remaining: [(GeneratedFile, FileUse)] = []
             var next = min(wait * 2, Self.longestWait)
             for (file, use) in files {
                 var use = use
                 if use.update() {
-                    next = grace
+                    next = Self.grace
                 } else if use.isComplete {
                     storage.discard(file)
                     continue

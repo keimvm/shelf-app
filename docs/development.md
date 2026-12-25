@@ -43,30 +43,27 @@ scripts/test.sh
 - 画面のコードを含めずに、`Items` 単体、`Drag` と診断ログ、`Items` と `Cats` の組み合わせをそれぞれ型検査します。
 - [検証用アプリの準備](../tests/prepare.py)を実際のビルドと同じ手順でソースのコピーに適用し、起動せずに型検査します。検証用の設定やクリップボードは、コピーの `main.swift` から [AppSession](../Shelf/App/AppSession.swift) に渡します。
 
-全件実行では、[最小化・再表示・遅延削除の 3 件](verification.md#39-全件テストとメインスレッドの待ち時間2026-12-21)、[ZIP 作成のキャンセル](verification.md#zip-作成のキャンセル)、時間の経過で一時ファイルやシェルフが消えることを待つテストを、他のテストの後に別プロセスで 1 件ずつ実行します。Xcode から直接実行した場合や、テスト名を指定した場合は分けません。
+テストは 1 つのプロセスで 1 件ずつ実行します。どのテストもウインドウ、キー入力、メインスレッドを共有するため、並列にすると[互いの待ち時間で失敗します](verification.md#63-テストの組み直し2026-12-25)。Xcode から実行した場合も同じです。
 
 シェルフのキー入力、設定画面のフォーカス、開閉アニメーションのテストは、画面ロック中に失敗することがあります。全件を検証するときは Mac のロックを解除しておきます。スクロールバーの表示は Mac の設定によらず「スクロール時」に固定し、常に表示する場合の配置は個別のテストで確かめます。
 
 ### 変更した部分に絞る
 
+[ShelfTests](../ShelfTests/) のフォルダは製品の [Shelf](../Shelf/) に対応します。変更したコードと同じフォルダのスイートを選んでください。複数の部品にまたがる動作は、次の表で探せます。
+
 | 確認する動作 | コマンド |
 |---|---|
-| 一覧に追加した順序 | `scripts/test.sh 'ShelfModelTests/appendKeepsOrder()'` |
-| 取り出す原本と一時ファイルの識別 | `scripts/test.sh FileReferenceTests GeneratedFileTests` |
-| ドラッグの検知とシェイクの判定、ドロップ前に内容を読まないこと | `scripts/test.sh ShakeDetectorTests GlobalDragMonitorTests ShakeToDropTests` |
-| 応答しないディスクやサーバーの待ち方 | `scripts/test.sh VolumeQueuesTests` |
-| 渡した一時ファイルの利用の検出と削除 | `scripts/test.sh HandedOutFilesTests` |
-| 猫の顔と紙の操作、開閉、鈴の表示、全件の取り出し | `scripts/test.sh PocketTests` |
-| 猫とシェルフの開閉の途中の操作と、シェイクで出した空のシェルフ | `scripts/test.sh ShelfMotionTests ShakenShelfTests` |
-| 画面を開かずに選択・コピー・ZIP 作成・直接ドラッグ・休止を確かめる | `scripts/test.sh CatLifecycleTests` |
-| 猫の重なりと並び方、作業場の登録・切り替え・仕分け・箱、猫の間の移動、次回への保存 | `scripts/test.sh CatRowTests CatsTests WorkspaceTests` |
-| キーボードだけの操作、キー入力を返す時点、2 つのショートカットの区別 | `scripts/test.sh ShelfKeyboardTests KeyboardShortcutTests HotKeyTests SettingsWindowTests` |
-| テキストのコピーと Markdown | `scripts/test.sh TextCopyTests MarkdownTests` |
-| シェルフの操作と HTML・ZIP の転送 | `scripts/test.sh ShelfViewControllerTests ResultTransfersTests` |
-| ZIP の作成と展開、同名・差し替え・上限・キャンセル・選択変更 | `scripts/test.sh ZIPArchiveTests ZIPSelectionTests` |
-| 結果が消える時点、ボタンの状態、全サイズでの重なり、文字のコントラスト | `scripts/test.sh ShelfAppearanceTests` |
-| 更新の署名設定と再起動の確認 | `scripts/test.sh AppUpdaterTests` |
-| 設定画面、版とライセンスの表示、メニューから開くページ | `scripts/test.sh SettingsWindowTests` |
+| 起動時の組み立て、2 つのショートカット、設定の反映、終了時に残るもの | `scripts/test.sh AppSessionTests HotKeyTests` |
+| メニューバーの件数と項目、設定画面 | `scripts/test.sh AppMenuTests SettingsWindowTests` |
+| ドラッグの検知、シェイクから受け取るまで、ドロップ前に内容を読まないこと | `scripts/test.sh ShakeDetectorTests GlobalDragMonitorTests ShakenShelfTests` |
+| ドラッグで渡す内容と、渡した後に残る項目 | `scripts/test.sh DragOutTests ResultDragTests RemovalTests` |
+| 渡した一時ファイルの利用の検出と削除 | `scripts/test.sh HandedOutFilesTests GeneratedFileTests` |
+| HTML と ZIP の作成、転送、失敗時の案内 | `scripts/test.sh ZIPArchiveTests ZIPSelectionTests ResultTransfersTests ResultFailureTests` |
+| 猫の切り替え、受け取り、移動、箱、次回への保存 | `scripts/test.sh CatSwitchingTests CatDropTests CatMoveTests CatBoxTests CatRestartTests WorkspaceTests` |
+| 画面を開かずに使う猫の選択、コピー、ZIP 作成、休止 | `scripts/test.sh CatLifecycleTests` |
+| 開閉の途中の操作、画面の端と画面の取り外し | `scripts/test.sh ShelfMotionTests ShelfVisibilityTests ShelfPlacementTests` |
+| キーボードだけの操作、キー入力を返す時点 | `scripts/test.sh ShelfKeyboardTests PasteKeyTests QuickLookTests KeyboardShortcutTests` |
+| すべての大きさと状態での重なり、ボタンの名前、文字のコントラスト | `scripts/test.sh ShelfAppearanceTests` |
 | 受信と削除の順序だけ | `scripts/test.sh promises` |
 
 スイート名やテスト名は空白で区切ります。複数指定しても `xcodebuild` は 1 回です。指定した名前が 1 つでも実行されなければ失敗します。`promises` は単独で使います。
@@ -77,13 +74,29 @@ scripts/test.sh
 scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemoved()'
 ```
 
-失敗したら、出力の `ShelfTests/ファイル名:行: テスト名: 内容` で場所を確認します。Xcode のテスト一覧に失敗の詳細がない場合は、テスト名と実行ログの ✘ の行を表示します。詳しい記録は、末尾に表示される検証用ディレクトリにあります。全件実行で分けたテストの結果は `MainRunLoop.xcresult`、その他の結果は `Shelf.xcresult` を Xcode で開いて確認できます。成功時はスクリプトがこのディレクトリを削除します。
+失敗したら、出力の `ShelfTests/ファイル名:行: テスト名: 内容` で場所を確認します。Xcode のテスト一覧に失敗の詳細がない場合は、テスト名と実行ログの ✘ の行を表示します。詳しい記録は、末尾に表示される検証用ディレクトリにあります。テストの結果は `ShelfTests.xcresult` を Xcode で開いて確認できます。成功時はスクリプトがこのディレクトリを削除します。
 
 検証用のコピーを Computer Use で操作するときは、コピー専用の Bundle ID を指定します。アプリ名で指定すると、通常の Debug 版が開くことがあります。テスト用の Debug 版が LaunchServices に残った場合は、次のコマンドでその登録を解除します。
 
 ```sh
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u build/DerivedData.noindex/Build/Products/Debug/Okineko.app
 ```
+
+### テストを書く
+
+確かめたい動作に必要な分だけを組み立てます。狭いものから順に選びます。
+
+| 確かめること | 使うもの |
+|---|---|
+| 値や規則、ファイルの読み書き | 製品の型と [TestFiles](../ShelfTests/Support/TestFiles.swift)・[TestClipboard](../ShelfTests/Support/TestClipboard.swift) |
+| シェルフの中身とボタン | [ShelfViewFixture](../ShelfTests/Support/ShelfViewFixture.swift) を継承する |
+| ウインドウ、猫、キー入力 | [ShelfControllerFixture](../ShelfTests/Support/ShelfControllerFixture.swift) を継承する。作業場も使うなら [CatsFixture](../ShelfTests/Support/CatsFixture.swift) |
+| 部品のつなぎ方（ショートカット、メニュー、設定、シェイク、終了） | [AppFixture](../ShelfTests/Support/AppFixture.swift)。製品と同じ `AppSession.start` で組み立てる |
+
+- **時間**　取り消し期限や表示時間は [TestClock](../ShelfTests/Support/TestClock.swift) の `advance(by:)` で進めます。製品側は [MainClock](../Shelf/Items/MainClock.swift) を通して待ちます。アニメーションやディスクの変化のように、システムの通知を待つしかないときだけ `waitUntil` を使います。
+- **操作**　ボタンやカードは [Events.swift](../ShelfTests/Support/Events.swift) の `click`・`press` か `performClick` で押し、画面に出る文字、渡した内容、残った項目で判定します。内部の変数だけを確かめるテストは書きません。
+- **後始末**　ファイルは `TestFiles`、設定は `TestDefaults`、ペーストボードは `TestClipboard` に置きます。利用者のコンテナに何も残しません。
+- **見た目**　[ShelfStates.swift](../ShelfTests/Support/ShelfStates.swift) に状態を加えると、はみ出し、重なり、コントラストの検査と[表示の比較](../tests/appearance/README.md)の両方に入ります。
 
 ### macOS や他のアプリとの動作を確かめる
 
@@ -139,7 +152,7 @@ macOS 27 と Xcode 27.3 のランナー（`xcode-27`）を使います。Xcode �
 
 ランナーの空きがないと、ジョブは約 15 分後に **cancelled** になり、`The job was not acquired by Runner` と表示されます。検査は実行されていないので、成功とは扱わずに **Re-run failed jobs** で実行し直します。
 
-ランナーの画面は 1024 × 768 pt で、シェルフの位置やカードの大きさは手元の画面と変わることがあります。これらを比べるテストでは、`useRoomyScreen()` などで画面の広さを固定します。他のテストの処理が割り込んで 1 件に 1 分以上かかることもあるため、製品の待ち時間に頼らず、`ShelfController.Waits` で必要な長さを指定します。
+ランナーの画面は 1024 × 768 pt で、シェルフの位置やカードの大きさは手元の画面と変わることがあります。これらを比べるテストでは、`useRoomyScreen()` などで画面の広さを固定します。処理が遅れることもあるため、製品の待ち時間は実際には待たず、`TestClock` で進めます。
 
 ランナーにはログイン中の画面があり、ウインドウの表示、フォーカス、開閉を含む `ShelfTests` の全件を実行できます。次の項目は CI の成功に含まれません。配布前に別に確認してください。
 
