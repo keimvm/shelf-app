@@ -41,10 +41,11 @@ enum DisplayOption: String, CaseIterable {
 }
 
 extension ShelfViewController {
-    /// Standalone windows in the layout and interaction tests have no ShelfController to forward updates.
+    /// Standalone windows in the layout and interaction tests have no ShelfController to forward updates and drops.
     convenience init(testing cat: Cat, transfers: ResultTransfers = ResultTransfers(), clipboard: any ShelfClipboard) {
         self.init(cat: cat, transfers: transfers, clipboard: { clipboard })
         cat.onChange = { [weak self] change in self?.update(change) }
+        for target in dropTargets { target.onDrop = { [weak cat] in cat?.receive($0) == true } }
     }
 }
 
@@ -100,7 +101,7 @@ final class ShelfSample {
                 for index in 1...12 { try drop("控え \(index).txt") }
                 view.cat.remove(shelf.items.suffix(12).map(\.id))
             }
-            if state == .restored { view.confirmUndo(count: 12, at: 0) }
+            if state == .restored { view.cat.confirm(.restored(12, from: shelf.items.first?.id)) }
         case .text, .preview, .copied, .html, .failedTransfer:
             try write("引用\n二行目の本文です。\n" + String(repeating: "長い本文は折り返して表示します。", count: 12))
             try select(0)

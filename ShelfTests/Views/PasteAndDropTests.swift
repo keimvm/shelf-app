@@ -9,7 +9,7 @@ final class PasteAndDropTests: ShelfViewFixture {
         let button = try #require(controller.button("ペースト"))
         #expect(button.acceptsFirstMouse(for: nil))
         #expect(!button.needsPanelToBecomeKey)
-        #expect(button.frame.maxX < ShelfLayout.defaultSize.width / 2 - 18)
+        #expect(button.convert(button.bounds, to: controller.view).maxX < ShelfLayout.defaultSize.width / 2 - 18)
         #expect(button.frame.width >= button.fittingSize.width)
         #expect(controller.view.bounds.size == ShelfLayout.defaultSize)
         #expect(controller.toolsHeight == 0)

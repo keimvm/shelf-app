@@ -72,7 +72,7 @@ private final class ShelfSizeSample: NSView {
             let left = ShelfLayout.inset + CGFloat(index) * shelfLayout.step
             let paper = ShelfCardPreview.area(in: size).offsetBy(dx: left, dy: 0)
             // A place for the name below each paper, and for the buttons below them all.
-            let cover = NSRect(x: paper.minX * scale, y: (ShelfViewController.footerHeight + ShelfCardPreview.captionHeight) * scale,
+            let cover = NSRect(x: paper.minX * scale, y: (ShelfFooter.height + ShelfCardPreview.captionHeight) * scale,
                                width: paper.width * scale, height: paper.height * scale)
             NSColor.settingsCard.setFill()
             let sheet = NSBezierPath(roundedRect: cover, xRadius: 4, yRadius: 4)

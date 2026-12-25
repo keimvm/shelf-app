@@ -67,7 +67,7 @@ final class CardClickTests: ShelfViewFixture {
         let b = try addText(named: "b.txt")
         try FileManager.default.removeItem(at: first.url)
         shelf.refreshFiles()
-        func clickAll() throws { controller.selectAllButton.performClick(nil) }
+        func clickAll() throws { controller.footer.selectAllButton.performClick(nil) }
 
         try controller.cell(2).onSelect?(b.id, false)
         try clickAll()

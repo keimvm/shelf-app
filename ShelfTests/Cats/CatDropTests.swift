@@ -75,6 +75,7 @@ final class CatDropTests: CatsFixture {
         #expect(small.texts.contains("1件追加"))
         let drag = try content.drag(small.papers)
         #expect(drag.source.ids == other.shelf.items.map(\.id))
+        #expect(small.texts.isEmpty)
         drag.end(.copy)
         hand.shelf.append([try original("later.txt")])
         #expect(controller.move(hand.shelf.items, to: other))
@@ -82,6 +83,129 @@ final class CatDropTests: CatsFixture {
         #expect(controller.views[other.id]?.content == nil)
         #expect(controller.current === hand && !controller.isOpen)
         #expect(announcements == ["1件追加しました", "1件移動しました"])
+    }
+
+    /// The next operation on the same cat ends the success, whichever size it has.
+    @Test(arguments: [false, true])
+    func aDragRightAfterADropEndsItsSuccess(isSmall: Bool) throws {
+        let cat = try makeCat("作業")
+        controller.use(isSmall ? hand : cat, opening: false)
+        controller.showForDrag(near: point)
+        try drop("追加", on: cat)
+        let picture = isSmall ? controller.small(of: cat) : pocket
+        #expect(picture.texts == [isSmall ? "1件追加" : "1件追加しました"])
+        let drag = try content.drag(picture.papers)
+        #expect(picture.texts.isEmpty)
+        drag.end([])
+        #expect(picture.texts.isEmpty && cat.shelf.items.count == 2)
+    }
+
+    @Test func aShelfMadeInTimeShowsTheResultUntilItEnds() throws {
+        let id = try makeCat("作業").id
+        controller.use(hand)
+        restart()
+        let cat = try #require(controller.cats.first { $0.id == id })
+        controller.showForDrag(near: point)
+        recordAnnouncements()
+        try drop("追加", on: cat)
+        time.advance(by: 1)
+        try #require(controller.views[id]?.content == nil)
+        controller.use(cat)
+        #expect(content.view.texts.contains("1件追加しました"))
+        // Drawing it anew does not make it last longer.
+        content.reload()
+        controller.layout = ShelfLayout(columns: 3)
+        time.advance(by: 0.5)
+        #expect(content.view.texts.contains("1件追加しました"))
+        time.advance(by: 0.1)
+        #expect(!content.view.texts.contains("1件追加しました"))
+        #expect(announcements == ["1件追加しました"])
+    }
+
+    @Test func aShelfMadeInTimeShowsTheCardThatWasThereAlready() throws {
+        let made = try makeCat("作業")
+        let urls = try (1...9).map { try files.makeFile("\($0).txt") }
+        made.shelf.append(urls.map { .file(FileReference(url: $0)) })
+        controller.use(hand)
+        controller.workspaces.finish()
+        controller = start()
+        let cat = try #require(controller.cats.first { $0.id == made.id })
+        controller.showForDrag(near: point)
+        recordAnnouncements()
+        clipboard.board.clearContents()
+        try #require(clipboard.board.writeObjects([urls[0] as NSURL]))
+        #expect(controller.small(of: cat).onDrop?(clipboard.board) == true)
+        #expect(controller.small(of: cat).texts.contains("追加済み"))
+        try #require(controller.views[cat.id]?.content == nil && cat.shelf.items.count == 10)
+        controller.use(cat)
+        var badge: NSTextField? {
+            content.view.descendants(of: NSTextField.self).first { $0.stringValue == "追加済み" }
+        }
+        let card = try content.cell(1).view
+        let shown = try #require(badge)
+        #expect(card.visibleRect.contains(card.bounds) && card.bounds.contains(shown.convert(shown.bounds, to: card)))
+        // The user can go on looking at other cards.
+        content.strip.reveal(at: 9)
+        content.reload()
+        #expect(content.strip.isInView(9) && badge != nil)
+        time.advance(by: MainClock.confirmation)
+        #expect(badge == nil && announcements == ["追加済み"])
+    }
+
+    /// The cards are placed for the chosen size, and again for the room on the screen when the shelf opens.
+    @Test(arguments: [false, true])
+    func theCardThatWasThereAlreadyStaysInViewWhereTheShelfHasToBeSmaller(isSmall: Bool) throws {
+        let bounds = CGRect(x: 0, y: 0, width: 1024, height: 900)
+        let made = try makeCat("作業")
+        let urls = try (1...9).map { try files.makeFile("\($0).txt") }
+        made.shelf.append(urls.map { .file(FileReference(url: $0)) })
+        controller.use(isSmall ? hand : made, opening: false)
+        controller.workspaces.finish()
+        controller = start()
+        controller.screens = { [ScreenArea(frame: bounds, visibleFrame: bounds)] }
+        controller.layout = ShelfLayout(columns: 6, cardSize: .large)
+        controller.showForDrag(near: CGPoint(x: 300, y: 300))
+        let cat = try #require(controller.cats.first { $0.id == made.id })
+        try #require((controller.current === cat) != isSmall && !controller.isOpen)
+        clipboard.board.clearContents()
+        try #require(clipboard.board.writeObjects([urls[3] as NSURL]))
+        #expect((isSmall ? controller.small(of: cat) : pocket).onDrop?(clipboard.board) == true)
+        if isSmall { controller.use(cat) } else { controller.open() }
+        try #require(cat.shelf.items.count == 10 && content.shelfLayout.columns < 6)
+        #expect(content.strip.isInView(4))
+        // Once the user has gone on to other cards, a new size does not bring it back.
+        content.strip.reveal(at: 9)
+        try #require(!content.strip.isInView(4))
+        content.shelfLayout = ShelfLayout(columns: 4, cardSize: .large)
+        #expect(!content.strip.isInView(4))
+    }
+
+    /// Using another cat is not an operation on this one.
+    @Test func aSuccessOutlastsAChangeOfTheCatInUse() throws {
+        let cat = try makeCat("作業")
+        controller.use(hand)
+        controller.unfold(near: point)
+        clipboard.board.clearContents()
+        clipboard.board.setString("追加", forType: .string)
+        #expect(controller.small(of: cat).onDrop?(clipboard.board) == true)
+        time.advance(by: 0.5)
+        controller.use(cat)
+        #expect(content.view.texts.contains("1件追加しました"))
+        controller.use(hand)
+        #expect(controller.small(of: cat).texts.contains("1件追加"))
+        time.advance(by: 1.1)
+        #expect(controller.small(of: cat).texts.isEmpty)
+    }
+
+    @Test func hidingTheFoldedCatEndsItsSuccess() throws {
+        let cat = try makeCat("作業")
+        controller.show(near: point)
+        try #require(controller.current === cat && !controller.isOpen)
+        try drop("追加", on: cat)
+        try #require(pocket.texts == ["1件追加しました"])
+        controller.hide()
+        controller.show(near: point)
+        #expect(pocket.texts.isEmpty)
     }
 
     @Test(arguments: [false, true])

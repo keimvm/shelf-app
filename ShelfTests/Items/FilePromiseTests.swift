@@ -126,7 +126,7 @@ final class FilePromiseTests: ShelfControllerFixture {
         let drop = try dropView()
         let grid = try #require(drop.subviews.compactMap { $0 as? NSScrollView }.first)
         let idleFrame = grid.frame
-        #expect(idleFrame.height == ShelfLayout.defaultSize.height - ShelfViewController.footerHeight - 12)
+        #expect(idleFrame.height == ShelfLayout.defaultSize.height - ShelfFooter.height - 12)
         #expect(try messages() == ["ここにドロップ"])
 
         let failed = try reader.receive(["a.txt", "b.txt"], into: shelf)
@@ -167,13 +167,13 @@ final class FilePromiseTests: ShelfControllerFixture {
         await first.deliver(to: reader, error: CocoaError(.fileWriteUnknown))
         let second = try reader.receive(["c.txt"], into: shelf)
         #expect(try messages() == ["受信待ち 2件・失敗 1件"])
-        #expect(controllerView.selectAllButton.isHidden)
+        #expect(controllerView.footer.selectAllButton.isHidden)
         #expect(dragAll.accessibilityLabel() == "渡せる項目なし")
 
         _ = try second.writeNextFile()
         await second.deliver(to: reader)
         #expect(try messages() == ["受信待ち 1件・失敗 1件"])
-        #expect(!controllerView.selectAllButton.isHidden)
+        #expect(!controllerView.footer.selectAllButton.isHidden)
         #expect(dragAll.accessibilityLabel() == "ドラッグで渡せる全1件をコピー")
 
         controller.layout = ShelfLayout(columns: 2, cardSize: .tiny)

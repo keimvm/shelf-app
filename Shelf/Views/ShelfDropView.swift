@@ -19,7 +19,7 @@ final class ShelfDropView: DropTargetView {
     override func draw(_ dirtyRect: NSRect) {
         NSGradient(colors: Self.tint(for: effectiveAppearance))?.draw(in: bounds, angle: 90)
         if showsHint {
-            let bottom = ShelfViewController.footerHeight + 4
+            let bottom = ShelfFooter.height + 4
             let rect = NSRect(x: 16, y: bottom, width: bounds.width - 32, height: max(0, bounds.height - bottom - 16))
             let dash = NSBezierPath(roundedRect: rect, xRadius: 18, yRadius: 18)
             dash.setLineDash([5, 4], count: 2, phase: 0)

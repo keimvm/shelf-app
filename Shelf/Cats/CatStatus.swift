@@ -1,4 +1,4 @@
-/// A snapshot for both sizes of the cat. The items and notices are never stored a second time.
+/// A snapshot for both sizes of the cat and its shelf. The items, the notices and the result are never stored a second time.
 struct CatStatus {
     let name: String
     let isWorkspace: Bool
@@ -8,6 +8,7 @@ struct CatStatus {
     let failed: Int
     let notices: [ShelfNotice]
     let undoCount: Int
+    let result: CatResult?
 
     var availableCount: Int { items.count(where: \.isAvailable) }
     var hasProblem: Bool { !notices.isEmpty }

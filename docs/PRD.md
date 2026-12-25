@@ -423,7 +423,11 @@ F22 と F23 は既定で非表示。F22 は PNG、JPEG（`.jpg` と `.jpeg`）�
 
 [Workbench](../Shelf/Cats/Workbench.swift) は猫ごとに[選択順と作成結果](../Shelf/Cats/ShelfSelection.swift)を一覧と別に保持する。選択だけではテキストやリンク、HTML のファイルを読み直さない。順序や対象が変わると確認中の結果を破棄する。操作欄を開くときは、一覧と受信状況が見えるようパネルを上に広げる。幅やカードサイズを変えても、選択と確認中の結果、本文と除外理由の一覧のスクロール位置を引き継ぐ。[操作欄](../Shelf/Views/ToolPane.swift)は表示だけを担い、押された操作を ShelfViewController に渡す。実際の幅に応じて横並びと縦並びを切り替える。
 
-[ShelfViewController](../Shelf/Views/ShelfViewController.swift) が[操作の結果](#操作の結果の表示)を表示する。操作の入口で直前の成功、**追加済み**、失敗をまとめて消してから処理を始める。失敗は[カードの上の通知](../Shelf/Views/ShelfNotices.swift)に渡し、通知の分だけパネルを下に伸ばす。[ボタン](../Shelf/Views/ShelfButton.swift)とカードの色と状態は [ShelfAppearance](../Shelf/Views/ShelfAppearance.swift) の 1 か所で描く。ポインタの下にあるボタンは、移動、スクロール、操作欄の描き直しのたびに調べ直す。表示設定は `NSWorkspace` から読み、変更の通知で描き直す。コントラストの設定は、外観（`NSAppearance`）の名前からは[推測しない](verification.md#485-表示設定の読み取り)。[色ごとの最悪値](verification.md#48-操作の結果ボタン背景の読みやすさ752026-12-24)は、背後の色を変えて計算する。
+[操作の結果](#操作の結果の表示)は猫ごとに [Cat](../Shelf/Cats/Cat.swift) が持つ（§7.9）。操作の入口で直前の[成功と **追加済み**](../Shelf/Cats/CatResult.swift)、失敗をまとめて消してから処理を始める。後から届いたファイルは次の操作に数えない。直前の成功は **1件受信しました** に替わるが、失敗は残す。使う猫を替えたときは、前の猫の失敗だけを消し、成功は小さい猫に期限まで示す。
+
+[ShelfViewController](../Shelf/Views/ShelfViewController.swift) は、有効な結果をカードと[下部のボタン](../Shelf/Views/ShelfFooter.swift)に反映する。表示期限内に初めて作った画面にも結果を示し、対象のカードがあればそこまでスクロールする。画面に収まるようシェルフを小さくするときも、見えていた対象のカードは表示範囲に保つ。画面を作ったり描き直したりしても期限は延ばさず、読み上げとスクロールも繰り返さない。下部のボタンの配置と、中央の表示に使える幅は、同じ間隔から計算する。失敗は[カードの上の通知](../Shelf/Views/ShelfNotices.swift)に渡し、通知の分だけパネルを下に伸ばす。[メニュー](../Shelf/Views/ShelfMenus.swift)の各項目は、有効・無効とチェックの有無を自分で持ち、開くたびに調べ直す。[原本を開く操作とクイックルック](../Shelf/Views/ShelfOpening.swift)も別のファイルに分ける。
+
+[ボタン](../Shelf/Views/ShelfButton.swift)とカードの色と状態は [ShelfAppearance](../Shelf/Views/ShelfAppearance.swift) の 1 か所で描く。ポインタの下にあるボタンは、移動、スクロール、操作欄の描き直しのたびに調べ直す。表示設定は `NSWorkspace` から読み、変更の通知で描き直す。コントラストの設定は、外観（`NSAppearance`）の名前からは[推測しない](verification.md#485-表示設定の読み取り)。[色ごとの最悪値](verification.md#48-操作の結果ボタン背景の読みやすさ752026-12-24)は、背後の色を変えて計算する。
 
 単一のテキストに使えるのは、ドロップかペーストで Okineko が保存した `.text` のみ。確認時とコピー時にファイルを開き、開いた実体と作成時の記録を照合する。リンク先や別ファイル、不正な UTF-8 は受け付けない。本文が 1 バイトでも変われば再確認を求める。
 
@@ -490,7 +494,9 @@ HTML と ZIP はどちらも **戻る** で結果だけを閉じる。選択を�
 | 大きい猫 | `current`。`cats` のうち、いま使っている 1 匹 |
 | 箱で休んでいる猫 | `sleeping`。起こすと `cats` の末尾に戻り、`current` になる |
 
-[Cat](../Shelf/Cats/Cat.swift) は一覧、受信、一時ファイルの置き場所、取り消し、選択と作成結果を 1 匹ごとに持つ。大きい猫と小さい猫は同じ [CatStatus](../Shelf/Cats/CatStatus.swift) から項目数、[受信状況](../Shelf/Items/PromiseStatus.swift)、失敗、**渡しても残す** の設定を読み取る。[ShelfController](../Shelf/Windows/ShelfController.swift) は表示が必要になったときに画面を作る。[小さい猫](../Shelf/Windows/ShelfController+CatRow.swift)で受け取り、移動、取り出しが済めば、大きい猫の画面は作らない。ドロップを断った場合は、その猫のシェルフを開いて理由を示す。
+[Cat](../Shelf/Cats/Cat.swift) は一覧、受信、一時ファイルの置き場所、取り消し、選択と作成結果、成功と **追加済み** の表示期限を 1 匹ごとに持つ。大きい猫、小さい猫、シェルフは同じ [CatStatus](../Shelf/Cats/CatStatus.swift) から項目数、[受信状況](../Shelf/Items/PromiseStatus.swift)、成功と **追加済み**、失敗、**渡しても残す** の設定を読み取る。
+
+[ShelfController](../Shelf/Windows/ShelfController.swift) は、ウインドウの表示と非表示、VoiceOver の読み上げを受け持ち、表示が必要になったときに画面を作る。[ドロップの受け取り](../Shelf/Windows/ShelfController+CatRow.swift)と[取り出し](../Shelf/Views/ShelfDragSession.swift)は、大きい猫と小さい猫でそれぞれ同じ処理を通す。小さい猫で受け取り、移動、取り出しが済めば、大きい猫の画面は作らない。ドロップを断った場合は、その猫のシェルフを開いて理由を示す。
 
 猫を切り替えても選択、作成結果、進行中の ZIP 作成を維持する。箱で休ませると原本のアクセス権を解放し、選択と結果を破棄して ZIP の作成を取り消す。項目の記録、取り消しの期限、渡した一時ファイルの保護は残す。ドラッグを開始した HTML・ZIP の転送は、[ResultTransfers](../Shelf/Items/ResultTransfers.swift) が猫の切り替えや休止をまたいで管理する。
 

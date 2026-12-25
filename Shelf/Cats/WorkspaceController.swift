@@ -49,9 +49,9 @@ final class WorkspaceController {
 
     func canMove(_ ids: [ShelfItem.ID], to cat: Cat) -> Bool { source(of: ids, movingTo: cat) != nil }
 
-    /// Lets another cat have the items, after the ones that it has. Returns the source and what arrived.
+    /// Lets another cat have the items, after the ones that it has. Returns the cat that they came from.
     @discardableResult
-    func move(_ offered: [ShelfItem], to cat: Cat) -> (source: Cat, result: Shelf.AppendResult)? {
+    func move(_ offered: [ShelfItem], to cat: Cat) -> Cat? {
         let ids = offered.map(\.id)
         guard let source = source(of: ids, movingTo: cat) else { return nil }
         // A save can give the same card a different file while the drag or menu is in progress.
@@ -69,10 +69,11 @@ final class WorkspaceController {
             source.failure = ShelfNotice(failedToMove: WriteFailure(error))
             return nil
         }
-        cat.failure = nil
+        cat.beginOperation()
         // Until the list on the disk has the copies, only the files before them would be found after a crash.
         if save() { source.handedOut.discard(items.compactMap(\.generatedFile)) }
-        return (source, result)
+        cat.confirm(result, done: "移動")
+        return source
     }
 
     /// The items with copies of the files that Okineko made. Nothing has changed if that does not work, and a receiver can

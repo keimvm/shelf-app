@@ -191,7 +191,7 @@ final class CatSwitchingTests: CatsFixture {
         controller.use(hand)
         controller.unfold(near: point)
         for keeps in [true, false] {
-            content.keepButton.performClick(nil)
+            content.footer.keepButton.performClick(nil)
             try #require(pocket.keepsItems == keeps)
             controller.use(cat)
             #expect(controller.small(of: hand).keepsItems == keeps)
@@ -209,7 +209,7 @@ final class CatSwitchingTests: CatsFixture {
         try #require(controller.viewController == nil)
         controller.unfold(near: point)
         #expect(content.selectedIDs == [a.id] && content.htmlOrigin != nil)
-        #expect(content.undoButton.toolTip == "外した1件を元に戻す")
+        #expect(content.footer.undoButton.toolTip == "外した1件を元に戻す")
         controller.fold()
         #expect(!pocket.undoButton.isHidden)
         pocket.undoButton.performClick(nil)

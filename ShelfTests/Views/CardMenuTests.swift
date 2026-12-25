@@ -126,4 +126,19 @@ final class CardMenuTests: ShelfViewFixture {
         // What comes next can be meant for several places as well.
         #expect(menu.items[0].isEnabled)
     }
+
+    @Test func itemsAfterTheLastOneOfAMenuKeepTheirOwnState() throws {
+        for menu in [try #require(controller.view.menu), try #require(controller.pocket.menu)] {
+            shelf.remove(shelf.items.map(\.id))
+            menu.addItem(ActionMenuItem(title: "いつでも") {})
+            menu.addItem(ActionMenuItem(title: "空のとき", isAvailable: { [shelf] in shelf.items.isEmpty }) {})
+            func enabled() -> [Bool] {
+                menu.delegate?.menuNeedsUpdate?(menu)
+                return menu.items.suffix(3).map(\.isEnabled)
+            }
+            #expect(enabled() == [false, true, true])
+            try addText()
+            #expect(enabled() == [true, true, false])
+        }
+    }
 }

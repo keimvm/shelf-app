@@ -194,29 +194,15 @@ extension ShelfController {
     /// The picture of a cat that is not in use.
     func small(of cat: Cat) -> PocketView {
         if let small = views[cat.id]?.small { return small }
-        let small = PocketView(coat: cat.coat, isSmall: true, clock: clock)
+        let small = PocketView(coat: cat.coat, isSmall: true)
         small.dragHint = cat.isWorkspace ? "箱へドラッグすると休む" : ""
         small.show(cat.status)
         small.onPress = { [weak self, weak cat] in if let cat { self?.use(cat) } }
-        small.onDrop = { [weak self, weak cat] board in
-            guard let self, let cat else { return false }
-            appear()
-            views[cat.id]?.content?.beginOperation()
-            let accepted = cat.receive(board) { [weak self, weak cat] result, done in
-                if let cat { self?.confirm(result, done: done, on: cat) }
-            }
-            if accepted { didReceive(on: cat) }
-            return accepted
-        }
-        acceptMoves(on: small, to: cat)
+        accept(on: small, for: cat)
         small.onTargeted = { [weak self] in self?.spreadLater() }
         small.papers.onDragOut = { [weak self, weak cat, weak small] event in
             guard let self, let cat, let small else { return }
-            guard let handover = Handover(cat.shelf.items.map(\.id), from: cat) else { return }
-            cat.failure = nil
-            views[cat.id]?.content?.beginOperation()
-            dragSession.begin(handover, scope: .all, from: small, event: event) { small.sheet(for: $0.id)?.paper }
-            spreadCompany()
+            dragSession.takeOut(cat.shelf.items.map(\.id), of: cat, scope: .all, from: small, event: event) { small.sheet(for: $0.id)?.paper }
         }
         // Only the big one moves all of them.
         small.face.onDrag = { [weak self, weak cat] event in if let cat, cat.isWorkspace { self?.carry(cat, event: event) } }
@@ -279,8 +265,25 @@ extension ShelfController {
         DispatchQueue.main.async { [weak self] in self?.spreadCompany() }
     }
 
+    /// What can be dropped on a cat: things from other apps, and items of the other cats (F37). Both sizes and the open
+    /// shelf take them alike. A small cat needs no shelf for that.
+    private func accept(on target: DropTargetView, for cat: Cat) {
+        target.onDrop = { [weak self, weak cat] board in cat.map { self?.receive(board, on: $0) == true } ?? false }
+        target.acceptsItems = { [weak self, weak cat] ids in cat.map { self?.workspaces.canMove(ids, to: $0) == true } ?? false }
+        target.onItems = { [weak self, weak cat] items in cat.map { self?.move(items, to: $0) == true } ?? false }
+    }
+
+    private func receive(_ board: NSPasteboard, on cat: Cat) -> Bool {
+        // A drop can still arrive after its drag has ended and the shelf has begun to close.
+        appear()
+        views[cat.id]?.content?.cover = nil
+        guard cat.receive(board) else { return false }
+        didReceive(on: cat)
+        return true
+    }
+
     /// A shaken row goes after showing the result, whichever cat took the drop.
-    func didReceive(on cat: Cat) {
+    private func didReceive(on cat: Cat) {
         isForDrag = false
         guard case .spread = company else { return }
         showDelivery(on: cat)
@@ -300,35 +303,15 @@ extension ShelfController {
 
     // MARK: From one cat to another (F37)
 
-    private func acceptMoves(on target: DropTargetView, to cat: Cat) {
-        target.acceptsItems = { [weak self, weak cat] ids in cat.map { self?.workspaces.canMove(ids, to: $0) == true } ?? false }
-        target.onItems = { [weak self, weak cat] items in cat.map { self?.move(items, to: $0) == true } ?? false }
-    }
-
     @discardableResult
     func move(_ offered: [ShelfItem], to cat: Cat) -> Bool {
-        guard let moved = workspaces.move(offered, to: cat) else { return false }
+        guard let source = workspaces.move(offered, to: cat) else { return false }
         // The other cat got copies of the files that Okineko made.
         forgetCovers()
-        if cat.failure == nil { views[cat.id]?.content?.beginOperation() }
-        confirm(moved.result, done: "移動", on: cat)
-        hideLaterIfEmpty(moved.source, forUndo: false)
+        views[cat.id]?.content?.cover = nil
+        hideLaterIfEmpty(source, forUndo: false)
         didReceive(on: cat)
         return true
-    }
-
-    /// A small cat can receive a drop or a move before its shelf has ever been opened.
-    private func confirm(_ result: Shelf.AppendResult, done: String, on cat: Cat) {
-        if let content = views[cat.id]?.content {
-            content.confirm(result, done: done)
-        } else if let message = result.confirmation(done: done) {
-            confirm(message.text, short: message.short, on: cat)
-        }
-    }
-
-    private func confirm(_ text: String, short: String, on cat: Cat) {
-        if cat !== current { views[cat.id]?.small?.confirm(short.replacingOccurrences(of: "\n", with: "")) }
-        announce(text)
     }
 
     // MARK: Workspaces (F33)
@@ -474,10 +457,7 @@ extension ShelfController {
     func connect(_ content: ShelfViewController, of cat: Cat) {
         content.workspaceMenuItems = { [weak self, weak cat] in cat.flatMap { self?.menuItems(for: $0) } ?? [] }
         if workspaces.store != nil { content.onSwitch = { [weak self] step in self?.switchCat(by: step) } }
-        content.onConfirm = { [weak self, weak cat] text, short in
-            if let cat { self?.confirm(text, short: short, on: cat) }
-        }
-        for target in content.dropTargets { acceptMoves(on: target, to: cat) }
+        for target in content.dropTargets { accept(on: target, for: cat) }
         content.otherCats = { [weak self, weak cat] in
             guard let self, let cat else { return [] }
             // The open row keeps the hand first, then the workspaces in this order.

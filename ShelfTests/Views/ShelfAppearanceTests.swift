@@ -111,6 +111,11 @@ final class ShelfAppearanceTests: ShelfViewFixture {
 
     private var feedback: Set<String> { Set(messages).intersection([Self.restored, Self.refused, "1件追加しました", "1件受信しました"]) }
 
+    private func succeed() {
+        cat.beginOperation()
+        cat.confirm(.restored(2, from: shelf.items.first?.id))
+    }
+
     private func refusePaste() throws {
         clipboard.board.clearContents()
         try controller.press("ペースト")
@@ -136,7 +141,7 @@ final class ShelfAppearanceTests: ShelfViewFixture {
         case .undo: cat.remove([file])
         default: break
         }
-        if failed { try refusePaste() } else { controller.confirmUndo(count: 2, at: 0) }
+        if failed { try refusePaste() } else { succeed() }
         #expect(feedback == [failed ? Self.refused : Self.restored])
         switch operation {
         case .select: try controller.cell(1).onSelect?(file, true)
@@ -163,10 +168,10 @@ final class ShelfAppearanceTests: ShelfViewFixture {
 
     @Test func aSuccessAndAFailureAreNeverShownTogether() throws {
         try fill()
-        controller.confirmUndo(count: 2, at: 0)
+        succeed()
         try refusePaste()
         #expect(feedback == [Self.refused])
-        controller.confirmUndo(count: 2, at: 0)
+        succeed()
         #expect(feedback == [Self.restored])
         try refusePaste()
         clipboard.board.setString("追加", forType: .string)
@@ -176,7 +181,7 @@ final class ShelfAppearanceTests: ShelfViewFixture {
 
     @Test func onlyASuccessGoesAwayByItself() throws {
         try fill()
-        controller.confirmUndo(count: 2, at: 0)
+        succeed()
         time.advance(by: 1.5)
         #expect(feedback == [Self.restored])
         time.advance(by: 0.1)
@@ -205,6 +210,22 @@ final class ShelfAppearanceTests: ShelfViewFixture {
         await receiver.deliver(to: reader)
         #expect(shelf.items.map(\.name) == ["late.txt"])
         #expect(feedback == ["1件受信しました"])
+    }
+
+    /// Its arrival is not an operation of the user. Only the next one ends the reason for a failure.
+    @Test func aPromisedFileLeavesTheFailureOfALaterPaste() async throws {
+        let receiver = DeferredPromiseReceiver(names: ["late.txt"])
+        object_setClass(clipboard.board, PromiseBoard.self)
+        PromiseBoard.receiver = receiver
+        #expect(try drop())
+        PromiseBoard.receiver = nil
+        try refusePaste()
+        _ = try receiver.writeNextFile()
+        await receiver.deliver(to: reader)
+        #expect(shelf.items.map(\.name) == ["late.txt"])
+        #expect(feedback == [Self.refused, "1件受信しました"])
+        time.advance(by: MainClock.confirmation)
+        #expect(feedback == [Self.refused])
     }
 
     @Test func aPreviewThatCannotBeShownSaysWhatToDo() throws {
@@ -309,9 +330,9 @@ final class ShelfAppearanceTests: ShelfViewFixture {
         runMainLoopOnce()
         #expect(pointed.allSatisfy { !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityLabel() != "ZIP にまとめる" })
 
-        point(at: controller.selectAllButton)
+        point(at: controller.footer.selectAllButton)
         controller.viewDidAppear()
-        #expect(pointed == [controller.selectAllButton])
+        #expect(pointed == [controller.footer.selectAllButton])
         shelf.remove(shelf.items.map(\.id))
         controller.viewWillDisappear()
         #expect(pointed.isEmpty)

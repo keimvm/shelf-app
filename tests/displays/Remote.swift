@@ -45,7 +45,7 @@ enum Remote {
         case "fill": fill()
         case "selectAll":
             shelf.open()
-            if shelf.viewController?.selectAllButton.title == "全選択" { shelf.viewController?.selectAllButton.performClick(nil) }
+            if shelf.viewController?.footer.selectAllButton.title == "全選択" { shelf.viewController?.footer.selectAllButton.performClick(nil) }
         case "press": press(command["title"] as! String)
         case "quickLook": find(ShelfDragOriginView.self) { $0.onQuickLook != nil }?.onQuickLook?()
         case "open": shelf.open()

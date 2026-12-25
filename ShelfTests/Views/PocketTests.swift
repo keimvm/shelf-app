@@ -211,7 +211,7 @@ final class PocketTests: ShelfControllerFixture {
 
         // The open shelf has a button of its own.
         controller.open()
-        #expect(button.isHidden && !content.hideButton.isHidden)
+        #expect(button.isHidden && !content.footer.hideButton.isHidden)
         controller.fold()
         #expect(!button.isHidden)
         try movePointer(to: NSPoint(x: -1, y: middle.y))
@@ -309,7 +309,7 @@ final class PocketTests: ShelfControllerFixture {
         controller.screens = { [ScreenArea(frame: bounds, visibleFrame: bounds)] }
         for i in 0...5 { _ = try clipboard.dropText("sample \(i)", into: shelf, using: controller.current.reader) }
         controller.unfold(near: CGPoint(x: bounds.midX - 106, y: bounds.midY))
-        content.selectAllButton.performClick(nil)
+        content.footer.selectAllButton.performClick(nil)
         try content.press("Markdown にまとめる")
         content.view.layoutSubtreeIfNeeded()
         let panel = try #require(content.view.window)

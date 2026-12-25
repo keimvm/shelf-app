@@ -116,7 +116,7 @@ return app""")
             replace(MENU, r'let title = isEmpty ? "" : "\(count)"', 'let title = "検証"')
         else:
             copy("Report.swift")
-            add(VIEW, ("    private func paste() {\n", "        defer { Report.after(Report.state(cat)) }\n"))
+            add(VIEW, ("    func paste() {\n", "        defer { Report.after(Report.state(cat)) }\n"))
             replace("Cats/Cat.swift", "switch reader.readPaste(clipboard) {",
                     "switch Report.paste(Report.state(self), read: { reader.readPaste(clipboard) }) {")
     else:
