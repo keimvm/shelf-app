@@ -69,6 +69,38 @@ final class KeyboardShortcutTests: ShelfControllerFixture {
         #expect(!panel.isVisible && NSApp.keyWindow == nil)
     }
 
+    /// After a click the shelf has the keyboard as well, so Esc ends that in the same way.
+    @Test(arguments: [true, false])
+    func escapeHidesTheShelfWithItsCatAndGivesTheKeyboardBack(afterClick: Bool) throws {
+        let file = ShelfItem.file(try addFile("1.txt"))
+        let front = NSWorkspace.shared.frontmostApplication
+        controller.motion.reducesMotion = { false }
+        controller.motion.clock = { 0 }
+        if afterClick {
+            controller.unfold(near: point)
+            controller.motion.finish()
+            try content.cell(0).onSelect?(file.id, false)
+        } else {
+            controller.toggleKeyboard(near: point)
+            controller.motion.finish()
+            try press(kVK_Return)
+        }
+        let panel = try panel()
+        let cat = try #require(pocket.window)
+        try press(kVK_Space)
+        try #require(panel.isKeyWindow && content.quickLookPanel != nil)
+        try press(kVK_Escape)
+        #expect(content.quickLookPanel == nil && controller.isOpen && panel.isKeyWindow)
+        try press(kVK_Escape)
+        #expect(!controller.isVisible && !controller.isOpen && !panel.isKeyWindow && NSApp.keyWindow == nil)
+        #expect(NSWorkspace.shared.frontmostApplication == front)
+        controller.motion.finish()
+        #expect(!panel.isVisible && !cat.isVisible && NSApp.keyWindow == nil)
+        controller.unfold(near: point)
+        #expect(shelf.items == [file] && content.selectedIDs == [file.id])
+        #expect(controller.isOpen && NSApp.keyWindow == nil)
+    }
+
     /// Otherwise the Return meant for the undo button would go to the app behind the shelf.
     @Test(arguments: [true, false])
     func anEmptiedShelfStaysWhileTheKeysAreAtWork(startsBefore: Bool) throws {

@@ -224,7 +224,7 @@ final class CardTests: ShelfViewFixture {
         for layout in [ShelfLayout(columns: 2, cardSize: .tiny), ShelfLayout()] {
             let item = ShelfItem.file(reference.with(problem))
             let pane = ToolPane()
-            pane.show(ShelfSelection([item.id], in: [item], showsOrder: false), settings: ToolSettings(), layout: layout)
+            pane.show(ShelfSelection([item.id], in: [item]), settings: ToolSettings(), layout: layout)
             pane.widthAnchor.constraint(equalToConstant: layout.size.width).isActive = true
             pane.setFrameSize(NSSize(width: layout.size.width, height: pane.fittingSize.height))
             pane.layoutSubtreeIfNeeded()

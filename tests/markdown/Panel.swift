@@ -116,7 +116,8 @@ enum Panel {
         let grid = descendants(view).compactMap { $0 as? NSCollectionView }.first!
         // An ordinary click starts keyboard input. Command-click keeps it in the frontmost app (P2).
         precondition(view.window?.isKeyWindow == false)
-        for index in [98, 0, 99] {
+        // Picking the first file again puts it at the end.
+        for index in [98, 0, 99, 0, 0] {
             let path = IndexPath(item: index, section: 0)
             grid.scrollToItems(at: [path], scrollPosition: .centeredHorizontally)
             view.layoutSubtreeIfNeeded()
@@ -131,16 +132,12 @@ enum Panel {
             cell.mouseUp(with: click(.leftMouseUp))
             precondition(view.window?.isKeyWindow == false)
         }
-        precondition(panel.selectedIDs == [ids[0], ids[2], ids[1]], "Command-click order")
-        descendants(view).compactMap { $0 as? NSButton }.first { $0.title == "選択順" }!.performClick(nil)
-        let buttons = descendants(view).compactMap { $0 as? NSButton }
-        buttons.first { $0.title == "↑" && $0.tag == 2 }!.performClick(nil)
-        precondition(panel.selectedIDs == ids && reads.isEmpty, "Reordering should not read the files")
+        precondition(panel.selectedIDs == ids && reads.isEmpty, "Selecting should not read the files")
         let generate = descendants(view).compactMap { $0 as? NSButton }.first { $0.title == "Markdown にまとめる" }!
         generate.performClick(nil)
         let preview = descendants(view).compactMap { $0 as? NSTextView }.first!
         precondition(preview.string.utf8.elementsEqual(expected.body.utf8) && reads == expected.reads)
-        print("PASS selection and reorder reads=0, preview reads=\(reads.count) in selection order")
+        print("PASS selection reads=0, preview reads=\(reads.count) in selection order")
     }
 
     static func descendants(_ view: NSView) -> [NSView] {

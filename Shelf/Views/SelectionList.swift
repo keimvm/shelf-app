@@ -1,19 +1,19 @@
 import AppKit
 
+/// What goes into the Markdown, in its order, and why the rest is left out (F17).
 final class SelectionList: NSScrollView {
     private final class Rows: NSStackView {
         override var isFlipped: Bool { true }
     }
 
-    private let rows = Rows()
-
-    init(names: [String], preview: MarkdownPreview?, target: AnyObject, action: Selector) {
+    init(names: [String], preview: MarkdownPreview) {
         super.init(frame: .zero)
+        let rows = Rows()
         drawsBackground = false
         hasVerticalScroller = true
         autohidesScrollers = true
         rows.orientation = .vertical
-        rows.spacing = 2
+        rows.spacing = 6
         rows.translatesAutoresizingMaskIntoConstraints = false
         documentView = rows
         for (index, name) in names.enumerated() {
@@ -23,24 +23,13 @@ final class SelectionList: NSScrollView {
             label.toolTip = name
             label.setContentHuggingPriority(.defaultLow, for: .horizontal)
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            let up = ShelfButton("↑", radius: 8, style: .quiet, target: target, action: action)
-            up.font = .systemFont(ofSize: 16, weight: .medium)
-            up.widthAnchor.constraint(equalToConstant: 30).isActive = true
-            up.heightAnchor.constraint(equalToConstant: 30).isActive = true
-            up.setContentHuggingPriority(.required, for: .horizontal)
-            up.tag = index
-            up.isEnabled = index > 0
-            up.toolTip = "ひとつ上に移動"
-            up.setAccessibilityLabel("\(name) をひとつ上に移動")
-            let names = NSStackView.column([label], spacing: 0)
-            if case .failure(let reason) = preview?.entries[index].result {
+            let row = NSStackView.column([label], spacing: 0)
+            if case .failure(let reason) = preview.entries[index].result {
                 let omission = NSTextField(labelWithString: "除外・\(reason.message)")
                 omission.font = .systemFont(ofSize: 11, weight: .medium)
                 omission.textColor = .shelfAlert
-                names.addArrangedSubview(omission)
+                row.addArrangedSubview(omission)
             }
-            let row = NSStackView(views: [names, up])
-            row.distribution = .fill
             row.edgeInsets = NSEdgeInsets(top: 0, left: 2, bottom: 0, right: 4)
             rows.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
@@ -55,23 +44,6 @@ final class SelectionList: NSScrollView {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not used")
-    }
-
-    func revealMoveUp(to index: Int) {
-        let moved = rows.arrangedSubviews[index]
-        let other = rows.arrangedSubviews[index + 1]
-        rows.scrollToVisible(moved.frame)
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-        for (row, from) in [(moved, other), (other, moved)] {
-            row.wantsLayer = true
-            let slide = CABasicAnimation(keyPath: "position.y")
-            slide.isAdditive = true
-            slide.fromValue = from.frame.midY - row.frame.midY
-            slide.toValue = 0
-            slide.duration = 0.18
-            slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            row.layer?.add(slide, forKey: "reorder")
-        }
     }
 }
 

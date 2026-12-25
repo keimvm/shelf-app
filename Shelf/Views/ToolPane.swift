@@ -6,14 +6,13 @@ final class ToolPane: BackedStack {
     override var isFlipped: Bool { true }
 
     enum Action: Equatable {
-        case tool(ShelfTool), copyPreview, cancel, toggleContents
-        case toggleOrder, moveUp(Int), clearSelection
+        case tool(ShelfTool), copyPreview, cancel, toggleContents, clearSelection
     }
 
     var onAction: ((Action) -> Void)?
     var onDragResult: ((FileResult, ShelfDragPreview, NSEvent) -> Void)?
     private(set) weak var resultOrigin: ShelfDragOriginView?
-    private weak var orderList: SelectionList?
+    private weak var selectionList: SelectionList?
     private weak var previewScroll: NSScrollView?
     /// Only the buttons now shown. A press can end after its button was replaced.
     private var buttonActions: [NSButton: Action] = [:]
@@ -31,15 +30,11 @@ final class ToolPane: BackedStack {
 
     /// Keeps the lists scrolled where they were while `change` shows the same selection again.
     func keepingScroll(_ change: () -> Void) {
-        let order = orderList?.documentVisibleRect.origin
+        let list = selectionList?.documentVisibleRect.origin
         let preview = previewScroll?.documentVisibleRect.origin
         change()
-        if let order { orderList?.documentView?.scroll(order) }
+        if let list { selectionList?.documentView?.scroll(list) }
         if let preview { previewScroll?.documentView?.scroll(preview) }
-    }
-
-    func revealMoveUp(to index: Int) {
-        orderList?.revealMoveUp(to: index)
     }
 
     /// The buttons that can be pressed, in the order they are read.
@@ -51,10 +46,7 @@ final class ToolPane: BackedStack {
         return buttons(in: self)
     }
 
-    func action(of button: ShelfButton) -> Action? {
-        guard button.isDescendant(of: self) else { return nil }
-        return buttonActions[button] ?? .moveUp(button.tag)
-    }
+    func action(of button: ShelfButton) -> Action? { buttonActions[button] }
 
     func button(for action: Action) -> ShelfButton? {
         buttons.first { self.action(of: $0) == action }
@@ -72,23 +64,19 @@ final class ToolPane: BackedStack {
         onAction?(action)
     }
 
-    @objc private func moveItemUp(_ sender: NSButton) {
-        if sender.isDescendant(of: self) { onAction?(.moveUp(sender.tag)) }
-    }
-
     private func bind<Button: NSButton>(_ button: Button, to action: Action) -> Button {
         buttonActions[button] = action
         return button
     }
 
-    private func button(_ title: String, symbol: String? = nil, style: ShelfFace.Style = .plate, _ action: Action) -> ShelfButton {
-        bind(ShelfButton(title, symbol: symbol, style: style, target: self, action: #selector(press(_:))), to: action)
+    private func button(_ title: String, style: ShelfFace.Style = .plate, _ action: Action) -> ShelfButton {
+        bind(ShelfButton(title, style: style, target: self, action: #selector(press(_:))), to: action)
     }
 
     func show(_ selection: ShelfSelection?, settings: ToolSettings, layout: ShelfLayout) {
         arrangedSubviews.forEach { $0.removeFromSuperview() }
         buttonActions = [:]
-        orderList = nil
+        selectionList = nil
         previewScroll = nil
         edgeInsets.top = selection == nil ? 0 : 16
         guard let selection else { return }
@@ -112,8 +100,6 @@ final class ToolPane: BackedStack {
                 actions.addArrangedSubview(origin)
             }
         }
-        var showOrder = selection.showsOrder
-        var markdown: MarkdownPreview?
 
         switch selection.body {
         case .text(let text):
@@ -125,7 +111,6 @@ final class ToolPane: BackedStack {
             title.insertArrangedSubview(ProgressMark(), at: 0)
             actions.addArrangedSubview(button("キャンセル", .cancel))
         case .zip(let archive, let expanded):
-            showOrder = false
             if expanded {
                 let entries = archive.names.enumerated().map { index, name in
                     "\(index + 1). \(name.singleLineFilename)"
@@ -141,8 +126,6 @@ final class ToolPane: BackedStack {
             addResult(html)
             actions.addArrangedSubview(button("戻る", style: .quiet, .cancel))
         case .markdown(let preview):
-            markdown = preview
-            showOrder = true
             let omitted = preview.omissions.count
             let included = count - omitted
             summary.font = .systemFont(ofSize: 12, weight: .semibold)
@@ -154,11 +137,6 @@ final class ToolPane: BackedStack {
                 actions.addArrangedSubview(copyButton(included == count ? "コピー" : "\(included)件のみコピー"))
             }
         case .idle, .failed:
-            if count > 1 {
-                let toggle = button("選択順", symbol: "list.number", .toggleOrder)
-                toggle.isOn = showOrder
-                header.addArrangedSubview(toggle)
-            }
             if case .failed(let message, let item) = selection.body {
                 let notice = ShelfNotice(source: "ツールの結果", title: item, names: [item].compactMap { $0 }, message: message)
                 right.addRow(ShelfNoticeRow(notice, width: layout.toolWidth, size: 12))
@@ -212,10 +190,10 @@ final class ToolPane: BackedStack {
             title.removeFromSuperview()
             left.insertArrangedSubview(title, at: 0)
         }
-        if showOrder {
-            let list = SelectionList(names: selection.items.map(\.name), preview: markdown, target: self, action: #selector(moveItemUp(_:)))
+        if case .markdown(let preview) = selection.body {
+            let list = SelectionList(names: selection.items.map(\.name), preview: preview)
             left.addRow(list)
-            orderList = list
+            selectionList = list
         }
 
         let content = NSStackView.row([], spacing: layout.wideTools ? 16 : 8)

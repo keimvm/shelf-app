@@ -123,7 +123,7 @@ final class ShelfAppearanceTests: ShelfViewFixture {
     }
 
     enum Operation: CaseIterable {
-        case select, selectAll, tool, order, clearSelection, open, quickLook, takeOut, dragResult, drop, remove, undo, hide
+        case select, selectAll, tool, clearSelection, open, quickLook, takeOut, dragResult, drop, remove, undo, hide
     }
 
     @Test(arguments: Operation.allCases, [false, true])
@@ -132,7 +132,6 @@ final class ShelfAppearanceTests: ShelfViewFixture {
         let file = shelf.items[1].id
         switch operation {
         case .open: try controller.cell(1).onSelect?(file, false)
-        case .order: try controller.cell(1).onSelect?(file, true)
         case .dragResult: try controller.press("HTML ファイルにする")
         case .undo: cat.remove([file])
         default: break
@@ -143,7 +142,6 @@ final class ShelfAppearanceTests: ShelfViewFixture {
         case .select: try controller.cell(1).onSelect?(file, true)
         case .selectAll: try controller.press("全選択")
         case .tool: try controller.press("本文を確認")
-        case .order: try controller.press("選択順")
         case .clearSelection: try controller.press("選択解除")
         case .open:
             try controller.cell(1).onOpen?(file)
@@ -274,12 +272,6 @@ final class ShelfAppearanceTests: ShelfViewFixture {
             try refusePaste()
             #expect(try pixels(paste) == before)
         }
-        try select(1)
-        #expect(try #require(controller.button("選択順") as? ShelfButton).isOn == false)
-        try controller.press("選択順")
-        #expect(try #require(controller.button("選択順") as? ShelfButton).isOn)
-        try controller.press("選択順")
-        #expect(try #require(controller.button("選択順") as? ShelfButton).isOn == false)
     }
 
     /// In a window that the user does not see. The pointer is given by `controller.pointer`.
@@ -307,7 +299,8 @@ final class ShelfAppearanceTests: ShelfViewFixture {
         #expect(pointed == [zip])
 
         // The tools are replaced under a pointer that does not move.
-        try controller.press("選択順")
+        controller.toolSettings.move(.zip, to: 0, for: .multiple)
+        controller.view.layoutSubtreeIfNeeded()
         point(at: try #require(controller.button("ZIP にまとめる")))
         runMainLoopOnce()
         #expect(!zip.isPointed)

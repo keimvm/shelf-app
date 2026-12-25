@@ -58,7 +58,9 @@ final class ZIPSelectionTests: ShelfViewFixture {
         shelf.append([.file(FileReference(url: duplicate))])
         try select(1, 3)
         await (try start()).value
+        #expect(try #require(controller.button("中身") as? ShelfButton).isOn == false)
         try controller.press("中身")
+        #expect(try #require(controller.button("中身") as? ShelfButton).isOn)
         for layout in [ShelfLayout(columns: 2, cardSize: .small), ShelfLayout(columns: 6, cardSize: .large)] {
             controller.shelfLayout = layout
             controller.view.layoutSubtreeIfNeeded()
@@ -265,7 +267,6 @@ final class ZIPSelectionTests: ShelfViewFixture {
     @Test(arguments: Change.allCases)
     func cancelledWorkCannotPublishEvenWhenTheSameSelectionReturns(_ change: Change) async throws {
         try select(0, 1)
-        if change == .reorder { try controller.press("選択順") }
         let (started, signal) = AsyncStream.makeStream(of: Void.self)
         let resume = DispatchSemaphore(value: 0)
         controller.cat.workbench.makeArchive = { _ in
@@ -281,8 +282,7 @@ final class ZIPSelectionTests: ShelfViewFixture {
         case .cancel: try controller.press("キャンセル")
         case .reselect: try select(1, 1)
         case .reorder:
-            let up = try #require(controller.view.descendants(of: NSButton.self).first { $0.title == "↑" && $0.tag == 1 })
-            up.performClick(nil)
+            try select(0, 0)
             #expect(controller.selectedIDs == [shelf.items[1].id, shelf.items[0].id])
         case .remove: shelf.remove([shelf.items[0].id])
         case .clear: try controller.press("選択解除")

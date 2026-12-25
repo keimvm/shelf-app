@@ -7,9 +7,9 @@ import AppKit
 enum ShelfState: String, CaseIterable {
     case empty, single, cards, keeping
     case text, preview, file, problem
-    case several, order, markdown, zipping, zipped, zipFailed, html
+    case several, markdown, zipping, zipped, zipFailed, html
     case receiving, refusedPaste, failedTransfer, failedOpen, unconfirmed
-    case added, copied, moved, restored, undo
+    case added, copied, restored, undo
 }
 
 /// The display options of System Settings, set for this process only. What macOS itself changes with them, such as the
@@ -121,17 +121,11 @@ final class ShelfSample {
             try FileManager.default.removeItem(at: url)
             try Data("OTHER".utf8).write(to: url)
             shelf.refreshFiles()
-        case .several, .order, .moved, .markdown, .zipping, .zipped, .zipFailed:
+        case .several, .markdown, .zipping, .zipped, .zipFailed:
             for name in names { try drop(name) }
             try write("引用\n本文")
             for index in [3, 0, 1, 2] { try select(index) }
             switch state {
-            case .order: try press("選択順")
-            case .moved:
-                try press("選択順")
-                guard let up = view.view.descendants(of: NSButton.self).first(where: { $0.tag == 1 && $0.accessibilityLabel()?.hasSuffix("ひとつ上に移動") == true })
-                else { throw Missing() }
-                up.performClick(nil)
             case .markdown: try press("Markdown にまとめる")
             case .zipping, .zipped, .zipFailed:
                 let resume = state == .zipping ? resume : nil
