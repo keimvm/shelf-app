@@ -23,14 +23,14 @@ build() {
     <key>CFBundleName</key><string>$name</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>1</string>
-    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSMinimumSystemVersion</key><string>26.0</string>
     <key>LSUIElement</key><true/>
 </dict>
 </plist>
 EOF
     (
         cd "$work"
-        set -- "$@" --main -target "$(uname -m)-apple-macosx14.0" -O -- "$here/Samples.swift" "$here/$name/main.swift"
+        set -- "$@" --main -target "$(uname -m)-apple-macosx26.0" -O -- "$here/Samples.swift" "$here/$name/main.swift"
         if [ "$name" = Paste ]; then set -- "$@" "$here/Probe.swift" "$here/Tests.swift"; fi
         "$root/scripts/build-check.sh" "$here/$app/Contents/MacOS/$name" "$here/build.sh" "$@"
     )

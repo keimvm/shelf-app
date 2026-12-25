@@ -38,7 +38,7 @@ LIMITS = [("requiredReversals", "回"), ("minimumSegmentLength", "pt"), ("timeWi
 # Building
 
 def swiftc(*arguments, **options):
-    subprocess.run(["xcrun", "swiftc", "-swift-version", "6", "-target", os.uname().machine + "-apple-macos14.0",
+    subprocess.run(["xcrun", "swiftc", "-swift-version", "6", "-target", os.uname().machine + "-apple-macos26.0",
                     *arguments], check=True, **options)
 
 
@@ -72,7 +72,7 @@ def application():
         swiftc("-O", *sources, "-o", contents / "MacOS/OkinekoShake")
         (contents / "Info.plist").write_bytes(plistlib.dumps(dict(
             CFBundleExecutable="OkinekoShake", CFBundleIdentifier="dev.keimvm.OkinekoShake", CFBundleName="シェイクの計測",
-            CFBundlePackageType="APPL", CFBundleVersion="1", LSMinimumSystemVersion="14.0", LSUIElement=True)))
+            CFBundlePackageType="APPL", CFBundleVersion="1", LSMinimumSystemVersion="26.0", LSUIElement=True)))
         subprocess.run(["codesign", "--sign", "-", contents.parent], check=True, stderr=subprocess.DEVNULL)
     sources = [*sorted(Path("Shelf/Drag").glob("*.swift")), Path("Shelf/Items/DiagnosticLog.swift"),
                *(HERE / f"{name}.swift" for name in ("Observer", "Session", "Stage", "Window", "Rehearsal", "main"))]

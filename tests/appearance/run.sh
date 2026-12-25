@@ -31,9 +31,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 (
     cd "$work"
-    # Capturing the windows of the own process without asking needs macOS 14.4.
     "$root/scripts/build-check.sh" "$bin" "$root/$src/run.sh" --shelf "$root/Shelf" \
-        -O -target "$(uname -m)-apple-macos14.4" -- \
+        -O -target "$(uname -m)-apple-macos26.0" -- \
         "$root"/ShelfTests/ShelfStates.swift "$root"/ShelfTests/DeferredPromiseReceiver.swift "$root"/ShelfTests/Legibility.swift \
         "$root/$src/Gallery.swift"
 )

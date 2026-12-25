@@ -73,8 +73,5 @@ enum Report {
         "front=\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil") key=\(NSApp.keyWindow != nil)"
     }
 
-    private static var access: String {
-        guard #available(macOS 15.4, *) else { return "unavailable" }
-        return "\(NSPasteboard.general.accessBehavior.rawValue)"
-    }
+    private static var access: String { "\(NSPasteboard.general.accessBehavior.rawValue)" }
 }

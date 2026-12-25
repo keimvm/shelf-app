@@ -1,6 +1,6 @@
 # Okineko をビルドして検証する
 
-macOS に Xcode をインストールします。Okineko は Swift と AppKit を使います。初回ビルド時に Xcode がアプリ更新用の [Sparkle](https://sparkle-project.org/) 2.11.0 を取得するため、ネット接続が必要です。[ライセンス](../Shelf/Resources/Sparkle-LICENSE.txt)はアプリに同梱します。
+macOS 26 以降の Apple Silicon の Mac に Xcode をインストールします。Okineko は Swift と AppKit を使います。初回ビルド時に Xcode がアプリ更新用の [Sparkle](https://sparkle-project.org/) 2.11.0 を取得するため、ネット接続が必要です。[ライセンス](../Shelf/Resources/Sparkle-LICENSE.txt)はアプリに同梱します。
 
 初めて取得する場合は次を実行します。以降のコマンドはリポジトリのルートで実行してください。
 
@@ -147,7 +147,7 @@ macOS 27 と Xcode 27.3 のランナー（`xcode-27`）を使います。Xcode �
 | 開閉のアニメーション。ランナーでは「視差効果を減らす」が有効なため、動きを省いた経路だけを通ります | 手元の `scripts/test.sh` と [性能の計測](../tests/performance/README.md) |
 | 他のアプリとの実ドラッグ、一般クリップボードの許可画面 | [macOS や他のアプリとの動作を確かめる](#macos-や他のアプリとの動作を確かめる)の各手順 |
 | Developer ID の署名と公証、ダウンロードしたアプリの初回起動 | [#90](https://github.com/keimvm/shelf-app/issues/90) |
-| Intel Mac と macOS 14 での起動と操作 | [#88](https://github.com/keimvm/shelf-app/issues/88) |
+| macOS 26 での起動と操作。ランナーは macOS 27 だけです | [検証記録 §61](verification.md#61-対応環境を絞る882026-12-25) の未確認の項目 |
 | 応答時間とメモリ。仮想マシンの値は実機と比べられません | [性能の計測](../tests/performance/README.md) |
 
 この 2 件を `main` の必須チェックに設定すると、プルリクエストに結果が届かずマージできなくなります。リリース公開時だけ実行する間は必須チェックに含めません。
@@ -173,9 +173,9 @@ tests/dmg/run.sh
 - ビルド元とのファイルの一致、アプリ名、Bundle ID
 - 署名と Hardened Runtime。権限は [Entitlements](../Shelf/Resources/Shelf.entitlements) と過不足なく一致すること
 - Sparkle のライセンスと補助プロセス。版は `Package.resolved` と一致すること
-- アプリと Sparkle の実行ファイルが `arm64` と `x86_64` の両方を含むこと
+- アプリの実行ファイルが `arm64` だけで、Sparkle の実行ファイルが `arm64` を含むこと
 
-[壊した DMG の試験](../tests/dmg/run.sh)は、リンク、背景、署名、権限、片方のアーキテクチャなどを 1 か所ずつ壊した DMG を作り、確認スクリプトがそれぞれの理由で拒否することを確かめます。所要時間は約 3 分です。
+[壊した DMG の試験](../tests/dmg/run.sh)は、リンク、背景、署名、権限、アーキテクチャなどを 1 か所ずつ壊した DMG を作り、確認スクリプトがそれぞれの理由で拒否することを確かめます。所要時間は約 3 分です。
 
 続いて `build/Okineko.dmg` を Finder で開きます。[インストール案内](install.md)どおり、左に Okineko、右に Applications、間に右向きの矢印があることを確認します。確認後はコピーせずにディスクを取り出します。
 

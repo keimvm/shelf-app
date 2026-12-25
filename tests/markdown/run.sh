@@ -27,7 +27,7 @@ grep -qF '.tracedReadToEnd()' "$work"/Shelf/Items/*.swift
 (
     cd "$work"
     "$root/scripts/build-check.sh" "$here/$app/Contents/MacOS/Markdown" "$here/run.sh" --shelf Shelf \
-        -O -target "$(uname -m)-apple-macos14.0" -- \
+        -O -target "$(uname -m)-apple-macos26.0" -- \
         "$here/Panel.swift"
 )
 codesign --force --sign - --entitlements "$root/tests/Local.entitlements" "$app"

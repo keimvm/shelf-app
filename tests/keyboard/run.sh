@@ -47,11 +47,11 @@ if [ "$mode" = build ]; then
         -quiet build ONLY_ACTIVE_ARCH=YES PRODUCT_BUNDLE_IDENTIFIER="$id" PRODUCT_NAME="$name"
     test "$(plutil -extract CFBundleIdentifier raw "$product/Contents/Info.plist")" = "$id"
 
-    target=$(uname -m)-apple-macos14.0
+    target=$(uname -m)-apple-macos26.0
     xcrun swiftc -swift-version 6 -parse-as-library -target "$target" "$here/Field.swift" -o "$field/Contents/MacOS/Field"
     plutil -create xml1 "$field/Contents/Info.plist"
     for pair in CFBundleExecutable:Field CFBundleIdentifier:$id.Field CFBundleName:Field CFBundlePackageType:APPL \
-        CFBundleVersion:1 LSMinimumSystemVersion:14.0; do
+        CFBundleVersion:1 LSMinimumSystemVersion:26.0; do
         plutil -insert "${pair%%:*}" -string "${pair#*:}" "$field/Contents/Info.plist"
     done
     codesign --force --sign - "$field"

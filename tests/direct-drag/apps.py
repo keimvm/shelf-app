@@ -39,7 +39,7 @@ if options.revision:
 (work / "bin").mkdir()
 binary = work / "bin/Drop"
 build = subprocess.run(["sh", root / "scripts/build-check.sh", binary, source / "apps.py", "--comparison", product / "Shelf",
-                        "-O", "-target", os.uname().machine + "-apple-macos14.0", "--", source / "Drop.swift"], cwd=work)
+                        "-O", "-target", os.uname().machine + "-apple-macos26.0", "--", source / "Drop.swift"], cwd=work)
 if build.returncode:
     raise SystemExit("ビルドできませんでした")
 

@@ -2743,3 +2743,16 @@ macOS 27.3（26C62）、Apple Silicon、Xcode 27.3。← / → でプレビュ�
 - 製品と実際のアプリ（テキストエディット、プレビューなど）での通し操作。Computer Use と実際のキー入力は使っていない。
 - まだ起動していないアプリで開くときの入力先、ネットワーク上の原本、VoiceOver の音声、macOS 14〜26。
 - 動画や大きな PDF を続けて切り替えたときの表示の速さ。
+
+## 61. 対応環境を絞る（#88、2026-12-25）
+
+v0.4.0 までは macOS 14 以降の Apple Silicon と Intel に対応すると案内していたが、動かした記録は macOS 26 と 27 の Apple Silicon だけだった。macOS 14・15 と Intel での検証は行わず、対応を macOS 26 以降の Apple Silicon に絞った（[N6](PRD.md#6-非機能要件)）。以前の記録にある macOS 14・15 と Intel の未確認項目は、今後の検証対象にしない。
+
+macOS 27.3（26C62）、Apple Silicon、Xcode 27.3（27C47）で確かめた。
+
+- **ビルド**　Release 版の `LSMinimumSystemVersion` は 26.0、実行ファイルは `arm64` だけになった。macOS 26 より前のための分岐と代わりの背景素材は取り除いた。macOS 26 以降で通る処理は変えていない。
+- **Sparkle**　同梱する Sparkle の実行ファイルは、配布元のまま `x86_64` も含む。
+- **更新情報**　使い捨ての鍵と別の Bundle ID で `generate_appcast` を実行すると、`minimumSystemVersion` に 26.0、`hardwareRequirements` に `arm64` が入った。[Sparkle 2.11.0 のソース](https://github.com/sparkle-project/Sparkle/blob/2.11.0/Sparkle/SUAppcastDriver.m)では、どちらかを満たさない Mac の更新を候補から外す。配布済みの v0.3.0〜v0.4.0 はすべてこの版を使っている。
+- **テスト**　`scripts/test.sh` は `ShelfTests` 532 件を含めてすべて成功した。[DMG の検査](development.md#配布用-dmg-を確認する)は正常な DMG を通し、`x86_64` を加えたアプリや `arm64` を除いた Sparkle など、壊した 18 通りを想定した理由で拒否した。
+
+**未確認**　macOS 26 での配布版の起動、設定画面、終了と再起動。macOS 26 で確かめたのは [§47.4](#474-製品で一般クリップボードから追加する87) の操作に限る。古い macOS や Intel Mac の v0.4.0 以前で更新を確認したときの実際の表示も調べていない。

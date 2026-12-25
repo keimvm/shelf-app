@@ -195,7 +195,7 @@ def build(work, ref):
         run("codesign", "--verify", "--strict", app)
 
     binary, reader, peer = bundle("Originals"), bundle("Reader", ".Reader"), work / "peer"
-    target = ["-O", "-target", ARCH + "-apple-macos14.0", "--"]
+    target = ["-O", "-target", ARCH + "-apple-macos26.0", "--"]
     for name, inputs, output in (("probe", ["--comparison", source / "Shelf", *target, HERE / "Probe.swift"], binary),
                                  ("peer", [*target, HERE / "Peer.swift"], peer)):
         folder = HERE / "build" / name

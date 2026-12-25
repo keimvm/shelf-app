@@ -28,7 +28,7 @@ sed "s/__RUN__/$(uuidgen)/" "$src/Info.plist" > "$app/Contents/Info.plist"
 (
     cd "$out"
     "$root/scripts/build-check.sh" "$root/$bin" "$root/$src/run.sh" --shelf "$root/Shelf" \
-        -O -target "$(uname -m)-apple-macos14.0" -- \
+        -O -target "$(uname -m)-apple-macos26.0" -- \
         "$root/Shelf/App/AppTermination.swift" "$root/$src"/*.swift
 )
 codesign --sign - --entitlements tests/Local.entitlements "$app"

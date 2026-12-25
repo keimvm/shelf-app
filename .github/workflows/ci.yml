@@ -50,7 +50,7 @@ jobs:
           xcodebuild -version
       - name: 未公開のアドホック署名版を作る
         run: scripts/release.sh --dry-run
-      - name: 配置、署名、権限、両アーキテクチャを検査する
+      - name: 配置、署名、権限、アーキテクチャを検査する
         run: scripts/dmg/check.sh
       - name: 壊した DMG を拒否するか確かめる
         run: tests/dmg/run.sh

@@ -16,7 +16,7 @@ HERE = Path("tests/displays")
 BUILD = Path("build/displays").resolve()
 APPS = BUILD / "apps"
 BUNDLE_ID = "dev.keimvm.OkinekoDisplays"
-TARGET = os.uname().machine + "-apple-macos14.0"
+TARGET = os.uname().machine + "-apple-macos26.0"
 LSREGISTER = ("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister")
 STAGE_MANAGER = ("com.apple.WindowManager", "GloballyEnabled")
 DOCK = [("com.apple.dock", "autohide"), ("com.apple.dock", "orientation")]
@@ -55,7 +55,7 @@ def build():
         shutil.copy(APPS / "stage", contents / "MacOS" / name)
         (contents / "Info.plist").write_bytes(plistlib.dumps({
             "CFBundleIdentifier": f"{BUNDLE_ID}.{name}", "CFBundleExecutable": name, "CFBundleName": name,
-            "CFBundlePackageType": "APPL", "LSMinimumSystemVersion": "14.0", "NSHighResolutionCapable": True}))
+            "CFBundlePackageType": "APPL", "LSMinimumSystemVersion": "26.0", "NSHighResolutionCapable": True}))
         run("codesign", "--force", "--sign", "-", contents.parent)
 
 

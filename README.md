@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/keimvm/shelf-app/releases/download/v0.4.0/Okineko.dmg"><strong>v0.4.0 を入手（試用版 DMG・未公証）</strong></a><br>
-  macOS 14 以降 · Apple Silicon / Intel<br>
+  macOS 26 以降 · Apple Silicon<br>
   <a href="docs/privacy.md">インストール前に知っておきたいデータの扱い</a>
 </p>
 
