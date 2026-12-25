@@ -3,7 +3,7 @@ import Foundation
 struct GeneratedFile: Equatable, Sendable {
     let id: UUID
     let url: URL
-    let identity: FileIdentity?
+    private(set) var identity: FileIdentity?
     private(set) var isAvailable: Bool
     var cardPreview: String?
 
@@ -30,7 +30,9 @@ struct GeneratedFile: Equatable, Sendable {
     }
 
     mutating func refresh() {
-        isAvailable = identity != nil && FileIdentity(url) == identity
+        let seen = FileIdentity(url)
+        isAvailable = identity != nil && seen == identity
+        if isAvailable { identity = seen }
     }
 }
 
@@ -77,6 +79,17 @@ enum ShelfItem: Identifiable, Equatable, Sendable {
         case .generated(let file, _): file.identity
         }
     }
+
+    /// Which contents the file had at the last look. Nil where a write could go unnoticed. The app's own files are on APFS.
+    var version: FileIdentity.Version? {
+        switch self {
+        case .file(let reference): reference.version
+        case .generated(let file, _): file.identity?.version
+        }
+    }
+
+    /// `==` only tells that it is the same file. What is drawn from its contents needs this.
+    func looksLike(_ other: ShelfItem) -> Bool { self == other && version == other.version }
 
     var generatedFile: GeneratedFile? {
         if case .generated(let file, _) = self { file } else { nil }

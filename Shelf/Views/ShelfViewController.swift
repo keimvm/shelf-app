@@ -473,6 +473,14 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         guard isViewLoaded else { return }
         switch change {
         case .items: reload()
+        case .rewritten(let items):
+            // Making the cards anew would end a press on one of them.
+            for item in items {
+                guard let index = shelf.items.firstIndex(where: { $0.id == item.id }),
+                      let card = collectionView.item(at: IndexPath(item: index, section: 0)) as? ShelfItemView else { continue }
+                card.show(item, hint: cardHints[item.id])
+            }
+            pocket.show(cat.status)
         case .reception, .name, .notices: updateNotices()
         case .keeping, .removed, .expired:
             if case .removed = change { beginOperation() }

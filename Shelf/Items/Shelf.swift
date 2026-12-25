@@ -36,6 +36,8 @@ private final class PendingAccess: Sendable {
 
     /// Called after `items` changes.
     var onChange: (() -> Void)?
+    /// Called with the items whose files were written to, when nothing else about `items` changed.
+    var onRewrite: (([ShelfItem]) -> Void)?
 
     /// Security-scoped URLs resolved from bookmarks whose access is held while their item is on the shelf.
     private var accessedURLs: [ShelfItem.ID: URL] = [:]
@@ -95,6 +97,7 @@ private final class PendingAccess: Sendable {
         let looked = glanced(at: affected + newItems.filter { $0.original?.isChecked == false }).byID
         let current = items.map { looked[$0.id] ?? $0 }
         let itemsChanged = current != items
+        let rewritten = Self.rewritten(from: items, to: current)
         items = current
         for case .file(let original) in current { originals[original.location] = original.id }
         var opened: Set<ShelfItem.ID> = []
@@ -119,7 +122,11 @@ private final class PendingAccess: Sendable {
             items.append(item)
             result.addedCount += 1
         }
-        if itemsChanged || result.addedCount > 0 { onChange?() }
+        if itemsChanged || result.addedCount > 0 {
+            onChange?()
+        } else if !rewritten.isEmpty {
+            onRewrite?(rewritten)
+        }
         if !opened.isEmpty {
             for case .file(let reference) in items where opened.contains(reference.id) { observeSaves(of: reference) }
         }
@@ -290,16 +297,29 @@ private final class PendingAccess: Sendable {
         return look()
     }
 
-    /// Whether a change was sent to the shelf's observer.
+    /// Whether a change of the items was sent to the shelf's observer.
     @discardableResult
     private func publish(_ found: [ShelfItem]) -> Bool {
         let byID = found.byID
-        let current = items.map { byID[$0.id] ?? $0 }
-        guard current != items else { return false }
+        return update(to: items.map { byID[$0.id] ?? $0 })
+    }
+
+    /// A file that is being written to has another version at every look. That redraws its card and leaves the others alone.
+    private func update(to current: [ShelfItem]) -> Bool {
+        let itemsChanged = current != items
+        let rewritten = Self.rewritten(from: items, to: current)
         items = current
+        guard itemsChanged else {
+            if !rewritten.isEmpty { onRewrite?(rewritten) }
+            return false
+        }
         guard let onChange else { return false }
         onChange()
         return true
+    }
+
+    private static func rewritten(from earlier: [ShelfItem], to current: [ShelfItem]) -> [ShelfItem] {
+        zip(earlier, current).filter { $0.version != $1.version }.map(\.1)
     }
 
     /// A server that is only slow would change its cards for a moment each time the pointer comes over the shelf.
@@ -333,7 +353,7 @@ private final class PendingAccess: Sendable {
         let checks = Dictionary(grouping: current.compactMap(\.original), by: volumeOf).compactMap { volume, asked in
             volumes.start(on: volume) { [accessedURLs, followsSaves, pendingAccess] in
                 asked.map { reference in
-                    guard !reference.isAtKnownLocation else { return Answer(asked: reference, found: reference, access: nil) }
+                    if let found = reference.atKnownLocation { return Answer(asked: reference, found: found, access: nil) }
                     var access: UUID?
                     let found = reference.refreshed(followingSaves: followsSaves) { url in
                         if accessedURLs[reference.id] != url { access = pendingAccess.start(url) }
@@ -380,6 +400,7 @@ private final class PendingAccess: Sendable {
         for answer in answers {
             // The item can have been removed or looked at again, or a save can have given it a newer reference.
             guard let index = current.firstIndex(where: { $0.id == answer.asked.id }),
+                  current[index].version == answer.asked.version,
                   [answer.asked, answer.asked.with(.unanswered)].contains(current[index].original) else {
                 pendingAccess.take(answer.access)?.stopAccessingSecurityScopedResource()
                 continue
@@ -387,10 +408,7 @@ private final class PendingAccess: Sendable {
             keepAccess(of: answer)
             current[index] = .file(answer.found)
         }
-        if current != items {
-            items = current
-            onChange?()
-        }
+        _ = update(to: current)
         // The volume was not asked about these while it did not answer.
         let waiting = items.filter { $0.problem == .unanswered }.map(\.id)
         if !waiting.isEmpty { _ = refresh(waiting, glanced(at:)) }

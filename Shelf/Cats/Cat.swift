@@ -27,6 +27,8 @@ final class Cat {
     var onEdit: (() -> Void)?
     enum Change {
         case items, name, reception, keeping
+        /// The files of these items were written to.
+        case rewritten([ShelfItem])
         case notices(announcing: ShelfNotice?)
         case removed, expired, restored(count: Int, at: Int), handedOut
     }
@@ -46,6 +48,7 @@ final class Cat {
             onEdit?()
             onChange?(.items)
         }
+        shelf.onRewrite = { [weak self] in self?.onChange?(.rewritten($0)) }
         reader.onPendingFilesChanged = { [weak self] in self?.onChange?(.reception) }
     }
 
@@ -127,6 +130,8 @@ final class Cat {
 
     private var removal: Shelf.Removal?
     var undoCount: Int { removal?.items.count ?? 0 }
+    /// Everything that is here or can still come back.
+    var heldItems: [ShelfItem] { shelf.items + (removal?.items ?? []) }
     var canRestoreFiles: Bool { removal?.items.contains { $0.generatedFile != nil } == true }
 
     func takeOut(_ ids: [ShelfItem.ID]) {

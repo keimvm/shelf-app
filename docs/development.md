@@ -62,6 +62,7 @@ scripts/test.sh
 | 猫の切り替え、受け取り、移動、箱、次回への保存 | `scripts/test.sh CatSwitchingTests CatDropTests CatMoveTests CatBoxTests CatRestartTests WorkspaceTests` |
 | 画面を開かずに使う猫の選択、コピー、ZIP 作成、休止 | `scripts/test.sh CatLifecycleTests` |
 | 開閉の途中の操作、画面の端と画面の取り外し | `scripts/test.sh ShelfMotionTests ShelfVisibilityTests ShelfPlacementTests` |
+| カードの表紙を読み直す条件と、保持した表紙を捨てる時点 | `scripts/test.sh KeptCoverTests` |
 | キーボードだけの操作、キー入力を返す時点 | `scripts/test.sh ShelfKeyboardTests PasteKeyTests QuickLookTests KeyboardShortcutTests` |
 | すべての大きさと状態での重なり、ボタンの名前、文字のコントラスト | `scripts/test.sh ShelfAppearanceTests` |
 | 受信と削除の順序だけ | `scripts/test.sh promises` |

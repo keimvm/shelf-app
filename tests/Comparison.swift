@@ -9,6 +9,8 @@ extension ShelfController {
 
     func clear() { current.clear() }
     func finishRemoval() { current.finishRemoval() }
+    func remove(_ ids: [ShelfItem.ID]) { current.remove(ids) }
+    func undoRemoval() { current.undoRemoval() }
 }
 
 extension ShelfViewController {

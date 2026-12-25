@@ -83,9 +83,18 @@ struct FileReference: Equatable, Sendable {
     var mountPoint: String? { volume?.root.path }
     var isOnNetwork: Bool { volume?.isLocal == false }
 
-    var isAtKnownLocation: Bool {
-        isAvailable && Self.problem(at: url) == nil && FileIdentity(url) == identity
-            && fileReferenceURL?.filePathURL == url
+    /// Nil on volumes whose times are too coarse to show every write (verification.md §65).
+    var version: FileIdentity.Version? { volume?.isAPFS == true ? identity?.version : nil }
+
+    var isAtKnownLocation: Bool { atKnownLocation != nil }
+
+    /// The same file with the version that it has now. Nil if it has to be looked for.
+    var atKnownLocation: FileReference? {
+        let seen = FileIdentity(url)
+        guard isAvailable, Self.problem(at: url) == nil, seen == identity, fileReferenceURL?.filePathURL == url else { return nil }
+        var copy = self
+        copy.identity = seen
+        return copy
     }
 
     var verifiedCreationDate: Date? {
@@ -233,9 +242,11 @@ private extension FileReference {
         let uuid: String?
         let hasPersistentIDs: Bool
         let isLocal: Bool
+        let isAPFS: Bool
 
         init?(containing url: URL) {
-            let keys: Set<URLResourceKey> = [.volumeURLKey, .volumeUUIDStringKey, .volumeSupportsPersistentIDsKey, .volumeIsLocalKey]
+            let keys: Set<URLResourceKey> = [.volumeURLKey, .volumeUUIDStringKey, .volumeSupportsPersistentIDsKey, .volumeIsLocalKey,
+                                             .volumeTypeNameKey]
             guard let values = try? url.resourceValues(forKeys: keys), let root = values.volume,
                   let reference = CFURLCreateFileReferenceURL(nil, root as CFURL, nil)?.takeRetainedValue() else { return nil }
             self.root = root
@@ -243,6 +254,7 @@ private extension FileReference {
             uuid = values.volumeUUIDString
             hasPersistentIDs = values.volumeSupportsPersistentIDs == true
             isLocal = values.volumeIsLocal == true
+            isAPFS = isLocal && values.volumeTypeName == "apfs"
         }
 
         var isMounted: Bool { rootReference.filePathURL != nil }

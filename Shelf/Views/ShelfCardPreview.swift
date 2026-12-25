@@ -57,11 +57,17 @@ final class ShelfCardPreview: NSView {
         case .generated(let file, .webURL):
             paper = CardPaper(cover: .web(file.cardPreview ?? item.url.deletingPathExtension().lastPathComponent), icon: icon)
         case .file, .generated(_, .promise):
+            let covers = CardCover.Store.shared
+            if let cover = covers.cover(of: item) {
+                paper = CardPaper(cover: cover, icon: icon)
+                return
+            }
             paper = CardPaper(icon: icon)
             task = Task { [weak self] in
-                let result = await CardCover.Loader.shared.load(item.url, identity: item.identity)
+                let cover = await covers.read(item.url, item.identity)
                 guard !Task.isCancelled else { return }
-                self?.paper.cover = result
+                covers.keep(cover, of: item)
+                self?.paper.cover = cover
             }
         }
     }

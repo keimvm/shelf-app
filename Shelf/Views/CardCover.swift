@@ -8,6 +8,60 @@ enum CardCover: Sendable {
     case image(CGImage), video(CGImage), pdf(CGImage)
     case html, folder, file, missing
 
+    /// Keeps the covers of files that have not been written to since, so that drawing the cards anew does not read them again.
+    @MainActor final class Store {
+        static let shared = Store()
+        /// In bytes, enough for about 40 photos.
+        static let limit = 32 * 1024 * 1024
+
+        var read: @MainActor (URL, FileIdentity?) async -> CardCover = { await Loader.shared.load($0, identity: $1) }
+
+        private struct Entry {
+            let cover: CardCover
+            let size: Int
+            var lastUse: Int
+        }
+        private var entries: [FileIdentity.Version: Entry] = [:]
+        private var size = 0
+        private var uses = 0
+
+        func cover(of item: ShelfItem) -> CardCover? {
+            guard let version = item.version, let entry = entries[version] else { return nil }
+            uses += 1
+            entries[version]?.lastUse = uses
+            return entry.cover
+        }
+
+        /// The cover has to be read after the shelf looked at `item`. If the file was written to in between, the next look
+        /// gives the item another version, so a cover never stays with later contents.
+        func keep(_ cover: CardCover, of item: ShelfItem) {
+            // What could not be read now might be read the next time.
+            if case .file = cover { return }
+            guard let version = item.version else { return }
+            uses += 1
+            let entry = Entry(cover: cover, size: cover.size, lastUse: uses)
+            size += entry.size - (entries.updateValue(entry, forKey: version)?.size ?? 0)
+            while size > Self.limit, let oldest = entries.min(by: { $0.value.lastUse < $1.value.lastUse })?.key { remove(oldest) }
+        }
+
+        func forgetAll(but items: [ShelfItem]) {
+            let kept = Set(items.compactMap(\.version))
+            for version in entries.keys where !kept.contains(version) { remove(version) }
+        }
+
+        private func remove(_ version: FileIdentity.Version) {
+            size -= entries.removeValue(forKey: version)?.size ?? 0
+        }
+    }
+
+    /// The bytes in memory. Only pictures take much.
+    private var size: Int {
+        switch self {
+        case .image(let image), .video(let image), .pdf(let image): image.bytesPerRow * image.height
+        case .text, .web, .excerpt, .html, .folder, .file, .missing: 1024
+        }
+    }
+
     /// Reads one file at a time on each disk or server, so one that does not answer holds up only its own covers.
     ///
     /// A cover never makes iCloud Drive download a file.

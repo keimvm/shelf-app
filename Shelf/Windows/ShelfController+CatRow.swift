@@ -414,6 +414,7 @@ extension ShelfController {
             showCompany(from: before)
         }
         views[cat.id] = nil
+        forgetCovers()
         updateCompany()
         if let content = viewController, content.cover != nil { showBox(in: content) }
     }
