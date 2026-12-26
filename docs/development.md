@@ -43,7 +43,9 @@ scripts/test.sh
 - 画面のコードを含めずに、`Items` 単体、`Drag` と診断ログ、`Items` と `Cats` の組み合わせをそれぞれ型検査します。
 - [検証用アプリの準備](../tests/prepare.py)を実際のビルドと同じ手順でソースのコピーに適用し、起動せずに型検査します。検証用の設定やクリップボードは、コピーの `main.swift` から [AppSession](../Shelf/App/AppSession.swift) に渡します。
 
-テストは 1 つのプロセスで 1 件ずつ実行します。どのテストもウインドウ、キー入力、メインスレッドを共有するため、並列にすると[互いの待ち時間で失敗します](verification.md#63-テストの組み直し2026-12-25)。Xcode から実行した場合も同じです。
+全件検証では、Debug 版とテストのビルド後に、Swift テストと検証用アプリの型検査を同時に始めます。型検査には、このビルドで用意した Sparkle とアセットのシンボルが必要です。
+
+Swift テスト同士は、Xcode から実行するときも 1 つのプロセスで 1 件ずつ実行します。ウインドウ、キー入力、メインスレッドを共有するため、並列にすると[互いの待ち時間で失敗します](verification.md#63-テストの組み直し2026-12-25)。
 
 シェルフのキー入力、設定画面のフォーカス、開閉アニメーションのテストは、画面ロック中に失敗することがあります。全件を検証するときは Mac のロックを解除しておきます。スクロールバーの表示は Mac の設定によらず「スクロール時」に固定し、常に表示する場合の配置は個別のテストで確かめます。
 
@@ -75,7 +77,7 @@ scripts/test.sh
 scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemoved()'
 ```
 
-失敗したら、出力の `ShelfTests/ファイル名:行: テスト名: 内容` で場所を確認します。Xcode のテスト一覧に失敗の詳細がない場合は、テスト名と実行ログの ✘ の行を表示します。詳しい記録は、末尾に表示される検証用ディレクトリにあります。テストの結果は `ShelfTests.xcresult` を Xcode で開いて確認できます。成功時はスクリプトがこのディレクトリを削除します。
+失敗したら、出力の `ShelfTests/ファイル名:行: テスト名: 内容` で場所を確認します。Xcode のテスト一覧に失敗の詳細がない場合は、テスト名と実行ログの ✘ の行を表示します。詳しい記録は、末尾に表示される検証用ディレクトリにあります。全件検証のビルドで失敗したら `Build.xcresult`、テストで失敗したら `ShelfTests.xcresult` を Xcode で開きます。成功時はスクリプトがこのディレクトリを削除します。
 
 検証用のコピーを Computer Use で操作するときは、コピー専用の Bundle ID を指定します。アプリ名で指定すると、通常の Debug 版が開くことがあります。テスト用の Debug 版が LaunchServices に残った場合は、次のコマンドでその登録を解除します。
 
@@ -151,8 +153,8 @@ gh run list --workflow ci.yml --limit 1
 
 | チェック名 | 内容 | 失敗したとき |
 |---|---|---|
-| **ビルドとテスト** | `scripts/build.sh` と引数なしの `scripts/test.sh` | ログの末尾に失敗したファイル、行、内容が出ます。実行画面の Artifacts から `test-results-…` をダウンロードし、中の `.xcresult` を Xcode で開きます。保存期間は 14 日です |
-| **DMG の検査** | `scripts/release.sh --dry-run`、`scripts/dmg/check.sh`、`tests/dmg/run.sh` | ログに欠けている項目や一致しない項目が出ます |
+| **ビルドとテスト** | `scripts/test.sh` で Debug 版をビルドし、全件を検証 | ログの末尾に失敗したファイル、行、内容が出ます。実行画面の Artifacts から `test-results-…` をダウンロードし、中の `.xcresult` を Xcode で開きます。保存期間は 14 日です |
+| **DMG の検査** | `scripts/release.sh --dry-run` で Release 版と DMG を作り、`tests/dmg/run.sh` で検査 | ログに欠けている項目や一致しない項目が出ます |
 
 macOS 27 と Xcode 27.3 のランナー（`xcode-27`）を使います。Xcode のパスは [ci.yml](../.github/workflows/ci.yml) の `DEVELOPER_DIR` に固定しています。版を上げるときは、手元で `scripts/test.sh` が通る版に合わせます。ワークフローの権限はリポジトリの読み取りだけです。署名鍵、証明書、公証の認証情報は登録せず、DMG も公開しません。
 
@@ -182,13 +184,14 @@ macOS 27 と Xcode 27.3 のランナー（`xcode-27`）を使います。Xcode �
 
 ```sh
 scripts/release.sh --dry-run
-scripts/dmg/check.sh
 tests/dmg/run.sh
 ```
 
 この DMG はアドホック署名のアプリを含みます。`--dry-run` では Apple に送信せず、GitHub にも公開しません。正式版の署名と公証は別途確認します。
 
-[確認スクリプト](../scripts/dmg/check.sh)は DMG を読み取り専用で開き、配置データ、背景、`/Applications` へのリンクを調べます。アプリを一時フォルダにコピーし、次の項目を確認します。
+[`tests/dmg/run.sh`](../tests/dmg/run.sh) は最初に [`scripts/dmg/check.sh`](../scripts/dmg/check.sh) を呼び出し、`build/Okineko.dmg` を検査します。完成品だけを確認するには `scripts/dmg/check.sh` を単独で実行します。
+
+検査では DMG を読み取り専用で開き、配置データ、背景、`/Applications` へのリンクを調べます。アプリを一時フォルダにコピーし、次の項目を確認します。
 
 - ビルド元とのファイルの一致、アプリ名、Bundle ID
 - 署名と Hardened Runtime。権限は [Entitlements](../Shelf/Resources/Shelf.entitlements) と過不足なく一致すること
@@ -196,7 +199,7 @@ tests/dmg/run.sh
 - Sparkle のライセンスと補助プロセス。版は `Package.resolved` と一致すること
 - アプリの実行ファイルが `arm64` だけで、Sparkle の実行ファイルが `arm64` を含むこと
 
-[壊した DMG の試験](../tests/dmg/run.sh)は、リンク、背景、署名、権限、アーキテクチャなどを 1 か所ずつ壊した DMG を作り、確認スクリプトがそれぞれの理由で拒否することを確かめます。所要時間は約 3 分です。
+`tests/dmg/run.sh` は続いて、正常な DMG と、リンク、背景、署名、権限、アーキテクチャなどを 1 か所ずつ壊した DMG を最大 4 件ずつ並行して検査します。正常なものは通り、壊したものはそれぞれの理由で拒否されることを確かめます。この試験用の DMG だけ、作成時にパーティションマップを省きます。
 
 続いて `build/Okineko.dmg` を Finder で開きます。[インストール案内](install.md)どおり、左に Okineko、右に Applications、間に右向きの矢印があることを確認します。確認後はコピーせずにディスクを取り出します。
 
