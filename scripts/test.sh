@@ -24,16 +24,22 @@ for selector do
     case "$selector" in ''|-*|promises) usage ;; esac
 done
 
+xcodebuild_shelf() {
+    xcodebuild -project Shelf.xcodeproj -scheme Shelf \
+        -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build/DerivedData.noindex \
+        -quiet "$@"
+}
+
 run_tests() {
+    action=$1
+    shift
     for selector do
         shift
         set -- "$@" "-only-testing:ShelfTests/$selector"
     done
     if [ "$repeat" != 1 ]; then set -- "$@" -test-iterations "$repeat"; fi
     code=0
-    xcodebuild test -project Shelf.xcodeproj -scheme Shelf \
-        -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build/DerivedData.noindex \
-        -resultBundlePath "$work/ShelfTests.xcresult" -quiet "$@" || code=$?
+    xcodebuild_shelf "$action" -resultBundlePath "$work/ShelfTests.xcresult" "$@" || code=$?
     # A failed build leaves no tests to read.
     if ! xcrun xcresulttool get test-results tests --path "$work/ShelfTests.xcresult" > "$work/tests.json"; then
         rm "$work/tests.json"
@@ -52,7 +58,7 @@ mkdir -p build
 work=$(mktemp -d build/tests.XXXXXXXX)
 status=0
 declared=0
-promises_pid=
+probes_pid=
 if [ "$#" -eq 0 ]; then
     tests/paste/build.sh > "$work/paste.log" 2>&1 &
     paste_pid=$!
@@ -70,12 +76,16 @@ if [ "$#" -eq 0 ]; then
     /usr/bin/python3 tests/shake/run.py check &
     shake_pid=$!
     declared=$(grep -rhE '^[^/"]*@Test' ShelfTests | wc -l)
-fi
-run_tests "$@" || status=$?
-if [ -n "$promises_pid" ]; then
-    # Use the app build's Sparkle and generated asset symbols. Never run the instrumented copies here.
-    /usr/bin/python3 tests/prepare.py check &
-    probes_pid=$!
+    if xcodebuild_shelf build-for-testing -resultBundlePath "$work/Build.xcresult"; then
+        # The probes only need Sparkle and the generated asset symbols from this build.
+        /usr/bin/python3 tests/prepare.py check &
+        probes_pid=$!
+        run_tests test-without-building || status=$?
+    else
+        status=$?
+    fi
+else
+    run_tests test "$@" || status=$?
 fi
 
 # xcodebuild can succeed even when some -only-testing selectors matched nothing or a test did not run.
@@ -169,7 +179,7 @@ wait_for() {
         [ "$status" -ne 0 ] || status=$code
     }
 }
-if [ -n "$promises_pid" ]; then
+if [ "$#" -eq 0 ]; then
     if wait "$paste_pid"; then
         echo "専用ボードでペーストを確認しました。"
     else
@@ -181,7 +191,7 @@ if [ -n "$promises_pid" ]; then
     wait_for "$appearance_pid" "表示の比較用アプリのビルド"
     wait_for "$performance_pid" "性能の計測コードの確認"
     wait_for "$shake_pid" "シェイクの計測ツールの確認"
-    wait_for "$probes_pid" "検証コードの型検査"
+    if [ -n "$probes_pid" ]; then wait_for "$probes_pid" "検証コードの型検査"; fi
 fi
 if [ "$status" -ne 0 ]; then
     echo "テストの記録は $work にあります。" >&2
