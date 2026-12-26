@@ -37,6 +37,112 @@ final class CatDropTests: CatsFixture {
         #expect(!controller.isVisible)
     }
 
+    private func enterShakenRow(over cat: Cat, near point: CGPoint) throws -> (PocketView, CGPoint, TestDrag) {
+        controller.use(hand)
+        controller.showForDrag(near: point)
+        controller.motion.finish()
+        let small = controller.small(of: cat)
+        let place = try middle(of: small)
+        try #require(controller.target(at: place) === small)
+        clipboard.board.clearContents()
+        try #require(clipboard.board.setString("追加", forType: .string))
+        let drag = TestDrag(clipboard.board, at: small.convert(small.bounds.center, to: nil))
+        try #require(small.draggingEntered(drag) == .copy)
+        return (small, place, drag)
+    }
+
+    /// The release and the end can both arrive before AppKit tells the small cat about the drop.
+    private func endShakenDrag(over cat: Cat) throws -> (PocketView, CGPoint, TestDrag) {
+        let (small, place, drag) = try enterShakenRow(over: cat, near: point)
+        controller.dragEnded(at: place)
+        small.draggingEnded(drag)
+        try #require(!controller.isVisible && drag.pasteboardUses == 0)
+        return (small, place, drag)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func aLateDropBringsBackTheShakenRow(reduced: Bool, whileClosing: Bool) throws {
+        let cat = try #require(controller.register())
+        let motion = controller.motion
+        motion.clock = { [time] in time.now }
+        motion.reducesMotion = { reduced }
+        defer {
+            motion.finish()
+            motion.reducesMotion = { true }
+        }
+        let (small, place, drag) = try endShakenDrag(over: cat)
+        time.advance(by: whileClosing ? PanelMotion.closingTime / 2 : 1)
+        motion.advance(to: time.now)
+        #expect(small.window?.isVisible == (whileClosing && !reduced))
+
+        #expect(small.performDragOperation(drag))
+        motion.finish()
+        #expect(try cat.shelf.items.map { try $0.generatedFile?.readText() } == ["追加"])
+        #expect(hand.shelf.items.isEmpty && controller.views[cat.id]?.content == nil)
+        #expect(controller.current === hand && controller.isVisible && !controller.isOpen)
+        #expect(small.window?.isVisible == true && controller.target(at: place) === small)
+        #expect(try middle(of: small) == place)
+        #expect(small.texts.contains("1件追加"))
+        setPointer(.zero)
+        time.advance(by: 1.5)
+        #expect(controller.isVisible && small.window?.isVisible == true && small.texts.contains("1件追加"))
+        time.advance(by: 0.2)
+        motion.finish()
+        #expect(!controller.isVisible && small.window?.isVisible == false)
+    }
+
+    @Test func aLateDropLeavesTheHandInViewIfItHasSomethingToShow() throws {
+        let cat = try #require(controller.register())
+        let right = CGPoint(x: testScreen.maxX - 20, y: point.y)
+        let (small, place, drag) = try enterShakenRow(over: cat, near: right)
+        small.draggingEnded(drag)
+        controller.dragEnded(at: place)
+        try #require(!controller.isVisible && drag.pasteboardUses == 0)
+        #expect(small.performDragOperation(drag))
+        #expect(controller.target(at: place) === small && small.texts.contains("1件追加"))
+        hand.shelf.append([try original("note.txt")])
+        time.advance(by: 2)
+        #expect(controller.isVisible && !pocket.papers.isHidden && small.texts.isEmpty)
+    }
+
+    @Test func aCancelledDragLeavesNoCatsAndTheNextDragDoesNotBringBackTheRow() throws {
+        let cat = try #require(controller.register())
+        let (small, _, drag) = try endShakenDrag(over: cat)
+        time.advance(by: 2)
+        #expect(!controller.isVisible && small.window?.isVisible == false && cat.shelf.items.isEmpty)
+        #expect(drag.pasteboardUses == 0)
+
+        let other = TestDrag(clipboard.board, at: drag.draggingLocation, sequence: 2)
+        #expect(small.performDragOperation(other))
+        #expect(small.window?.isVisible == false)
+    }
+
+    @Test(arguments: [false, true])
+    func aLateDropDoesNotBringBackARowHiddenByHand(beforeEnd: Bool) throws {
+        let cat = try #require(controller.register())
+        let (small, place, drag) = try enterShakenRow(over: cat, near: point)
+        controller.dragEnded(at: place)
+        if beforeEnd { controller.hide() }
+        small.draggingEnded(drag)
+        if !beforeEnd { controller.hide() }
+        try #require(!controller.isVisible && drag.pasteboardUses == 0)
+
+        #expect(small.performDragOperation(drag))
+        #expect(try cat.shelf.items.map { try $0.generatedFile?.readText() } == ["追加"])
+        #expect(small.window?.isVisible == false && !controller.cameForDrag && controller.delivery == nil)
+    }
+
+    @Test func aLateDropDoesNotMoveOrHideCatsCalledBackByHand() throws {
+        let cat = try #require(controller.register())
+        let (small, _, drag) = try endShakenDrag(over: cat)
+        controller.show(near: testScreen.center)
+        let place = try middle(of: small)
+        #expect(small.performDragOperation(drag))
+        time.advance(by: 2)
+        #expect(controller.isVisible && small.isBehind && small.window?.isVisible == true)
+        #expect(try middle(of: small) == place)
+    }
+
     @Test func theCatsStayWhenTheyWereCalledByHand() throws {
         let cat = try makeCat("会社案内")
         controller.use(hand, opening: false)
