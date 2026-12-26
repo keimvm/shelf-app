@@ -18,18 +18,22 @@ class DropTargetView: NSView {
     /// A drop is over the view.
     var isTargeted = false
     private var target: Int? { didSet { if (target != nil) != isTargeted { isTargeted = target != nil } } }
-    private var onCancel: (() -> Void)?
-    private var dragWasCancelled = false
+
+    typealias UndoCancellation = () -> Void
+    private var onCancel: (() -> UndoCancellation?)?
+    private var cancelled: (sequence: Int, undo: UndoCancellation?)?
 
     /// The monitor can see the button come up even before draggingEntered (verification.md §50).
-    func ifDragCancelled(_ action: @escaping () -> Void) {
-        if dragWasCancelled { action() } else { onCancel = action }
+    /// The action can return a way to undo the cancellation if the same drag is dropped here after all.
+    func ifDragCancelled(_ action: @escaping () -> UndoCancellation?) {
+        onCancel = action
+        if let cancelled { cancel(cancelled.sequence) }
     }
 
     func resetDrag() {
         target = nil
         onCancel = nil
-        dragWasCancelled = false
+        cancelled = nil
     }
 
     override init(frame: NSRect) {
@@ -64,7 +68,7 @@ class DropTargetView: NSView {
         }
         if let target, target != sender.draggingSequenceNumber { onCancel = nil }
         target = sender.draggingSequenceNumber
-        dragWasCancelled = false
+        cancelled = nil
         return operation
     }
 
@@ -85,15 +89,24 @@ class DropTargetView: NSView {
         guard let drag else { return resetDrag() }
         guard target == drag.draggingSequenceNumber else { return }
         self.target = nil
-        let action = onCancel
+        guard bounds.contains(convert(drag.draggingLocation, from: nil)) else { return onCancel = nil }
+        cancel(target)
+    }
+
+    private func cancel(_ sequence: Int) {
+        // Hiding the shelf resets all drop targets. Remember the cancellation after that reset.
+        let undo = onCancel?()
         onCancel = nil
-        dragWasCancelled = bounds.contains(convert(drag.draggingLocation, from: nil))
-        if dragWasCancelled { action?() }
+        cancelled = (sequence, undo)
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let undo = cancelled?.sequence == sender.draggingSequenceNumber ? cancelled?.undo : nil
         resetDrag()
-        guard let source = sender.draggingSource as? ShelfDragSource else { return onDrop?(sender.draggingPasteboard) ?? false }
+        guard let source = sender.draggingSource as? ShelfDragSource else {
+            undo?()
+            return onDrop?(sender.draggingPasteboard) ?? false
+        }
         source.wentToCat = onItems?(source.items) ?? false
         return source.wentToCat
     }

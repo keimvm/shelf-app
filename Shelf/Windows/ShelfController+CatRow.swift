@@ -171,7 +171,7 @@ extension ShelfController {
     }
 
     /// The picture of a cat that takes a drop at `point`.
-    func target(at point: CGPoint) -> DropTargetView? {
+    func target(at point: CGPoint) -> PocketView? {
         if company != .none, let id = rowPanel?.row.cat(at: point), let cat = cats.first(where: { $0.id == id }), cat !== current {
             return small(of: cat)
         }

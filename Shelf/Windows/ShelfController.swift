@@ -288,8 +288,16 @@ final class ShelfController {
         guard hasNothingToShow else { return }
         guard contains(point) else { return hide() }
         // Over a cat, the drop can still be on its way. Only a cancelled drag brings none.
-        target(at: point)?.ifDragCancelled { [weak self] in
-            if self?.hasNothingToShow == true { self?.hide() }
+        guard let target = target(at: point) else { return }
+        target.ifDragCancelled { [weak self, isSmall = target.isSmall] in
+            guard let self, hasNothingToShow else { return nil }
+            defer { hide() }
+            // The small cat still has its place in the hidden row. Bring it back before receiving the drop.
+            guard isSmall, case .spread = company else { return nil }
+            return { [weak self, company, cameForDrag] in
+                self?.company = company
+                self?.cameForDrag = cameForDrag
+            }
         }
     }
 
