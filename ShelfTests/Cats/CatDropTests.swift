@@ -37,32 +37,40 @@ final class CatDropTests: CatsFixture {
         #expect(!controller.isVisible)
     }
 
-    private func enterShakenRow(over cat: Cat, near point: CGPoint) throws -> (PocketView, CGPoint, TestDrag) {
-        controller.use(hand)
-        controller.showForDrag(near: point)
+    private func enterShakenRow(over cat: Cat, using big: Cat, near location: CGPoint? = nil) throws -> (PocketView, TestDrag) {
+        controller.use(big)
+        controller.showForDrag(near: location ?? point)
         controller.motion.finish()
-        let small = controller.small(of: cat)
-        let place = try middle(of: small)
-        try #require(controller.target(at: place) === small)
+        let target = cat === big ? pocket : controller.small(of: cat)
+        let place = try middle(of: target)
+        try #require(controller.current === big && controller.target(at: place) === target)
         clipboard.board.clearContents()
         try #require(clipboard.board.setString("追加", forType: .string))
-        let drag = TestDrag(clipboard.board, at: small.convert(small.bounds.center, to: nil))
-        try #require(small.draggingEntered(drag) == .copy)
-        return (small, place, drag)
+        let drag = TestDrag(clipboard.board, at: target.convert(target.bounds.center, to: nil))
+        try #require(target.draggingEntered(drag) == .copy)
+        return (target, drag)
     }
 
-    /// The release and the end can both arrive before AppKit tells the small cat about the drop.
-    private func endShakenDrag(over cat: Cat) throws -> (PocketView, CGPoint, TestDrag) {
-        let (small, place, drag) = try enterShakenRow(over: cat, near: point)
-        controller.dragEnded(at: place)
-        small.draggingEnded(drag)
+    /// The release and the end can both arrive before AppKit tells the cat about the drop.
+    private func endShakenDrag(_ drag: TestDrag, over target: PocketView) throws {
+        controller.dragEnded(at: try middle(of: target))
+        target.draggingEnded(drag)
         try #require(!controller.isVisible && drag.pasteboardUses == 0)
-        return (small, place, drag)
     }
 
     @Test(arguments: [false, true], [false, true])
     func aLateDropBringsBackTheShakenRow(reduced: Bool, whileClosing: Bool) throws {
         let cat = try #require(controller.register())
+        try checkLateDrop(on: cat, using: hand, reduced: reduced, whileClosing: whileClosing)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func aLateDropOnTheBigWorkspaceAlsoEndsTheShake(reduced: Bool, whileClosing: Bool) throws {
+        let cat = try #require(controller.register())
+        try checkLateDrop(on: cat, using: cat, reduced: reduced, whileClosing: whileClosing)
+    }
+
+    private func checkLateDrop(on cat: Cat, using big: Cat, reduced: Bool, whileClosing: Bool) throws {
         let motion = controller.motion
         motion.clock = { [time] in time.now }
         motion.reducesMotion = { reduced }
@@ -70,74 +78,106 @@ final class CatDropTests: CatsFixture {
             motion.finish()
             motion.reducesMotion = { true }
         }
-        let (small, place, drag) = try endShakenDrag(over: cat)
+        let (target, drag) = try enterShakenRow(over: cat, using: big)
+        let small = controller.small(of: big === cat ? hand : cat)
+        let bigPlace = try middle(of: pocket)
+        let smallPlace = try middle(of: small)
+        try endShakenDrag(drag, over: target)
         time.advance(by: whileClosing ? PanelMotion.closingTime / 2 : 1)
         motion.advance(to: time.now)
+        #expect(pocket.window?.isVisible == (whileClosing && !reduced))
         #expect(small.window?.isVisible == (whileClosing && !reduced))
 
-        #expect(small.performDragOperation(drag))
+        #expect(target.performDragOperation(drag))
         motion.finish()
         #expect(try cat.shelf.items.map { try $0.generatedFile?.readText() } == ["追加"])
-        #expect(hand.shelf.items.isEmpty && controller.views[cat.id]?.content == nil)
-        #expect(controller.current === hand && controller.isVisible && !controller.isOpen)
-        #expect(small.window?.isVisible == true && controller.target(at: place) === small)
-        #expect(try middle(of: small) == place)
-        #expect(small.texts.contains("1件追加"))
+        #expect(hand.shelf.items.isEmpty && drag.pasteboardUses == 1)
+        if big === hand { #expect(controller.views[cat.id]?.content == nil) }
+        #expect(controller.current === big && controller.isVisible && !controller.isOpen)
+        #expect(small.window?.isVisible == true && controller.target(at: smallPlace) === small)
+        #expect(try middle(of: pocket) == bigPlace)
+        #expect(try middle(of: small) == smallPlace)
+        let message = big === cat ? "1件追加しました" : "1件追加"
+        #expect(target.texts.contains(message))
         setPointer(.zero)
         time.advance(by: 1.5)
-        #expect(controller.isVisible && small.window?.isVisible == true && small.texts.contains("1件追加"))
+        #expect(controller.isVisible && small.window?.isVisible == true && target.texts.contains(message))
         time.advance(by: 0.2)
         motion.finish()
         #expect(!controller.isVisible && small.window?.isVisible == false)
     }
 
-    @Test func aLateDropLeavesTheHandInViewIfItHasSomethingToShow() throws {
+    /// AppKit can tell the cat the drag ended before the monitor reports the release.
+    @Test(arguments: [false, true])
+    func aLateDropKeepsTheFilledHandInViewOnlyWhenItIsTheBigCat(usingHand: Bool) throws {
         let cat = try #require(controller.register())
         let right = CGPoint(x: testScreen.maxX - 20, y: point.y)
-        let (small, place, drag) = try enterShakenRow(over: cat, near: right)
-        small.draggingEnded(drag)
+        let (target, drag) = try enterShakenRow(over: cat, using: usingHand ? hand : cat, near: right)
+        let place = try middle(of: target)
+        target.draggingEnded(drag)
         controller.dragEnded(at: place)
         try #require(!controller.isVisible && drag.pasteboardUses == 0)
-        #expect(small.performDragOperation(drag))
-        #expect(controller.target(at: place) === small && small.texts.contains("1件追加"))
+        #expect(target.performDragOperation(drag))
+        #expect(controller.rowPanel?.isVisible == true && controller.target(at: place) === target)
+        #expect(target.texts.contains(usingHand ? "1件追加" : "1件追加しました"))
         hand.shelf.append([try original("note.txt")])
         time.advance(by: 2)
-        #expect(controller.isVisible && !pocket.papers.isHidden && small.texts.isEmpty)
+        #expect(controller.isVisible == usingHand && target.texts.isEmpty)
+        if usingHand { #expect(!pocket.papers.isHidden) }
     }
 
-    @Test func aCancelledDragLeavesNoCatsAndTheNextDragDoesNotBringBackTheRow() throws {
+    @Test func aLateDropOnTheBigHandLeavesItsItemInView() throws {
         let cat = try #require(controller.register())
-        let (small, _, drag) = try endShakenDrag(over: cat)
+        let (target, drag) = try enterShakenRow(over: hand, using: hand)
+        try endShakenDrag(drag, over: target)
+        #expect(target.performDragOperation(drag))
+        #expect(controller.rowPanel?.isVisible == true && !controller.small(of: cat).isBehind)
+        #expect(try hand.shelf.items.map { try $0.generatedFile?.readText() } == ["追加"])
+        #expect(cat.shelf.items.isEmpty && target.texts.contains("1件追加しました"))
         time.advance(by: 2)
-        #expect(!controller.isVisible && small.window?.isVisible == false && cat.shelf.items.isEmpty)
-        #expect(drag.pasteboardUses == 0)
-
-        let other = TestDrag(clipboard.board, at: drag.draggingLocation, sequence: 2)
-        #expect(small.performDragOperation(other))
-        #expect(small.window?.isVisible == false)
+        #expect(controller.isVisible && !pocket.papers.isHidden && target.texts.isEmpty)
     }
 
     @Test(arguments: [false, true])
-    func aLateDropDoesNotBringBackARowHiddenByHand(beforeEnd: Bool) throws {
+    func aCancelledDragLeavesNoCatsAndTheNextDragDoesNotBringBackTheRow(isSmall: Bool) throws {
         let cat = try #require(controller.register())
-        let (small, place, drag) = try enterShakenRow(over: cat, near: point)
-        controller.dragEnded(at: place)
+        let (target, drag) = try enterShakenRow(over: cat, using: isSmall ? hand : cat)
+        try endShakenDrag(drag, over: target)
+        time.advance(by: 2)
+        #expect(!controller.isVisible && controller.rowPanel?.isVisible == false && cat.shelf.items.isEmpty)
+        #expect(drag.pasteboardUses == 0)
+
+        let other = TestDrag(clipboard.board, at: drag.draggingLocation, sequence: 2)
+        #expect(target.performDragOperation(other))
+        #expect(controller.rowPanel?.isVisible == false)
+        time.advance(by: 2)
+        #expect(controller.isVisible)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func aLateDropDoesNotBringBackARowHiddenByHand(beforeEnd: Bool, isSmall: Bool) throws {
+        let cat = try #require(controller.register())
+        let (target, drag) = try enterShakenRow(over: cat, using: isSmall ? hand : cat)
+        controller.dragEnded(at: try middle(of: target))
         if beforeEnd { controller.hide() }
-        small.draggingEnded(drag)
+        target.draggingEnded(drag)
         if !beforeEnd { controller.hide() }
         try #require(!controller.isVisible && drag.pasteboardUses == 0)
 
-        #expect(small.performDragOperation(drag))
+        #expect(target.performDragOperation(drag))
         #expect(try cat.shelf.items.map { try $0.generatedFile?.readText() } == ["追加"])
-        #expect(small.window?.isVisible == false && !controller.cameForDrag && controller.delivery == nil)
+        #expect(controller.rowPanel?.isVisible == false && !controller.cameForDrag && controller.delivery == nil)
     }
 
-    @Test func aLateDropDoesNotMoveOrHideCatsCalledBackByHand() throws {
+    @Test(arguments: [false, true])
+    func aLateDropDoesNotMoveOrHideCatsCalledBackByHand(isSmall: Bool) throws {
         let cat = try #require(controller.register())
-        let (small, _, drag) = try endShakenDrag(over: cat)
+        let (target, drag) = try enterShakenRow(over: cat, using: isSmall ? hand : cat)
+        try endShakenDrag(drag, over: target)
         controller.show(near: testScreen.center)
+        let small = controller.small(of: isSmall ? cat : hand)
         let place = try middle(of: small)
-        #expect(small.performDragOperation(drag))
+        #expect(target.performDragOperation(drag))
         time.advance(by: 2)
         #expect(controller.isVisible && small.isBehind && small.window?.isVisible == true)
         #expect(try middle(of: small) == place)

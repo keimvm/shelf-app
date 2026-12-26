@@ -74,7 +74,7 @@ final class ShelfController {
     var row = CatRow()
     /// Only the current drag has called for the shelf, by a shake. It goes away with that drag unless it gets something.
     var isForDrag = false
-    /// The same, until someone uses the shelf. A cat beside the one in use can get something after the drag.
+    /// The same, until someone uses the shelf. Any cat can get a drop after the drag ends.
     var cameForDrag = false
     /// Waits until the user has seen which cat got something.
     var delivery: DispatchWorkItem? { willSet { delivery?.cancel() } }
@@ -288,12 +288,11 @@ final class ShelfController {
         guard hasNothingToShow else { return }
         guard contains(point) else { return hide() }
         // Over a cat, the drop can still be on its way. Only a cancelled drag brings none.
-        guard let target = target(at: point) else { return }
-        target.ifDragCancelled { [weak self, isSmall = target.isSmall] in
+        target(at: point)?.ifDragCancelled { [weak self] in
             guard let self, hasNothingToShow else { return nil }
             defer { hide() }
-            // The small cat still has its place in the hidden row. Bring it back before receiving the drop.
-            guard isSmall, case .spread = company else { return nil }
+            // A late drop needs the whole row to show the result and hide again (F35).
+            guard case .spread = company else { return nil }
             return { [weak self, company, cameForDrag] in
                 self?.company = company
                 self?.cameForDrag = cameForDrag
