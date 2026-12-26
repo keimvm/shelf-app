@@ -7,7 +7,8 @@ sparkle=Okineko.app/Contents/Frameworks/Sparkle.framework
 scripts/dmg/check.sh
 
 trials=$(mktemp -d "$PWD/build/dmg-trials.XXXXXXXX")
-trap 'wait; rm -rf "$trials"' EXIT
+# A second interrupt must not abort cleanup while the running trials finish.
+trap 'trap "" HUP INT TERM; wait; rm -rf "$trials"' EXIT
 trap 'exit 1' HUP INT TERM
 codesign -d --entitlements - --xml "$release" > "$trials/app.plist" 2>/dev/null
 
