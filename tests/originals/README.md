@@ -61,5 +61,5 @@ Finder からのドラッグは手で確かめる。`--by-hand` を付けると�
 - 毎回専用の Bundle ID を付け、製品の `Items`、`Cats`、`Views`、`Windows` を Sandbox 内で動かす。インストール済みの Okineko とコンテナを共有しない。シェルフは画面の外に置き、カードとボタンには合成したマウスイベントを直接送る。
 - 原本の受け渡しには専用のペーストボードを使う。[Peer.swift](Peer.swift) を Sandbox の外と中の両方で動かし、受け取った URL を読む。Sandbox の中の Peer は、読み終えるたびに権限を終了する。終了しないと、受け手の側が先に上限に達する。保存先の照合には Sandbox の外でコピーしたものを使う。
 - `network` では、試験のたびに作る拡張子のファイルを、製品と同じ方法で [Opener.swift](Opener.swift) に開かせる。Opener は Sandbox の中で動き、画面にもキー入力にも触れない。macOS は一時フォルダにあるアプリでファイルを開かないため、`tests/originals/build/` に置いて LaunchServices に登録し、`network` が終わると登録を解除して消す。保存は [Peer.swift](Peer.swift) が macOS に通知して行う。[サーバー](webdav.py)はこの Mac からの接続だけを受け、試験用のフォルダの外は読み書きしない。
-- `drags` のほかは macOS のドラッグを使わない。実際のケーブルの抜去、別の Mac や NAS は含まない。Finder と Web ページには、画面のロックを解除して `/usr/bin/python3 tests/direct-drag/apps.py --originals` で渡す。
+- `drags` のほかは macOS のドラッグを使わない。実際のケーブルの抜去、別の Mac や NAS は含まない。Finder と Web ページには、専用の検証機で `/usr/bin/python3 tests/direct-drag/apps.py --originals` を使って渡す。
 - 異常終了でディスクが残ったら、`mount` で `/Volumes/OKN` から始まるものを探し、`hdiutil detach` で外す。

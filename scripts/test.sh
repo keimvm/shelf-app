@@ -3,9 +3,16 @@ set -eu
 cd "$(dirname "$0")/.."
 
 usage() {
-    echo "usage: $0 [promises | [--repeat N] SuiteName[/testName] ...]" >&2
+    echo "usage: $0 [promises | [--repeat N] (normal | gui | all | SuiteName[/testName] ...)]" >&2
+    echo "引数なしでは通常テスト、macvm と GitHub Actions では全件を実行します。" >&2
     exit 2
 }
+
+# Respect an explicit choice (including CI's) without changing the system selection.
+if [ -z "${DEVELOPER_DIR:-}" ] && [ "$(xcode-select -p)" = /Library/Developer/CommandLineTools ] &&
+    [ -x /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild ]; then
+    export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+fi
 
 promises=.agents/skills/promise-lifetime/scripts/check.sh
 result_lifetime=tests/result-lifetime/run.sh
@@ -20,9 +27,20 @@ case "$#:${1-}" in
         shift 2
         ;;
 esac
-for selector do
-    case "$selector" in ''|-*|promises) usage ;; esac
-done
+case "$#:${1-}" in
+    0:)
+        # Both macvm and the GitHub Actions runner have a logged-in desktop.
+        group=normal
+        if [ "${MACVM:-}" = 1 ] || [ "${GITHUB_ACTIONS:-}" = true ]; then group=all; fi
+        ;;
+    1:normal|1:gui|1:all) group=$1 ;;
+    *)
+        group=focused
+        for selector do
+            case "$selector" in ''|-*|promises|normal|gui|all) usage ;; esac
+        done
+        ;;
+esac
 
 xcodebuild_shelf() {
     xcodebuild -project Shelf.xcodeproj -scheme Shelf \
@@ -31,15 +49,23 @@ xcodebuild_shelf() {
 }
 
 run_tests() {
-    action=$1
-    shift
-    for selector do
-        shift
-        set -- "$@" "-only-testing:ShelfTests/$selector"
-    done
+    if [ "$group" = focused ]; then
+        for selector do
+            shift
+            set -- "$@" "-only-testing:ShelfTests/$selector"
+        done
+        set -- test "$@"
+    else
+        xcodebuild_shelf test-without-building -enumerate-tests -test-enumeration-style flat \
+            -test-enumeration-format json -test-enumeration-output-path "$work/inventory.json" || return $?
+        /usr/bin/python3 scripts/select-tests.py "$work/inventory.json" "$group" \
+            > "$work/selected.txt" || return $?
+        set -- test-without-building
+        if [ "$group" != all ]; then set -- "$@" -only-testing "@$work/selected.txt"; fi
+    fi
     if [ "$repeat" != 1 ]; then set -- "$@" -test-iterations "$repeat"; fi
     code=0
-    xcodebuild_shelf "$action" -resultBundlePath "$work/ShelfTests.xcresult" "$@" || code=$?
+    xcodebuild_shelf "$@" -resultBundlePath "$work/ShelfTests.xcresult" || code=$?
     # A failed build leaves no tests to read.
     if ! xcrun xcresulttool get test-results tests --path "$work/ShelfTests.xcresult" > "$work/tests.json"; then
         rm "$work/tests.json"
@@ -57,9 +83,9 @@ fi
 mkdir -p build
 work=$(mktemp -d build/tests.XXXXXXXX)
 status=0
-declared=0
+paste_pid=
 probes_pid=
-if [ "$#" -eq 0 ]; then
+if [ "$group" = normal ] || [ "$group" = all ]; then
     tests/paste/build.sh > "$work/paste.log" 2>&1 &
     paste_pid=$!
     "$promises" &
@@ -75,21 +101,22 @@ if [ "$#" -eq 0 ]; then
     # Builds the app and checks the counting. Shaking needs a hand.
     /usr/bin/python3 tests/shake/run.py check &
     shake_pid=$!
-    declared=$(grep -rhE '^[^/"]*@Test' ShelfTests | wc -l)
-    if xcodebuild_shelf build-for-testing -resultBundlePath "$work/Build.xcresult"; then
+fi
+if [ "$group" = focused ]; then
+    run_tests "$@" || status=$?
+elif xcodebuild_shelf build-for-testing -resultBundlePath "$work/Build.xcresult"; then
+    if [ -n "$paste_pid" ]; then
         # The probes only need Sparkle and the generated asset symbols from this build.
         /usr/bin/python3 tests/prepare.py check &
         probes_pid=$!
-        run_tests test-without-building || status=$?
-    else
-        status=$?
     fi
+    run_tests || status=$?
 else
-    run_tests test "$@" || status=$?
+    status=$?
 fi
 
 # xcodebuild can succeed even when some -only-testing selectors matched nothing or a test did not run.
-/usr/bin/python3 - "$work" "$status" "$declared" "$repeat" "$@" <<'PY' || status=$?
+/usr/bin/python3 - "$work" "$status" "$group" "$repeat" "$@" <<'PY' || status=$?
 import json
 import os
 import subprocess
@@ -118,8 +145,7 @@ def issue_lines(section):
     for child in section.get("subsections", []):
         yield from issue_lines(child)
 
-work, status, declared, repeat = Path(sys.argv[1]), *map(int, sys.argv[2:5])
-selectors = set(sys.argv[5:])
+work, status, group, repeat = Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3], int(sys.argv[4])
 expected = list(range(1, repeat + 1))
 passed = set()
 runs = 0
@@ -161,12 +187,17 @@ for test in tests:
 
 if not passed:
     sys.exit("成功したテストがありません。テスト名を確認してください。")
-missing = selectors - passed - {name.partition("/")[0] for name in passed}
+if group == "focused":
+    missing = set(sys.argv[5:]) - passed - {name.partition("/")[0] for name in passed}
+else:
+    selected = {name.split("/", 1)[1] for name in (work / "selected.txt").read_text().splitlines()}
+    missing = selected - passed
+    if passed - selected:
+        sys.exit("指定外のテスト " + ", ".join(sorted(passed - selected)))
 if missing:
     sys.exit("実行されなかったテスト " + ", ".join(sorted(missing)))
-if declared and len(passed) != declared:
-    sys.exit(f"ShelfTests に宣言した {declared} 件に対し、成功したテストは {len(passed)} 件です。")
-print(f"ShelfTests {len(passed)} 件成功" + (f"（各 {repeat} 回、計 {runs} 回実行）" if repeat > 1 else ""))
+label = {"normal": "通常", "gui": "画面", "all": "全件", "focused": "指定分"}[group]
+print(f"ShelfTests {label} {len(passed)} 件成功" + (f"（各 {repeat} 回、計 {runs} 回実行）" if repeat > 1 else ""))
 PY
 
 if [ "$status" -ne 0 ]; then
@@ -179,7 +210,7 @@ wait_for() {
         [ "$status" -ne 0 ] || status=$code
     }
 }
-if [ "$#" -eq 0 ]; then
+if [ -n "$paste_pid" ]; then
     if wait "$paste_pid"; then
         echo "専用ボードでペーストを確認しました。"
     else
