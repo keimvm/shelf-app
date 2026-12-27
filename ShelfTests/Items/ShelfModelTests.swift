@@ -26,6 +26,18 @@ import Testing
         #expect(shelf.items.map(\.name) == ["one", "two"])
     }
 
+    @Test func aFolderDroppedWithoutATrailingSlashStillMatchesTheSameFolder() throws {
+        let root = try files.storage.directory()
+        try #require(mkdir(root.path + "/グループ", 0o700) == 0)
+        let folder = root.appendingPathComponent("グループ", isDirectory: true)
+        let withoutSlash = try #require(URL(string: String(folder.absoluteString.dropLast())))
+        let first = FileReference(unchecked: withoutSlash)
+        shelf.append([.file(first)])
+        let result = shelf.append([.file(FileReference(unchecked: folder))])
+        #expect(result.firstDuplicateID == first.id)
+        #expect(shelf.items.map(\.id) == [first.id])
+    }
+
     @Test func droppingARenamedOriginalUpdatesItsNameWithoutAddingItAgain() throws {
         let original = FileReference(url: try files.makeFile("a.txt"))
         shelf.append([.file(original)])

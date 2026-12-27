@@ -238,6 +238,104 @@ final class WorkspaceTests {
 
     // MARK: Originals
 
+    @Test(arguments: [false, true])
+    func anUnmovedOriginalDoesNotRewriteTheList(useDiskSpelling: Bool) async throws {
+        // POSIX keeps グ and デ composed on APFS. A file URL made from a path can split off the marks.
+        let root = try files.storage.directory()
+        try #require(mkdir(root.path + "/グループ", 0o700) == 0)
+        let source = try files.makeFile("source", contents: "original")
+        try #require(rename(source.path, root.path + "/グループ/データ.txt") == 0)
+        let url = root.appendingPathComponent("グループ/データ.txt")
+        let diskURL = try #require(FileReference(url: url).draggingURL.filePathURL)
+        let store = WorkspaceStore(folder: folder)
+        let first = cat("資料", in: store)
+        first.shelf.append([.file(FileReference(url: useDiskSpelling ? diskURL : url))])
+        try save([first], in: store)
+
+        let time = TestClock()
+        let written = try #require(FileIdentity(list))
+        let manager = WorkspaceController(storage: files.storage, store: WorkspaceStore(folder: folder), clock: time.clock)
+        let back = manager.current
+        let shelf = back.shelf
+        func checkList(_ expected: FileIdentity) async throws {
+            try await waitUntil { !shelf.volumes.hasPendingAnswers }
+            time.advance(by: 0.5)
+            #expect(FileIdentity(list) == expected)
+            let item = try #require(shelf.items.first)
+            #expect(item.isAvailable)
+            #expect(try String(contentsOf: item.url, encoding: .utf8) == "original")
+            #expect(item.original?.isAtKnownLocation == true)
+            try await shelf.refreshFilesAndWait()
+            time.advance(by: 0.5)
+            #expect(shelf.items.map(\.id) == [item.id])
+            #expect(shelf.items.first?.identity == item.identity)
+            let clipboard = TestClipboard()
+            var settings = ToolSettings()
+            settings.setVisible(true, tool: .copyName, for: .txt)
+            back.workbench.select([item.id])
+            try #require(back.workbench.copySelection(to: clipboard, settings: settings))
+            let name = try #require(clipboard.board.string(forType: .string))
+            #expect(name.utf8.elementsEqual(diskURL.lastPathComponent.utf8))
+            #expect(FileIdentity(list) == expected)
+        }
+        try await checkList(written)
+        try #require(manager.rest(back))
+        try #require(manager.wake(back.id) === back)
+        // Waking the cat itself changes the list. Finding its originals afterwards must not.
+        let woken = try #require(FileIdentity(list))
+        try await checkList(woken)
+
+        // Saving in place also renews the reference, without moving the original.
+        let opened = try #require(shelf.items.first?.original)
+        shelf.observeSaves(of: opened)
+        try await coordinatedWrite(to: opened.url) { try Data("edited".utf8).write(to: $0) }
+        try await waitUntil { shelf.items.first?.version != opened.version }
+        try #require(manager.save())
+        #expect(FileIdentity(list) == woken)
+
+        let moved = root.appendingPathComponent("グループ/改名後.txt")
+        try FileManager.default.moveItem(at: url, to: moved)
+        try Data("other".utf8).write(to: url)
+        try await shelf.refreshFilesAndWait()
+        time.advance(by: 0.5)
+        let original = try #require(shelf.items.first?.original)
+        #expect(original.record.path == moved.path)
+        #expect(try String(contentsOf: original.url, encoding: .utf8) == "edited")
+        #expect(WorkspaceStore(folder: folder).load().entries.first?.items == [.original(original.record)])
+    }
+
+    @Test(arguments: [false, true])
+    func renamingAnOriginalWhileAwayWritesTheNewPathOnlyOnce(inTrash: Bool) async throws {
+        let store = WorkspaceStore(folder: folder)
+        let first = cat("資料", in: store)
+        let source = try files.makeFile("source.txt")
+        first.shelf.append([.file(FileReference(url: source))])
+        try save([first], in: store)
+        var parent = source.deletingLastPathComponent()
+        if inTrash {
+            // Unavailable originals take the full lookup path on the next refresh.
+            parent.appendPathComponent(".Trash")
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+        }
+        let moved = parent.path + "/データ.txt"
+        try #require(rename(source.path, moved) == 0)
+
+        let time = TestClock()
+        let manager = WorkspaceController(storage: files.storage, store: WorkspaceStore(folder: folder), clock: time.clock)
+        let shelf = manager.current.shelf
+        try await waitUntil { !shelf.volumes.hasPendingAnswers }
+        time.advance(by: 0.5)
+        let written = try #require(FileIdentity(list))
+        let original = try #require(shelf.items.first?.original)
+        #expect(original.problem == (inTrash ? .trashed : nil))
+        #expect(original.record.path == moved)
+        #expect(WorkspaceStore(folder: folder).load().entries.first?.items == [.original(original.record)])
+        try await shelf.refreshFilesAndWait()
+        time.advance(by: 0.5)
+        #expect(shelf.items.first?.problem == original.problem)
+        #expect(FileIdentity(list) == written)
+    }
+
     @Test func anOriginalWithoutAVolumeIDMustBeDroppedAgain() throws {
         let record = FileReference(url: try files.makeFile("本文.md")).record
         let unknown = FileReference.Record(id: record.id, path: record.path, bookmark: record.bookmark, identity: record.identity,

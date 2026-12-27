@@ -20,6 +20,8 @@ struct FileReference: Equatable, Sendable {
     let isChecked: Bool
     /// What an earlier run of the app knew about the file, until it is found again.
     private let saved: Record?
+    /// A bookmark may spell グ as ク and a combining mark. Keep the spelling already written to the list (§57).
+    private var recordedPath: String?
 
     /// Looks at the file right away. Its disk or server can keep the caller waiting.
     init(url: URL) {
@@ -27,8 +29,9 @@ struct FileReference: Equatable, Sendable {
     }
 
     /// At the limit of access, no bookmark can be made. An `earlier` one still leads back to the same file (§64).
-    private init(url: URL, id: UUID, earlier: Data? = nil) {
+    private init(url: URL, id: UUID, earlier: Data? = nil, recordedPath: String? = nil) {
         self.id = id
+        self.recordedPath = recordedPath
         var url = url
         url.removeAllCachedResourceValues()
         self.url = url
@@ -47,6 +50,7 @@ struct FileReference: Equatable, Sendable {
         self.url = url
         isChecked = false
         saved = nil
+        recordedPath = nil
         awaitingAnswer = true
         fileReferenceURL = nil
         volume = nil
@@ -63,8 +67,11 @@ struct FileReference: Equatable, Sendable {
     }
 
     var record: Record {
-        saved ?? Record(id: id, path: url.path, bookmark: bookmark, identity: identity?.record, volume: volume?.uuid,
-                        mountPoint: mountPoint)
+        if let saved { return saved }
+        var path = url.path
+        if let recordedPath, recordedPath == path { path = recordedPath }
+        return Record(id: id, path: path, bookmark: bookmark, identity: identity?.record, volume: volume?.uuid,
+                      mountPoint: mountPoint)
     }
 
     /// Remembers a file from an earlier run without looking for it. `refreshed` does that.
@@ -73,6 +80,7 @@ struct FileReference: Equatable, Sendable {
         url = URL(fileURLWithPath: record.path, isDirectory: record.identity?.isDirectory == true)
         isChecked = false
         saved = record
+        recordedPath = record.path
         identity = record.identity.map { FileIdentity($0) }
         bookmark = record.bookmark
         awaitingAnswer = true
@@ -95,15 +103,27 @@ struct FileReference: Equatable, Sendable {
     /// The same file with the version that it has now. Nil if it has to be looked for.
     var atKnownLocation: FileReference? {
         let seen = FileIdentity(url)
-        guard isAvailable, Self.problem(at: url) == nil, seen == identity, fileReferenceURL?.filePathURL == url else { return nil }
+        guard isAvailable, Self.problem(at: url) == nil, seen == identity, let current = fileReferenceURL?.filePathURL else { return nil }
         var copy = self
+        if current != url {
+            // The same path can have different Unicode spellings. Use the disk's name for copying and its URL for folders.
+            guard seen != nil, current.path == url.path else { return nil }
+            copy.useFilePathURL(current)
+        }
         copy.identity = seen
         return copy
     }
 
+    /// A move while the app was closed may already have written a new path to the list.
+    /// Keep its spelling before switching to the disk's URL. `record` ignores it if the file moves again.
+    private mutating func useFilePathURL(_ current: URL) {
+        if current != url { recordedPath = record.path }
+        url = current
+    }
+
     // A safe save can replace the inode while preserving the document's creation date.
     func afterCoordinatedWrite() -> FileReference? {
-        let saved = FileReference(url: url, id: id)
+        let saved = FileReference(url: url, id: id, recordedPath: recordedPath)
         guard let identity, let now = saved.identity, !now.isDirectory, now.creationDate == identity.creationDate,
               saved.isAtKnownLocation, now == identity || fileReferenceURL?.filePathURL == nil else { return nil }
         return saved
@@ -138,7 +158,7 @@ struct FileReference: Equatable, Sendable {
         guard let found = fileReferenceURL.filePathURL else {
             if volume?.isMounted == false { return reconnected(startAccess: startAccess) }
             if followingSaves {
-                let now = FileReference(url: url, id: id)
+                let now = FileReference(url: url, id: id, recordedPath: recordedPath)
                 if now.isSaved(over: self, on: volume?.uuid) { return now }
             }
             return lost()
@@ -158,7 +178,7 @@ struct FileReference: Equatable, Sendable {
             if volume?.hasPersistentIDs == false, let seen, let identity, !seen.wasCreated(with: identity) {
                 return with(.unverified)
             }
-            copy.url = current
+            copy.useFilePathURL(current)
             copy.identity = seen ?? identity
             // One that was dropped again has had no access before, or a bookmark to another file at its old path.
             if copy.isAvailable, resolved?.url != current || resolved?.isStale == true, let fresh = Self.bookmark(for: current) {
@@ -198,7 +218,7 @@ struct FileReference: Equatable, Sendable {
         guard let volume else { return lost() }
         if let resolved = resolveBookmark() {
             startAccess(resolved.url)
-            let found = FileReference(url: resolved.url, id: id, earlier: bookmark)
+            let found = FileReference(url: resolved.url, id: id, earlier: bookmark, recordedPath: record.path)
             if volume.isSame(as: found.volume), let identity, found.identity?.isSameAfterRemount(as: identity) == true {
                 return found
             }
@@ -214,7 +234,7 @@ struct FileReference: Equatable, Sendable {
         let resolved = resolveBookmark()?.url
         if let resolved { startAccess(resolved) }
         for place in [resolved, url].compactMap(\.self) {
-            let found = FileReference(url: place, id: id, earlier: bookmark)
+            let found = FileReference(url: place, id: id, earlier: bookmark, recordedPath: saved.path)
             // FAT32 can reuse both the number and the creation time for a different file (§46).
             guard let identity, let seen = found.identity, let volume = found.volume, volume.uuid == uuid,
                   volume.hasPersistentIDs else { continue }
