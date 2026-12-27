@@ -28,13 +28,17 @@ final class CatDropTests: CatsFixture {
         #expect(!controller.isVisible)
     }
 
-    @Test func aDropOnTheBigWorkspaceAlsoEndsTheShake() throws {
+    @Test(arguments: [false, true], DropTiming.allCases)
+    func aDropOnTheBigWorkspaceAlsoEndsTheShake(hidesWhenEmpty: Bool, timing: DropTiming) throws {
         let cat = try makeCat("first")
+        controller.hidesWhenEmpty = hidesWhenEmpty
         controller.showForDrag(near: point)
-        try drop("note", on: cat)
-        #expect(cat.shelf.items.count == 2 && controller.isVisible)
-        time.advance(by: 2)
-        #expect(!controller.isVisible)
+        try checkDrop("note", on: cat, at: timing, accepted: true)
+        #expect(cat.shelf.items.count == 2 && pocket.texts.contains("1件追加しました"))
+        time.advance(by: 1.5)
+        #expect(controller.isVisible && pocket.texts.contains("1件追加しました"))
+        time.advance(by: 0.2)
+        #expect(!controller.isVisible && controller.rowPanel?.isVisible == false)
     }
 
     private func enterShakenRow(over cat: Cat, using big: Cat, near location: CGPoint? = nil) throws -> (PocketView, TestDrag) {
@@ -66,11 +70,15 @@ final class CatDropTests: CatsFixture {
     enum DropTiming: CaseIterable { case beforeRelease, afterRelease, afterEnd }
 
     private func refuse(_ text: String, on cat: Cat, at timing: DropTiming) throws {
+        try checkDrop(text, on: cat, at: timing, accepted: false)
+    }
+
+    private func checkDrop(_ text: String, on cat: Cat, at timing: DropTiming, accepted: Bool) throws {
         let (target, drag) = try enter(text, on: cat)
         let place = try middle(of: target)
         func drop() {
             #expect(drag.pasteboardUses == 0)
-            #expect(!target.performDragOperation(drag))
+            #expect(target.performDragOperation(drag) == accepted)
             #expect(drag.pasteboardUses == 1)
         }
         switch timing {
@@ -330,13 +338,30 @@ final class CatDropTests: CatsFixture {
         #expect(controller.isVisible && cat.shelf.items.count == 2)
     }
 
-    @Test func aShakeThatBringsNothingLeavesNothing() throws {
+    @Test(arguments: [false, true], [false, true])
+    func releasingOutsideTheRowRespectsTheHideSetting(hidesWhenEmpty: Bool, usingHand: Bool) throws {
+        let cat = try #require(controller.register())
+        let big = usingHand ? hand : cat
+        controller.use(big)
+        controller.hidesWhenEmpty = hidesWhenEmpty
+        let outside = CGPoint(x: testScreen.minX + 5, y: testScreen.minY + 5)
+        setPointer(outside)
+        for items in [[], [try original("kept.txt")]] {
+            cat.shelf.append(items)
+            controller.showForDrag(near: point)
+            try #require(controller.current === big && controller.rowPanel?.isVisible == true)
+            try #require(controller.isVisible && !controller.contains(outside))
+            controller.dragEnded(at: outside)
+            #expect(controller.isVisible == !hidesWhenEmpty)
+            time.advance(by: 10)
+            #expect(controller.isVisible == !hidesWhenEmpty && controller.rowPanel?.isVisible == !hidesWhenEmpty)
+            #expect(cat.shelf.items == items && hand.shelf.items.isEmpty)
+            controller.hide()
+        }
+    }
+
+    @Test func releasingOutsideTheRowKeepsTheFilledHandInView() throws {
         try makeCat("会社案内")
-        controller.showForDrag(near: point)
-        #expect(controller.isVisible)
-        controller.dragEnded(at: CGPoint(x: point.x, y: point.y + 600))
-        #expect(!controller.isVisible)
-        // What is at hand stays in view, as before.
         controller.use(hand)
         hand.shelf.append([try original("a.txt")])
         controller.showForDrag(near: point)

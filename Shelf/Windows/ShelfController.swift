@@ -282,11 +282,11 @@ final class ShelfController {
         cameForDrag = opens
     }
 
-    /// Hides the shelf that only this drag brought up, unless it has something to show (F7).
+    /// Without a drop, the hide setting applies even when the big cat is a workspace (F7).
     func dragEnded(at point: CGPoint) {
         guard isForDrag else { return }
         isForDrag = false
-        guard hasNothingToShow else { return }
+        guard hidesWhenEmpty, hasNothingToShow else { return }
         guard contains(point) else { return hide() }
         // Over a cat, the drop can still be on its way.
         target(at: point)?.ifDragCancelled { [weak self] in
