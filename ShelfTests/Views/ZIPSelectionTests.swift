@@ -80,7 +80,7 @@ final class ZIPSelectionTests: ShelfViewFixture {
         ])
     }
 
-    @Test func theButtonAndThePapersTellWhatTheyTakeBeforeAndAfterSelectingAll() throws {
+    @Test func theButtonAndThePapersTellWhatTheyTakeBeforeAndAfterSelectingAll() async throws {
         try select(2, 1)
         let papers = try #require(controller.dragAllOrigin)
         func check(_ title: String, available: Int = 3) {
@@ -95,7 +95,7 @@ final class ZIPSelectionTests: ShelfViewFixture {
         #expect(controller.selectedIDs.isEmpty)
         check("全選択")
         try FileManager.default.removeItem(at: shelf.items[0].url)
-        shelf.refreshFiles()
+        try await shelf.refreshFilesAndWait()
         check("全選択", available: 2)
         try controller.press("全選択")
         check("全解除", available: 2)

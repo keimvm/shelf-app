@@ -96,6 +96,10 @@ struct FileReferenceTests {
         let lost = refresh(reference)
         #expect(lost.problem == (sameName ? .unverified : .missing))
         #expect(lost.identity == reference.identity)
+        let waiting = lost.with(.unanswered)
+        #expect(waiting.location == lost.location)
+        #expect(waiting.location != reference.with(.unanswered).location)
+        #expect(refresh(waiting).problem == lost.problem)
         #expect(refresh(lost).problem == lost.problem)
     }
 

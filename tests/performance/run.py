@@ -39,6 +39,10 @@ LIMITS = {
 COMPARE_ONLY = ("add 1 to 1 (duplicate)", "add 100", "remove 101", "add long text", "preview long text",
                 "cover movie", "cover pdf", "add 1 to 20 photos", "undo 1 of 21 photos", "zip 100", "zip 60 MiB",
                 "cancel zip", "remove while loading")
+MANY_OPS = {
+    **{f"receive {count}": ("ms", "stall") for count in (100, 300)},
+    **{f"hover {count}": ("ms", "rename", "stall") for count in (100, 300)},
+}
 # Average CPU must be strictly below the limit. Footprint is recorded in MiB.
 IDLE_LIMITS = {"起動しただけ": (0.1, 50_000_000 / 2**20), "100 件を置いて非表示": (0.1, None),
                "100 件を置いて表示": (0.1, None)}
@@ -87,7 +91,8 @@ def check(options):
     subprocess.run([sys.executable, "-B", HERE / "test_run.py"], check=True)
     target = ["-target", ARCH + "-apple-macos26.0"]
     subprocess.run(["scripts/build-check.sh", "--typecheck", "--comparison", "Shelf", *target, "--",
-                    *sorted(Path("Shelf/Drag").glob("*.swift")), HERE / "Measurement.swift"], check=True)
+                    *sorted(Path("Shelf/Drag").glob("*.swift")), "ShelfTests/Support/DeferredPromiseReceiver.swift",
+                    HERE / "Measurement.swift"], check=True)
     subprocess.run(["xcrun", "swiftc", "-typecheck", "-swift-version", "6", "-parse-as-library", *target,
                     HERE / "Samples.swift"], check=True)
     print("性能の計測コードは現在のシェルフに対応しています。")
@@ -147,7 +152,13 @@ def digests(folder):
 class Session:
     """Offers the samples to every launch, and checks at the end that none of the originals changed."""
 
+    def __init__(self, *, offer_samples=True):
+        self.offer_samples = offer_samples
+        self.samples = {}
+
     def __enter__(self):
+        if not self.offer_samples:
+            return self
         self.tool, self.folder = make_samples()
         self.samples = digests(self.folder)
         self.source = subprocess.Popen([self.tool, "offer", self.folder, BOARDS], text=True,
@@ -157,6 +168,8 @@ class Session:
         return self
 
     def __exit__(self, *error):
+        if not self.offer_samples:
+            return
         self.source.communicate()
         if digests(self.folder) != self.samples:
             raise SystemExit("原本の試料が変わりました。")
@@ -181,12 +194,16 @@ class Session:
             raise SystemExit(f"計測中に終了しました（終了コード {process.returncode}）。")
 
 
-def check_screen():
-    """Nothing is drawn, and the display link does not run, while the screen is locked or off."""
+def screen_locked_or_off():
     root = plistlib.loads(subprocess.run(["ioreg", "-a", "-n", "Root", "-d1"], check=True, stdout=subprocess.PIPE).stdout)
     graphics = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
-    if (any(user.get("CGSSessionScreenIsLocked") for user in root["IOConsoleUsers"])
-            or graphics.CGDisplayIsAsleep(graphics.CGMainDisplayID())):
+    return any(user.get("CGSSessionScreenIsLocked") for user in root["IOConsoleUsers"]) or bool(
+        graphics.CGDisplayIsAsleep(graphics.CGMainDisplayID()))
+
+
+def check_screen():
+    """Nothing is drawn, and the display link does not run, while the screen is locked or off."""
+    if screen_locked_or_off():
         raise SystemExit("画面がロックされているか、消えています。ロックを解除してから実行してください。")
 
 
@@ -238,22 +255,28 @@ def measured(line, key):
 
 
 def timing(options):
-    check_screen()
+    if not options.many:
+        check_screen()
     binaries = {"current": build()}
     if options.against:
         binaries["against"] = build(options.against)
-    record = dict(environment(), launches=options.launches, repeats=options.repeats, against=options.against, lines=[])
-    with Session() as session:
+    mode = "many" if options.many else "timing"
+    record = dict(environment(), launches=options.launches, repeats=options.repeats, against=options.against,
+                  many=options.many, lines=[])
+    with Session(offer_samples=not options.many) as session:
         # Alternating the builds spreads any change in the Mac's load over both.
         for launch in range(options.launches):
             for name, binary in binaries.items():
-                check_screen()
-                for _, line in session.lines(binary, f"timing {options.repeats}"):
-                    record["lines"].append(dict(line, launch=launch, build=name))
+                if not options.many:
+                    check_screen()
+                for _, line in session.lines(binary, f"{mode} {options.repeats}"):
                     if line["op"] == "screen":
+                        if options.many:
+                            line["lockedOrOff"] = screen_locked_or_off()
                         record["screen"] = line
+                    record["lines"].append(dict(line, launch=launch, build=name))
                 print(f"起動 {launch + 1}/{options.launches} {name}", file=sys.stderr)
-    save("timing", record)
+    save(mode, record)
     report_timing(record)
 
 
@@ -277,7 +300,13 @@ def timing_results(record):
             continue
         if op == "hidden":
             continue
-        for key in ("ms", "fps") if op in FRAME_OPS else ("ms",):
+        if record.get("many"):
+            keys = MANY_OPS[op]
+            if op.startswith("receive ") and line["build"] == "current" and measured(line, "changes") != 1:
+                raise SystemExit(f"{op} の一覧更新が 1 回にまとまっていません。")
+        else:
+            keys = ("ms", "fps") if op in FRAME_OPS else ("ms",)
+        for key in keys:
             samples = results[line["build"]].setdefault((op, key), {})
             index = line["launch"], line["run"]
             if index in samples:
@@ -286,8 +315,12 @@ def timing_results(record):
 
     if screens != {(name, launch) for name in builds for launch in range(launches)}:
         raise SystemExit("画面条件の記録が不足しています。")
-    required = set(LIMITS).union(*results.values())
-    required.update((op, "ms") for op in COMPARE_ONLY)
+    required = set().union(*results.values())
+    if record.get("many"):
+        required.update((op, key) for op, keys in MANY_OPS.items() for key in keys)
+    else:
+        required.update(LIMITS)
+        required.update((op, "ms") for op in COMPARE_ONLY)
     for name, metrics in results.items():
         for metric in required:
             if metrics.get(metric, {}).keys() != expected:
@@ -481,6 +514,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(required=True, metavar="COMMAND")
     command = commands.add_parser("timing", help="操作ごとの応答時間とコマ数を測る")
+    command.add_argument("--many", action="store_true", help="100 件・300 件の一括受信とポインタ進入だけを測る")
     command.add_argument("--launches", type=int, default=5)
     command.add_argument("--repeats", type=int, default=9)
     command.add_argument("--against", metavar="REF", help="このコミットと交互に測り、悪化していれば失敗する")

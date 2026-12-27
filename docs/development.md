@@ -31,23 +31,32 @@ Shelf v0.2.0 と Okineko v0.3.0 はこの制限に従わず、互いの一時フ
 
 ## テストする
 
-```sh
-scripts/test.sh
-```
+Mac Studio では対象の作業ツリーから次のコマンドを実行します。ホストは画面をロックしたままで構いません。画面を使うテストは共有 VM `macvm-gui` のログインセッションで動かします。
 
-引数なしで次を検証します。すべて成功すると終了コードは 0 です。テストのホストはショートカットを登録せず、利用中の一時ファイルも清掃しません。
+| 検証する範囲 | コマンド |
+|---|---|
+| 通常の検証。ウインドウの表示や入力先の切り替えを必要としない | `scripts/test.sh` |
+| 画面を使う Swift テストだけ。シェルフの開閉、キー入力、設定画面など | `macvm run -- scripts/test.sh gui` |
+| 上の両方を一度に実行 | `macvm test` または `macvm test all` |
+| [アプリ間の実ドラッグとキー入力](../tests/shelf-window/README.md) | `macvm run --artifact build/shelf-window/results -- tests/shelf-window/run.sh run` |
 
-- Swift の全テストを実行し、`ShelfTests` に宣言した件数と成功した件数が一致するか確認します。
+`macvm` が見つからない場合は `~/.local/bin/macvm` を使います。`macvm test` は VM 内で `scripts/test.sh` を呼び出し、引数をそのまま渡します。引数なしの既定は手元の Mac で通常、共有 VM（`MACVM=1`）と GitHub Actions（`GITHUB_ACTIONS=true`）で全件です。VM で通常の検証だけを行うには `macvm test normal` を使います。共有 VM を使わない開発環境では、画面が使えるセッションで `scripts/test.sh gui` または `scripts/test.sh all` を実行します。
+
+手元で `xcode-select -p` が Command Line Tools を指している場合、`scripts/test.sh` は実行中だけ `/Applications/Xcode.app` を使います。`DEVELOPER_DIR` を指定していればそちらを優先します。
+
+通常の検証（`normal`）には次の項目が含まれます。すべて成功すると終了コードは 0 です。テストのホストはショートカットを登録せず、利用中の一時ファイルも清掃しません。
+
+- 画面を使わない Swift テストを実行します。画面に出さずにビューやボタンを調べるテストも含みます。
 - [File Promise の受信と削除](../.agents/skills/promise-lifetime/SKILL.md)と[専用ボードでのペースト](../tests/paste/README.md)を検証します。一般クリップボードは使いません。
 - [HTML 転送](../tests/result-lifetime/README.md)と[表示の比較](../tests/appearance/README.md)に使うアプリをビルドし、[性能](../tests/performance/README.md)と[シェイク](../tests/shake/README.md)の計測コードと集計を検査します。
 - 画面のコードを含めずに、`Items` 単体、`Drag` と診断ログ、`Items` と `Cats` の組み合わせをそれぞれ型検査します。
 - [検証用アプリの準備](../tests/prepare.py)を実際のビルドと同じ手順でソースのコピーに適用し、起動せずに型検査します。検証用の設定やクリップボードは、コピーの `main.swift` から [AppSession](../Shelf/App/AppSession.swift) に渡します。
 
-全件検証では、Debug 版とテストのビルド後に、Swift テストと検証用アプリの型検査を同時に始めます。型検査には、このビルドで用意した Sparkle とアセットのシンボルが必要です。
+通常と全件の検証では、Debug 版とテストのビルド後に、Swift テストと検証用アプリの型検査を並行して進めます。画面テストだけを実行するときは、ペーストや File Promise の別検証と検証用アプリのビルド・型検査を省きます。
 
 Swift テスト同士は、Xcode から実行するときも 1 つのプロセスで 1 件ずつ実行します。ウインドウ、キー入力、メインスレッドを共有するため、並列にすると[互いの待ち時間で失敗します](verification.md#63-テストの組み直し2026-12-25)。
 
-シェルフのキー入力、設定画面のフォーカス、開閉アニメーションのテストは、画面ロック中に失敗することがあります。全件を検証するときは Mac のロックを解除しておきます。スクロールバーの表示は Mac の設定によらず「スクロール時」に固定し、常に表示する場合の配置は個別のテストで確かめます。
+スクロールバーの表示は Mac の設定によらず「スクロール時」に固定し、常に表示する場合の配置は個別のテストで確かめます。
 
 ### 変更した部分に絞る
 
@@ -55,29 +64,31 @@ Swift テスト同士は、Xcode から実行するときも 1 つのプロセ�
 
 | 確認する動作 | コマンド |
 |---|---|
-| 起動時の組み立て、2 つのショートカット、設定の反映、終了時に残るもの | `scripts/test.sh AppSessionTests HotKeyTests` |
-| メニューバーの件数と項目、設定画面 | `scripts/test.sh AppMenuTests SettingsWindowTests` |
-| ドラッグの検知、シェイクから受け取るまで、ドロップ前に内容を読まないこと | `scripts/test.sh ShakeDetectorTests GlobalDragMonitorTests ShakenShelfTests` |
-| ドラッグで渡す内容と、渡した後に残る項目 | `scripts/test.sh DragOutTests ResultDragTests RemovalTests` |
+| 起動時の組み立て、2 つのショートカット、設定の反映、終了時に残るもの | `macvm test AppSessionTests HotKeyTests` |
+| メニューバーの件数と項目、設定画面 | `macvm test AppMenuTests SettingsWindowTests` |
+| ドラッグの検知、シェイクから受け取るまで、ドロップ前に内容を読まないこと | `macvm test ShakeDetectorTests GlobalDragMonitorTests ShakenShelfTests` |
+| ドラッグで渡す内容と、渡した後に残る項目 | `macvm test DragOutTests ResultDragTests RemovalTests` |
 | 渡した一時ファイルの利用の検出と削除 | `scripts/test.sh HandedOutFilesTests GeneratedFileTests` |
-| HTML と ZIP の作成、転送、失敗時の案内 | `scripts/test.sh ZIPArchiveTests ZIPSelectionTests ResultTransfersTests ResultFailureTests` |
-| 猫の切り替え、受け取り、移動、箱、次回への保存 | `scripts/test.sh CatSwitchingTests CatDropTests CatMoveTests CatBoxTests CatRestartTests WorkspaceTests` |
+| HTML と ZIP の作成、転送、失敗時の案内 | `macvm test ZIPArchiveTests ZIPSelectionTests ResultTransfersTests ResultFailureTests` |
+| 猫の切り替え、受け取り、移動、箱、次回への保存 | `macvm test CatSwitchingTests CatDropTests CatMoveTests CatBoxTests CatRestartTests WorkspaceTests` |
 | 画面を開かずに使う猫の選択、コピー、ZIP 作成、休止 | `scripts/test.sh CatLifecycleTests` |
-| 開閉の途中の操作、画面の端と画面の取り外し | `scripts/test.sh ShelfMotionTests ShelfVisibilityTests ShelfPlacementTests` |
-| カードの表紙を読み直す条件と、保持した表紙を捨てる時点 | `scripts/test.sh KeptCoverTests` |
-| キーボードだけの操作、キー入力を返す時点 | `scripts/test.sh ShelfKeyboardTests PasteKeyTests QuickLookTests KeyboardShortcutTests` |
-| すべての大きさと状態での重なり、ボタンの名前、文字のコントラスト | `scripts/test.sh ShelfAppearanceTests` |
+| 開閉の途中の操作、画面の端と画面の取り外し | `macvm test ShelfMotionTests ShelfVisibilityTests ShelfPlacementTests` |
+| カードの表紙を読み直す条件と、保持した表紙を捨てる時点 | `macvm test KeptCoverTests` |
+| キーボードだけの操作、キー入力を返す時点 | `macvm test ShelfKeyboardTests PasteKeyTests QuickLookTests KeyboardShortcutTests` |
+| すべての大きさと状態での重なり、ボタンの名前、文字のコントラスト | `macvm test ShelfAppearanceTests` |
+| まとめて届いたファイルの件数、順序、失敗と表示 | `macvm test FilePromiseTests ShelfAppearanceTests` |
+| ポインタ進入後の再確認、押したカードの操作、遅いディスク | `scripts/test.sh ShelfModelTests VolumeQueuesTests CardTests CardClickTests DragOutTests` |
 | 受信と削除の順序だけ | `scripts/test.sh promises` |
 
-スイート名やテスト名は空白で区切ります。複数指定しても `xcodebuild` は 1 回です。指定した名前が 1 つでも実行されなければ失敗します。`promises` は単独で使います。
+スイート名やテスト名は空白で区切ります。名前を指定すると通常・画面の分類にかかわらず、その指定分を実行します。画面を使うものが 1 つでも含まれる場合は `macvm test` を使います。指定した名前が 1 つでも実行されなければ失敗します。`promises` は単独で使います。
 
-同じプロセスで繰り返す場合は、名前の前に `--repeat` と回数を指定します。引数ごとの実行も合計に含みます。アプリ起動直後の動作を毎回調べるには、コマンドを分けます。
+同じプロセスで繰り返す場合は、名前や `gui` などの前に `--repeat` と回数を指定します。引数ごとの実行も合計に含みます。アプリ起動直後の動作を毎回調べるには、コマンドを分けます。
 
 ```sh
 scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemoved()'
 ```
 
-失敗したら、出力の `ShelfTests/ファイル名:行: テスト名: 内容` で場所を確認します。Xcode のテスト一覧に失敗の詳細がない場合は、テスト名と実行ログの ✘ の行を表示します。詳しい記録は、末尾に表示される検証用ディレクトリにあります。全件検証のビルドで失敗したら `Build.xcresult`、テストで失敗したら `ShelfTests.xcresult` を Xcode で開きます。成功時はスクリプトがこのディレクトリを削除します。
+失敗したら、出力の `ShelfTests/ファイル名:行: テスト名: 内容` で場所を確認します。Xcode のテスト一覧に失敗の詳細がない場合は、テスト名と実行ログの ✘ の行を表示します。詳しい記録は、末尾に表示される検証用ディレクトリにあります。VM では `macvm` が表示する成果物の場所を確認します。通常・画面・全件のビルドは `Build.xcresult`、テストや名前指定時のビルドは `ShelfTests.xcresult` を Xcode で開きます。成功時はスクリプトがこのディレクトリを削除します。
 
 検証用のコピーを Computer Use で操作するときは、コピー専用の Bundle ID を指定します。アプリ名で指定すると、通常の Debug 版が開くことがあります。テスト用の Debug 版が LaunchServices に残った場合は、次のコマンドでその登録を解除します。
 
@@ -88,6 +99,10 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 ### テストを書く
 
 確かめたい動作に必要な分だけを組み立てます。狭いものから順に選びます。
+
+`AppFixture` や `ShelfControllerFixture` を継承するスイートは、`CatsFixture` などを介する場合も自動で画面側に入ります。それ以外でウインドウの表示、メニューバー、システムの入力先やイベント監視を使うものは [gui-tests.txt](../tests/gui-tests.txt) にスイート名を 1 行ずつ書きます。同じスイートに通常テストもある場合は `SuiteName/testName(引数名:)` の形で画面を使うものだけを指定します。
+
+[テストの選択](../scripts/select-tests.py)では、ビルドしたテストを Xcode で列挙し、`ShelfTests` の宣言数と照合します。画面側に含まれないものはすべて通常側です。一致しない名前や指定の重複があれば失敗します。実行後は対象と成功したテストの名前が過不足なく一致することも確認します。
 
 | 確かめること | 使うもの |
 |---|---|
@@ -105,9 +120,13 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 
 [検証記録](verification.md)で、対象の操作、OS、試作と製品の違いを確認します。[tests/](../tests/) には、必要なときに個別に実行する実機検証を置いています。実際のキー入力、アプリ間のドラッグ、性能計測は `scripts/test.sh` の範囲外です。
 
+Mac Studio ではホストのロックや権限を変更せず、画面を使う自動検証を共有 VM で実行します。たとえば `macvm run -- tests/markdown/run.sh` で Markdown の複数選択を調べられます。記録を残すには `macvm run --artifact リポジトリ内の相対パス -- コマンド` を使います。
+
+共有 VM は 1 件ずつ実行し、Git 履歴を転送しません。1 コマンドで自動的に終わる検証を選びます。以下のうち、人の操作を待つ試験、ターミナルを 2 つ使う試験、Git 履歴を使う比較や性能計測は、それぞれの手順に対応した専用の検証機で行います。
+
 画面とボタンはまず Computer Use で確認し、実ドラッグやフォーカス移動の再現には XCUITest を使います。コピーの成否は保存先の内容で判定します。
 
-ポインタやキーを自動で動かす検証では、実行するターミナルに許可が要ります。macOS 27.3 では、**システム設定 > プライバシーとセキュリティ > システムとアプリの保護の上書き** にターミナルを追加し、**システム保護を上書き** を選びます。**アクセシビリティ** の一覧には追加できません。全データの読み書きや入力の監視まで含む広い許可なので、検証が終わったら外してください。
+専用の検証機でポインタやキーを自動で動かす場合は、実行するターミナルに許可が要ります。macOS 27.3 では、**システム設定 > プライバシーとセキュリティ > システムとアプリの保護の上書き** にターミナルを追加し、**システム保護を上書き** を選びます。**アクセシビリティ** の一覧には追加できません。全データの読み書きや入力の監視まで含む広い許可なので、検証が終わったら外してください。
 
 - [100 件から選んだ資料だけを Markdown の確認時に読み取るか調べる](../tests/markdown/README.md)。終了まで前面アプリを切り替えないでください。
 - [テキストを選び、Markdown をコピーし、HTML を Safari と Finder に渡す](../tests/integration/README.md)。専用ボードを使うので、一般クリップボードの許可画面は検証できません。
@@ -117,12 +136,12 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 - [製品で一般クリップボードから追加し、入力先と許可を確かめる](../tests/clipboard/README.md)。クリップボード、ポインタ、キー入力を使うので、個人のデータがない Mac だけで実行します。
 - [複数の画面、Spaces、混んだメニューバーでシェルフと設定画面の位置を調べる](../tests/displays/README.md)。`quiet` はポインタと入力先を変えずに数秒で終わります。`all --take-over` は画面、ポインタ、入力先を数分間占有し、Stage Manager も切り替えるので、作業中の Mac では実行しないでください。
 - [明るい書類や写真の前で、文字とボタンの読みやすさを比べる](../tests/appearance/README.md)。色、文字、余白、カードの上の通知を変更したら実行します。`draw` は画面に何も出さずに画像を保存します。
-- [応答時間、待機負荷、メモリの増加を測る](../tests/performance/README.md)。カードの描画、項目の追加、取り出し、ZIP を変更したら、`/usr/bin/python3 tests/performance/run.py timing --against origin/main` で前後を比べます。[基準機での実測と採用した基準](verification.md#44-待機負荷応答時間大量ファイルの基準852026-12-23)を参照してください。
+- [応答時間、待機負荷、メモリの増加を測る](../tests/performance/README.md)。カードの描画、項目の追加、取り出し、ZIP を変更したら、`/usr/bin/python3 tests/performance/run.py timing --against origin/main` で前後を比べます。大量の File Promise の受信とポインタ進入は、画面のロック中でも `/usr/bin/python3 tests/performance/run.py timing --many --against origin/main` で比べられます。[基準機での実測と採用した基準](verification.md#44-待機負荷応答時間大量ファイルの基準852026-12-23)を参照してください。
 - [シェイクの出しやすさと誤検知を、実際の手の動きで測る](../tests/shake/README.md)には、`/usr/bin/python3 tests/shake/run.py record` を実行します。装置と画面の組み合わせ 1 つにつき 22 回ドラッグします。感度の値を変えるときは、保存した記録に候補の値を当てて前後を比べます。
-- [実ドラッグの途中でシェルフを開閉する](../tests/shelf-window/README.md)には、画面のロックを解除して `tests/shelf-window/run.sh run` を実行します。約 3 分間、ポインタとキーが自動で動きます。シェイクの後始末や開閉の演出を変更したら実行します。`run.sh check` はポインタとキーに触れず、続けざまの開閉だけを約 1 分で調べます。
+- [実ドラッグの途中でシェルフを開閉する](../tests/shelf-window/README.md)には、`macvm run --artifact build/shelf-window/results -- tests/shelf-window/run.sh run` を実行します。約 3 分間、ポインタとキーが自動で動きます。シェイクの後始末や開閉の演出を変更したら実行します。`run.sh check` はポインタとキーに触れず、続けざまの開閉だけを約 1 分で調べます。
 - [キーが元のアプリに届くかを、実際のキー入力で調べる](../tests/keyboard/README.md)。シェルフの表示、クリック、キーボード操作の後と、日本語入力の途中を試します。`tests/keyboard/run.sh build` と `check` は作業中でも実行できます。`run` は約 2 分間、ポインタ、キー入力、クリップボードを占有するので、使う人の了承を得てから実行してください。入力先、ショートカット、キー操作を変更したら実行します。
 - [渡した一時ファイルを遅い受け取り先が読み終えられるか調べる](../tests/direct-drag/run.py)には、`/usr/bin/python3 tests/direct-drag/run.py` を実行します。約 5 分かかります。製品のドラッグ処理が書いた URL を、別の Sandbox で動く受信側が時間を変えて読みます。`--revision コミット` を付けると、そのコミットの製品コードで同じ表を作れます。
-- [渡した一時ファイルを Finder と Web ページに落とす](../tests/direct-drag/apps.py)には、画面のロックを解除して `/usr/bin/python3 tests/direct-drag/apps.py` を実行します。約 2 分かかります。最初の十数秒はポインタが自動で動くので、マウスに触れずに待ちます。同名のファイルがない専用フォルダと、40 MB のディスクイメージだけを使います。`--mail` を付けると、代わりにメールの新規メッセージに落とします。添付を手で戻して照合し、最後に保存せずに閉じます。送信はしません。
+- [渡した一時ファイルを Finder と Web ページに落とす](../tests/direct-drag/apps.py)には、専用の検証機で `/usr/bin/python3 tests/direct-drag/apps.py` を実行します。約 2 分かかります。最初の十数秒はポインタが自動で動くので、マウスに触れずに待ちます。同名のファイルがない専用フォルダと、40 MB のディスクイメージだけを使います。`--mail` を付けると、代わりにメールの新規メッセージに落とします。添付を手で戻して照合し、最後に保存せずに閉じます。送信はしません。
 - [ドラッグ中の原本の差し替え、ディスクの取り外し、応答しないサーバー、多くの原本、iCloud Drive を試す](../tests/originals/README.md)。原本の照合、アクセス権、待ち時間、使えない項目の表示を変更したら実行します。Finder と Web ページには `/usr/bin/python3 tests/direct-drag/apps.py --originals` で渡し、ドロップの直前に改名した原本と、元の名前で作った別のファイルを区別できるか調べます。
 - [容量不足、強制終了、再マウントを試す](../tests/storage-failure/run.py)には、`/usr/bin/python3 tests/storage-failure/run.py` を実行します。24 MB のディスクイメージだけを満杯にし、Mac のディスクは使い切りません。
 - [作業場が起動し直しても残るか調べる](../tests/workspaces/run.py)には、`/usr/bin/python3 tests/workspaces/run.py` を実行します。毎回専用の Bundle ID を発行し、終了している間に原本を改名、移動、上書き保存、差し替えます。箱に入れた後のアクセス権と、同時に使える件数を超えたときの復帰も確かめます。ファイル番号を再利用する場合の照合には、使い捨ての FAT32 のディスクイメージをマウントし、試験後に取り外します。ウインドウは出しません。
@@ -156,7 +175,7 @@ gh run list --workflow ci.yml --limit 1
 | **ビルドとテスト** | `scripts/test.sh` で Debug 版をビルドし、全件を検証 | ログの末尾に失敗したファイル、行、内容が出ます。実行画面の Artifacts から `test-results-…` をダウンロードし、中の `.xcresult` を Xcode で開きます。保存期間は 14 日です |
 | **DMG の検査** | `scripts/release.sh --dry-run` で Release 版と DMG を作り、`tests/dmg/run.sh` で検査 | ログに欠けている項目や一致しない項目が出ます |
 
-macOS 27 と Xcode 27.3 のランナー（`xcode-27`）を使います。Xcode のパスは [ci.yml](../.github/workflows/ci.yml) の `DEVELOPER_DIR` に固定しています。版を上げるときは、手元で `scripts/test.sh` が通る版に合わせます。ワークフローの権限はリポジトリの読み取りだけです。署名鍵、証明書、公証の認証情報は登録せず、DMG も公開しません。
+macOS 27 と Xcode 27.3 のランナー（`xcode-27`）を使います。Xcode のパスは [ci.yml](../.github/workflows/ci.yml) の `DEVELOPER_DIR` に固定しています。版を上げるときは、手元で `scripts/test.sh all` が通る版に合わせます。ワークフローの権限はリポジトリの読み取りだけです。署名鍵、証明書、公証の認証情報は登録せず、DMG も公開しません。
 
 ランナーの空きがないと、ジョブは約 15 分後に **cancelled** になり、`The job was not acquired by Runner` と表示されます。検査は実行されていないので、成功とは扱わずに **Re-run failed jobs** で実行し直します。
 
@@ -166,7 +185,7 @@ macOS 27 と Xcode 27.3 のランナー（`xcode-27`）を使います。Xcode �
 
 | 確認していないこと | 確認方法 |
 |---|---|
-| 開閉のアニメーション。ランナーでは「視差効果を減らす」が有効なため、動きを省いた経路だけを通ります | 手元の `scripts/test.sh` と [性能の計測](../tests/performance/README.md) |
+| 開閉のアニメーション。ランナーでは「視差効果を減らす」が有効なため、動きを省いた経路だけを通ります | `macvm run -- scripts/test.sh gui` と [性能の計測](../tests/performance/README.md) |
 | 他のアプリとの実ドラッグ、一般クリップボードの許可画面 | [macOS や他のアプリとの動作を確かめる](#macos-や他のアプリとの動作を確かめる)の各手順 |
 | Developer ID の署名と公証、ダウンロードしたアプリの初回起動 | [#90](https://github.com/keimvm/shelf-app/issues/90) |
 | macOS 26 での起動と操作。ランナーは macOS 27 だけです | [検証記録 §61](verification.md#61-対応環境を絞る882026-12-25) の未確認の項目 |
@@ -233,7 +252,7 @@ tools=build/DerivedData.noindex/SourcePackages/artifacts/sparkle/Sparkle/bin
 
 ### 公開の手順
 
-1. Xcode の Shelf ターゲットで **Version**（`MARKETING_VERSION`）を次のリリース番号に、**Build**（`CURRENT_PROJECT_VERSION`）を前回より大きい整数にします。アプリは Build で新旧を比較します。[受け入れ基準](PRD.md#10-受け入れ基準)、`scripts/test.sh`、[DMG の検査と表示・コピー](#配布用-dmg-を確認する)を確認します。
+1. Xcode の Shelf ターゲットで **Version**（`MARKETING_VERSION`）を次のリリース番号に、**Build**（`CURRENT_PROJECT_VERSION`）を前回より大きい整数にします。アプリは Build で新旧を比較します。[受け入れ基準](PRD.md#10-受け入れ基準)、全件検証（`macvm test all`）、[DMG の検査と表示・コピー](#配布用-dmg-を確認する)を確認します。
 2. 配布内容に合わせて[インストール案内](install.md)と[開発版の操作例](tools.md)を更新します。[プライバシーの説明](privacy.md)は、配布するコード、Entitlements、`Info.plist`、Sparkle の版と[照合し](verification.md#54-公開用のプライバシー説明と配布版の照合952026-12-24)、未配布の変更があれば本文に反映し、版と確認日を改めます。変更をコミットして `origin` に push します。GitHub CLI（`gh`）で公開先に認証します。
 3. 公開するコミットで[自動検査](#公開前の自動検査)を実行し、2 件とも成功するまで待ちます。その後にコミットを追加したら、新しいコミットで実行し直します。
 4. 自動検査に通ったコミットを手元でチェックアウトします。正式版は[公証の準備](#正式版の署名と公証を準備する)を済ませ、`scripts/release.sh` を実行します。0.x の試用版を未公証で配布するときだけ `scripts/release.sh --publish-ad-hoc` を使います。

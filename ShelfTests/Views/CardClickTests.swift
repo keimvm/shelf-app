@@ -61,12 +61,12 @@ final class CardClickTests: ShelfViewFixture {
         #expect(controller.toolsHeight == 0)
     }
 
-    @Test func theButtonSelectsAvailableItemsInShelfOrderAndClearsAnyOrder() throws {
+    @Test func theButtonSelectsAvailableItemsInShelfOrderAndClearsAnyOrder() async throws {
         let first = try addText(named: "first.txt")
         let a = try addText(named: "a.txt")
         let b = try addText(named: "b.txt")
         try FileManager.default.removeItem(at: first.url)
-        shelf.refreshFiles()
+        try await shelf.refreshFilesAndWait()
         func clickAll() throws { controller.footer.selectAllButton.performClick(nil) }
 
         try controller.cell(2).onSelect?(b.id, false)
@@ -103,6 +103,33 @@ final class CardClickTests: ShelfViewFixture {
         _ = origin.menu(for: try event(.rightMouseDown, in: origin))
         origin.mouseUp(with: try event(.leftMouseUp, in: origin))
         #expect(controller.selectedIDs.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func aRenameFoundOnEntryKeepsTheDragOrDoubleClickInProgress(doubleClick: Bool) async throws {
+        let original = try addFile("before.txt")
+        let moved = files.storage.root.appendingPathComponent("after.txt")
+        let card = try controller.card(named: "before.txt")
+        var handedOut: [URL] = []
+        controller.dragSession.startDragging = { _, items, _, source in
+            handedOut = items.compactMap { $0.item as? URL }
+            source.end([])
+        }
+        try FileManager.default.moveItem(at: original.url, to: moved)
+        controller.mouseEntered(with: try event(.mouseMoved, in: controller.view))
+        if doubleClick { try click(0) }
+        let count = doubleClick ? 2 : 1
+        card.mouseDown(with: try event(.leftMouseDown, in: card, count: count))
+        let release = try event(doubleClick ? .leftMouseUp : .leftMouseDragged, in: card, x: doubleClick ? 20 : 24, count: count)
+        try await waitUntil { shelf.items[0].url == moved }
+        #expect(try controller.cell(0).view === card)
+        if doubleClick {
+            card.mouseUp(with: release)
+            #expect(opened == [moved] && controller.selectedIDs.isEmpty)
+        } else {
+            card.mouseDragged(with: release)
+            #expect(handedOut == [moved])
+        }
     }
 
     @Test(arguments: [true, false])

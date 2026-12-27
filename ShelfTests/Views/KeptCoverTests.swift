@@ -66,7 +66,7 @@ final class KeptCoverTests: ShelfControllerFixture {
         controller.current.clear()
         controller.current.undoRemoval()
         #expect(shown.count == 8 && !shown.contains(nil))
-        shelf.refreshFiles()
+        try await shelf.refreshFilesAndWait()
         await drainMainQueue()
         #expect(read.isEmpty)
     }
@@ -76,8 +76,15 @@ final class KeptCoverTests: ShelfControllerFixture {
         read = []
         try overwrite(shelf.items[0].url, with: "A.TXT")
         // The date and the size are the same as before.
-        shelf.refreshFiles()
-        #expect(shown == [nil, "b.txt", nil, "b.txt"])
+        let redraw = shelf.onRewrite
+        var placeholders: [String?] = []
+        shelf.onRewrite = { [unowned self] items in
+            redraw?(items)
+            placeholders = shown
+        }
+        try await shelf.refreshFilesAndWait()
+        shelf.onRewrite = redraw
+        #expect(placeholders == [nil, "b.txt", nil, "b.txt"])
         try await waitUntil { !shown.contains(nil) }
         #expect(shown == ["A.TXT", "b.txt", "A.TXT", "b.txt"] && Set(read) == ["a.txt"])
 
@@ -87,6 +94,23 @@ final class KeptCoverTests: ShelfControllerFixture {
         shelf.append([.file(FileReference(url: shelf.items[0].url))])
         try await waitUntil { !shown.contains(nil) }
         #expect(shown == ["again", "b.txt", "again", "b.txt"] && Set(read) == ["a.txt"])
+    }
+
+    @Test func aDelayedCheckCannotUndoTheCoverFoundWhenOpeningQuickLook() async throws {
+        try await addFiles("a.txt", "b.txt")
+        let old = shelf.items[1]
+        let reference = try #require(old.original)
+        read = []
+        try overwrite(old.url, with: "first")
+        shelf.refreshFiles()
+        try shelf.finishChecks(on: shelf.volumeOf(reference))
+        try overwrite(old.url, with: "final")
+        let preview = try #require(shelf.firstPreview(in: [old]))
+        try #require(preview.version != old.version)
+        try await waitUntil { !shelf.volumes.hasPendingAnswers && !shown.contains(nil) }
+        #expect(shown == ["a.txt", "final", "a.txt", "final"])
+        #expect(shelf.items[1].version == preview.version)
+        #expect(Set(read) == ["b.txt"] && covers.cover(of: old) == nil)
     }
 
     /// Making the cards anew would lose the press, the preview and the result.
@@ -104,7 +128,7 @@ final class KeptCoverTests: ShelfControllerFixture {
         let press = try event(.leftMouseDown, in: card), release = try event(.leftMouseUp, in: card)
         card.mouseDown(with: press)
         try overwrite(shelf.items[0].url, with: "A.TXT")
-        shelf.refreshFiles()
+        try await shelf.refreshFilesAndWait()
         #expect(bench.selection?.body.result?.id == result && content.quickLookPanel === preview)
         #expect(try content.cell(0).view === card)
         card.mouseUp(with: release)
@@ -122,7 +146,7 @@ final class KeptCoverTests: ShelfControllerFixture {
 
         // What the file held before goes as well.
         try overwrite(items[1].url, with: "B.TXT")
-        shelf.refreshFiles()
+        try await shelf.refreshFilesAndWait()
         #expect(covers.cover(of: items[1]) == nil)
         try await waitUntil { !shown.contains(nil) }
         let rewritten = shelf.items[0]

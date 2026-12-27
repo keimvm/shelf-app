@@ -328,8 +328,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        shelf.refreshFiles()
         updateHover()
+        shelf.refreshFiles()
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -419,14 +419,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         guard isViewLoaded else { return }
         switch change {
         case .items: reload()
-        case .rewritten(let items):
-            // Making the cards anew would end a press on one of them. After another change they already are.
-            for id in items.map(\.id) {
-                guard let index = shelf.items.firstIndex(where: { $0.id == id }),
-                      let card = collectionView.item(at: IndexPath(item: index, section: 0)) as? ShelfItemView,
-                      card.item?.looksLike(shelf.items[index]) != true else { continue }
-                card.show(shelf.items[index], hint: cardHints[id])
-            }
+        case .rewritten:
+            updateVisibleCards(previousHints: cardHints)
             pocket.show(cat.status)
         case .reception, .name, .notices: updateNotices()
         case .keeping, .expired:
@@ -479,6 +473,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     /// Shows the shelf's current items.
     func reload() {
+        let previousHints = cardHints
         cardHints = ShelfItemView.duplicateHints(for: shelf.items)
         let shrinking = shelf.items.count < strip.count
         // Resizing the panel can request cells at the old indices before the next layout pass.
@@ -492,9 +487,27 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         updateFooter()
         if oldPagerHeight != pagerHeight.constant { onSizeChange?() }
         view.layoutSubtreeIfNeeded()
-        if !shrinking { strip.reload(count: shelf.items.count) }
+        if strip.count != shelf.items.count {
+            strip.reload(count: shelf.items.count)
+        } else if !shrinking {
+            updateVisibleCards(previousHints: previousHints)
+            // A Quick Look button can appear under a stationary pointer when a file becomes available again.
+            updateHover()
+        }
         markDuplicate()
         settleFocus()
+    }
+
+    /// A check can finish after a press. Reloading the collection would cancel the drag or double click.
+    private func updateVisibleCards(previousHints: [ShelfItem.ID: String]) {
+        for path in collectionView.indexPathsForVisibleItems() {
+            guard let card = collectionView.item(at: path) as? ShelfItemView else { continue }
+            let item = shelf.items[path.item]
+            if card.item?.looksLike(item) != true || previousHints[item.id] != cardHints[item.id] {
+                card.show(item, hint: cardHints[item.id])
+            }
+            showSelection(in: card)
+        }
     }
 
     private func index(of id: ShelfItem.ID) -> Int? { shelf.items.firstIndex { $0.id == id } }

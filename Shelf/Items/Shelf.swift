@@ -13,7 +13,12 @@ import Foundation
     private var access: [ShelfItem.ID: OriginalAccess] = [:]
     private var openedDocuments: [ShelfItem.ID: OpenedDocument] = [:]
 
-    let volumes = VolumeQueues()
+    let volumes: VolumeQueues
+    /// If the pointer comes back during a check, look once more when this volume answers.
+    private var checkAgain: Set<String> = []
+    /// A newer look at the same item supersedes the answer, even when the file moved away and back.
+    private var lastCheck: [ShelfItem.ID: Int] = [:]
+    private var checkNumber = 0
     var volumeOf: (FileReference) -> String = { reference in
         reference.mountPoint ?? VolumeQueues.mountPoint(of: reference.url)
     }
@@ -21,8 +26,10 @@ import Foundation
     /// Items that stay for days outlive many saves of their originals, wherever those are made (F34).
     private let followsSaves: Bool
 
-    init(followsSaves: Bool = false) {
+    init(followsSaves: Bool = false, clock: MainClock = MainClock()) {
         self.followsSaves = followsSaves
+        volumes = VolumeQueues(clock: clock)
+        volumes.onUnresponsive = { [weak self] in self?.markUnanswered(on: $0) }
     }
 
     /// How long an answer can hold up the main thread: a look at the whole shelf, and something the user asked for.
@@ -155,6 +162,7 @@ import Foundation
         guard !removed.isEmpty else { return nil }
         let removal = Removal(removed, order: order)
         for item in removed {
+            lastCheck[item.id] = nil
             if openedDocuments[item.id] != nil {
                 removal.opened.insert(item.id)
                 stopObserving(item.id)
@@ -175,8 +183,12 @@ import Foundation
         let earlier = items + removal.items
         let looked = glanced(at: earlier).byID
         items = items.map { looked[$0.id] ?? $0 }
-        let added = Dictionary(items.compactMap { item in item.original.map { ($0.location, item) } },
-                               uniquingKeysWith: { first, _ in first })
+        // Two cards that were already here can have the same recorded path while their disk is silent.
+        let previousIDs = Set(removal.order)
+        let added = Dictionary(items.compactMap { item -> (FileReference.Location, ShelfItem)? in
+            guard !previousIDs.contains(item.id), let original = item.original else { return nil }
+            return (original.location, item)
+        }, uniquingKeysWith: { first, _ in first })
         let restored = removal.items.map { item -> ShelfItem in
             let item = looked[item.id] ?? item
             guard let original = item.original, let again = added[original.location] else { return item }
@@ -210,9 +222,28 @@ import Foundation
         onChange?()
     }
 
-    /// Follows moved or renamed originals and marks those that cannot be used (F10), for display only.
+    /// Entering the shelf updates the display, without waiting for any file. Using a file still checks it afresh.
     func refreshFiles() {
-        _ = refresh(items.map(\.id), glanced(at:))
+        for (volume, group) in Dictionary(grouping: items, by: volume(of:)) {
+            if volumes.hasPendingAnswer(volume) {
+                checkAgain.insert(volume)
+                if volumes.isUnresponsive(volume) { markUnanswered(on: volume) }
+            } else {
+                checkInBackground(group, on: volume)
+            }
+        }
+    }
+
+    /// The files made or received by Okineko share one local container.
+    private func volume(of item: ShelfItem) -> String {
+        item.original.map(volumeOf) ?? "/"
+    }
+
+    private func checkInBackground(_ group: [ShelfItem], on volume: String) {
+        guard let check = check(group, on: volume) else { return }
+        volumes.whenReady(check) { [weak self] answers in
+            self?.adopt(answers, from: volume)
+        }
     }
 
     func refreshedItem(id: ShelfItem.ID) -> ShelfItem? {
@@ -298,19 +329,18 @@ import Foundation
         zip(earlier, current).filter { $0.version != $1.version }.map(\.1)
     }
 
-    /// A server that is only slow would change its cards for a moment each time the pointer comes over the shelf.
-    /// They stay as they were until it takes longer.
+    /// Keep the cards as they were while a server is only slow. Undo can bring one back after the warning.
     private func glanced(at current: [ShelfItem]) -> [ShelfItem] {
         let found = refreshed(current, by: .now() + Self.glance)
-        if zip(current, found).contains(where: { $0 != $1 && $1.problem == .unanswered }) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.patience) { [weak self] in self?.markUnanswered() }
+        return zip(current, found).map { before, after in
+            guard after.problem == .unanswered, before.problem != .unanswered else { return after }
+            return volumes.isUnresponsive(volume(of: before)) ? after : before
         }
-        return zip(current, found).map { $1.problem == .unanswered ? $0 : $1 }
     }
 
-    private func markUnanswered() {
+    private func markUnanswered(on volume: String) {
         let current = items.map { item in
-            guard let original = item.original, volumes.isLate(volumeOf(original)) else { return item }
+            guard let original = item.original, volumeOf(original) == volume else { return item }
             return .file(original.with(.unanswered))
         }
         guard current != items else { return }
@@ -319,55 +349,85 @@ import Foundation
     }
 
     private struct Answer: Sendable {
-        let asked: FileReference
-        let found: FileReference
-        let access: OriginalAccess?
+        let number: Int
+        let asked: ShelfItem
+        let found: ShelfItem
+    }
+
+    private func check(_ group: [ShelfItem], on volume: String) -> VolumeQueues.Work<[Answer]>? {
+        checkNumber += 1
+        let asked = group.map { ($0, access[$0.id]) }
+        let work = volumes.start(on: volume) { [checkNumber, followsSaves] in
+            asked.map { item, access in
+                let found: ShelfItem
+                switch item {
+                case .file(let reference):
+                    found = .file(access?.refreshed(reference, followingSaves: followsSaves) ?? reference)
+                case .generated(var file, let kind):
+                    file.refresh()
+                    found = .generated(file, kind)
+                }
+                return Answer(number: checkNumber, asked: item, found: found)
+            }
+        }
+        if work != nil {
+            for item in group { lastCheck[item.id] = checkNumber }
+        }
+        return work
     }
 
     private func refreshed(_ current: [ShelfItem], by deadline: DispatchTime) -> [ShelfItem] {
-        let checks = Dictionary(grouping: current.compactMap(\.original), by: volumeOf).compactMap { volume, asked in
-            volumes.start(on: volume) { [access, followsSaves] in
-                asked.map { reference in
-                    let access = access[reference.id]
-                    return Answer(asked: reference, found: access?.refreshed(reference, followingSaves: followsSaves) ?? reference,
-                                  access: access)
-                }
-            }
-        }
-        var found: [ShelfItem.ID: FileReference] = [:]
+        let originals = current.filter { $0.original != nil }
+        let checks = Dictionary(grouping: originals, by: volume(of:)).compactMap { check($1, on: $0) }
+        var found: [ShelfItem.ID: ShelfItem] = [:]
         for check in checks {
-            let answers = volumes.finish(check, by: deadline) { [weak self] answers in
-                guard let self else { return }
-                // After a quick sleep and wake, only retry items waiting for the volume.
-                adopt(answers.filter { $0.access === self.access[$0.asked.id] })
+            let answers = volumes.finish(check, by: deadline) { [weak self, volume = check.volume] answers in
+                self?.adopt(answers, from: volume)
             }
-            for answer in answers ?? [] { found[answer.asked.id] = answer.found }
+            for answer in answers ?? [] {
+                lastCheck[answer.asked.id] = nil
+                found[answer.asked.id] = answer.found
+            }
         }
         return current.map { item in
             switch item {
             case .generated(var file, let kind):
+                lastCheck[item.id] = nil
                 file.refresh()
                 return .generated(file, kind)
             case .file(let reference):
-                return .file(found[reference.id] ?? reference.with(.unanswered))
+                return found[reference.id] ?? .file(reference.with(.unanswered))
             }
         }
     }
 
-    /// Takes answers that came after the wait was over.
-    private func adopt(_ answers: [Answer]) {
-        var current = items
-        for answer in answers {
-            // The item can have been removed or looked at again, or a save can have given it a newer reference.
-            guard let index = current.firstIndex(where: { $0.id == answer.asked.id }),
-                  current[index].version == answer.asked.version,
-                  [answer.asked, answer.asked.with(.unanswered)].contains(current[index].original) else { continue }
-            current[index] = .file(answer.found)
+    /// A removal, save, more recent check or a workspace going to sleep can invalidate a pending answer.
+    private func adopt(_ answers: [Answer], from volume: String) {
+        var byID: [ShelfItem.ID: Answer] = [:]
+        for answer in answers where lastCheck[answer.asked.id] == answer.number {
+            lastCheck[answer.asked.id] = nil
+            byID[answer.asked.id] = answer
+        }
+        // A later check of another file on the same disk can still be stuck.
+        let stillSilent = volumes.isUnresponsive(volume)
+        let current = items.map { item in
+            guard let answer = byID[item.id], item.version == answer.asked.version,
+                  item == answer.asked || (item.problem == .unanswered && item.original == answer.asked.original?.with(.unanswered))
+            else { return item }
+            if stillSilent, let original = answer.found.original { return .file(original.with(.unanswered)) }
+            return answer.found
         }
         _ = update(to: current)
-        // The volume was not asked about these while it did not answer.
-        let waiting = items.filter { $0.problem == .unanswered }.map(\.id)
-        if !waiting.isEmpty { _ = refresh(waiting, glanced(at:)) }
+        // A file dropped while a disk was silent may now be on a different mount point.
+        guard !volumes.hasPendingAnswer(volume) else { return }
+        let again = checkAgain.remove(volume) != nil
+        let waiting = items.filter { item in
+            guard item.problem == .unanswered || (again && self.volume(of: item) == volume) else { return false }
+            return item.original == nil || access[item.id] != nil
+        }
+        for (disk, group) in Dictionary(grouping: waiting, by: self.volume(of:)) where !volumes.hasPendingAnswer(disk) {
+            checkInBackground(group, on: disk)
+        }
     }
 
     /// Reads the file of `item` like `read`, until `deadline` at most.
@@ -377,10 +437,12 @@ import Foundation
                                    _ read: @escaping @Sendable () -> Output) -> Output? {
         guard let original = item.original else { return read() }
         guard DispatchTime.now() < deadline, let work = volumes.start(on: original.url.path, read) else { return nil }
-        return volumes.finish(work, by: deadline) { [weak self] _ in self?.adopt([]) }
+        return volumes.finish(work, by: deadline) { _ in }
     }
 
     func releaseAccess() {
+        checkAgain.removeAll()
+        lastCheck.removeAll()
         access.values.forEach { $0.end() }
         access.removeAll()
         openedDocuments.values.forEach { NSFileCoordinator.removeFilePresenter($0) }

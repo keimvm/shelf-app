@@ -1,4 +1,5 @@
 import AppKit
+import os
 
 @MainActor
 protocol ShelfClipboard {
@@ -35,9 +36,7 @@ final class InboundReader {
 
     let storage: TemporaryStorage
 
-    private(set) var promiseStatus = PromiseStatus() {
-        didSet { onPendingFilesChanged?() }
-    }
+    private(set) var promiseStatus = PromiseStatus()
     var pendingFileCount: Int { promiseStatus.pending }
     var onPendingFilesChanged: (() -> Void)?
 
@@ -88,7 +87,7 @@ final class InboundReader {
 
     /// Reads `pasteboard` and reports the items through `completion` on the main actor.
     /// Call this while handling the drop: promises are requested before returning. Files,
-    /// URLs, and text are reported once, before returning; each promised file is reported when it arrives.
+    /// URLs, and text are reported once, before returning. Promised files that arrive together are reported together.
     /// Returns `false` when the pasteboard has nothing this app accepts, or after `onSaveFailure` when the
     /// contents could not be saved. The whole drop is then refused.
     func read(_ pasteboard: NSPasteboard, onSaveFailure: (WriteFailure) -> Void = { _ in },
@@ -133,6 +132,28 @@ final class InboundReader {
         }
     }
 
+    /// One drop can have several receivers, each promising one or more files in the same folder.
+    @MainActor private final class Reception {
+        let destination: URL
+        let folder: String
+        let completion: @MainActor @Sendable ([ShelfItem]) -> Void
+        var remainingFileCount = 0
+
+        init(_ destination: URL, completion: @escaping @MainActor @Sendable ([ShelfItem]) -> Void) {
+            self.destination = destination
+            folder = destination.resolvingSymlinksInPath().path
+            self.completion = completion
+        }
+    }
+
+    private struct Delivery: Sendable {
+        let reception: Reception
+        let request: UUID
+        let result: Result<GeneratedFile, any Error>
+    }
+
+    private nonisolated let deliveries = OSAllocatedUnfairLock(initialState: [Delivery]())
+
     @discardableResult
     func receivePromises(_ receivers: [NSFilePromiseReceiver], onSaveFailure: (WriteFailure) -> Void = { _ in },
                          completion: @escaping @MainActor @Sendable ([ShelfItem]) -> Void) -> Bool {
@@ -146,11 +167,7 @@ final class InboundReader {
             return false
         }
 
-        @MainActor final class Reception {
-            var remainingFileCount = 0
-        }
-        let reception = Reception()
-        let folder = destination.resolvingSymlinksInPath().path
+        let reception = Reception(destination, completion: completion)
         for receiver in receivers {
             let request = UUID()
             receiver.receivePromisedFiles(atDestination: destination, options: [:], operationQueue: Self.promiseQueue) { @Sendable url, error in
@@ -159,16 +176,12 @@ final class InboundReader {
                     if let error { throw error }
                     return GeneratedFile(url: url)
                 }
-                Task { @MainActor in
-                    let outcome = self.accept(delivery, in: folder)
-                    if case .success(let file) = outcome { completion([.generated(file, .promise)]) }
-                    reception.remainingFileCount -= 1
-                    if reception.remainingFileCount == 0 {
-                        self.storage.finishReceiving(in: destination)
-                    }
-                    // Add a delivered item before allowing the shelf to close.
-                    self.promiseStatus.finishFile(of: request, outcome)
+                // The first callback schedules a turn on the main queue. Others need not wait for it.
+                let first = self.deliveries.withLock { pending in
+                    pending.append(Delivery(reception: reception, request: request, result: delivery))
+                    return pending.count == 1
                 }
+                if first { DispatchQueue.main.async { self.finishDeliveries() } }
             }
             // fileNames is populated by receivePromisedFiles; fileTypes can undercount legacy promises.
             // Even a request that fails without a file name reports an error through its callback.
@@ -176,7 +189,36 @@ final class InboundReader {
             reception.remainingFileCount += max(1, names.count)
             promiseStatus.beginReceiving(request, names: names)
         }
+        onPendingFilesChanged?()
         return true
+    }
+
+    private func finishDeliveries() {
+        var pending = deliveries.withLock { deliveries in
+            defer { deliveries = [] }
+            return deliveries[...]
+        }
+        // Only consecutive deliveries of the same drop can share a completion without changing their order.
+        while let reception = pending.first?.reception {
+            let batch = pending.prefix { $0.reception === reception }
+            let outcomes = batch.map { ($0.request, accept($0.result, in: reception.folder)) }
+            let items = outcomes.compactMap { _, outcome -> ShelfItem? in
+                guard case .success(let file) = outcome else { return nil }
+                return .generated(file, .promise)
+            }
+            // Add the delivered files before allowing the shelf to close.
+            if !items.isEmpty { reception.completion(items) }
+            for (request, outcome) in outcomes {
+                // An extra file cannot take another receiver's turn and release their shared folder early.
+                guard promiseStatus.finishFile(of: request, outcome) else { continue }
+                reception.remainingFileCount -= 1
+                if reception.remainingFileCount == 0 {
+                    storage.finishReceiving(in: reception.destination)
+                }
+            }
+            pending = pending.dropFirst(batch.count)
+        }
+        onPendingFilesChanged?()
     }
 
     /// Records a delivered file, or says how far it came.

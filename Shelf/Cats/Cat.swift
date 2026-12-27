@@ -40,7 +40,7 @@ final class Cat {
         self.workspace = workspace
         self.clock = clock
         id = workspace?.id ?? UUID()
-        shelf = Shelf(followsSaves: workspace != nil)
+        shelf = Shelf(followsSaves: workspace != nil, clock: clock)
         reader = InboundReader(storage: storage)
         workbench = Workbench(shelf: shelf)
         handedOut = HandedOutFiles(storage: storage, clock: clock)

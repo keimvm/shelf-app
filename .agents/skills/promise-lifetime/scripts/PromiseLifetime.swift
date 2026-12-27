@@ -4,6 +4,13 @@ private let names = ["A", "B"]
 
 private enum Step: Hashable {
     case write(String), success(String), failure(String), remove(String), clear, undo, expire
+
+    var isDelivery: Bool {
+        switch self {
+        case .success, .failure: true
+        default: false
+        }
+    }
 }
 
 /// What the user should find after some steps, regardless of what Shelf actually keeps.
@@ -60,7 +67,7 @@ private func schedules(after steps: [Step] = []) -> [[Step]] {
 
 @main @MainActor
 private struct PromiseLifetime {
-    static func check(_ steps: [Step], layout: [[String]], root: URL) async throws -> String? {
+    static func check(_ steps: [Step], layout: [[String]], root: URL, together: Bool) async throws -> String? {
         let cat = Cat(storage: TemporaryStorage(root: root))
         let reader = cat.reader
         let receivers = layout.map(DeferredPromiseReceiver.init)
@@ -74,6 +81,12 @@ private struct PromiseLifetime {
 
         var pending = Set(names)
         var written = Set<String>()
+        var updates = 0
+        let previous = reader.onPendingFilesChanged
+        reader.onPendingFilesChanged = {
+            updates += 1
+            previous?()
+        }
         for (index, step) in steps.enumerated() {
             let trace = steps[...index].map { String(describing: $0) }.joined(separator: " → ")
             switch step {
@@ -81,9 +94,17 @@ private struct PromiseLifetime {
                 try Data(name.utf8).write(to: file(name))
                 written.insert(name)
             case .success(let name), .failure(let name):
-                let success = step == .success(name)
-                await receiver(name).deliver(file(name), to: reader, error: success ? nil : CocoaError(.fileWriteUnknown))
+                let error = step == .success(name) ? nil : CocoaError(.fileWriteUnknown)
                 pending.remove(name)
+                if together && !pending.isEmpty {
+                    // No main-actor observation or user action between these two callbacks.
+                    receiver(name).deliverNext(file(name), error: error)
+                    continue
+                }
+                await receiver(name).deliver(file(name), to: reader, error: error)
+                guard updates == (together ? 1 : names.count - pending.count) else {
+                    throw CheckError.unexpectedState(trace)
+                }
             case .remove(let name):
                 let url = file(name)
                 guard let item = cat.shelf.items.first(where: { $0.url == url }) else {
@@ -132,17 +153,23 @@ private struct PromiseLifetime {
         }
         do {
             let traces = schedules()
-            guard traces.count == 218, Set(traces).count == 218 else { throw CheckError.incompleteEnumeration }
+            let adjacent = traces.filter { $0.suffix(2).allSatisfy(\.isDelivery) }
+            guard traces.count == 218, Set(traces).count == 218, adjacent.count == 26 else {
+                throw CheckError.incompleteEnumeration
+            }
             let work = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
             var total = 0, failures = 0
             var examples = Set<String>()
             for layout in [[["A"], ["B"]], [["A", "B"]]] {
-                for steps in traces {
-                    total += 1
-                    let root = work.appendingPathComponent("drop-\(total)", isDirectory: true)
-                    if let violation = try await check(steps, layout: layout, root: root) {
-                        failures += 1
-                        examples.insert("\(layout.count) receiver(s): \(violation)")
+                for (together, cases) in [(false, traces), (true, adjacent)] {
+                    for steps in cases {
+                        total += 1
+                        let root = work.appendingPathComponent("drop-\(total)", isDirectory: true)
+                        if let violation = try await check(steps, layout: layout, root: root, together: together) {
+                            failures += 1
+                            let mode = together ? "together" : "separate"
+                            examples.insert("\(layout.count) receiver(s), \(mode): \(violation)")
+                        }
                     }
                 }
             }
