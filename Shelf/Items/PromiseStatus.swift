@@ -68,9 +68,11 @@ struct PromiseStatus {
         requests.append(Request(id: id, names: names, pending: max(1, names.count)))
     }
 
-    mutating func finishFile(of id: UUID, _ outcome: Outcome) {
-        guard let index = requests.firstIndex(where: { $0.id == id }) else { return }
-        requests[index].pending = max(0, requests[index].pending - 1)
+    /// Whether this callback accounted for a file the receiver was still expected to deliver.
+    mutating func finishFile(of id: UUID, _ outcome: Outcome) -> Bool {
+        guard let index = requests.firstIndex(where: { $0.id == id }) else { return false }
+        let expected = requests[index].pending > 0
+        if expected { requests[index].pending -= 1 }
         let name = switch outcome {
         case .success(let file): file.url.lastPathComponent
         case .failure(let loss): loss.name
@@ -80,5 +82,6 @@ struct PromiseStatus {
         }
         if case .failure(let loss) = outcome { requests[index].add(loss) }
         requests[index].nameTheRest()
+        return expected
     }
 }

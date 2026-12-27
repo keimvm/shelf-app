@@ -71,14 +71,14 @@ final class GeneratedFileTests {
         #expect(!manager.fileExists(atPath: new.path))
     }
 
-    @Test func aSymbolicLinkCannotSubstituteForTheGeneratedFile() throws {
+    @Test func aSymbolicLinkCannotSubstituteForTheGeneratedFile() async throws {
         let file = try files.storage.write(Data("Note".utf8), named: "Note.txt")
         shelf.append([.generated(file, .text)])
         let moved = files.storage.root.appendingPathComponent("moved.txt")
         try manager.moveItem(at: file.url, to: moved)
         try manager.createSymbolicLink(at: file.url, withDestinationURL: moved)
         #expect(throws: (any Error).self) { try file.readText() }
-        shelf.refreshFiles()
+        try await shelf.refreshFilesAndWait()
         #expect(shelf.items.map(\.isAvailable) == [false])
         clear()
         files.storage.removeAll()
@@ -96,7 +96,7 @@ final class GeneratedFileTests {
         try #require(manager.fileExists(atPath: folder.path))
         let file = try receiver.writeNextFile()
         await receiver.deliver(to: cat.reader)
-        shelf.refreshFiles()
+        try await shelf.refreshFilesAndWait()
         #expect(shelf.items.filter(\.isAvailable).map(\.url) == [file])
         TemporaryStorage(root: files.storage.root).removeAll()
         #expect(!manager.fileExists(atPath: folder.path))

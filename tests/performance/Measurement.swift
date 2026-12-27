@@ -25,7 +25,7 @@ final class Measurement {
     private var strip: CardStrip { descendants(CardStrip.self)[0] }
     private var cat: PocketView { viewController.pocket }
 
-    /// Called by the app once the shelf exists. `mode` is `timing N`, `idle hidden|visible` or `soak SECONDS PAUSE`.
+    /// Called by the app once the shelf exists. Timing can cover the usual operations or just the large sets.
     static func start(_ mode: String, _ controller: ShelfController) {
         setlinebuf(stdout)
         let measurement = Measurement(controller)
@@ -55,10 +55,16 @@ final class Measurement {
                         "width": screen.frame.width, "height": screen.frame.height,
                         "reduceMotion": NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 0])
         switch mode[0] {
-        case "timing":
+        case "timing", "many":
+            let many = mode[0] == "many"
+            if many {
+                // These two measurements end in the app and never wait for the display link.
+                controller.motion.reducesMotion = { true }
+                show()
+            }
             for run in 0...Int(mode[1])! {
-                autoreleasepool { measureOnce(run) }
-                emit("hidden", memory().merging(["run": Double(run)]) { $1 })
+                autoreleasepool { measureOnce(run, many: many) }
+                if !many { emit("hidden", memory().merging(["run": Double(run)]) { $1 }) }
             }
             NSApp.terminate(nil)
         case "idle":
@@ -77,13 +83,24 @@ final class Measurement {
     // MARK: Timing
 
     /// Run 0 is the first time in this process.
-    private func measureOnce(_ run: Int) {
+    private func measureOnce(_ run: Int, many: Bool) {
         let run = ["run": Double(run)]
         // AppKit empties the autorelease pool after every event. Here all of them happen in one.
         func record(_ name: String, _ work: @autoclosure () -> [String: Double]) {
             let values = autoreleasepool(invoking: work)
             wait(seconds: 0.1)
             emit(name, run.merging(values) { $1 }.merging(memory()) { $1 })
+        }
+
+        if many {
+            for count in [100, 300] {
+                let names = (0..<count).map { "\($0).txt" }
+                record("receive \(count)", receive(names))
+                clear()
+                controller.finishRemoval()
+                record("hover \(count)", hover(names))
+            }
+            return
         }
 
         // record() waits 100 ms. Keep the first display link running through the animation.
@@ -229,15 +246,90 @@ final class Measurement {
         }
     }
 
+    private func receive(_ names: [String]) -> [String: Double] {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let receivers = names.map { DeferredPromiseReceiver(names: [$0]) }
+        let reader = controller.current.reader
+        let request = withPromisedFiles(receivers, on: board) {
+            time { precondition(dropView.onDrop!(board)) }
+        }
+        precondition(reader.pendingFileCount == names.count)
+
+        // Keep the sender's writing time out of both builds. All deliveries are ready in one turn.
+        let urls = zip(receivers, names).map { receiver, name in
+            let url = receiver.folder!.appendingPathComponent(name)
+            try! Data(name.utf8).write(to: url)
+            return url
+        }
+        var changes = 0
+        let previous = shelf.onChange
+        shelf.onChange = { changes += 1; previous?() }
+        defer { shelf.onChange = previous }
+        // Deliver in reverse so that request order cannot be mistaken for arrival order.
+        let delivery = throughLayout({ receivers.reversed().forEach { $0.deliverNext() } },
+                                     until: { reader.pendingFileCount == 0 })
+        precondition(strip.count == names.count && shelf.items.map(\.url).elementsEqual(urls.reversed()))
+        precondition(!strip.cards.visibleItems().isEmpty)
+        for item in shelf.items { precondition(try! Data(contentsOf: item.url) == Data(item.name.utf8)) }
+        return ["ms": request + delivery.ms, "request": request, "changes": Double(changes),
+                "stall": max(request, delivery.stall), "loopStall": delivery.loopStall]
+    }
+
+    /// Include both the synchronous part of an operation and any later work that applies its results.
+    private func throughLayout(_ action: () -> Void, until done: () -> Bool) -> (ms: Double, stall: Double, loopStall: Double) {
+        let start = CACurrentMediaTime()
+        let call = time(action)
+        let synchronous = done()
+        let loopStall = wait(until: done)
+        let layout = time { view.layoutSubtreeIfNeeded() }
+        let ms = (CACurrentMediaTime() - start) * 1000
+        return (ms, synchronous ? ms : max(call, loopStall, layout), loopStall)
+    }
+
+    private func enterEvent(_ number: Int) -> NSEvent {
+        NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0,
+                               windowNumber: number, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!
+    }
+
+    /// Measure one pass with no changes. Check a rename separately so the redraw never enters that time.
+    private func hover(_ names: [String]) -> [String: Double] {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try! FileManager.default.removeItem(at: folder) }
+        let urls = names.map { folder.appendingPathComponent($0) }
+        for url in urls { try! Data(url.lastPathComponent.utf8).write(to: url) }
+        shelf.append(urls.map { .file(FileReference(unchecked: $0)) })
+        wait { shelf.items.allSatisfy(\.isAvailable) }
+        commit()
+        wait(seconds: 0.1)
+        precondition(strip.count == names.count)
+        let event = enterEvent(window.windowNumber)
+        let last = shelf.items.last!
+        let ms = time { viewController.mouseEntered(with: event) }
+        // A lookup on the same disk runs after the first pass, including when it was asynchronous.
+        precondition(shelf.refreshedItem(id: last.id)?.isAvailable == true)
+        wait(seconds: 0.01)
+        let renamed = folder.appendingPathComponent("renamed.txt")
+        try! FileManager.default.moveItem(at: urls.last!, to: renamed)
+        let update = throughLayout({ viewController.mouseEntered(with: event) },
+                                   until: { shelf.items.last?.name == renamed.lastPathComponent })
+        let card = strip.cards.item(at: IndexPath(item: names.count - 1, section: 0))
+        precondition(card?.textField?.stringValue.replacingOccurrences(of: "\n", with: "") == renamed.lastPathComponent)
+        precondition(shelf.items.last?.id == last.id && shelf.items.allSatisfy(\.isAvailable))
+        precondition(try! Data(contentsOf: shelf.items.last!.url) == Data(names.last!.utf8))
+        clear()
+        controller.finishRemoval()
+        return ["ms": ms, "rename": update.ms, "stall": update.stall, "loopStall": update.loopStall]
+    }
+
     /// From the pointer entering the shelf until AppKit would start the drag. The drag is then cancelled.
     private func take(from origin: ShelfDragOriginView, expecting range: Range<Int>) -> [String: Double] {
         var started: (time: CFTimeInterval, items: [NSDraggingItem], source: ShelfDragSource)?
         viewController.startDragging = { _, items, _, source in started = (CACurrentMediaTime(), items, source) }
         let ids = shelf.items.map(\.id)
         let number = origin.window!.windowNumber
-        let enter = NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0,
-                                           windowNumber: number, context: nil, eventNumber: 0,
-                                           trackingNumber: 0, userData: nil)!
+        let enter = enterEvent(number)
         let center = origin.convert(NSPoint(x: origin.bounds.midX, y: origin.bounds.midY), to: nil)
         func mouse(_ type: NSEvent.EventType, dx: CGFloat) -> NSEvent {
             NSEvent.mouseEvent(with: type, location: NSPoint(x: center.x + dx, y: center.y), modifierFlags: [], timestamp: 0,

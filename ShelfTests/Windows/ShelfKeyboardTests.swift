@@ -105,11 +105,11 @@ final class ShelfKeyboardTests {
         #expect(shelf.items.map(\.id) == ids)
     }
 
-    @Test func commandASelectsEverythingThatCanBeHandedOverAndClears() throws {
+    @Test func commandASelectsEverythingThatCanBeHandedOverAndClears() async throws {
         let missing = try add("gone.txt")
         let ids = try add("1.txt", "2.txt")
         try FileManager.default.removeItem(at: shelf.items[0].url)
-        shelf.refreshFiles()
+        try await shelf.refreshFilesAndWait()
         try press(kVK_ANSI_A, .command)
         #expect(view.selectedIDs.isEmpty)
         view.startKeyboard()
@@ -180,7 +180,7 @@ final class ShelfKeyboardTests {
         #expect(view.quickLookPanel?.item.id == ids[2] && marked == [ids[2]])
     }
 
-    @Test func theArrowsAndSpaceFindAnOriginalBackFromTheTrash() throws {
+    @Test func theArrowsAndSpaceFindAnOriginalBackFromTheTrash() async throws {
         let ids = try add("A.txt", "B.txt", "C.txt")
         let original = shelf.items[1].url
         let trash = files.storage.root.appendingPathComponent(".Trash", isDirectory: true)
@@ -196,7 +196,7 @@ final class ShelfKeyboardTests {
         #expect(view.quickLookPanel?.item.url == original && marked == [ids[1]])
         try press(kVK_Escape)
         try FileManager.default.moveItem(at: original, to: removed)
-        shelf.refreshFiles()
+        try await shelf.refreshFilesAndWait()
         try #require(shelf.items[1].problem == .trashed)
         try FileManager.default.moveItem(at: removed, to: original)
         try press(kVK_Space)
@@ -648,10 +648,10 @@ final class ShelfKeyboardTests {
         #expect(focusedButtons.count == 1 && menus.count == 2)
     }
 
-    @Test func voiceOverIsToldWhatTheKeysActOn() throws {
+    @Test func voiceOverIsToldWhatTheKeysActOn() async throws {
         try add("1.txt", "2.txt")
         try FileManager.default.removeItem(at: shelf.items[1].url)
-        shelf.refreshFiles()
+        try await shelf.refreshFilesAndWait()
         #expect(view.focusedElement == nil)
         view.startKeyboard()
         try press(kVK_RightArrow)

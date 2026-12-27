@@ -109,7 +109,9 @@ final class ShelfAppearanceTests: ShelfViewFixture {
 
     // MARK: Results
 
-    private var feedback: Set<String> { Set(messages).intersection([Self.restored, Self.refused, "1件追加しました", "1件受信しました"]) }
+    private var feedback: Set<String> {
+        Set(messages).intersection([Self.restored, Self.refused, "1件追加しました", "1件受信しました", "2件受信しました"])
+    }
 
     private func succeed() {
         cat.beginOperation()
@@ -191,34 +193,44 @@ final class ShelfAppearanceTests: ShelfViewFixture {
         #expect(feedback == [Self.refused])
     }
 
-    /// AppKit lets a promise be received only during a real drag, and does not create pasteboards of a subclass.
-    private final class PromiseBoard: NSPasteboard {
-        nonisolated(unsafe) static var receiver: NSFilePromiseReceiver?
-        override func readObjects(forClasses classes: [AnyClass], options: [NSPasteboard.ReadingOptionKey: Any]? = nil) -> [Any]? {
-            classes.contains { $0 == NSFilePromiseReceiver.self } ? [Self.receiver].compactMap { $0 } : []
+    /// Each burst has its own count, even if another operation comes in between.
+    @Test func promisedFilesAreNotReportedAsAdded() async throws {
+        let receiver = DeferredPromiseReceiver(names: ["a.txt", "b.txt", "bad.txt", "late.txt"])
+        try withPromisedFiles([receiver], on: clipboard.board) { try #require(try drop()) }
+        for _ in 0..<2 {
+            _ = try receiver.writeNextFile()
+            receiver.deliverNext()
         }
-    }
-
-    /// It can arrive after the next operation, whose result it must not be taken for.
-    @Test func aPromisedFileIsNotReportedAsAdded() async throws {
-        let receiver = DeferredPromiseReceiver(names: ["late.txt"])
-        object_setClass(clipboard.board, PromiseBoard.self)
-        PromiseBoard.receiver = receiver
-        #expect(try drop())
-        PromiseBoard.receiver = nil
+        receiver.deliverNext(error: CocoaError(.fileWriteUnknown))
+        await drainMainQueue()
+        #expect(feedback == ["2件受信しました"])
+        try paste("メモ")
+        #expect(feedback == ["1件追加しました"])
         _ = try receiver.writeNextFile()
         await receiver.deliver(to: reader)
-        #expect(shelf.items.map(\.name) == ["late.txt"])
+        #expect(shelf.items.map(\.name) == ["a.txt", "b.txt", "メモ.txt", "late.txt"])
         #expect(feedback == ["1件受信しました"])
+    }
+
+    @Test func interleavedDropsReportOnlyTheLastGroupOfFiles() async throws {
+        let first = DeferredPromiseReceiver(names: ["a.txt", "c.txt", "d.txt"])
+        let second = DeferredPromiseReceiver(names: ["b.txt"])
+        for receiver in [first, second] {
+            try withPromisedFiles([receiver], on: clipboard.board) { try #require(try drop()) }
+        }
+        for receiver in [first, second, first, first] {
+            _ = try receiver.writeNextFile()
+            receiver.deliverNext()
+        }
+        await drainMainQueue()
+        #expect(shelf.items.map(\.name) == ["a.txt", "b.txt", "c.txt", "d.txt"])
+        #expect(feedback == ["2件受信しました"])
     }
 
     /// Its arrival is not an operation of the user. Only the next one ends the reason for a failure.
     @Test func aPromisedFileLeavesTheFailureOfALaterPaste() async throws {
         let receiver = DeferredPromiseReceiver(names: ["late.txt"])
-        object_setClass(clipboard.board, PromiseBoard.self)
-        PromiseBoard.receiver = receiver
-        #expect(try drop())
-        PromiseBoard.receiver = nil
+        try withPromisedFiles([receiver], on: clipboard.board) { try #require(try drop()) }
         try refusePaste()
         _ = try receiver.writeNextFile()
         await receiver.deliver(to: reader)

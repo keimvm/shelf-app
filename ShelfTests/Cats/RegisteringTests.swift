@@ -30,7 +30,7 @@ final class RegisteringTests: CatsFixture {
         #expect(controller.tag(of: cat).isEditing && NSWorkspace.shared.frontmostApplication == front)
     }
 
-    @Test func registeringKeepsDistinctOriginalsLastSeenAtTheSamePath() throws {
+    @Test func registeringKeepsDistinctOriginalsLastSeenAtTheSamePath() async throws {
         controller.unfold(near: point)
         let old = try original("report.txt")
         hand.shelf.append([old])
@@ -39,7 +39,7 @@ final class RegisteringTests: CatsFixture {
         hand.shelf.append([replacement])
         try #require(hand.shelf.items.count == 2 && old.identity != replacement.identity)
         try FileManager.default.removeItem(at: replacement.url)
-        hand.shelf.refreshFiles()
+        try await hand.shelf.refreshFilesAndWait()
         try #require(hand.shelf.items.map(\.problem) == [.missing, .missing])
         let new = try #require(controller.register())
         #expect(hand.shelf.items.isEmpty)

@@ -114,7 +114,7 @@ final class TextCopyTests: ShelfViewFixture {
         }
     }
 
-    @Test func htmlDisappearsWhenTheTextBecomesUnavailable() throws {
+    @Test func htmlDisappearsWhenTheTextBecomesUnavailable() async throws {
         let file = try addText("page")
         try select(0)
         let make = try #require(controller.button("HTML ファイルにする"))
@@ -122,41 +122,41 @@ final class TextCopyTests: ShelfViewFixture {
         #expect(messages.contains("index.html"))
         let moved = files.storage.root.appendingPathComponent("moved.txt")
         try FileManager.default.moveItem(at: file.url, to: moved)
-        shelf.refreshFiles()
+        try await shelf.refreshFilesAndWait()
         #expect(controller.htmlOrigin == nil)
         #expect(controller.button("HTML ファイルにする") == nil)
         #expect(controller.selectedIDs == [file.id])
         try FileManager.default.moveItem(at: moved, to: file.url)
-        shelf.refreshFiles()
+        try await shelf.refreshFilesAndWait()
         make.performClick(nil)
         #expect(controller.htmlOrigin == nil)
         #expect(controller.button("HTML ファイルにする") != nil)
     }
 
-    @Test func previewFollowsAvailabilityWithoutLosingTheSelection() throws {
+    @Test func previewFollowsAvailabilityWithoutLosingTheSelection() async throws {
         let file = try addText("戻ってきたテキスト")
         let moved = files.storage.root.appendingPathComponent("moved.txt")
         try controller.cell(0).onSelect?(file.id, false)
         #expect(controller.button("本文を確認") != nil)
         try FileManager.default.moveItem(at: file.url, to: moved)
-        shelf.refreshFiles()
+        try await shelf.refreshFilesAndWait()
         #expect(controller.button("本文を確認") == nil)
         #expect(controller.selectedIDs == [file.id])
         try controller.press("選択解除")
         try controller.cell(0).onSelect?(file.id, false)
         #expect(controller.button("本文を確認") == nil)
         try FileManager.default.moveItem(at: moved, to: file.url)
-        shelf.refreshFiles()
+        try await shelf.refreshFilesAndWait()
         try controller.press("本文を確認")
         #expect(preview?.string == "戻ってきたテキスト")
         try FileManager.default.moveItem(at: file.url, to: moved)
-        shelf.refreshFiles()
+        try await shelf.refreshFilesAndWait()
         #expect(preview == nil)
         #expect(controller.button("コピー") == nil)
         #expect(controller.button("本文を確認") == nil)
         #expect(pasteboard.string(forType: .string) == "keep")
         try FileManager.default.moveItem(at: moved, to: file.url)
-        shelf.refreshFiles()
+        try await shelf.refreshFilesAndWait()
         #expect(controller.button("本文を確認") != nil)
         #expect(controller.button("コピー") == nil)
         #expect(controller.selectedIDs == [file.id])

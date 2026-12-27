@@ -121,7 +121,7 @@ final class ShelfSample {
             try select(0)
             try FileManager.default.removeItem(at: url)
             try Data("OTHER".utf8).write(to: url)
-            shelf.refreshFiles()
+            _ = shelf.refreshedItem(id: shelf.items[0].id)
         case .several, .markdown, .zipping, .zipped, .zipFailed:
             for name in names { try drop(name) }
             try write("引用\n本文")

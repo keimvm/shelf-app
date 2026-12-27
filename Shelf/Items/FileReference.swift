@@ -8,7 +8,10 @@ struct FileReference: Equatable, Sendable {
     private(set) var identity: FileIdentity?
     private(set) var url: URL
     private(set) var bookmark: Data?
-    private(set) var problem: ItemProblem?
+    /// Waiting for a disk must not make a lost original and its replacement look like the same file.
+    private var lastProblem: ItemProblem?
+    private var awaitingAnswer = false
+    var problem: ItemProblem? { awaitingAnswer ? .unanswered : lastProblem }
     var isAvailable: Bool { problem == nil }
     /// Swift's URL bridge converts a file reference to a path, losing its ability to follow renames.
     private let fileReferenceURL: NSURL?
@@ -34,7 +37,7 @@ struct FileReference: Equatable, Sendable {
         identity = FileIdentity(url)
         fileReferenceURL = CFURLCreateFileReferenceURL(nil, url as CFURL, nil)?.takeRetainedValue() as NSURL?
         volume = Volume(containing: url)
-        problem = fileReferenceURL == nil ? .missing : Self.problem(at: url)
+        lastProblem = fileReferenceURL == nil ? .missing : Self.problem(at: url)
         bookmark = Self.bookmark(for: url) ?? earlier
     }
 
@@ -44,7 +47,7 @@ struct FileReference: Equatable, Sendable {
         self.url = url
         isChecked = false
         saved = nil
-        problem = .unanswered
+        awaitingAnswer = true
         fileReferenceURL = nil
         volume = nil
     }
@@ -72,7 +75,7 @@ struct FileReference: Equatable, Sendable {
         saved = record
         identity = record.identity.map { FileIdentity($0) }
         bookmark = record.bookmark
-        problem = .unanswered
+        awaitingAnswer = true
         fileReferenceURL = nil
         volume = nil
     }
@@ -112,7 +115,7 @@ struct FileReference: Equatable, Sendable {
 
     var location: Location {
         let path = url.standardizedFileURL
-        return switch problem {
+        return switch lastProblem {
         case .disconnected, .unverified, .missing, .temporaryMissing: .lastKnown(path)
         case nil, .trashed, .unanswered, .unreadable: .current(path)
         }
@@ -120,7 +123,8 @@ struct FileReference: Equatable, Sendable {
 
     func with(_ problem: ItemProblem?) -> FileReference {
         var copy = self
-        copy.problem = problem
+        copy.awaitingAnswer = problem == .unanswered
+        if !copy.awaitingAnswer { copy.lastProblem = problem }
         return copy
     }
 

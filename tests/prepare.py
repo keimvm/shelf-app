@@ -58,8 +58,12 @@ NSApplication.shared.run()
 {code}
 return app""")
 
-    if name in ("performance", "logs") and (shelf / "Cats").is_dir():
-        shutil.copy(HERE / "Comparison.swift", shelf / "App")
+    if name in ("performance", "logs"):
+        shutil.copy(ROOT / "ShelfTests/Support/DeferredPromiseReceiver.swift", shelf / "App")
+        # The receiver now belongs to the product module that the unit tests normally import.
+        replace("App/DeferredPromiseReceiver.swift", "#if canImport(Shelf)\n@testable import Shelf\n#endif\n", "")
+        if (shelf / "Cats").is_dir():
+            shutil.copy(HERE / "Comparison.swift", shelf / "App")
     if name == "performance":
         copy("Measurement.swift")
         start('if let mode = ProcessInfo.processInfo.environment["OKINEKO_MEASURE"] { Measurement.start(mode, app.shelf) }')
@@ -95,7 +99,6 @@ return app""")
             ("    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {\n", '        Report.drag("perform", sender, self)\n'))
     elif name == "logs":
         copy("Trial.swift")
-        shutil.copy(ROOT / "ShelfTests/Support/DeferredPromiseReceiver.swift", shelf / "App")
         start("Trial.start(app.shelf, app.dragMonitor)", arguments=", dragChangeCount: { Trial.dragChanges }")
         panels = "Windows" if (shelf / "Windows").is_dir() else "Shelf"
         for file in ("OverlayPanel.swift", "ShelfQuickLookPanel.swift"):

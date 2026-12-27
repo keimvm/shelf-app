@@ -31,11 +31,23 @@ final class DeferredPromiseReceiver: NSFilePromiseReceiver {
 
     private var nextURL: URL { folder!.appendingPathComponent(names[nextFile]) }
 
-    @MainActor
-    func deliver(_ url: URL? = nil, to reader: InboundReader, error: (any Error)? = nil) async {
+    /// Sends one callback without waiting for the shelf, so a provider can send several at once.
+    func deliverNext(_ url: URL? = nil, error: (any Error)? = nil) {
         // The failure URL is unspecified by the API; cleanup must not use it to delete a file.
         let result = error == nil ? (url ?? nextURL) : folder!
         nextFile += 1
+        callback!(result, error)
+    }
+
+    func deliverConcurrently(_ urls: [URL]) {
+        // InboundReader passes a @Sendable callback, but AppKit's override loses that annotation.
+        nonisolated(unsafe) let send = callback!
+        nextFile += urls.count
+        DispatchQueue.concurrentPerform(iterations: urls.count) { send(urls[$0], nil) }
+    }
+
+    @MainActor
+    func deliver(_ url: URL? = nil, to reader: InboundReader, error: (any Error)? = nil) async {
         await withCheckedContinuation { done in
             let previous = reader.onPendingFilesChanged
             reader.onPendingFilesChanged = {
@@ -43,7 +55,7 @@ final class DeferredPromiseReceiver: NSFilePromiseReceiver {
                 previous?()
                 done.resume()
             }
-            callback!(result, error)
+            deliverNext(url, error: error)
         }
     }
 
@@ -52,4 +64,26 @@ final class DeferredPromiseReceiver: NSFilePromiseReceiver {
         try Data("promised contents".utf8).write(to: url)
         return url
     }
+}
+
+/// AppKit supplies promises only during a real drag and does not create pasteboards of a subclass.
+private final class PromiseBoard: NSPasteboard {
+    nonisolated(unsafe) static var receivers: [DeferredPromiseReceiver] = []
+
+    override func readObjects(forClasses classes: [AnyClass], options: [NSPasteboard.ReadingOptionKey: Any]? = nil) -> [Any]? {
+        classes.contains { $0 == NSFilePromiseReceiver.self } ? Self.receivers : []
+    }
+}
+
+/// Substitute receivers on a private board only during this synchronous drop.
+@MainActor
+func withPromisedFiles<T>(_ receivers: [DeferredPromiseReceiver], on board: NSPasteboard, _ drop: () throws -> T) rethrows -> T {
+    let original: AnyClass = object_setClass(board, PromiseBoard.self)!
+    let previous = PromiseBoard.receivers
+    PromiseBoard.receivers = receivers
+    defer {
+        PromiseBoard.receivers = previous
+        object_setClass(board, original)
+    }
+    return try drop()
 }

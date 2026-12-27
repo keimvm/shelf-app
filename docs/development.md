@@ -67,6 +67,8 @@ Swift テスト同士は、Xcode から実行するときも 1 つのプロセ�
 | カードの表紙を読み直す条件と、保持した表紙を捨てる時点 | `scripts/test.sh KeptCoverTests` |
 | キーボードだけの操作、キー入力を返す時点 | `scripts/test.sh ShelfKeyboardTests PasteKeyTests QuickLookTests KeyboardShortcutTests` |
 | すべての大きさと状態での重なり、ボタンの名前、文字のコントラスト | `scripts/test.sh ShelfAppearanceTests` |
+| まとめて届いたファイルの件数、順序、失敗と表示 | `scripts/test.sh FilePromiseTests ShelfAppearanceTests` |
+| ポインタ進入後の再確認、押したカードの操作、遅いディスク | `scripts/test.sh ShelfModelTests VolumeQueuesTests CardTests CardClickTests DragOutTests` |
 | 受信と削除の順序だけ | `scripts/test.sh promises` |
 
 スイート名やテスト名は空白で区切ります。複数指定しても `xcodebuild` は 1 回です。指定した名前が 1 つでも実行されなければ失敗します。`promises` は単独で使います。
@@ -117,7 +119,7 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 - [製品で一般クリップボードから追加し、入力先と許可を確かめる](../tests/clipboard/README.md)。クリップボード、ポインタ、キー入力を使うので、個人のデータがない Mac だけで実行します。
 - [複数の画面、Spaces、混んだメニューバーでシェルフと設定画面の位置を調べる](../tests/displays/README.md)。`quiet` はポインタと入力先を変えずに数秒で終わります。`all --take-over` は画面、ポインタ、入力先を数分間占有し、Stage Manager も切り替えるので、作業中の Mac では実行しないでください。
 - [明るい書類や写真の前で、文字とボタンの読みやすさを比べる](../tests/appearance/README.md)。色、文字、余白、カードの上の通知を変更したら実行します。`draw` は画面に何も出さずに画像を保存します。
-- [応答時間、待機負荷、メモリの増加を測る](../tests/performance/README.md)。カードの描画、項目の追加、取り出し、ZIP を変更したら、`/usr/bin/python3 tests/performance/run.py timing --against origin/main` で前後を比べます。[基準機での実測と採用した基準](verification.md#44-待機負荷応答時間大量ファイルの基準852026-12-23)を参照してください。
+- [応答時間、待機負荷、メモリの増加を測る](../tests/performance/README.md)。カードの描画、項目の追加、取り出し、ZIP を変更したら、`/usr/bin/python3 tests/performance/run.py timing --against origin/main` で前後を比べます。大量の File Promise の受信とポインタ進入は、画面のロック中でも `/usr/bin/python3 tests/performance/run.py timing --many --against origin/main` で比べられます。[基準機での実測と採用した基準](verification.md#44-待機負荷応答時間大量ファイルの基準852026-12-23)を参照してください。
 - [シェイクの出しやすさと誤検知を、実際の手の動きで測る](../tests/shake/README.md)には、`/usr/bin/python3 tests/shake/run.py record` を実行します。装置と画面の組み合わせ 1 つにつき 22 回ドラッグします。感度の値を変えるときは、保存した記録に候補の値を当てて前後を比べます。
 - [実ドラッグの途中でシェルフを開閉する](../tests/shelf-window/README.md)には、画面のロックを解除して `tests/shelf-window/run.sh run` を実行します。約 3 分間、ポインタとキーが自動で動きます。シェイクの後始末や開閉の演出を変更したら実行します。`run.sh check` はポインタとキーに触れず、続けざまの開閉だけを約 1 分で調べます。
 - [キーが元のアプリに届くかを、実際のキー入力で調べる](../tests/keyboard/README.md)。シェルフの表示、クリック、キーボード操作の後と、日本語入力の途中を試します。`tests/keyboard/run.sh build` と `check` は作業中でも実行できます。`run` は約 2 分間、ポインタ、キー入力、クリップボードを占有するので、使う人の了承を得てから実行してください。入力先、ショートカット、キー操作を変更したら実行します。

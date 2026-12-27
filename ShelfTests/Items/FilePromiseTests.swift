@@ -36,6 +36,128 @@ final class FilePromiseTests: ShelfControllerFixture {
         return (labels + hint).filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.stringValue)
     }
 
+    @Test func aBurstUpdatesTheShelfAndStatusOnceWhileAnotherFileIsStillComing() async throws {
+        let quick = (1...20).map { DeferredPromiseReceiver(names: ["\($0).txt"]) }
+        let slow = DeferredPromiseReceiver(names: ["bad.txt", "late.txt"])
+        var pending: [Int] = []
+        let previous = reader.onPendingFilesChanged
+        defer { reader.onPendingFilesChanged = previous }
+        reader.onPendingFilesChanged = { [reader] in
+            pending.append(reader.pendingFileCount)
+            previous?()
+        }
+        var pendingAtAppend: [Int] = []
+        let accepted = reader.receivePromises(quick + [slow]) { [shelf, reader] items in
+            pendingAtAppend.append(reader.pendingFileCount)
+            shelf.append(items)
+        }
+        try #require(accepted)
+        #expect(pending == [22])
+        let partial = try slow.writeNextFile()
+        slow.deliverNext(error: CocoaError(.fileWriteUnknown))
+        let urls = try quick.reversed().map { receiver in
+            let url = try receiver.writeNextFile()
+            receiver.deliverNext()
+            return url
+        }
+        await drainMainQueue()
+        #expect(pendingAtAppend == [22])
+        #expect(pending == [22, 1])
+        #expect(shelf.items.map(\.url) == urls)
+        #expect(try messages() == ["受信待ち 1件・失敗 1件"])
+
+        let late = try slow.writeNextFile()
+        await slow.deliver(to: reader)
+        #expect(pendingAtAppend == [22, 1])
+        #expect(pending == [22, 1, 0])
+        #expect(shelf.items.map(\.url) == urls + [late])
+        #expect(try messages() == ["受信完了・失敗 1件", "bad.txt", notReceived])
+        for item in shelf.items {
+            #expect(try String(contentsOf: item.url, encoding: .utf8) == "promised contents")
+        }
+        takeAll()
+        #expect(try String(contentsOf: partial, encoding: .utf8) == "promised contents")
+    }
+
+    @Test func concurrentDeliveriesAddEachFileOnceInOneUpdate() async throws {
+        let names = (1...48).map { "\($0).txt" }
+        let receiver = try reader.receive(names, into: shelf)
+        let folder = try #require(receiver.folder)
+        let urls = try names.map { name in
+            let url = folder.appendingPathComponent(name)
+            try Data(name.utf8).write(to: url)
+            return url
+        }
+        var changes = 0
+        let reload = shelf.onChange
+        shelf.onChange = { changes += 1; reload?() }
+        receiver.deliverConcurrently(urls)
+        await drainMainQueue()
+        #expect(changes == 1 && reader.pendingFileCount == 0)
+        #expect(shelf.items.count == names.count && Set(shelf.items.map(\.url)) == Set(urls))
+        for item in shelf.items {
+            #expect(try Data(contentsOf: item.url) == Data(item.name.utf8))
+        }
+        takeAll()
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    @Test func interleavedDropsKeepTheirDestinationsAndTheOrderOfArrival() async throws {
+        let first = DeferredPromiseReceiver(names: ["a.txt", "c.txt", "d.txt"])
+        let second = DeferredPromiseReceiver(names: ["b.txt"])
+        var delivered: [[URL]] = [[], []]
+        for (index, receiver) in [first, second].enumerated() {
+            // The last file of the first drop arrives during the append of the second drop.
+            let next = receiver === second ? first : nil
+            let accepted = reader.receivePromises([receiver]) { [shelf] items in
+                delivered[index] += items.map(\.url)
+                shelf.append(items)
+                next?.deliverNext()
+            }
+            try #require(accepted)
+        }
+        let urls = try [first, second, first].map { receiver in
+            let url = try receiver.writeNextFile()
+            receiver.deliverNext()
+            return url
+        }
+        let last = try first.writeNextFile()
+        await drainMainQueue()
+        await drainMainQueue()
+        #expect(delivered == [[urls[0], urls[2], last], [urls[1]]])
+        #expect(shelf.items.map(\.url) == urls + [last])
+        #expect(reader.pendingFileCount == 0)
+        takeAll()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: files.storage.root.path).isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func anExtraFileCannotKeepTheFolderOrUseUpAnotherReceiversCount(stillReceiving: Bool) async throws {
+        let first = DeferredPromiseReceiver(names: ["first.txt"])
+        let last = DeferredPromiseReceiver(names: ["last.txt"])
+        let accepted = reader.receivePromises(stillReceiving ? [first, last] : [first]) { [shelf] in shelf.append($0) }
+        try #require(accepted)
+        let nextDrop = try reader.receive([], into: shelf)
+        let file = try first.writeNextFile()
+        let folder = file.deletingLastPathComponent()
+        let extra = folder.appendingPathComponent("extra.txt")
+        try Data("extra".utf8).write(to: extra)
+        first.deliverNext()
+        first.deliverNext(extra)
+        await drainMainQueue()
+        #expect(shelf.items.map(\.url) == [file, extra])
+        #expect(try String(contentsOf: extra, encoding: .utf8) == "extra")
+        #expect(reader.pendingFileCount == (stillReceiving ? 2 : 1))
+        takeAll()
+        #expect(FileManager.default.fileExists(atPath: folder.path) == stillReceiving)
+        if stillReceiving {
+            await last.deliver(to: reader, error: CocoaError(.userCancelled))
+            #expect(!FileManager.default.fileExists(atPath: folder.path))
+        }
+        await nextDrop.deliver(to: reader, error: CocoaError(.userCancelled))
+        #expect(reader.pendingFileCount == 0)
+    }
+
     @Test func aLateFileKeepsTheSelectionPreviewAndStatusVisible() async throws {
         let text = try files.storage.write(Data("text".utf8), named: "Note.txt")
         shelf.append([.generated(text, .text)])

@@ -5,6 +5,68 @@ import Testing
 /// What a card says about its item, and where it can be seen.
 @MainActor
 final class CardTests: ShelfViewFixture {
+    /// The pointer gets its buttons immediately. Neither originals nor temporary files change until the queue answers.
+    @Test func enteringTheShelfShowsTheButtonsBeforeCheckingItsFiles() async throws {
+        shelf.volumeOf = { _ in "/" }
+        let original = try addFile("before.txt")
+        let note = try addText()
+        let card = try controller.cell(0)
+        let center = card.view.convert(NSPoint(x: card.view.bounds.midX, y: card.view.bounds.midY), to: nil)
+        controller.pointer = { [window] in window.convertPoint(toScreen: center) }
+        let renamed = original.url.deletingLastPathComponent().appendingPathComponent("after.txt")
+        try FileManager.default.moveItem(at: original.url, to: renamed)
+        try FileManager.default.removeItem(at: note.url)
+        var changes = 0
+        let reload = shelf.onChange
+        shelf.onChange = { changes += 1; reload?() }
+
+        controller.mouseEntered(with: try event(.mouseMoved, in: controller.view))
+        #expect(card.isHovered)
+        #expect(changes == 0)
+        #expect(shelf.items[0].url == original.url && shelf.items[1].isAvailable)
+        try await waitUntil { !shelf.volumes.hasPendingAnswer("/") }
+        #expect(changes == 1)
+        #expect(shelf.items[0].url == renamed && shelf.items[1].problem == .temporaryMissing)
+        #expect(try controller.cell(0).textField?.stringValue == "after.txt")
+    }
+
+    @Test func aQuickLookButtonReturningUnderAStationaryPointerIsHighlighted() async throws {
+        let original = try addFile("note.data")
+        let card = try controller.cell(0)
+        func eye() -> ShelfButton? {
+            card.view.descendants(of: ShelfButton.self).first { $0.toolTip == "クイックルック" }
+        }
+        let button = try #require(eye())
+        let center = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+        controller.pointer = { [window] in window.convertPoint(toScreen: center) }
+        controller.mouseMoved(with: try event(.mouseMoved, in: card.view))
+        try #require(button.isPointed)
+        let trash = files.storage.root.appendingPathComponent(".Trash", isDirectory: true)
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: false)
+        let moved = trash.appendingPathComponent(original.url.lastPathComponent)
+        try FileManager.default.moveItem(at: original.url, to: moved)
+        try await shelf.refreshFilesAndWait()
+        try #require(eye() == nil)
+        try FileManager.default.moveItem(at: moved, to: original.url)
+        try await shelf.refreshFilesAndWait()
+        #expect(eye()?.isPointed == true)
+    }
+
+    @Test func draggingBeforeTheDisplayCatchesUpCannotHandOutAReplacement() throws {
+        let original = try addFile("report.txt", contents: "ORIGINAL")
+        let renamed = original.url.deletingLastPathComponent().appendingPathComponent("moved.txt")
+        try FileManager.default.moveItem(at: original.url, to: renamed)
+        try Data("OTHER".utf8).write(to: original.url)
+        let origin = try controller.card(named: "report.txt")
+        controller.mouseEntered(with: try event(.mouseMoved, in: controller.view))
+        try #require(shelf.items[0].url == original.url)
+        let drag = try controller.drag(origin)
+        defer { drag.end([]) }
+        let url = try #require(drag.writers.first as? URL)
+        #expect(url == renamed)
+        #expect(try String(contentsOf: url, encoding: .utf8) == "ORIGINAL")
+    }
+
     private func duplicateBadge() throws -> NSTextField {
         let badges = controller.view.descendants(of: NSTextField.self).filter {
             $0.stringValue == "追加済み" && !$0.isHiddenOrHasHiddenAncestor
@@ -105,7 +167,7 @@ final class CardTests: ShelfViewFixture {
         }
     }
 
-    @Test func sameNamesShowOnlyTheFoldersNeededToTellOriginalsApart() throws {
+    @Test func sameNamesShowOnlyTheFoldersNeededToTellOriginalsApart() async throws {
         func original(_ folder: String) throws -> ShelfItem {
             let directory = files.storage.root.appendingPathComponent(folder)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -132,7 +194,7 @@ final class CardTests: ShelfViewFixture {
         drag.end([])
         let renamed = tokyo.url.deletingLastPathComponent().appendingPathComponent("別名.txt")
         try FileManager.default.moveItem(at: tokyo.url, to: renamed)
-        shelf.refreshFiles()
+        try await shelf.refreshFilesAndWait()
         #expect(try controller.cell(0).view.toolTip == "校正.txt\n原本 · 朝刊")
         #expect(try controller.cell(1).view.toolTip == "別名.txt\n原本")
         shelf.remove([evening.id])
@@ -237,7 +299,7 @@ final class CardTests: ShelfViewFixture {
     }
 
     @Test(arguments: [false, true])
-    func dropCountsOnlyAvailableOriginalsUntilRestored(inTrash: Bool) throws {
+    func dropCountsOnlyAvailableOriginalsUntilRestored(inTrash: Bool) async throws {
         let other = try files.makeFile("other.txt")
         let file = try files.makeFile("original.txt", contents: "ORIGINAL")
         let trash = files.storage.root.appendingPathComponent(".Trash", isDirectory: true)
@@ -264,7 +326,7 @@ final class CardTests: ShelfViewFixture {
         } else {
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         }
-        shelf.refreshFiles()
+        try await shelf.refreshFilesAndWait()
         #expect(!messages.contains(title))
         #expect(all.accessibilityLabel() == "ドラッグで渡せる全2件をコピー")
         let drag = try controller.drag(all)

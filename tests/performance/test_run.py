@@ -102,6 +102,30 @@ class Decisions(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "画面条件"):
             run.report_timing(record)
 
+    def test_many_compares_only_these_four_operations_and_requires_them_all(self):
+        record = timing(against="old")
+        record["many"] = True
+        lines = record["lines"] = [line for line in record["lines"] if line["op"] == "screen"]
+        for build in ("current", "against"):
+            for op in ("receive 100", "hover 100", "receive 300", "hover 300"):
+                for i in (0, 1):
+                    lines.append(dict(op=op, build=build, launch=0, run=i, ms=10, rename=10, stall=9,
+                                      changes=1 if build == "current" else 100))
+        run.report_timing(record)
+        for op, key in (("hover 300", "ms"), ("hover 100", "rename"), ("hover 300", "stall"), ("receive 300", "stall")):
+            row = sample(record, op)
+            row[key] += 3
+            with self.subTest(op=op, key=key), self.assertRaisesRegex(SystemExit, op):
+                run.report_timing(record)
+            row[key] -= 3
+        sample(record, "receive 100")["changes"] = 2
+        with self.assertRaisesRegex(SystemExit, "一覧更新"):
+            run.report_timing(record)
+        sample(record, "receive 100")["changes"] = 1
+        lines.remove(sample(record, "receive 100", build="against"))
+        with self.assertRaisesRegex(SystemExit, "不足"):
+            run.report_timing(record)
+
     def test_idle_mean_cpu_is_exclusive_and_peak_bytes_inclusive(self):
         states = {state: [dict(cpu=cpu, footprint=65, wakeups=1, input=False) for cpu in (0, 0.19)]
                   for state in run.IDLE_LIMITS}

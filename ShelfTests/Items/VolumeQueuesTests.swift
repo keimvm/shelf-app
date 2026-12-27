@@ -4,7 +4,12 @@ import Testing
 
 @MainActor
 struct VolumeQueuesTests {
-    private let volumes = VolumeQueues()
+    private let time = TestClock()
+    private let volumes: VolumeQueues
+
+    init() {
+        volumes = VolumeQueues(clock: time.clock)
+    }
 
     private func run(on volume: String, for wait: DispatchTimeInterval = .seconds(5), late: @escaping @MainActor (Int) -> Void = { _ in },
                      _ work: @escaping @Sendable () -> Int) -> Int? {
@@ -20,7 +25,7 @@ struct VolumeQueuesTests {
                 let start = ContinuousClock.now
                 let result = run(on: "/Volumes/A", for: .milliseconds(20), late: {
                     #expect($0 == 1)
-                    #expect(!volumes.isLate("/Volumes/A"))
+                    #expect(!volumes.hasPendingAnswer("/Volumes/A"))
                     arrived()
                     continuation.resume()
                 }) {
@@ -29,20 +34,20 @@ struct VolumeQueuesTests {
                 }
                 #expect(result == nil)
                 #expect(ContinuousClock.now - start < .seconds(1))
-                #expect(volumes.isLate("/Volumes/A"))
+                #expect(volumes.hasPendingAnswer("/Volumes/A"))
                 #expect(run(on: "/Volumes/B") { 2 } == 2)
-                #expect(!volumes.isLate("/Volumes/B"))
+                #expect(!volumes.hasPendingAnswer("/Volumes/B"))
                 answer.signal()
             }
         }
         #expect(run(on: "/Volumes/A") { 3 } == 3)
     }
 
-    @Test func aSlowVolumeGetsMoreWorkButOneThatStaysSilentDoesNot() async throws {
+    @Test func aSlowVolumeGetsMoreWorkButOneThatStaysSilentDoesNot() {
         let answer = DispatchSemaphore(value: 0)
         #expect(run(on: "/Volumes/A", for: .milliseconds(1)) { answer.wait(); return 1 } == nil)
         #expect(volumes.start(on: "/Volumes/A") { 2 } != nil)
-        try await Task.sleep(for: .milliseconds(1100))
+        time.advance(by: 1)
         #expect(volumes.start(on: "/Volumes/A") { 3 } == nil)
         answer.signal()
     }

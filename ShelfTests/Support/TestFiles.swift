@@ -2,6 +2,21 @@ import Foundation
 import Testing
 @testable import Shelf
 
+extension Shelf {
+    /// Also wait for a check that ends without changing any item.
+    func refreshFilesAndWait() async throws {
+        refreshFiles()
+        try await waitUntil { !volumes.hasPendingAnswers }
+    }
+
+    /// Finish a disk's queued work without giving the main queue a chance to apply its answer yet.
+    func finishChecks(on volume: String) throws {
+        let work = try #require(volumes.start(on: volume) { true })
+        let done = volumes.finish(work, by: .now() + .seconds(5)) { _ in }
+        try #require(done == true)
+    }
+}
+
 /// Files of one test, which are deleted with it.
 final class TestFiles {
     let storage = makeStorage()
