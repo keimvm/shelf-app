@@ -108,12 +108,17 @@ struct FileReference: Equatable, Sendable {
         if current != url {
             // The same path can have different Unicode spellings. Use the disk's name for copying and its URL for folders.
             guard seen != nil, current.path == url.path else { return nil }
-            // A move while the app was closed may already have written a new path to the list.
-            copy.recordedPath = record.path
-            copy.url = current
+            copy.useFilePathURL(current)
         }
         copy.identity = seen
         return copy
+    }
+
+    /// A move while the app was closed may already have written a new path to the list.
+    /// Keep its spelling before switching to the disk's URL. `record` ignores it if the file moves again.
+    private mutating func useFilePathURL(_ current: URL) {
+        if current != url { recordedPath = record.path }
+        url = current
     }
 
     // A safe save can replace the inode while preserving the document's creation date.
@@ -173,7 +178,7 @@ struct FileReference: Equatable, Sendable {
             if volume?.hasPersistentIDs == false, let seen, let identity, !seen.wasCreated(with: identity) {
                 return with(.unverified)
             }
-            copy.url = current
+            copy.useFilePathURL(current)
             copy.identity = seen ?? identity
             // One that was dropped again has had no access before, or a bookmark to another file at its old path.
             if copy.isAvailable, resolved?.url != current || resolved?.isStale == true, let fresh = Self.bookmark(for: current) {

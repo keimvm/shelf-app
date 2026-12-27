@@ -304,13 +304,20 @@ final class WorkspaceTests {
         #expect(WorkspaceStore(folder: folder).load().entries.first?.items == [.original(original.record)])
     }
 
-    @Test func renamingAnOriginalWhileAwayWritesTheNewPathOnlyOnce() async throws {
+    @Test(arguments: [false, true])
+    func renamingAnOriginalWhileAwayWritesTheNewPathOnlyOnce(inTrash: Bool) async throws {
         let store = WorkspaceStore(folder: folder)
         let first = cat("資料", in: store)
         let source = try files.makeFile("source.txt")
         first.shelf.append([.file(FileReference(url: source))])
         try save([first], in: store)
-        let moved = source.deletingLastPathComponent().path + "/データ.txt"
+        var parent = source.deletingLastPathComponent()
+        if inTrash {
+            // Unavailable originals take the full lookup path on the next refresh.
+            parent.appendPathComponent(".Trash")
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+        }
+        let moved = parent.path + "/データ.txt"
         try #require(rename(source.path, moved) == 0)
 
         let time = TestClock()
@@ -320,10 +327,12 @@ final class WorkspaceTests {
         time.advance(by: 0.5)
         let written = try #require(FileIdentity(list))
         let original = try #require(shelf.items.first?.original)
-        #expect(original.isAvailable && original.record.path == moved)
+        #expect(original.problem == (inTrash ? .trashed : nil))
+        #expect(original.record.path == moved)
         #expect(WorkspaceStore(folder: folder).load().entries.first?.items == [.original(original.record)])
         try await shelf.refreshFilesAndWait()
         time.advance(by: 0.5)
+        #expect(shelf.items.first?.problem == original.problem)
         #expect(FileIdentity(list) == written)
     }
 
