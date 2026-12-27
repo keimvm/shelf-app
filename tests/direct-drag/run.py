@@ -83,11 +83,9 @@ try:
     names = list(expected)
     if sender.poll() is not None or not names:
         raise SystemExit("送信側を起動できませんでした")
-    # Each receiver counts its time from here.
-    start = time.monotonic()
     receivers = {name: subprocess.Popen([receiver, "receive", run, name], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                  for name in names}
-    print(f"{len(names)} 通りの受け取りを同時に進めています（約 5 分）", flush=True)
+    print(f"{len(names)} 通りの受け取りを同時に進めています（約 3 分）", flush=True)
     time.sleep(12)
     receivers["killed"].kill()
     results = {}
@@ -102,8 +100,6 @@ try:
             results[name] = "読まない"
         else:
             results[name] = "一致" if copies == expected[name] else "不一致"
-    # A file first read after 150 seconds is looked at after 210 and deleted after 240.
-    time.sleep(max(0, start + 255 - time.monotonic()))
 finally:
     if sender.poll() is None:
         sender.stdin.close()
@@ -118,11 +114,10 @@ for name in names:
     print(f"| {name} | {results[name]} | {cards} | {files} | {', '.join(map(str, gone.get(name, []))) or '—'} |")
 print(f"終了後に残った保存先 {quit_with}")
 
-# Everything arrives, except for a file opened again long after its first use.
+# Even the receiver that only peeked at first must get the whole file on reopening.
 wanted = {name: "一致" for name in names} | {"killed": "途中で終了", "cancelled": "読まない", "unread": "読まない"}
-wanted.pop("peeking")
 wrong = [name for name, result in wanted.items() if results[name] != result]
-wrong += [name for name in names if left[name] != ((1, 1) if name == "cancelled" else (0, 1) if name in {"unread", "kept"} else (0, 0))]
+wrong += [name for name in names if name in gone or left[name] != (int(name == "cancelled"), len(expected[name]))]
 if quit_with != 0:
     wrong.append("quit")
 if wrong and not options.revision:

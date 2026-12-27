@@ -6,155 +6,146 @@ import Testing
 struct HandedOutFilesTests {
     private let files = TestFiles()
     private let time = TestClock()
-    private let handedOut: HandedOutFiles
+    private let cat: Cat
 
     init() {
-        handedOut = HandedOutFiles(storage: files.storage, clock: time.clock)
+        cat = Cat(storage: files.storage, clock: time.clock)
     }
 
     private func exists(_ file: GeneratedFile) -> Bool { FileManager.default.fileExists(atPath: file.url.path) }
 
-    private func clone(_ url: URL, to name: String) throws -> URL {
-        let copy = try files.storage.directory().appendingPathComponent(name)
-        try #require(clonefile(url.path, copy.path, 0) == 0)
-        return copy
-    }
-
-    /// However long a receiver takes to begin, the file is there.
-    @Test func fileStaysUntilItIsReadAndIsThenDeleted() throws {
+    @Test func aReadDuringTheDragDoesNotStartTheDeadlineEarly() throws {
         let file = try files.storage.write(Data("note".utf8), named: "note.txt")
-        handedOut.offer([file])
-        handedOut.release([file])
-        time.advance(by: 86_400)
-        #expect(try Data(contentsOf: file.url) == Data("note".utf8))
-        time.advance(by: HandedOutFiles.longestWait + HandedOutFiles.grace)
-        #expect(!exists(file))
-    }
-
-    /// A receiver that takes a file bit by bit keeps it from one look to the next.
-    @Test func fileStaysAsLongAsEachLookFindsItInUse() throws {
-        let file = try files.storage.write(Data("note".utf8), named: "note.txt")
-        handedOut.offer([file])
-        handedOut.release([file])
-        for _ in 1...5 {
-            #expect(try Data(contentsOf: file.url) == Data("note".utf8))
-            time.advance(by: HandedOutFiles.grace)
-        }
-        try #require(exists(file))
-        time.advance(by: HandedOutFiles.grace)
-        #expect(!exists(file))
-    }
-
-    @Test func aReadBeforeTheDragEndsCounts() throws {
-        let file = try files.storage.write(Data("note".utf8), named: "note.txt")
-        handedOut.offer([file])
-        _ = try Data(contentsOf: file.url)
-        handedOut.release([file])
-        time.advance(by: 2 * HandedOutFiles.grace - 1)
-        #expect(exists(file))
+        cat.shelf.append([.generated(file, .text)])
+        let drag = try #require(Handover([file.id], from: cat))
+        #expect(try file.readText() == "note")
+        time.advance(by: 60)
+        drag.finish(accepted: true)
+        #expect(cat.shelf.items.isEmpty)
+        time.advance(by: 86_400 - 1)
+        #expect(try file.readText() == "note")
         time.advance(by: 1)
         #expect(!exists(file))
     }
 
-    @Test func eachFileWaitsForItsOwnReader() throws {
+    @Test func cancellingLeavesTheFileUnchangedAndOnTheShelf() throws {
+        let file = try files.storage.write(Data("note".utf8), named: "note.txt")
+        cat.shelf.append([.generated(file, .text)])
+        let version = try #require(FileIdentity(file.url)?.version)
+        let drag = try #require(Handover([file.id], from: cat))
+        drag.finish(accepted: false)
+        time.advance(by: HandedOutFiles.retention)
+        #expect(cat.shelf.items.map(\.id) == [file.id])
+        #expect(FileIdentity(file.url)?.version == version)
+        #expect(try file.readText() == "note")
+    }
+
+    @Test func unreadAndEmptyFilesExpireWithTheirOwnDrag() throws {
         let first = try files.storage.write(Data("first".utf8), named: "first.txt")
+        let empty = try files.storage.write(Data(), named: "empty.txt")
         let last = try files.storage.write(Data("last".utf8), named: "last.txt")
-        handedOut.offer([first, last])
-        handedOut.release([first, last])
-        _ = try Data(contentsOf: first.url)
+        cat.handedOut.release([first, empty])
         time.advance(by: 3600)
-        #expect(!exists(first))
-        #expect(try Data(contentsOf: last.url) == Data("last".utf8))
+        cat.handedOut.release([last])
+        time.advance(by: HandedOutFiles.retention - 3600)
+        #expect(!exists(first) && !exists(empty) && exists(last))
         time.advance(by: 3600)
         #expect(!exists(last))
+    }
+
+    @Test func aCloneAndRepeatedReadsDoNotChangeTheDeadline() throws {
+        let file = try files.storage.write(Data("note".utf8), named: "note.txt")
+        cat.handedOut.release([file])
+        let copy = try files.storage.directory().appendingPathComponent("copy.txt")
+        try #require(clonefile(file.url.path, copy.path, 0) == 0)
+        time.advance(by: 120)
+        #expect(try file.readText() == "note")
+        time.advance(by: HandedOutFiles.retention - 121)
+        #expect(try file.readText() == "note")
+        time.advance(by: 1)
+        #expect(!exists(file))
+        #expect(try String(contentsOf: copy, encoding: .utf8) == "note")
     }
 
     @Test func aCancelledDragProtectsOnlyFilesAlreadyHandedOut() throws {
         let kept = try files.storage.write(Data("note".utf8), named: "note.txt")
         let unused = try files.storage.write(Data("unused".utf8), named: "unused.txt")
-        handedOut.keep([kept])
-        _ = try Data(contentsOf: kept.url)
-        handedOut.offer([kept, unused])
-        // No destination accepted the second drag. The user then cleared the shelf.
-        handedOut.discard([kept, unused])
+        cat.shelf.append([.generated(kept, .text), .generated(unused, .text)])
+        cat.keepsItems = true
+        let first = try #require(Handover([kept.id], from: cat))
+        first.finish(accepted: true)
+        cat.keepsItems = false
+        let cancelled = try #require(Handover([kept.id, unused.id], from: cat))
+        cancelled.finish(accepted: false)
+        cat.clear()
+        time.advance(by: Cat.undoInterval)
         #expect(!exists(unused))
-        time.advance(by: 3600)
-        #expect(try Data(contentsOf: kept.url) == Data("note".utf8))
+        time.advance(by: HandedOutFiles.retention)
+        #expect(try kept.readText() == "note")
         files.storage.removeAll()
         #expect(!exists(kept))
     }
 
-    @Test(arguments: [false, true])
-    func onlyThePreviouslyKeptFileStaysAfterAMixedDrag(readBetween: Bool) throws {
+    @Test func onlyThePreviouslyKeptFileStaysAfterAMixedDragExpires() throws {
         let file = try files.storage.write(Data("first".utf8), named: "first.txt")
         let other = try files.storage.write(Data("second".utf8), named: "second.txt")
-        handedOut.keep([file])
-        if readBetween { _ = try Data(contentsOf: file.url) }
-        handedOut.offer([file, other])
-        handedOut.release([file, other])
-        _ = try Data(contentsOf: file.url)
-        _ = try Data(contentsOf: other.url)
-        time.advance(by: 3600)
+        cat.handedOut.keep([file])
+        cat.handedOut.release([file, other])
+        time.advance(by: 120)
+        #expect(try file.readText() == "first" && other.readText() == "second")
+        time.advance(by: HandedOutFiles.retention - 120)
         #expect(!exists(other))
-        #expect(try Data(contentsOf: file.url) == Data("first".utf8))
+        #expect(try file.readText() == "first")
         files.storage.removeAll()
         #expect(!exists(file))
     }
 
-    @Test func aReplacementOfAReadFileStays() throws {
+    @Test func aReplacementAtTheSamePathStays() throws {
         let file = try files.storage.write(Data("note".utf8), named: "note.txt")
         let control = try files.storage.write(Data("control".utf8), named: "control.txt")
-        handedOut.offer([file, control])
-        handedOut.release([file, control])
+        cat.handedOut.release([file, control])
         try FileManager.default.removeItem(at: file.url)
         try Data("other".utf8).write(to: file.url)
-        _ = try Data(contentsOf: control.url)
-        time.advance(by: 3600)
+        time.advance(by: HandedOutFiles.retention)
         #expect(!exists(control))
         #expect(try String(contentsOf: file.url, encoding: .utf8) == "other")
     }
 
-    @Test(arguments: [false, true])
-    func useIsFoundOnceForEachTime(cloning: Bool) throws {
-        let file = try files.storage.write(Data("note".utf8), named: "note.txt").url
-        var use = FileUse(of: file)
-        func wasUsed() -> Bool { use.update() }
-        #expect(!wasUsed() && !use.isComplete)
-        _ = try file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-        #expect(!wasUsed() && !use.isComplete)
-        for index in 1...3 {
-            if cloning {
-                _ = try clone(file, to: "copy\(index).txt")
-            } else {
-                _ = try Data(contentsOf: file)
-            }
-            #expect(wasUsed() && use.isComplete)
-            #expect(!wasUsed() && use.isComplete)
-        }
-    }
-
-    @Test func aPackageIsCompleteWhenAllItsFilesWereUsed() throws {
-        let package = try files.storage.makeFolder().appendingPathComponent("note.rtfd", isDirectory: true)
+    @Test func aPackageExpiresEvenWhenOnlyPartWasRead() throws {
+        let folder = try files.storage.makeFolder()
+        let package = folder.appendingPathComponent("note.rtfd", isDirectory: true)
         let nested = package.appendingPathComponent("contents", isDirectory: true)
         try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
         let text = package.appendingPathComponent("TXT.rtf")
         let picture = nested.appendingPathComponent("picture.jpg")
-        let target = try files.makeFile("outside.txt")
         try Data("text".utf8).write(to: text)
         try Data("picture".utf8).write(to: picture)
         try Data().write(to: nested.appendingPathComponent("empty"))
-        try FileManager.default.createSymbolicLink(at: package.appendingPathComponent("link"), withDestinationURL: target)
-        let before = try FileManager.default.attributesOfItem(atPath: text.path)[.modificationDate] as? Date
+        let file = GeneratedFile(url: package)
+        try files.storage.record(file)
+        cat.handedOut.release([file])
+        #expect(try String(contentsOf: text, encoding: .utf8) == "text")
+        time.advance(by: 120)
+        #expect(try String(contentsOf: text, encoding: .utf8) == "text")
+        #expect(FileManager.default.fileExists(atPath: picture.path))
+        time.advance(by: HandedOutFiles.retention - 120)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
 
-        var use = FileUse(of: package)
-        func wasUsed() -> Bool { use.update() }
-        _ = try FileManager.default.contentsOfDirectory(atPath: package.path)
-        #expect(!wasUsed() && !use.isComplete)
-        _ = try Data(contentsOf: text)
-        #expect(wasUsed() && !use.isComplete)
-        try FileManager.default.removeItem(at: picture)
-        #expect(wasUsed() && use.isComplete)
-        #expect(!wasUsed())
-        #expect(try FileManager.default.attributesOfItem(atPath: text.path)[.modificationDate] as? Date == before)
+    @Test func expiryKeepsTheFolderForAPendingPromise() async throws {
+        let receiver = try cat.reader.receive(["one.txt", "two.txt"], into: cat.shelf)
+        let first = try receiver.writeNextFile()
+        await receiver.deliver(to: cat.reader)
+        let drag = try #require(Handover(cat.shelf.items.map(\.id), from: cat))
+        drag.finish(accepted: true)
+        time.advance(by: HandedOutFiles.retention)
+        #expect(!FileManager.default.fileExists(atPath: first.path))
+        let second = try receiver.writeNextFile()
+        await receiver.deliver(to: cat.reader)
+        #expect(cat.shelf.items.map(\.url) == [second])
+        #expect(try String(contentsOf: second, encoding: .utf8) == "promised contents")
+        cat.clear()
+        cat.finishRemoval()
+        #expect(!FileManager.default.fileExists(atPath: second.deletingLastPathComponent().path))
     }
 }
