@@ -274,10 +274,20 @@ extension ShelfController {
     }
 
     private func receive(_ board: NSPasteboard, on cat: Cat) -> Bool {
-        // A drop can still arrive after its drag has ended and the shelf has begun to close.
-        appear()
         views[cat.id]?.content?.cover = nil
-        guard cat.receive(board) else { return false }
+        // A late drop can find the row already hidden. Bring it back only if there is something to show.
+        guard cat.receive(board) else {
+            isForDrag = false
+            if cat.failure == nil {
+                if cameForDrag { canHideAfterEmptyDrop ? hide() : appear() }
+            } else if !isVisible {
+                // The notice opens the shelf itself only when the cats are visible.
+                appear()
+                use(cat)
+            }
+            return false
+        }
+        appear()
         didReceive(on: cat)
         return true
     }
