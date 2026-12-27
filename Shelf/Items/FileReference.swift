@@ -21,7 +21,7 @@ struct FileReference: Equatable, Sendable {
     /// What an earlier run of the app knew about the file, until it is found again.
     private let saved: Record?
     /// A bookmark may spell グ as ク and a combining mark. Keep the spelling already written to the list (§57).
-    private var recordedPath: String?
+    private let recordedPath: String?
 
     /// Looks at the file right away. Its disk or server can keep the caller waiting.
     init(url: URL) {
@@ -29,8 +29,9 @@ struct FileReference: Equatable, Sendable {
     }
 
     /// At the limit of access, no bookmark can be made. An `earlier` one still leads back to the same file (§64).
-    private init(url: URL, id: UUID, earlier: Data? = nil) {
+    private init(url: URL, id: UUID, earlier: Data? = nil, recordedPath: String? = nil) {
         self.id = id
+        self.recordedPath = recordedPath
         var url = url
         url.removeAllCachedResourceValues()
         self.url = url
@@ -49,6 +50,7 @@ struct FileReference: Equatable, Sendable {
         self.url = url
         isChecked = false
         saved = nil
+        recordedPath = nil
         awaitingAnswer = true
         fileReferenceURL = nil
         volume = nil
@@ -78,6 +80,7 @@ struct FileReference: Equatable, Sendable {
         url = URL(fileURLWithPath: record.path, isDirectory: record.identity?.isDirectory == true)
         isChecked = false
         saved = record
+        recordedPath = record.path
         identity = record.identity.map { FileIdentity($0) }
         bookmark = record.bookmark
         awaitingAnswer = true
@@ -111,16 +114,9 @@ struct FileReference: Equatable, Sendable {
         return copy
     }
 
-    /// A new lookup, even after a save or remount, keeps the spelling used by the workspace list.
-    private func checked(at url: URL, earlier: Data? = nil) -> FileReference {
-        var found = FileReference(url: url, id: id, earlier: earlier)
-        found.recordedPath = saved?.path ?? recordedPath
-        return found
-    }
-
     // A safe save can replace the inode while preserving the document's creation date.
     func afterCoordinatedWrite() -> FileReference? {
-        let saved = checked(at: url)
+        let saved = FileReference(url: url, id: id, recordedPath: recordedPath)
         guard let identity, let now = saved.identity, !now.isDirectory, now.creationDate == identity.creationDate,
               saved.isAtKnownLocation, now == identity || fileReferenceURL?.filePathURL == nil else { return nil }
         return saved
@@ -150,12 +146,12 @@ struct FileReference: Equatable, Sendable {
     /// With `followingSaves`, a file that was put in the place of the original by saving it counts as the original.
     func refreshed(followingSaves: Bool = false, startAccess: (URL) -> Void) -> FileReference {
         if let saved { return foundAgain(saved, startAccess: startAccess) }
-        guard isChecked else { return checked(at: url) }
+        guard isChecked else { return FileReference(url: url, id: id) }
         guard let fileReferenceURL else { return lost() }
         guard let found = fileReferenceURL.filePathURL else {
             if volume?.isMounted == false { return reconnected(startAccess: startAccess) }
             if followingSaves {
-                let now = checked(at: url)
+                let now = FileReference(url: url, id: id, recordedPath: recordedPath)
                 if now.isSaved(over: self, on: volume?.uuid) { return now }
             }
             return lost()
@@ -215,7 +211,7 @@ struct FileReference: Equatable, Sendable {
         guard let volume else { return lost() }
         if let resolved = resolveBookmark() {
             startAccess(resolved.url)
-            let found = checked(at: resolved.url, earlier: bookmark)
+            let found = FileReference(url: resolved.url, id: id, earlier: bookmark, recordedPath: record.path)
             if volume.isSame(as: found.volume), let identity, found.identity?.isSameAfterRemount(as: identity) == true {
                 return found
             }
@@ -231,7 +227,7 @@ struct FileReference: Equatable, Sendable {
         let resolved = resolveBookmark()?.url
         if let resolved { startAccess(resolved) }
         for place in [resolved, url].compactMap(\.self) {
-            let found = checked(at: place, earlier: bookmark)
+            let found = FileReference(url: place, id: id, earlier: bookmark, recordedPath: saved.path)
             // FAT32 can reuse both the number and the creation time for a different file (§46).
             guard let identity, let seen = found.identity, let volume = found.volume, volume.uuid == uuid,
                   volume.hasPersistentIDs else { continue }
