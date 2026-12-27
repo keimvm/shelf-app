@@ -221,7 +221,8 @@ final class ShelfController {
         delivery = nil
         cameForDrag = false
         resetDrag()
-        guard let pocketPanel, isVisible else { return }
+        // A late drop may have restored the row without showing it.
+        guard let pocketPanel, isVisible else { return dismissCompany() }
         fold()
         // Folding does so for an open shelf only.
         current.endResult()
@@ -287,9 +288,9 @@ final class ShelfController {
         isForDrag = false
         guard hasNothingToShow else { return }
         guard contains(point) else { return hide() }
-        // Over a cat, the drop can still be on its way. Only a cancelled drag brings none.
+        // Over a cat, the drop can still be on its way.
         target(at: point)?.ifDragCancelled { [weak self] in
-            guard let self, hasNothingToShow else { return nil }
+            guard let self, canHideAfterEmptyDrop else { return nil }
             defer { hide() }
             // A late drop needs the whole row to show the result and hide again (F35).
             guard case .spread = company else { return nil }
@@ -303,6 +304,11 @@ final class ShelfController {
     /// What is at hand is easily forgotten, so it stays in view. A workspace is there again whenever it is called (F35).
     var hasNothingToShow: Bool {
         current.isWorkspace || hidesWhenEmpty && current.status.isUnused
+    }
+
+    /// A drop that brought nothing must not cut short another cat's reception or confirmation (F7).
+    var canHideAfterEmptyDrop: Bool {
+        hidesWhenEmpty && hasNothingToShow && delivery == nil && cats.allSatisfy { $0.reader.pendingFileCount == 0 }
     }
 
     func toggle(near point: CGPoint) {

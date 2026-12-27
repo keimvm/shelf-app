@@ -41,11 +41,16 @@ final class CatDropTests: CatsFixture {
         controller.use(big)
         controller.showForDrag(near: location ?? point)
         controller.motion.finish()
-        let target = cat === big ? pocket : controller.small(of: cat)
+        try #require(controller.current === big)
+        return try enter("追加", on: cat)
+    }
+
+    private func enter(_ text: String, on cat: Cat) throws -> (PocketView, TestDrag) {
+        let target = cat === controller.current ? pocket : controller.small(of: cat)
         let place = try middle(of: target)
-        try #require(controller.current === big && controller.target(at: place) === target)
+        try #require(controller.target(at: place) === target)
         clipboard.board.clearContents()
-        try #require(clipboard.board.setString("追加", forType: .string))
+        try #require(clipboard.board.setString(text, forType: .string))
         let drag = TestDrag(clipboard.board, at: target.convert(target.bounds.center, to: nil))
         try #require(target.draggingEntered(drag) == .copy)
         return (target, drag)
@@ -56,6 +61,139 @@ final class CatDropTests: CatsFixture {
         controller.dragEnded(at: try middle(of: target))
         target.draggingEnded(drag)
         try #require(!controller.isVisible && drag.pasteboardUses == 0)
+    }
+
+    enum DropTiming: CaseIterable { case beforeRelease, afterRelease, afterEnd }
+
+    private func refuse(_ text: String, on cat: Cat, at timing: DropTiming) throws {
+        let (target, drag) = try enter(text, on: cat)
+        let place = try middle(of: target)
+        func drop() {
+            #expect(drag.pasteboardUses == 0)
+            #expect(!target.performDragOperation(drag))
+            #expect(drag.pasteboardUses == 1)
+        }
+        switch timing {
+        case .beforeRelease:
+            drop()
+            target.draggingEnded(drag)
+            controller.dragEnded(at: place)
+        case .afterRelease:
+            controller.dragEnded(at: place)
+            #expect(controller.isVisible)
+            drop()
+            target.draggingEnded(drag)
+        case .afterEnd:
+            controller.dragEnded(at: place)
+            target.draggingEnded(drag)
+            time.advance(by: 0.25)
+            drop()
+        }
+    }
+
+    @Test(arguments: [false, true], DropTiming.allCases)
+    func anEmptyDropEndsTheShakeWithoutChangingTheWorkspace(isSmall: Bool, timing: DropTiming) throws {
+        let cat = try #require(controller.register())
+        controller.use(isSmall ? hand : cat)
+        recordAnnouncements()
+        for items in [[], [try original("kept.txt")]] {
+            cat.shelf.append(items)
+            controller.showForDrag(near: point)
+            var visibility: [Bool] = []
+            controller.onChange = { [unowned controller] in visibility.append(controller.isVisible) }
+            try refuse("", on: cat, at: timing)
+            #expect(!controller.isVisible)
+            time.advance(by: 10)
+            controller.onChange = nil
+            #expect(cat.shelf.items == items && hand.shelf.items.isEmpty)
+            #expect(announcements.isEmpty && !cat.status.hasProblem)
+            #expect(visibility == [false])
+            #expect(!controller.isVisible && controller.rowPanel?.isVisible == false)
+        }
+    }
+
+    @Test(arguments: DropTiming.allCases)
+    func anEmptyDropRespectsAManualCallAndTheHideSetting(timing: DropTiming) throws {
+        let cat = try #require(controller.register())
+        controller.show(near: point)
+        try refuse("", on: cat, at: timing)
+        time.advance(by: 10)
+        #expect(controller.isVisible && controller.current === cat)
+
+        controller.hide()
+        controller.hidesWhenEmpty = false
+        controller.showForDrag(near: point)
+        try refuse("", on: cat, at: timing)
+        time.advance(by: 10)
+        #expect(controller.isVisible && cat.shelf.items.isEmpty)
+    }
+
+    @Test(arguments: DropTiming.allCases)
+    func anEmptyDropKeepsTheFilledHandInView(timing: DropTiming) throws {
+        let cat = try #require(controller.register())
+        controller.use(hand)
+        let file = try original("kept.txt")
+        hand.shelf.append([file])
+        controller.showForDrag(near: point)
+        try refuse("", on: cat, at: timing)
+        time.advance(by: 10)
+        #expect(controller.isVisible && controller.current === hand)
+        #expect(hand.shelf.items == [file] && cat.shelf.items.isEmpty)
+    }
+
+    @Test func aLateEmptyDropShowsWhatArrivedInTheHandAfterTheDragEnded() throws {
+        let cat = try #require(controller.register())
+        controller.use(hand)
+        controller.showForDrag(near: point)
+        let (target, drag) = try enter("", on: cat)
+        try endShakenDrag(drag, over: target)
+        hand.shelf.append([try original("new.txt")])
+        #expect(!target.performDragOperation(drag))
+        time.advance(by: 10)
+        #expect(controller.isVisible && !pocket.papers.isHidden && cat.shelf.items.isEmpty)
+    }
+
+    @Test func anEmptyDropLetsAnotherCatFinishShowingItsResult() throws {
+        let cat = try #require(controller.register())
+        controller.showForDrag(near: point)
+        try drop("追加", on: cat)
+        time.advance(by: 0.5)
+        try refuse("", on: hand, at: .beforeRelease)
+        #expect(controller.isVisible && pocket.texts.contains("1件追加しました"))
+        time.advance(by: 1.2)
+        #expect(!controller.isVisible)
+    }
+
+    @Test(arguments: [false, true], DropTiming.allCases)
+    func anEmptyDropKeepsTheCatsWhileAFileIsOnItsWay(isSmall: Bool, timing: DropTiming) async throws {
+        let cat = try #require(controller.register())
+        controller.use(isSmall ? hand : cat)
+        let pending = try cat.reader.receive(["late.txt"], into: cat.shelf)
+        controller.showForDrag(near: point)
+        try refuse("", on: cat, at: timing)
+        time.advance(by: 10)
+        #expect(controller.isVisible && cat.shelf.items.isEmpty)
+        let target = isSmall ? controller.small(of: cat) : pocket
+        #expect(target.texts.contains(isSmall ? "1件" : "受信待ち 1件"))
+        let url = try pending.writeNextFile()
+        await pending.deliver(to: cat.reader)
+        #expect(controller.isVisible && cat.shelf.items.map(\.url) == [url])
+    }
+
+    @Test func anEarlierReceptionDoesNotKeepAnotherCatsResultOnScreen() async throws {
+        let other = try #require(controller.register())
+        let cat = try #require(controller.register())
+        let pending = try other.reader.receive(["late.txt"], into: other.shelf)
+        controller.showForDrag(near: point)
+        try drop("追加", on: cat)
+        time.advance(by: 2)
+        #expect(!controller.isVisible)
+
+        await pending.deliver(to: other.reader, error: CocoaError(.userCancelled))
+        try #require(other.status.hasProblem)
+        controller.showForDrag(near: point)
+        controller.dragEnded(at: .zero)
+        #expect(!controller.isVisible)
     }
 
     @Test(arguments: [false, true], [false, true])
@@ -354,25 +492,22 @@ final class CatDropTests: CatsFixture {
         #expect(pocket.texts.isEmpty)
     }
 
-    @Test(arguments: [false, true])
-    func aFailedDropOpensTheShelfAndExplainsTheProblemOnce(openedBefore: Bool) throws {
+    enum FailureTarget: CaseIterable { case big, small, unopenedSmall }
+
+    @Test(arguments: FailureTarget.allCases, DropTiming.allCases)
+    func aFailedDropOpensTheShelfAndExplainsTheProblemOnce(target: FailureTarget, timing: DropTiming) throws {
         let cat = try #require(controller.register())
-        if openedBefore { controller.unfold(near: point) }
-        controller.use(hand)
+        if target == .small { controller.unfold(near: point) }
+        if target != .big { controller.use(hand) }
         controller.hide()
         controller.showForDrag(near: point)
-        let target = controller.small(of: cat)
-        try #require((controller.views[cat.id]?.content != nil) == openedBefore)
+        try #require((controller.views[cat.id]?.content == nil) == (target == .unopenedSmall))
         recordAnnouncements()
         // No temporary folder can be made at the path occupied by this file.
         try FileManager.default.createDirectory(at: cat.storage.root.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data().write(to: URL(fileURLWithPath: cat.storage.root.path, isDirectory: false))
-        clipboard.board.clearContents()
-        clipboard.board.setString("追加", forType: .string)
-        let drag = TestDrag(clipboard.board, at: target.face.center)
-        try #require(target.draggingEntered(drag) == .copy)
-        #expect(!target.performDragOperation(drag))
-        target.draggingEnded(drag)
+        try refuse("追加", on: cat, at: timing)
+        time.advance(by: 10)
         #expect(cat.shelf.items.isEmpty && cat.status.hasProblem)
         try #require(controller.current === cat && controller.isOpen)
         #expect(content.view.texts.contains { $0.contains("追加できませんでした") })
