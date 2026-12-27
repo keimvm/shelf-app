@@ -29,7 +29,7 @@ private enum Drop {
 
     @MainActor final class Sender {
         private let controller: ShelfController
-        private var files: [(path: String, url: URL, before: [Int])] = []
+        private var files: [(path: String, url: URL)] = []
         private var end: ContinuousClock.Instant?
         private let pointer = CGEvent(source: nil)!.location
         private let screenHeight = NSScreen.screens[0].frame.height
@@ -55,7 +55,7 @@ private enum Drop {
             } else {
                 for name in ["first.bin", "second.bin"] {
                     items.append(try storage.write(contents(), named: name))
-                    files.append((name, items.last!.url, []))
+                    files.append((name, items.last!.url))
                 }
             }
             if CommandLine.arguments[2] == "package" {
@@ -63,7 +63,7 @@ private enum Drop {
                 try FileManager.default.createDirectory(at: package, withIntermediateDirectories: false)
                 for name in ["a.bin", "b.bin"] {
                     try contents().write(to: package.appendingPathComponent(name))
-                    files.append(("note.rtfd/" + name, package.appendingPathComponent(name), []))
+                    files.append(("note.rtfd/" + name, package.appendingPathComponent(name)))
                 }
                 items.append(GeneratedFile(url: package))
                 try storage.record(items.last!)
@@ -119,7 +119,6 @@ private enum Drop {
             controller.show(near: NSPoint(x: 0, y: 0))
             let pocket = controller.viewController!.pocket
             let panel = pocket.window!
-            let before = files.map { $0.url }
             pocket.papers.onDragOut!(event(.leftMouseDragged, at: NSPoint(x: panel.frame.width / 2, y: 20), window: panel.windowNumber))
             panel.orderOut(nil)
             if sendsOriginals {
@@ -128,7 +127,6 @@ private enum Drop {
                 try! FileManager.default.moveItem(at: second, to: originals.appendingPathComponent("moved.bin"))
                 try! Data("another file".utf8).write(to: second)
             }
-            for index in files.indices { files[index].before = Self.trace(before[index]) }
             for step in 0...10 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4 + Double(step) * 0.1) {
                     CGWarpMouseCursorPosition(target)
@@ -137,7 +135,7 @@ private enum Drop {
                 }
             }
             let start = ContinuousClock.now
-            var used: Set<String> = [], gone: Set<String> = []
+            var gone: Set<String> = []
             Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [self] _ in
                 MainActor.assumeIsolated {
                     if end == nil {
@@ -151,13 +149,9 @@ private enum Drop {
                     }
                     let seconds = Int((.now - end!) / .seconds(1))
                     for file in files where !gone.contains(file.path) {
-                        let now = Self.trace(file.url)
-                        if now.isEmpty {
-                            gone.insert(file.path)
-                            print("gone", file.path, seconds)
-                        } else if now != file.before, used.insert(file.path).inserted {
-                            print("used", file.path, seconds, now[2] == file.before[2] ? "read" : "cloned")
-                        }
+                        guard !FileManager.default.fileExists(atPath: file.url.path) else { continue }
+                        gone.insert(file.path)
+                        print("gone", file.path, seconds)
                     }
                 }
             }
@@ -168,19 +162,6 @@ private enum Drop {
                                windowNumber: window, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
         }
 
-        /// The access time and the clone count, or nothing once the file is gone. Only looks, so that the product's own
-        /// marks stay.
-        private static func trace(_ url: URL) -> [Int] {
-            var info = stat()
-            guard lstat(url.path, &info) == 0 else { return [] }
-            var request = attrlist()
-            request.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
-            request.forkattr = attrgroup_t(ATTR_CMNEXT_CLONE_REFCNT)
-            var clones = [UInt32](repeating: 0, count: 2)
-            getattrlist(url.path, &request, &clones, 8, UInt32(FSOPT_ATTR_CMN_EXTENDED))
-            return [info.st_atimespec.tv_sec, info.st_atimespec.tv_nsec, Int(clones[1])]
-        }
-
         private func fail(_ message: String) {
             CGWarpMouseCursorPosition(pointer)
             print("failed", message)
@@ -189,10 +170,10 @@ private enum Drop {
 
         private func finish() {
             let storage = controller.current.storage
-            print("left", files.count { FileManager.default.fileExists(atPath: $0.url.path) })
+            let retained = files.allSatisfy { FileManager.default.fileExists(atPath: $0.url.path) }
             storage.removeAll()
             try? FileManager.default.removeItem(at: originals)
-            exit(FileManager.default.fileExists(atPath: storage.root.path) ? 1 : 0)
+            exit(retained && !FileManager.default.fileExists(atPath: storage.root.path) ? 0 : 1)
         }
     }
 

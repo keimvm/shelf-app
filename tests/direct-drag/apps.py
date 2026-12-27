@@ -128,10 +128,6 @@ def wait_until(done, seconds):
         time.sleep(1)
 
 
-def all_gone():
-    return all(len(sender.fields("gone")) == len(sender.fields("sent")) for sender, _ in senders.values())
-
-
 def delivered(folder):
     # Mail hands over several attachments as one clipping.
     clippings = list(folder.glob("*.textClipping"))
@@ -150,8 +146,6 @@ def drop_on_mail():
     folder = work / "Okineko mail"
     folder.mkdir()
     senders["メール"] = (drop("files", opening("Mail", "mailto:")), folder)
-    print("メールが受け取りました。一時ファイルが消えるまで待ちます", flush=True)
-    wait_until(all_gone, 300)
     subprocess.run(["open", folder], check=True)
     print("メッセージに添付が 2 件現れたら、開いたフォルダにドラッグしてください", flush=True)
     wait_until(lambda: list(folder.glob("*.textClipping")) or len(list(folder.glob("*.bin"))) == 2, 540)
@@ -179,22 +173,21 @@ def drop_on_finder_and_web():
         senders[name] = (drop("package", opening("Finder", folder)), folder)
     senders["Web ページ"] = (drop("files", opening_page), None)
     print("3 つとも受け取られました。約 2 分待ちます", flush=True)
-    wait_until(lambda: len(web.fields("read")) == 3 and all_gone(), 250)
+    wait_until(lambda: len(web.fields("read")) == 3, 150)
 
 
+wrong = []
 try:
     (drop_on_mail if options.mail else drop_originals if options.originals else drop_on_finder_and_web)()
-    wrong = []
-    print("| 受け取り先 | ファイル | 内容 | 使われた時点（秒） | 削除（秒） |\n|---|---|---|---|---|")
+    print("| 受け取り先 | ファイル | 内容 | 削除（秒） |\n|---|---|---|---|")
     for name, (sender, folder) in senders.items():
-        used = {path: f"{seconds} {how}" for path, seconds, how in sender.fields("used")}
         gone = dict(sender.fields("gone"))
         copies = delivered(folder) if folder else {}
         expected = dict(sender.fields("sent"))
         arrived = copies if folder else {file for file, _, _ in web.fields("read")}
         for path in sorted(set(arrived) - set(expected)):
             wrong.append(f"{name} {path}")
-            print(f"| {name} | {path} | 渡していないファイルが届いた | — | — |")
+            print(f"| {name} | {path} | 渡していないファイルが届いた | — |")
         for path, digest in expected.items():
             if not folder and "/" in path:
                 continue  # The page reads files only.
@@ -204,15 +197,16 @@ try:
             else:
                 reads = [(delay, "一致" if got == digest else got) for file, delay, got in web.fields("read") if file == path]
                 result = "、".join(f"{delay} 秒後 {text}" for delay, text in reads) or "届かない"
-                # The second read of a file comes long after the first one.
-                failed = not reads or reads[0][1] != "一致"
-            if failed or not options.originals and path not in gone:
+                delays = [45] if path == "first.bin" else [5, 120]
+                failed = len(reads) != len(delays) or any(
+                    text != "一致" or int(delay) < target for (delay, text), target in zip(reads, delays))
+            if failed or path in gone:
                 wrong.append(f"{name} {path}")
-            print(f"| {name} | {path} | {result} | {used.get(path, '—')} | {gone.get(path, '—')} |")
+            print(f"| {name} | {path} | {result} | {gone.get(path, '—')} |")
 finally:
-    for sender, _ in senders.values():
+    for name, (sender, _) in senders.items():
         if sender.close():
-            print("送信側に一時ファイルが残りました")
+            wrong.append(f"{name} の送信側で終了前の保持または終了時の清掃に失敗")
     if web:
         web.close()
     if volume:

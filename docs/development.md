@@ -68,7 +68,7 @@ Swift テスト同士は、Xcode から実行するときも 1 つのプロセ�
 | メニューバーの件数と項目、設定画面 | `macvm test AppMenuTests SettingsWindowTests` |
 | ドラッグの検知、シェイクから受け取るまで、ドロップ前に内容を読まないこと | `macvm test ShakeDetectorTests GlobalDragMonitorTests ShakenShelfTests` |
 | ドラッグで渡す内容と、渡した後に残る項目 | `macvm test DragOutTests ResultDragTests RemovalTests` |
-| 渡した一時ファイルの利用の検出と削除 | `scripts/test.sh HandedOutFilesTests GeneratedFileTests` |
+| 渡した一時ファイルの再読み込み、保持期限と削除 | `scripts/test.sh HandedOutFilesTests GeneratedFileTests` |
 | HTML と ZIP の作成、転送、失敗時の案内 | `macvm test ZIPArchiveTests ZIPSelectionTests ResultTransfersTests ResultFailureTests` |
 | 猫の切り替え、受け取り、移動、箱、次回への保存 | `macvm test CatSwitchingTests CatDropTests CatMoveTests CatBoxTests CatRestartTests WorkspaceTests` |
 | 画面を開かずに使う猫の選択、コピー、ZIP 作成、休止 | `scripts/test.sh CatLifecycleTests` |
@@ -140,7 +140,7 @@ Mac Studio ではホストのロックや権限を変更せず、画面を使う
 - [シェイクの出しやすさと誤検知を、実際の手の動きで測る](../tests/shake/README.md)には、`/usr/bin/python3 tests/shake/run.py record` を実行します。装置と画面の組み合わせ 1 つにつき 22 回ドラッグします。感度の値を変えるときは、保存した記録に候補の値を当てて前後を比べます。
 - [実ドラッグの途中でシェルフを開閉する](../tests/shelf-window/README.md)には、`macvm run --artifact build/shelf-window/results -- tests/shelf-window/run.sh run` を実行します。約 3 分間、ポインタとキーが自動で動きます。シェイクの後始末や開閉の演出を変更したら実行します。`run.sh check` はポインタとキーに触れず、続けざまの開閉だけを約 1 分で調べます。
 - [キーが元のアプリに届くかを、実際のキー入力で調べる](../tests/keyboard/README.md)。シェルフの表示、クリック、キーボード操作の後と、日本語入力の途中を試します。`tests/keyboard/run.sh build` と `check` は作業中でも実行できます。`run` は約 2 分間、ポインタ、キー入力、クリップボードを占有するので、使う人の了承を得てから実行してください。入力先、ショートカット、キー操作を変更したら実行します。
-- [渡した一時ファイルを遅い受け取り先が読み終えられるか調べる](../tests/direct-drag/run.py)には、`/usr/bin/python3 tests/direct-drag/run.py` を実行します。約 5 分かかります。製品のドラッグ処理が書いた URL を、別の Sandbox で動く受信側が時間を変えて読みます。`--revision コミット` を付けると、そのコミットの製品コードで同じ表を作れます。
+- [渡した一時ファイルを遅い受け取り先が読み直せるか調べる](../tests/direct-drag/run.py)には、`/usr/bin/python3 tests/direct-drag/run.py` を実行します。約 3 分かかり、ポインタは動きません。製品のドラッグ処理が書いた URL を別の Sandbox で読み、保存した内容を照合します。先頭だけ読んで 120 秒後に開き直す `peeking`、送信側が終了する前の保持と終了時の清掃も判定します。`--revision コミット` を付けると、そのコミットの製品コードで比較用の表だけを作れます。
 - [渡した一時ファイルを Finder と Web ページに落とす](../tests/direct-drag/apps.py)には、専用の検証機で `/usr/bin/python3 tests/direct-drag/apps.py` を実行します。約 2 分かかります。最初の十数秒はポインタが自動で動くので、マウスに触れずに待ちます。同名のファイルがない専用フォルダと、40 MB のディスクイメージだけを使います。`--mail` を付けると、代わりにメールの新規メッセージに落とします。添付を手で戻して照合し、最後に保存せずに閉じます。送信はしません。
 - [ドラッグ中の原本の差し替え、ディスクの取り外し、応答しないサーバー、多くの原本、iCloud Drive を試す](../tests/originals/README.md)。原本の照合、アクセス権、待ち時間、使えない項目の表示を変更したら実行します。Finder と Web ページには `/usr/bin/python3 tests/direct-drag/apps.py --originals` で渡し、ドロップの直前に改名した原本と、元の名前で作った別のファイルを区別できるか調べます。
 - [容量不足、強制終了、再マウントを試す](../tests/storage-failure/run.py)には、`/usr/bin/python3 tests/storage-failure/run.py` を実行します。24 MB のディスクイメージだけを満杯にし、Mac のディスクは使い切りません。

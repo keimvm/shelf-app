@@ -12,8 +12,6 @@ struct Handover {
         keepsItems = cat.keepsItems
         items = cat.shelf.refreshedInOrder(ids).filter(\.isAvailable)
         guard !items.isEmpty else { return nil }
-        // The receiver might read the file before the drag ends.
-        if !keepsItems { cat.handedOut.offer(items.compactMap(\.generatedFile)) }
     }
 
     /// The destination can accept a drag even when an original was replaced or its volume disappeared.

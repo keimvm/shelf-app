@@ -103,7 +103,7 @@ private enum DirectDrag {
         // Reads the beginning on the drop and all of it much later. Nothing tells the sender about the second time.
         Scenario(name: "peeking") { urls in
             let handle = try FileHandle(forReadingFrom: urls[0])
-            _ = try handle.read(upToCount: 16)
+            guard try handle.read(upToCount: 16)?.count == 16 else { throw CocoaError(.fileReadCorruptFile) }
             try handle.close()
             return try [copy(urls[0], at: 120)]
         },

@@ -200,15 +200,18 @@ final class RemovalTests: ShelfControllerFixture {
         #expect(controller.isVisible)
     }
 
-    /// A receiver can read long after the drag has ended (F9).
-    @Test func takenOutFileStaysUntilItsReceiverHasReadIt() throws {
+    /// A web form can read the same URL for a preview and again on submission (F9).
+    @Test func takenOutFileCanBeReopenedAfterAPreview() throws {
         let item = try putText("hello")
         let drag = try content.drag(#require(content.dragAllOrigin))
+        let url = try #require(drag.writers.first as? URL)
         drag.end(.copy)
         #expect(shelf.items.isEmpty)
-        time.advance(by: 3600)
-        #expect(try String(contentsOf: item.url, encoding: .utf8) == "hello")
-        time.advance(by: 3600)
+        time.advance(by: 5)
+        #expect(try String(contentsOf: url, encoding: .utf8) == "hello")
+        time.advance(by: 115)
+        #expect(try String(contentsOf: url, encoding: .utf8) == "hello")
+        files.storage.removeAll()
         #expect(!exists(item))
     }
 
