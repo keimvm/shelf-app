@@ -21,7 +21,7 @@ struct FileReference: Equatable, Sendable {
     /// What an earlier run of the app knew about the file, until it is found again.
     private let saved: Record?
     /// A bookmark may spell グ as ク and a combining mark. Keep the spelling already written to the list (§57).
-    private let recordedPath: String?
+    private var recordedPath: String?
 
     /// Looks at the file right away. Its disk or server can keep the caller waiting.
     init(url: URL) {
@@ -108,6 +108,8 @@ struct FileReference: Equatable, Sendable {
         if current != url {
             // The same path can have different Unicode spellings. Use the disk's name for copying and its URL for folders.
             guard seen != nil, current.path == url.path else { return nil }
+            // A move while the app was closed may already have written a new path to the list.
+            copy.recordedPath = record.path
             copy.url = current
         }
         copy.identity = seen

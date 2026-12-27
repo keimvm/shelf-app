@@ -304,6 +304,29 @@ final class WorkspaceTests {
         #expect(WorkspaceStore(folder: folder).load().entries.first?.items == [.original(original.record)])
     }
 
+    @Test func renamingAnOriginalWhileAwayWritesTheNewPathOnlyOnce() async throws {
+        let store = WorkspaceStore(folder: folder)
+        let first = cat("資料", in: store)
+        let source = try files.makeFile("source.txt")
+        first.shelf.append([.file(FileReference(url: source))])
+        try save([first], in: store)
+        let moved = source.deletingLastPathComponent().path + "/データ.txt"
+        try #require(rename(source.path, moved) == 0)
+
+        let time = TestClock()
+        let manager = WorkspaceController(storage: files.storage, store: WorkspaceStore(folder: folder), clock: time.clock)
+        let shelf = manager.current.shelf
+        try await waitUntil { !shelf.volumes.hasPendingAnswers }
+        time.advance(by: 0.5)
+        let written = try #require(FileIdentity(list))
+        let original = try #require(shelf.items.first?.original)
+        #expect(original.isAvailable && original.record.path == moved)
+        #expect(WorkspaceStore(folder: folder).load().entries.first?.items == [.original(original.record)])
+        try await shelf.refreshFilesAndWait()
+        time.advance(by: 0.5)
+        #expect(FileIdentity(list) == written)
+    }
+
     @Test func anOriginalWithoutAVolumeIDMustBeDroppedAgain() throws {
         let record = FileReference(url: try files.makeFile("本文.md")).record
         let unknown = FileReference.Record(id: record.id, path: record.path, bookmark: record.bookmark, identity: record.identity,
