@@ -100,17 +100,27 @@ struct FileReference: Equatable, Sendable {
     /// The same file with the version that it has now. Nil if it has to be looked for.
     var atKnownLocation: FileReference? {
         let seen = FileIdentity(url)
-        // File URLs can differ in Unicode composition. Compare their paths only after verifying the file itself.
-        guard isAvailable, Self.problem(at: url) == nil, seen == identity, let current = fileReferenceURL?.filePathURL,
-              current == url || (seen != nil && current.path == url.path) else { return nil }
+        guard isAvailable, Self.problem(at: url) == nil, seen == identity, let current = fileReferenceURL?.filePathURL else { return nil }
         var copy = self
+        if current != url {
+            // The same path can have different Unicode spellings. Use the disk's name for copying and its URL for folders.
+            guard seen != nil, current.path == url.path else { return nil }
+            copy.url = current
+        }
         copy.identity = seen
         return copy
     }
 
+    /// A new lookup, even after a save or remount, keeps the spelling used by the workspace list.
+    private func checked(at url: URL, earlier: Data? = nil) -> FileReference {
+        var found = FileReference(url: url, id: id, earlier: earlier)
+        found.recordedPath = saved?.path ?? recordedPath
+        return found
+    }
+
     // A safe save can replace the inode while preserving the document's creation date.
     func afterCoordinatedWrite() -> FileReference? {
-        let saved = FileReference(url: url, id: id)
+        let saved = checked(at: url)
         guard let identity, let now = saved.identity, !now.isDirectory, now.creationDate == identity.creationDate,
               saved.isAtKnownLocation, now == identity || fileReferenceURL?.filePathURL == nil else { return nil }
         return saved
@@ -140,12 +150,12 @@ struct FileReference: Equatable, Sendable {
     /// With `followingSaves`, a file that was put in the place of the original by saving it counts as the original.
     func refreshed(followingSaves: Bool = false, startAccess: (URL) -> Void) -> FileReference {
         if let saved { return foundAgain(saved, startAccess: startAccess) }
-        guard isChecked else { return FileReference(url: url, id: id) }
+        guard isChecked else { return checked(at: url) }
         guard let fileReferenceURL else { return lost() }
         guard let found = fileReferenceURL.filePathURL else {
             if volume?.isMounted == false { return reconnected(startAccess: startAccess) }
             if followingSaves {
-                let now = FileReference(url: url, id: id)
+                let now = checked(at: url)
                 if now.isSaved(over: self, on: volume?.uuid) { return now }
             }
             return lost()
@@ -205,7 +215,7 @@ struct FileReference: Equatable, Sendable {
         guard let volume else { return lost() }
         if let resolved = resolveBookmark() {
             startAccess(resolved.url)
-            let found = FileReference(url: resolved.url, id: id, earlier: bookmark)
+            let found = checked(at: resolved.url, earlier: bookmark)
             if volume.isSame(as: found.volume), let identity, found.identity?.isSameAfterRemount(as: identity) == true {
                 return found
             }
@@ -221,14 +231,11 @@ struct FileReference: Equatable, Sendable {
         let resolved = resolveBookmark()?.url
         if let resolved { startAccess(resolved) }
         for place in [resolved, url].compactMap(\.self) {
-            var found = FileReference(url: place, id: id, earlier: bookmark)
+            let found = checked(at: place, earlier: bookmark)
             // FAT32 can reuse both the number and the creation time for a different file (§46).
             guard let identity, let seen = found.identity, let volume = found.volume, volume.uuid == uuid,
                   volume.hasPersistentIDs else { continue }
-            if seen.isSameAfterRemount(as: identity) || found.isSaved(over: self, on: uuid) {
-                found.recordedPath = saved.path
-                return found
-            }
+            if seen.isSameAfterRemount(as: identity) || found.isSaved(over: self, on: uuid) { return found }
         }
         if let mountPoint = saved.mountPoint, VolumeQueues.mountPoint(of: url) != mountPoint { return with(.disconnected) }
         return lost()
