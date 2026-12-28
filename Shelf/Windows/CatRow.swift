@@ -27,6 +27,27 @@ struct CatRow: Equatable {
     /// The cats cover each other, and the one in use covers them all.
     private(set) var isStacked = false
 
+    /// Between two cats the enlargement passes smoothly from one to the other, even when space is tight.
+    /// Zero is the cat in use. Beyond the last cat the effect fades over one more step.
+    func emphasis(at x: CGFloat) -> [UUID: CGFloat] {
+        guard !isStacked, x != 0 else { return [:] }
+        let distance = abs(x)
+        var inner: (id: UUID?, x: CGFloat) = (nil, 0)
+        var outer: (id: UUID?, x: CGFloat) = (nil, .infinity)
+        for case (.cat(let id), let center) in places where center.sign == x.sign {
+            let place = abs(center)
+            if place <= distance, place > inner.x { inner = (id, place) }
+            if place > distance, place < outer.x { outer = (id, place) }
+        }
+        let span = outer.id == nil ? step : outer.x - inner.x
+        let t = min(1, (distance - inner.x) / span)
+        let share = t * t * (3 - 2 * t)
+        var weights: [UUID: CGFloat] = [:]
+        if let id = inner.id, share < 1 { weights[id] = 1 - share }
+        if let id = outer.id, share > 0 { weights[id] = share }
+        return weights
+    }
+
     private mutating func put(_ member: Member, at x: CGFloat) {
         places[member] = x.rounded()
         left = min(left, x - Self.smallWidth / 2)

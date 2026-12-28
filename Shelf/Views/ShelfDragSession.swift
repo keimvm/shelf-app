@@ -7,6 +7,7 @@ final class ShelfDragSession {
     private var dragSource: ShelfDragSource?
     /// Called when a drag of items has begun. The result of a tool is of no use to the other cats.
     var onTakeOut: (() -> Void)?
+    var onDragLocation: ((CGPoint?) -> Void)?
     var startDragging: (NSView, [NSDraggingItem], NSEvent, ShelfDragSource) -> Void = { view, items, event, source in
         view.beginDraggingSession(with: items, event: event, source: source)
     }
@@ -38,10 +39,14 @@ final class ShelfDragSession {
             item.setDraggingFrame(frame, contents: index == 0 ? image : nil)
         }
         let source = ShelfDragSource(announcement: preview.announcement, items: carrying) { [weak self] source, operation in
-            if self?.dragSource === source { self?.dragSource = nil }
+            if self?.dragSource === source {
+                self?.dragSource = nil
+                if !source.items.isEmpty { self?.onDragLocation?(nil) }
+            }
             self?.log.info("Drag out ended with operation", operation.rawValue)
             onEnd(operation)
         }
+        if !carrying.isEmpty { source.onMove = onDragLocation }
         dragSource = source
         startDragging(sourceView, items, event, source)
     }
@@ -56,6 +61,7 @@ final class ShelfDragSource: NSObject, NSDraggingSource {
     let ids: [ShelfItem.ID]
     /// Another cat has taken the items, so nothing has left the app.
     var wentToCat = false
+    var onMove: ((CGPoint) -> Void)?
     /// Called when the session ends with the operation the destination performed (empty if none).
     private let onEnd: (ShelfDragSource, NSDragOperation) -> Void
 
@@ -84,6 +90,11 @@ final class ShelfDragSource: NSObject, NSDraggingSource {
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         operationMask(for: context)
+    }
+
+    func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
+        // Use the pointer, independent of where the drag image is held.
+        onMove?(NSEvent.mouseLocation)
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {

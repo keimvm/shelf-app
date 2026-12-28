@@ -4,7 +4,7 @@ import AppKit
 final class CatRowView: NSView {
     /// How far the names reach below the window of the cat in use.
     static let below: CGFloat = 14
-    static let height = below + PocketView.openHeight
+    static let height = below + PocketView.size.height
     /// Room at both ends, for cats that move and for names that are typed.
     static let margin: CGFloat = 48
     /// Where all of them sit.
@@ -24,6 +24,7 @@ final class CatRowView: NSView {
     /// From the left edge of this view to the middle of the cat in use.
     private var origin: CGFloat = 0
     private(set) var row = CatRow()
+    private var dropScale: CGFloat? { didSet { if dropScale != oldValue { needsDisplay = true } } }
 
     init() {
         super.init(frame: .zero)
@@ -81,6 +82,40 @@ final class CatRowView: NSView {
         let order: [PocketView] = row.isStacked ? cats.reversed() : cats
         if subviews.compactMap({ $0 as? PocketView }) != order {
             for cat in order.reversed() { addSubview(cat, positioned: .below, relativeTo: nil) }
+        }
+    }
+
+    /// Nil ends the drag over the row. An empty dictionary keeps the ordinary sizes over the cat in use.
+    func magnify(_ emphasis: [UUID: CGFloat]?, beside pocket: PocketView, animated: Bool) {
+        guard emphasis != nil || dropScale != nil else { return }
+        // The open shelf leaves less room for papers above the heads.
+        let maximum: CGFloat = pocket.isOpen ? 1.18 : 1.4
+        dropScale = emphasis == nil ? nil : maximum
+        let weights = emphasis ?? [:]
+        let share = min(1, weights.values.reduce(0, +))
+        pocket.magnify(by: 1 - (1 - PocketView.smallScale) * share, width: pocket.frame.width, animated: animated)
+        // Where the cats have to overlap, keep the closest one in front and give each its own strip for drops.
+        let width = emphasis == nil ? CatRow.smallWidth : min(CatRow.smallWidth, row.step.rounded(.down))
+        for resident in residents {
+            guard let cat = resident.small else { continue }
+            let weight = weights[resident.id, default: 0]
+            if row.step < CatRow.smallWidth { cat.layer?.zPosition = weight }
+            cat.magnify(by: 1 + (maximum - 1) * weight, width: width, animated: animated)
+        }
+    }
+
+    /// At speed a drag can reach the forehead or a paper before the taller picture is on screen. AppKit passes
+    /// it through transparent pixels. Back just the extra height during the drag, leaving the gaps clear.
+    override func draw(_ dirtyRect: NSRect) {
+        guard let dropScale else { return }
+        NSColor.gray.withAlphaComponent(0.02).setFill()
+        let head = (CatShape.chin.y - 24) * PocketView.smallScale
+        for cat in residents.compactMap(\.small) {
+            let top = cat.papers.isHidden ? head : cat.papers.frame.maxY - cat.floor
+            let width = min(row.step - 8, cat.papers.isHidden ? 68 : 44)
+            let area = CGRect(x: cat.frame.midX - width / 2, y: Self.floor + head,
+                              width: width, height: top * dropScale - head)
+            NSBezierPath(roundedRect: area, xRadius: 10, yRadius: 10).fill()
         }
     }
 

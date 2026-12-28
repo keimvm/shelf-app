@@ -29,6 +29,7 @@ struct AppSession {
 
         let dragMonitor = GlobalDragMonitor(sensitivity: { preferences.shakeSensitivity }, dragChangeCount: dragChangeCount)
         dragMonitor.onExternalDrag = { shelf.spreadCompany() }
+        dragMonitor.onDragLocation = { shelf.followDrag(at: $0) }
         dragMonitor.onShake = { point in shelf.showForDrag(near: point) }
         dragMonitor.onShakenDragEnd = { point in shelf.dragEnded(at: point) }
         dragMonitor.onReset = { shelf.resetDrag() }

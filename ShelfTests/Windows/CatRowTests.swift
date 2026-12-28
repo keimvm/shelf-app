@@ -69,6 +69,38 @@ struct CatRowTests {
         #expect((toRight ? narrow.right : -narrow.left) <= 280)
     }
 
+    @Test(arguments: [false, true])
+    func theEnlargementPassesFromOneCatToTheNext(toRight: Bool) throws {
+        let row = CatRow.spread(cats, toRight: toRight, room: 1000)
+        let a = try #require(row.places[.cat(cats[0])])
+        let b = try #require(row.places[.cat(cats[1])])
+        #expect(row.emphasis(at: 0).isEmpty)
+        #expect(row.emphasis(at: a / 2) == [cats[0]: 0.5])
+        #expect(row.emphasis(at: a) == [cats[0]: 1])
+        #expect(row.emphasis(at: (a + b) / 2) == [cats[0]: 0.5, cats[1]: 0.5])
+        var previous: CGFloat = 0
+        for step in 1...96 {
+            let weights = row.emphasis(at: a + (b - a) * CGFloat(step) / 96)
+            let next = weights[cats[1], default: 0]
+            #expect(next > previous && next - previous < 0.02)
+            #expect(abs(weights[cats[0], default: 0] + next - 1) < 0.0001)
+            previous = next
+        }
+        #expect(row.emphasis(at: b) == [cats[1]: 1])
+        let last = try #require(row.places[.cat(cats[3])])
+        #expect(row.emphasis(at: last + b - a).isEmpty)
+        let narrow = CatRow.spread(cats, toRight: toRight, room: 280)
+        for id in cats {
+            let x = try #require(narrow.places[.cat(id)])
+            #expect(narrow.emphasis(at: x) == [id: 1])
+        }
+        #expect(CatRow.stacked(cats, toRight: toRight).emphasis(at: a).isEmpty)
+        let open = CatRow.open(cats, using: cats[1], extras: [.newcomer, .box], onLeft: !toRight, width: 1600)
+        for member in [CatRow.Member.newcomer, .box] {
+            #expect(open.emphasis(at: try #require(open.places[member])).isEmpty)
+        }
+    }
+
     /// The pointer has the cat in use beside it, and the others come on the side that has room for all of them.
     @Test func theCatsComeOnTheSideWithRoom() {
         let screen = CGRect(x: 0, y: 0, width: 1400, height: 900)

@@ -78,6 +78,7 @@ extension ShelfController {
     /// Puts the other cats where they belong beside the one in use.
     func placeCompany(_ openRow: CatRow? = nil) {
         guard let pocketPanel else { return }
+        resetMagnification()
         pocketPanel.pocket.hidesOnRight = isCompanyOnLeft
         let middle = pocketPanel.frame.midX
         switch company {
@@ -260,6 +261,36 @@ extension ShelfController {
 
     // MARK: Sorting (F35)
 
+    /// Follow the pointer across the gaps, where AppKit has no drop target to notify.
+    func followDrag(at point: CGPoint?) {
+        followsDrag = point != nil
+        magnifyCats(at: point)
+    }
+
+    func resetMagnification() {
+        endMagnification = nil
+        guard let pocketPanel else { return }
+        rowPanel?.row.magnify(nil, beside: pocketPanel.pocket, animated: false)
+    }
+
+    private func magnifyCats(at point: CGPoint?) {
+        endMagnification = nil
+        guard company != .none, !row.isStacked, let pocketPanel, let rowPanel, isVisible else { return }
+        if motion.reducesMotion() { return resetMagnification() }
+        let frame = pocketPanel.frame
+        var weights: [UUID: CGFloat]?
+        if let point {
+            // Ease back to the ordinary sizes when crossing the top or bottom of the row.
+            let edge = min(point.y - frame.minY, frame.maxY - point.y)
+            let x = point.x - frame.midX
+            if edge > 0, x > row.left - Self.nearness, x < row.right + Self.nearness {
+                let nearby = row.emphasis(at: x)
+                weights = edge < 18 ? nearby.mapValues { $0 * edge / 18 } : nearby
+            }
+        }
+        rowPanel.row.magnify(weights, beside: pocketPanel.pocket, animated: point == nil)
+    }
+
     /// For a drag that has come over one of the cats. They change places only when AppKit is done with telling so.
     private func spreadLater() {
         DispatchQueue.main.async { [weak self] in self?.spreadCompany() }
@@ -268,6 +299,17 @@ extension ShelfController {
     /// What can be dropped on a cat: things from other apps, and items of the other cats (F37). Both sizes and the open
     /// shelf take them alike. A small cat needs no shelf for that.
     private func accept(on target: DropTargetView, for cat: Cat) {
+        if target is PocketView {
+            target.onDragLocation = { [weak self] point in
+                guard let self, !followsDrag else { return }
+                if let point {
+                    magnifyCats(at: point)
+                } else {
+                    // AppKit sends an exit before the next cat gets its entrance, even across a very short gap.
+                    endMagnification = clock.after(0.1) { [weak self] in self?.magnifyCats(at: nil) }
+                }
+            }
+        }
         target.onDrop = { [weak self, weak cat] board in cat.map { self?.receive(board, on: $0) == true } ?? false }
         target.acceptsItems = { [weak self, weak cat] ids in cat.map { self?.workspaces.canMove(ids, to: $0) == true } ?? false }
         target.onItems = { [weak self, weak cat] items in cat.map { self?.move(items, to: $0) == true } ?? false }

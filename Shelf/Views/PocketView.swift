@@ -79,19 +79,22 @@ final class PocketView: DropTargetView {
     init(coat: Coat = .kuro, isSmall: Bool = false) {
         self.isSmall = isSmall
         scale = isSmall ? Self.smallScale : 1
-        center = isSmall ? CGPoint(x: 44, y: 45.5) : CGPoint(x: 74, y: 78)
-        face = CatFaceView(coat: coat, scale: scale, bellScale: isSmall ? 0.72 : 1)
         let size = isSmall ? Self.smallSize : Self.size
-        super.init(frame: NSRect(origin: .zero, size: size))
+        // AppKit uses this rectangle for drops. Leave room above for the papers, but never widen it into the next cat.
+        let margin = (Self.size.height - size.height) / 2
+        center = CGPoint(x: size.width / 2, y: margin + (isSmall ? 45.5 : 78))
+        face = CatFaceView(coat: coat, scale: scale, bellScale: isSmall ? 0.72 : 1)
+        super.init(frame: NSRect(x: 0, y: 0, width: size.width, height: Self.size.height))
         wantsLayer = true
         // The window gets lower when the shelf opens. The cat stays where it is.
         if !isSmall { autoresizingMask = [.width, .height] }
-        papers.frame = NSRect(x: 0, y: center.y + 6 * scale, width: size.width, height: size.height - center.y - 6 * scale)
+        let paperLine = center.y + 6 * scale
+        papers.frame = NSRect(x: 0, y: paperLine, width: size.width, height: margin + size.height - paperLine)
         papers.onClick = { [weak self] _ in self?.onPress?() }
         papers.setAccessibilityElement(true)
         papers.setAccessibilityRole(.button)
         addSubview(papers)
-        face.frame = NSRect(x: 0, y: 0, width: size.width, height: isSmall ? size.height : Self.openHeight)
+        face.frame = isSmall ? bounds : NSRect(x: 0, y: 0, width: size.width, height: Self.openHeight)
         face.center = center
         face.onPress = { [weak self] in self?.onPress?() }
         addSubview(face)
@@ -106,8 +109,8 @@ final class PocketView: DropTargetView {
             part.translatesAutoresizingMaskIntoConstraints = false
             addSubview(part)
             NSLayoutConstraint.activate([
-                part.centerXAnchor.constraint(equalTo: leadingAnchor, constant: center.x),
-                part.centerYAnchor.constraint(equalTo: bottomAnchor, constant: isSmall ? -13 : -22),
+                part.centerXAnchor.constraint(equalTo: centerXAnchor),
+                part.centerYAnchor.constraint(equalTo: bottomAnchor, constant: isSmall ? -margin - 13 : -22),
                 part.widthAnchor.constraint(lessThanOrEqualToConstant: size.width),
             ])
         }
@@ -254,6 +257,20 @@ final class PocketView: DropTargetView {
     }
 
     // MARK: Motion
+
+    private(set) var magnification: CGFloat = 1
+
+    /// Zoom around the chin. AppKit draws and hit-tests the face and its papers in the same coordinates.
+    func magnify(by factor: CGFloat, width: CGFloat, animated: Bool) {
+        guard factor != magnification || width != frame.width else { return }
+        let previous = magnification
+        magnification = factor
+        if width != frame.width { frame = frame.insetBy(dx: (frame.width - width) / 2, dy: 0) }
+        bounds = CGRect(x: center.x - width / (2 * factor), y: floor * (1 - 1 / factor),
+                        width: width / factor, height: frame.height / factor)
+        face.needsDisplay = true
+        if animated { glide(from: 0, size: previous / factor, around: CGPoint(x: width / 2, y: floor)) }
+    }
 
     func draw(openness: CGFloat) {
         let scale = 0.2 + 0.8 * openness

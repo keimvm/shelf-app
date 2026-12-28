@@ -72,6 +72,10 @@ final class ShelfController {
     }
     var company = Company.none
     var row = CatRow()
+    /// The drag monitor or our own drag source reports positions even in the gaps between cats.
+    var followsDrag = false
+    /// Give the next cat time to see the same drag when only the drop targets report it.
+    var endMagnification: DispatchWorkItem? { willSet { endMagnification?.cancel() } }
     /// Only the current drag has called for the shelf, by a shake. It goes away with that drag unless it gets something.
     var isForDrag = false
     /// The same, until someone uses the shelf. Any cat can get a drop after the drag ends.
@@ -99,6 +103,7 @@ final class ShelfController {
         workspaces = WorkspaceController(storage: storage, store: store, clock: clock)
         workspaces.onSaveFailure = { [weak self] in self?.showSaveProblem() }
         dragSession.onTakeOut = { [weak self] in self?.spreadCompany() }
+        dragSession.onDragLocation = { [weak self] in self?.followDrag(at: $0) }
         cats.forEach(connect)
         CardCover.Store.shared.heldItems = { [weak self] in self?.cats.flatMap(\.heldItems) ?? [] }
         NotificationCenter.default.addObserver(
@@ -270,6 +275,8 @@ final class ShelfController {
 
     func resetDrag() {
         isForDrag = false
+        followsDrag = false
+        resetMagnification()
         viewController?.resetDrag()
         resetCompanyDrag()
     }
@@ -411,6 +418,7 @@ final class ShelfController {
             showSaveProblem()
         }
         guard let panel, let pocketPanel else { return }
+        resetMagnification()
         delayedHide = nil
         delivery = nil
         let wasOpen = isOpen

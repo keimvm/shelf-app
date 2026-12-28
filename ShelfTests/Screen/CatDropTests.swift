@@ -5,6 +5,96 @@ import Testing
 /// What other apps give to a cat, with its shelf open or not (F35).
 @MainActor
 final class CatDropTests: CatsFixture {
+    @Test func crowdedCatsKeepSeparateDropTargets() throws {
+        let cats = try ["広報", "イラスト", "写真"].map(makeCat)
+        controller.use(hand)
+        let area = CGRect(x: point.x - 58, y: point.y - 300, width: 390, height: 600)
+        controller.screens = { [ScreenArea(frame: area, visibleFrame: area)] }
+        controller.show(near: point)
+        controller.spreadCompany()
+        controller.motion.reducesMotion = { false }
+        defer { controller.motion.reducesMotion = { true } }
+        let a = controller.small(of: cats[0]), b = controller.small(of: cats[1])
+        let before = [a.frame, b.frame]
+        try #require(a.frame.intersects(b.frame))
+        let center = try middle(of: a)
+        let place = CGPoint(x: center.x + 17, y: center.y)
+        controller.followDrag(at: place)
+        #expect(!a.frame.intersects(b.frame))
+        #expect(try middle(of: a) == center)
+        #expect(a.magnification > b.magnification && a.layer!.zPosition > b.layer!.zPosition)
+        #expect(controller.target(at: place) === a)
+        controller.followDrag(at: nil)
+        #expect([a.frame, b.frame] == before)
+        #expect(a.layer!.zPosition == 0 && b.layer!.zPosition == 0)
+    }
+
+    /// AppKit can report the release before the drop. The top of the paper is above the original picture.
+    @Test func theMagnifiedPaperCanReceiveADrop() throws {
+        let cat = try makeCat("イラスト")
+        controller.use(hand)
+        controller.showForDrag(near: point)
+        controller.motion.reducesMotion = { false }
+        defer { controller.motion.reducesMotion = { true } }
+        let small = controller.small(of: cat)
+        let panel = try #require(controller.pocketPanel)
+        let top = CGPoint(x: try middle(of: small).x, y: panel.frame.minY + 130)
+        #expect(row.view(at: top) == nil)
+        controller.followDrag(at: top)
+        let window = try #require(small.window)
+        let location = window.convertPoint(fromScreen: top)
+        #expect(small.bounds.contains(small.convert(location, from: nil)))
+        #expect(row.view(at: top) === small.papers && controller.target(at: top) === small)
+        clipboard.board.clearContents()
+        try #require(clipboard.board.setString("追加", forType: .string))
+        let drag = TestDrag(clipboard.board, at: location)
+        try #require(small.draggingEntered(drag) == .copy)
+        controller.dragEnded(at: top)
+        controller.followDrag(at: nil)
+        #expect(drag.pasteboardUses == 0 && controller.isVisible)
+        #expect(small.performDragOperation(drag))
+        #expect(try cat.shelf.items.last?.generatedFile?.readText() == "追加")
+        #expect(controller.current === hand && hand.shelf.items.isEmpty)
+    }
+
+    /// With shake detection off, only the destination knows the position of an incoming file.
+    @Test(arguments: [false, true])
+    func aCatTracksTheDragUntilItLeavesOrDrops(reduced: Bool) throws {
+        let cat = try #require(controller.register())
+        controller.use(hand)
+        controller.show(near: point)
+        controller.spreadCompany()
+        controller.motion.reducesMotion = { reduced }
+        defer { controller.motion.reducesMotion = { true } }
+        let small = controller.small(of: cat)
+        let (target, drag) = try enter("受け取り", on: cat)
+        let scale = small.magnification
+        #expect(target.face.isTargeted && (scale > 1) == !reduced)
+        #expect((pocket.magnification < 1) == !reduced)
+        let edge = TestDrag(clipboard.board, at: drag.draggingLocation.applying(.init(translationX: -24, y: 0)))
+        #expect(target.draggingUpdated(edge) == .copy)
+        let smaller = small.magnification
+        #expect(reduced ? smaller == 1 : smaller > 1 && smaller < scale)
+        target.draggingExited(edge)
+        #expect(!target.face.isTargeted)
+        time.advance(by: 0.05)
+        #expect(small.magnification == smaller)
+        #expect(target.draggingEntered(drag) == .copy)
+        time.advance(by: 0.2)
+        #expect(target.face.isTargeted && small.magnification == scale)
+        target.draggingExited(drag)
+        time.advance(by: 0.2)
+        #expect(!target.face.isTargeted && small.magnification == 1 && pocket.magnification == 1)
+        #expect(drag.pasteboardUses == 0 && edge.pasteboardUses == 0)
+
+        #expect(target.draggingEntered(drag) == .copy)
+        #expect(target.performDragOperation(drag))
+        time.advance(by: 0.2)
+        #expect(small.magnification == 1 && pocket.magnification == 1)
+        #expect(try cat.shelf.items.first?.generatedFile?.readText() == "受け取り")
+        #expect(controller.current === hand && hand.shelf.items.isEmpty && !controller.isOpen)
+    }
+
     @Test func aDropGoesToTheCatUnderIt() throws {
         let cats = try ["会社案内", "見積"].map(makeCat)
         controller.use(cats[1])
