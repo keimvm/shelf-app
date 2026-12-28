@@ -74,7 +74,7 @@ final class Gallery: NSObject, NSApplicationDelegate {
         for isDark in [false, true] {
             for options in options {
                 for background in Background.allCases {
-                    for state in [ShelfState.several, .preview, .zipping, .failedTransfer, .copied, .undo] {
+                    for state in [ShelfState.single, .several, .preview, .pdf, .zipped, .zipping, .failedTransfer, .copied, .undo] {
                         try await save(Shot(state: state, isDark: isDark, options: options, background: background))
                     }
                     for company in Company.allCases {

@@ -72,8 +72,8 @@ enum Panel {
         let ids = indices.map { shelf.items[$0].id }
         func check(_ name: String) -> (body: String, reads: [ino_t]) {
             reads.removeAll()
-            let preview = shelf.markdown(for: ids)
-            precondition(preview.ids == ids && preview.omissions.isEmpty)
+            let preview = try! TextProduct.make(shelf.refreshedInOrder(ids))
+            precondition(preview.count == ids.count && preview.omitted.isEmpty)
             let expected = indices.map { index in
                 var info = stat()
                 precondition(lstat(shelf.items[index].url.path, &info) == 0)
@@ -82,7 +82,7 @@ enum Panel {
             let outside = reads.filter { !expected.contains($0) }
             print("items=\(shelf.items.count) selected=\(ids.count) reads=\(reads.count) outside=\(outside.count) name=\(name)")
             precondition(Set(expected).count == ids.count && reads == expected)
-            let body = preview.body
+            let body = preview.body(.markdown)
             guard let q = body.range(of: quote), let s = body.range(of: source),
                   let f = body.range(of: name), let c = body.range(of: code) else {
                 fatalError("Missing material")
@@ -133,8 +133,11 @@ enum Panel {
             precondition(view.window?.isKeyWindow == false)
         }
         precondition(panel.selectedIDs == ids && reads.isEmpty, "Selecting should not read the files")
-        let generate = descendants(view).compactMap { $0 as? NSButton }.first { $0.title == "Markdown にまとめる" }!
+        let generate = descendants(view).compactMap { $0 as? NSButton }.first { $0.title == "テキストにする" }!
         generate.performClick(nil)
+        let limit = Date(timeIntervalSinceNow: 5)
+        while panel.cat.workbench.task != nil && Date() < limit { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+        descendants(view).compactMap { $0 as? NSButton }.first { $0.title == "Markdown" }!.performClick(nil)
         let preview = descendants(view).compactMap { $0 as? NSTextView }.first!
         precondition(preview.string.utf8.elementsEqual(expected.body.utf8) && reads == expected.reads)
         print("PASS selection reads=0, preview reads=\(reads.count) in selection order")

@@ -133,7 +133,7 @@ extension ShelfViewController {
             quickLookPanel.close()
         } else if cover != nil {
             cover = nil
-        } else if tools.button(for: .cancel) != nil {
+        } else if selection?.body.canGoBack == true {
             perform(.cancel)
         } else {
             onFold?()

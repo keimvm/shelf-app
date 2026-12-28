@@ -38,7 +38,7 @@ final class AppTermination {
                 let alert = confirmation(for: workspaces, saved: saved, updating: updating)
                 guard present(alert) == .alertSecondButtonReturn else { return .terminateCancel }
             }
-            for cat in workspaces.cats { cat.workbench.cancelZIPCreation() }
+            for cat in workspaces.cats { cat.workbench.cancelMaking() }
         }
         return waitForTransfers()
     }

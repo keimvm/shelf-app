@@ -24,5 +24,5 @@ extension ShelfViewController {
         set { cat.workbench.makeArchive = newValue }
     }
 
-    var zipTask: Task<Void, Never>? { cat.workbench.zipTask }
+    var zipTask: Task<Void, Never>? { cat.workbench.task }
 }

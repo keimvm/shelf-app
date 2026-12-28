@@ -112,7 +112,7 @@ enum Driver {
 
     static func openTools() {
         product.ask("selectAll")
-        product.ask("press", ["title": "Markdown にまとめる"])
+        product.ask("press", ["title": "テキストにする"])
     }
 
     /// Moves the pointer to the edges, where a real mouse stops, and shows the shelf there.

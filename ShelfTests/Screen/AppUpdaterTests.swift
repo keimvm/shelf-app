@@ -84,14 +84,14 @@ final class AppUpdaterTests: AppFixture {
             hand.shelf.append([.generated(try files.storage.write(Data(name.utf8), named: name), .text)])
         }
         hand.workbench.toggleAll()
-        hand.workbench.makeZIP()
-        let task = try #require(hand.workbench.zipTask)
+        hand.workbench.make(.zip)
+        let task = try #require(hand.workbench.task)
         try #require(termination.requestRestart())
         #expect(termination.requestQuit(with: controller) { _ in .alertFirstButtonReturn } == .terminateCancel)
-        #expect(!task.isCancelled && hand.workbench.zipTask == task)
+        #expect(!task.isCancelled && hand.workbench.task == task)
         try #require(termination.requestRestart())
         #expect(termination.requestQuit(with: controller) { _ in .alertSecondButtonReturn } == .terminateNow)
-        #expect(task.isCancelled && hand.workbench.zipTask == nil)
+        #expect(task.isCancelled && hand.workbench.task == nil)
         await task.value
         #expect(hand.workbench.selection?.body.result == nil)
     }

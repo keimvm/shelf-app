@@ -12,16 +12,16 @@ final class TextCopyTests: ShelfViewFixture {
     private var pasteboard: NSPasteboard { clipboard.board }
     private var preview: NSTextView? { controller.textPreview }
 
-    @Test func onlyExplicitCopyWritesTheEntirePreviewAndKeepsTheSelection() throws {
+    @Test func onlyExplicitCopyWritesTheEntirePreviewAndKeepsTheSelection() async throws {
         let body = "見出し\r\n" + String(repeating: "☕️\tテキスト\n", count: 60)
         let file = try addText(body)
         let count = pasteboard.changeCount
-        #expect(controller.toolsHeight == 0)
-        #expect(controller.button("本文を確認") == nil)
+        #expect(controller.toolsHeight > 0)
+        #expect(controller.button("テキストにする")?.isEnabled == false)
         try controller.cell(0).onSelect?(file.id, false)
         #expect(preview == nil)
         #expect(controller.button("コピー") == nil)
-        try controller.press("本文を確認")
+        try await controller.showText()
         let textView = try #require(preview)
         let scroll = try #require(textView.enclosingScrollView)
         #expect(!textView.isEditable && !textView.isSelectable)
@@ -33,7 +33,7 @@ final class TextCopyTests: ShelfViewFixture {
         #expect(preview == nil)
         #expect(controller.selectedIDs == [file.id])
         #expect(pasteboard.changeCount == count)
-        try controller.press("本文を確認")
+        try await controller.showText()
         controller.reload()
         try controller.press("コピー")
         #expect(pasteboard.data(forType: .string) == Data(body.utf8))
@@ -43,11 +43,11 @@ final class TextCopyTests: ShelfViewFixture {
         #expect(try file.readText().utf8.elementsEqual(body.utf8))
     }
 
-    @Test func changingColumnsKeepsTheReadingPosition() throws {
+    @Test func changingColumnsKeepsTheReadingPosition() async throws {
         let body = (1...80).map { "行 \($0)" }.joined(separator: "\n")
         let file = try addText(body)
         try controller.cell(0).onSelect?(file.id, false)
-        try controller.press("本文を確認")
+        try await controller.showText()
         let text = try #require(preview)
         text.scroll(NSPoint(x: 0, y: 350))
         let offset = text.visibleRect.minY
@@ -60,23 +60,23 @@ final class TextCopyTests: ShelfViewFixture {
         }
     }
 
-    @Test func copyPreservesALeadingByteOrderMark() throws {
+    @Test func copyPreservesALeadingByteOrderMark() async throws {
         let body = "\u{FEFF}本文\n"
         let file = try addText(body)
         try controller.cell(0).onSelect?(file.id, false)
-        try controller.press("本文を確認")
+        try await controller.showText()
         #expect(preview?.string == body)
         try controller.press("コピー")
         // On macOS 27.3, NSPasteboard.string(forType:) consumes a leading UTF-8 BOM.
         #expect(pasteboard.data(forType: .string) == Data(body.utf8))
     }
 
-    @Test func changingOrClearingTheSelectionDiscardsThePreview() throws {
+    @Test func changingOrClearingTheSelectionDiscardsThePreview() async throws {
         let first = try addText("first")
         let second = try addText("second")
         try controller.cell(0).onSelect?(first.id, false)
-        let oldPreview = try #require(controller.button("本文を確認"))
-        try controller.press("本文を確認")
+        let oldPreview = try #require(controller.button("テキストにする"))
+        try await controller.showText()
         let stale = try #require(controller.button("コピー"))
         let oldCancel = try #require(controller.button("キャンセル"))
         let oldClear = try #require(controller.button("選択解除"))
@@ -84,7 +84,7 @@ final class TextCopyTests: ShelfViewFixture {
         oldPreview.performClick(nil)
         #expect(preview == nil)
         #expect(controller.button("コピー") == nil)
-        try controller.press("本文を確認")
+        try await controller.showText()
         #expect(preview?.string == "second")
         stale.performClick(nil)
         oldCancel.performClick(nil)
@@ -92,31 +92,29 @@ final class TextCopyTests: ShelfViewFixture {
         #expect(preview?.string == "second")
         #expect(pasteboard.string(forType: .string) == "keep")
         try controller.press("選択解除")
-        #expect(controller.toolsHeight == 0)
+        #expect(controller.toolsHeight > 0)
         #expect(controller.selectedIDs.isEmpty)
         #expect(preview == nil)
         #expect(shelf.items.count == 2)
         #expect(pasteboard.string(forType: .string) == "keep")
     }
 
-    @Test func aTextExtensionDoesNotMakeOtherKindsPreviewable() throws {
-        for kind in [ShelfItem.Kind.promise, .webURL] {
-            let file = try files.storage.write(Data("value".utf8), named: "other.txt")
-            shelf.append([.generated(file, kind)])
-        }
-        let url = try files.storage.write(Data("reference".utf8), named: "original.txt").url
-        shelf.append([.file(FileReference(url: url))])
-        for (index, item) in shelf.items.enumerated() {
-            try controller.cell(index).onSelect?(item.id, false)
-            #expect(controller.button("本文を確認") == nil)
+    @Test func filesAndPromisesAreReadAsTextButOnlyNotesOfferHTML() async throws {
+        let promise = try files.storage.write(Data("value".utf8), named: "other.txt")
+        shelf.append([.generated(promise, .promise)])
+        try addFile("note.txt", contents: "reference")
+        for (index, expected) in ["value", "reference"].enumerated() {
+            controller.pickOnly(shelf.items[index].id)
+            try await controller.showText()
+            #expect(preview?.string == expected)
             #expect(controller.button("HTML ファイルにする") == nil)
-            #expect(controller.button("選択解除") != nil)
         }
     }
 
     @Test func htmlDisappearsWhenTheTextBecomesUnavailable() async throws {
         let file = try addText("page")
         try select(0)
+        try await controller.showText()
         let make = try #require(controller.button("HTML ファイルにする"))
         try controller.press("HTML ファイルにする")
         #expect(messages.contains("index.html"))
@@ -130,6 +128,7 @@ final class TextCopyTests: ShelfViewFixture {
         try await shelf.refreshFilesAndWait()
         make.performClick(nil)
         #expect(controller.htmlOrigin == nil)
+        try await controller.showText()
         #expect(controller.button("HTML ファイルにする") != nil)
     }
 
@@ -137,39 +136,39 @@ final class TextCopyTests: ShelfViewFixture {
         let file = try addText("戻ってきたテキスト")
         let moved = files.storage.root.appendingPathComponent("moved.txt")
         try controller.cell(0).onSelect?(file.id, false)
-        #expect(controller.button("本文を確認") != nil)
+        #expect(controller.button("テキストにする")?.isEnabled == true)
         try FileManager.default.moveItem(at: file.url, to: moved)
         try await shelf.refreshFilesAndWait()
-        #expect(controller.button("本文を確認") == nil)
+        #expect(controller.button("テキストにする")?.isEnabled == false)
         #expect(controller.selectedIDs == [file.id])
         try controller.press("選択解除")
         try controller.cell(0).onSelect?(file.id, false)
-        #expect(controller.button("本文を確認") == nil)
+        #expect(controller.button("テキストにする")?.isEnabled == false)
         try FileManager.default.moveItem(at: moved, to: file.url)
         try await shelf.refreshFilesAndWait()
-        try controller.press("本文を確認")
+        try await controller.showText()
         #expect(preview?.string == "戻ってきたテキスト")
         try FileManager.default.moveItem(at: file.url, to: moved)
         try await shelf.refreshFilesAndWait()
         #expect(preview == nil)
         #expect(controller.button("コピー") == nil)
-        #expect(controller.button("本文を確認") == nil)
+        #expect(controller.button("テキストにする")?.isEnabled == false)
         #expect(pasteboard.string(forType: .string) == "keep")
         try FileManager.default.moveItem(at: moved, to: file.url)
         try await shelf.refreshFilesAndWait()
-        #expect(controller.button("本文を確認") != nil)
+        #expect(controller.button("テキストにする")?.isEnabled == true)
         #expect(controller.button("コピー") == nil)
         #expect(controller.selectedIDs == [file.id])
     }
 
-    @Test(arguments: ["本文を確認", "HTML ファイルにする", "コピー", "Markdown をコピー"])
-    func aSelectionMadeDuringTheRefreshKeepsItsOwnState(action: String) throws {
+    @Test(arguments: ["テキストにする", "HTML ファイルにする", "コピー", "Markdown をコピー"])
+    func aSelectionMadeDuringTheRefreshKeepsItsOwnState(action: String) async throws {
         let (first, second, third) = (try addText("first"), try addText("second"), try addText("third"))
         try controller.cell(0).onSelect?(first.id, false)
-        if action == "コピー" { try controller.press("本文を確認") }
+        if action == "コピー" || action == "HTML ファイルにする" { try await controller.showText() }
         if action == "Markdown をコピー" {
             try controller.cell(1).onSelect?(second.id, true)
-            try controller.press("Markdown にまとめる")
+            try await controller.showText(.markdown)
         }
         try FileManager.default.removeItem(at: first.url)
         let reload = shelf.onChange
@@ -183,40 +182,41 @@ final class TextCopyTests: ShelfViewFixture {
         #expect(preview == nil)
         #expect(controller.htmlOrigin == nil)
         #expect(!messages.contains("項目が変わりました。再度確認してください"))
-        #expect(controller.button("本文を確認") != nil)
+        #expect(controller.button("テキストにする")?.isEnabled == true)
         #expect(pasteboard.string(forType: .string) == "keep")
     }
 
-    @Test(arguments: ["本文を確認", "コピー", "HTML ファイルにする"])
-    func replacementAtTheSamePathFailsBeforeReadingText(action: String) throws {
+    @Test(arguments: ["テキストにする", "コピー", "HTML ファイルにする"])
+    func replacementAtTheSamePathFailsBeforeReadingText(action: String) async throws {
         let old = try addText("first")
         try controller.cell(0).onSelect?(old.id, false)
-        if action == "コピー" { try controller.press("本文を確認") }
+        if action == "コピー" || action == "HTML ファイルにする" { try await controller.showText() }
         try FileManager.default.moveItem(at: old.url, to: files.storage.root.appendingPathComponent("moved.txt"))
         let replacement = try files.storage.write(Data("first".utf8), named: "Note.txt")
         try #require(replacement.url == old.url)
         #expect(throws: (any Error).self) { try old.readText() }
         try controller.press(action)
+        await cat.workbench.task?.value
         #expect(controller.selectedIDs == [old.id])
         #expect(shelf.items.map(\.isAvailable) == [false])
-        #expect(messages.contains("本文を読み込めません"))
+        #expect(controller.button("テキストにする")?.isEnabled == false)
         #expect(preview == nil)
         #expect(controller.htmlOrigin == nil)
         #expect(controller.button("コピー") == nil)
         #expect(pasteboard.string(forType: .string) == "keep")
     }
 
-    @Test func invalidUTF8AndChangesToTheSameFileRequireANewPreview() throws {
+    @Test func invalidUTF8AndChangesToTheSameFileRequireANewPreview() async throws {
         let file = try files.storage.write(Data([0xFF]), named: "bad.txt")
         shelf.append([.generated(file, .text)])
         try controller.cell(0).onSelect?(file.id, false)
-        #expect(!messages.contains("本文を読み込めません"))
-        try controller.press("本文を確認")
+        #expect(!messages.contains("UTF-8 のテキストとして読めません"))
+        try await controller.showText()
         #expect(preview == nil)
         #expect(controller.button("コピー") == nil)
-        #expect(messages.contains("本文を読み込めません"))
+        #expect(messages.contains("UTF-8 のテキストとして読めません"))
         try Data("é".utf8).write(to: file.url)
-        try controller.press("本文を確認")
+        try await controller.showText()
         #expect(preview?.string == "é")
         let changed = "e\u{301}"
         try Data(changed.utf8).write(to: file.url)
@@ -224,32 +224,27 @@ final class TextCopyTests: ShelfViewFixture {
         try controller.press("コピー")
         #expect(preview == nil)
         #expect(pasteboard.string(forType: .string) == "keep")
-        try controller.press("本文を確認")
+        try await controller.showText()
         try controller.press("コピー")
         #expect(pasteboard.string(forType: .string)?.utf8.elementsEqual(changed.utf8) == true)
     }
 
     // MARK: Markdown
 
-    @Test func hidingMarkdownKeepsThePreviewAndDoesNotSuggestTheSelectionIsUnsupported() throws {
+    @Test func changingFormatLeavesSelectionAndPendingClipboardAlone() async throws {
         try addText("first")
         try addText("second")
         try select(1, 0)
         let order = controller.selectedIDs
-        try controller.press("Markdown にまとめる")
-        let text = try #require(preview)
-        controller.toolSettings.setVisible(false, tool: .markdown, for: .multiple)
-        #expect(preview === text)
-        try controller.press("コピー")
-        #expect(pasteboard.string(forType: .string) == text.string)
+        try await controller.showText(.markdown)
+        #expect(preview?.string.contains("引用") == true)
+        try controller.press("本文のみ")
+        #expect(preview?.string == "second\n\nfirst")
         #expect(controller.selectedIDs == order)
-        #expect(controller.button("Markdown にまとめる") == nil)
-        #expect(!messages.contains { $0.contains("対象は") })
-        controller.toolSettings.reset(.multiple)
-        #expect(controller.button("Markdown にまとめる") != nil)
+        #expect(pasteboard.string(forType: .string) == "keep")
     }
 
-    @Test func markdownFollowsTheOrderPickedAnewAndCopiesExactlyThePreview() throws {
+    @Test func markdownFollowsTheOrderPickedAnewAndCopiesExactlyThePreview() async throws {
         let html = try files.storage.write(Data("<p>例</p>".utf8), named: "Report.HTM")
         let plist = try PropertyListSerialization.data(fromPropertyList: ["URL": "https://example.org/"], format: .xml, options: 0)
         let link = try files.storage.write(plist, named: "Source.webloc")
@@ -260,15 +255,15 @@ final class TextCopyTests: ShelfViewFixture {
         let count = pasteboard.changeCount
         try select(1, 2, 0)
         #expect(preview == nil)
-        #expect(controller.button("本文を確認") == nil)
+        #expect(controller.button("テキストにする")?.isEnabled == true)
         #expect(controller.button("HTML ファイルにする") == nil)
-        try controller.press("Markdown にまとめる")
+        try await controller.showText(.markdown)
         let stale = try #require(controller.button("コピー"))
         try select(1, 1, 0, 0)
         #expect(preview == nil)
         let order = [note.id, link.id, before[0].id]
         #expect(controller.selectedIDs == order)
-        try controller.press("Markdown にまとめる")
+        try await controller.showText(.markdown)
         #expect(messages.contains("1. Note.txt"))
         #expect(messages.contains("2. Source.webloc"))
         #expect(messages.contains("3. Report.HTM"))
@@ -277,13 +272,13 @@ final class TextCopyTests: ShelfViewFixture {
         #expect(text.string.utf8.elementsEqual(expected.utf8))
         #expect(!text.isEditable && !text.isSelectable)
         #expect(text.frame.height > (text.enclosingScrollView?.contentSize.height ?? .infinity))
-        #expect(messages.contains("3件選択・3件コピー可"))
+        #expect(messages.contains("3件を1つのテキストにしました"))
         stale.performClick(nil)
         try controller.press("キャンセル")
         #expect(preview == nil)
         #expect(controller.selectedIDs == order)
         #expect(pasteboard.changeCount == count)
-        try controller.press("Markdown にまとめる")
+        try await controller.showText(.markdown)
         try controller.press("コピー")
         #expect(pasteboard.data(forType: .string) == Data(expected.utf8))
         #expect(preview == nil)
@@ -292,35 +287,30 @@ final class TextCopyTests: ShelfViewFixture {
         #expect(try Data(contentsOf: html.url) == Data("<p>例</p>".utf8))
     }
 
-    @Test func partialCopyListsEveryOmissionAndRequiresItsOwnConfirmation() throws {
-        let other = try files.storage.write(Data("secret".utf8), named: "other.txt")
-        let promise = try files.storage.write(Data("promised".utf8), named: "promised.html")
+    @Test func partialCopyListsEveryOmissionAndRequiresItsOwnConfirmation() async throws {
+        let other = try files.storage.write(Data("secret".utf8), named: "other.bin")
+        let promise = try files.storage.write(Data("promised".utf8), named: "promised.bin")
         let badLink = try files.storage.write(Data(), named: "bad.webloc")
         shelf.append([.file(FileReference(url: other.url)), .generated(promise, .promise), .generated(badLink, .webURL)])
         try select(0, 1)
-        #expect(controller.button("Markdown にまとめる") == nil)
-        #expect(controller.button("ZIP にまとめる") != nil)
-        #expect(!messages.contains { $0.contains("対象は") })
-        controller.toolSettings.setVisible(false, tool: .zip, for: .multiple)
-        #expect(messages.contains { $0.contains("対象は") })
-        controller.toolSettings.reset(.multiple)
+        #expect(controller.button("テキストにする")?.isEnabled == false)
+        #expect(controller.button("ZIP にまとめる")?.isEnabled == true)
         try select(2)
-        try controller.press("Markdown にまとめる")
-        #expect(messages.contains("3件選択・0件コピー可・3件除外"))
+        try await controller.showText()
+        #expect(messages.contains { $0.contains("どれも文字を取り出せませんでした") })
         #expect(messages.contains("除外・不正なURL"))
+        #expect(messages.filter { $0 == "除外・対象外の種類" }.count == 2)
         #expect(preview == nil)
         #expect(controller.button("コピー") == nil)
-        #expect(controller.button("0件のみコピー") == nil)
-        try controller.press("キャンセル")
         let good = try addText("OK")
         try select(3)
         let order = controller.selectedIDs
         #expect(order.last == good.id)
-        try controller.press("Markdown にまとめる")
-        #expect(messages.contains("4件選択・1件コピー可・3件除外"))
+        try await controller.showText(.markdown)
+        #expect(messages.contains("4件中1件をテキストにしました"))
         #expect(messages.filter { $0 == "除外・対象外の種類" }.count == 2)
-        #expect(messages.contains("1. other.txt"))
-        #expect(messages.contains("2. promised.html"))
+        #expect(messages.contains("1. other.bin"))
+        #expect(messages.contains("2. promised.bin"))
         #expect(messages.contains("3. bad.webloc"))
         let expected = "引用\n\n```text\nOK\n```"
         #expect(preview?.string == expected)
@@ -332,57 +322,57 @@ final class TextCopyTests: ShelfViewFixture {
         #expect(shelf.items.map(\.id) == order)
     }
 
-    @Test func changedMarkdownBytesOrOmissionReasonRequireAnotherPreview() throws {
+    @Test func changedMarkdownBytesOrOmissionReasonRequireAnotherPreview() async throws {
         let first = try addText("é")
         let bad = try files.storage.write(Data([0xFF]), named: "bad.txt")
         shelf.append([.generated(bad, .text)])
         let count = pasteboard.changeCount
         try select(0, 1)
         #expect(!messages.contains("除外・不正なテキスト"))
-        try controller.press("Markdown にまとめる")
+        try await controller.showText(.markdown)
         #expect(messages.contains("除外・不正なテキスト"))
         try Data("e\u{301}".utf8).write(to: first.url)
         try controller.press("1件のみコピー")
         #expect(preview == nil)
         #expect(messages.contains { $0.contains("再度確認") })
-        try controller.press("Markdown にまとめる")
+        try await controller.showText(.markdown)
         try FileManager.default.removeItem(at: bad.url)
         try controller.press("1件のみコピー")
         #expect(preview == nil)
         #expect(messages.contains { $0.contains("再度確認") })
         #expect(pasteboard.changeCount == count)
-        try controller.press("Markdown にまとめる")
+        try await controller.showText(.markdown)
         #expect(messages.contains("除外・見つかりません"))
         try controller.press("1件のみコピー")
         #expect(pasteboard.data(forType: .string) == Data("引用\n\n```text\ne\u{301}\n```".utf8))
     }
 
-    @Test func staleMarkdownActionsCannotChangeAnotherSelection() throws {
+    @Test func staleMarkdownActionsCannotChangeAnotherSelection() async throws {
         let first = try addText("first")
         let second = try addText("second")
         let third = try addText("third")
         try select(0, 1)
-        let oldButton = try #require(controller.button("Markdown にまとめる"))
-        try controller.press("Markdown にまとめる")
+        let oldButton = try #require(controller.button("テキストにする"))
+        try await controller.showText(.markdown)
         let oldCopy = try #require(controller.button("コピー"))
         try select(2)
         oldButton.performClick(nil)
         #expect(preview == nil)
-        try controller.press("Markdown にまとめる")
+        try await controller.showText(.markdown)
         shelf.remove([second.id])
         #expect(controller.selectedIDs == [first.id, third.id])
         #expect(preview == nil)
-        try controller.press("Markdown にまとめる")
+        try await controller.showText(.markdown)
         oldCopy.performClick(nil)
         #expect(pasteboard.string(forType: .string) == "keep")
         #expect(preview?.string.contains("third") == true)
         try select(1)
         #expect(controller.selectedIDs == [first.id])
         #expect(preview == nil)
-        #expect(controller.button("本文を確認") != nil)
+        #expect(controller.button("テキストにする")?.isEnabled == true)
     }
 
-    @Test func markdownUsesTheLatestHTMLNameAndRechecksItOnCopy() throws {
+    @Test func markdownUsesTheLatestHTMLNameAndRechecksItOnCopy() async throws {
         let note = try addText("note")
         let original = try files.storage.write(Data("HTML".utf8), named: "page.html")
         let reference = FileReference(url: original.url)
@@ -390,7 +380,7 @@ final class TextCopyTests: ShelfViewFixture {
         try select(0, 1)
         let renamed = files.storage.root.appendingPathComponent("updated.html")
         try FileManager.default.moveItem(at: original.url, to: renamed)
-        try controller.press("Markdown にまとめる")
+        try await controller.showText(.markdown)
         #expect(preview?.string.contains("updated.html") == true)
         #expect(messages.contains("2. updated.html"))
         try FileManager.default.moveItem(at: renamed, to: original.url)
@@ -401,7 +391,7 @@ final class TextCopyTests: ShelfViewFixture {
         #expect(pasteboard.string(forType: .string) == "keep")
     }
 
-    @Test func markdownOfAnOriginalThatMovesAgainDuringTheRefreshCanBeCopied() throws {
+    @Test func markdownOfAnOriginalThatMovesAgainDuringTheRefreshCanBeCopied() async throws {
         try addText("note")
         let reference = FileReference(url: try files.makeFile("page.html", contents: "HTML"))
         shelf.append([.file(reference)])
@@ -419,7 +409,7 @@ final class TextCopyTests: ShelfViewFixture {
                 Issue.record(error)
             }
         }
-        try controller.press("Markdown にまとめる")
+        try await controller.showText(.markdown)
         #expect(messages.contains("2. final.html"))
         let body = try #require(preview?.string)
         #expect(body.contains("` final.html `"))
@@ -427,11 +417,11 @@ final class TextCopyTests: ShelfViewFixture {
         #expect(pasteboard.string(forType: .string) == body)
     }
 
-    @Test func selectionChangesDuringCopyRefreshCannotWriteTheOldResult() throws {
+    @Test func selectionChangesDuringCopyRefreshCannotWriteTheOldResult() async throws {
         let first = try addText("first")
         let second = try addText("second")
         try select(0, 1)
-        try controller.press("Markdown にまとめる")
+        try await controller.showText(.markdown)
         let reload = shelf.onChange
         shelf.onChange = { [controller] in
             reload?()
@@ -441,7 +431,7 @@ final class TextCopyTests: ShelfViewFixture {
         try FileManager.default.removeItem(at: second.url)
         try controller.press("コピー")
         #expect(controller.selectedIDs == [first.id])
-        #expect(controller.button("本文を確認") != nil)
+        #expect(controller.button("テキストにする")?.isEnabled == true)
         #expect(pasteboard.string(forType: .string) == "keep")
     }
 }

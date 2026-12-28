@@ -44,6 +44,11 @@ extension ShelfViewController {
             menu.addItem(preview)
         }
         menu.addItem(reveal)
+        if item.original != nil, item.identity?.isDirectory == false {
+            let copy = ActionMenuItem(title: "ファイル名をコピー") { [weak self] in self?.copyName(id) }
+            copy.isEnabled = item.isAvailable
+            menu.addItem(copy)
+        }
         if !cats.isEmpty { menu.addItem(makeMoveItem(for: items.filter(\.isAvailable), to: cats)) }
         menu.addItem(ActionMenuItem(title: "シェルフから外す") { [weak cat] in cat?.remove([id]) })
         menu.addItem(.separator())

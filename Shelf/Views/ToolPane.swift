@@ -6,12 +6,13 @@ final class ToolPane: BackedStack {
     override var isFlipped: Bool { true }
 
     enum Action: Equatable {
-        case tool(ShelfTool), copyPreview, cancel, toggleContents, clearSelection
+        case tool(ShelfForm), format(TextProduct.Format), html, copyPreview, cancel, toggleContents, clearSelection
     }
 
     var onAction: ((Action) -> Void)?
     var onDragResult: ((FileResult, ShelfDragPreview, NSEvent) -> Void)?
     private(set) weak var resultOrigin: ShelfDragOriginView?
+    private(set) weak var pageStrip: PageStrip?
     private weak var selectionList: SelectionList?
     private weak var previewScroll: NSScrollView?
     /// Only the buttons now shown. A press can end after its button was replaced.
@@ -32,7 +33,9 @@ final class ToolPane: BackedStack {
     func keepingScroll(_ change: () -> Void) {
         let list = selectionList?.documentVisibleRect.origin
         let preview = previewScroll?.documentVisibleRect.origin
+        let page = pageStrip?.documentVisibleRect.origin
         change()
+        if let page { pageStrip?.documentView?.scroll(page) }
         if let list { selectionList?.documentView?.scroll(list) }
         if let preview { previewScroll?.documentView?.scroll(preview) }
     }
@@ -59,7 +62,7 @@ final class ToolPane: BackedStack {
     }
 
     @objc private func press(_ sender: NSButton) {
-        guard let action = buttonActions[sender] else { return }
+        guard sender.isEnabled, let action = buttonActions[sender] else { return }
         if case .tool = action { lastTool = action }
         onAction?(action)
     }
@@ -73,141 +76,169 @@ final class ToolPane: BackedStack {
         bind(ShelfButton(title, style: style, target: self, action: #selector(press(_:))), to: action)
     }
 
-    func show(_ selection: ShelfSelection?, settings: ToolSettings, layout: ShelfLayout) {
+    func show(_ selection: ShelfSelection?, hasCards: Bool, layout: ShelfLayout) {
         arrangedSubviews.forEach { $0.removeFromSuperview() }
         buttonActions = [:]
+        pageStrip = nil
         selectionList = nil
         previewScroll = nil
-        edgeInsets.top = selection == nil ? 0 : 16
-        guard let selection else { return }
+        resultOrigin = nil
+        guard hasCards else { return }
 
-        let count = selection.ids.count
-        let summary = settingsLabel("\(count)件選択中", size: layout.narrowTools ? 13 : 14, weight: .semibold)
-        let title = NSStackView.row([summary], spacing: 6)
-        let header = NSStackView.row([title], spacing: 6)
-        let left = NSStackView.column([header], spacing: 6)
-        let right = NSStackView.column([], spacing: 8, alignment: .trailing)
-        header.widthAnchor.constraint(equalTo: left.widthAnchor).isActive = true
-        let spacer = NSView()
-        let actions = NSStackView.row([spacer], spacing: 8)
-        actions.setCustomSpacing(0, after: spacer)
-        func addResult(_ result: FileResult, count: Int = 1) {
-            let origin = fileDragOrigin(for: result, count: count, layout: layout)
-            // With two small cards the result and the return buttons need separate rows.
-            if layout.size.width < 412 {
-                right.addArrangedSubview(origin)
-            } else {
-                actions.addArrangedSubview(origin)
-            }
-        }
-
-        switch selection.body {
-        case .text(let text):
-            right.addRow(preview(of: text, layout: layout))
-            actions.addArrangedSubview(button("キャンセル", .cancel))
-            actions.addArrangedSubview(copyButton("コピー"))
-        case .creatingZIP:
-            summary.stringValue = "\(count)件を ZIP にまとめています…"
-            title.insertArrangedSubview(ProgressMark(), at: 0)
-            actions.addArrangedSubview(button("キャンセル", .cancel))
-        case .zip(let archive, let expanded):
-            if expanded {
-                let entries = archive.names.enumerated().map { index, name in
-                    "\(index + 1). \(name.singleLineFilename)"
-                }
-                left.addRow(preview(of: entries.joined(separator: "\n"), layout: layout))
-            }
-            let contents = button("中身", .toggleContents)
-            contents.isOn = expanded
-            addResult(.zip(archive), count: archive.names.count)
-            actions.addArrangedSubview(contents)
-            actions.addArrangedSubview(button("戻る", style: .quiet, .cancel))
-        case .html(let html):
-            addResult(html)
-            actions.addArrangedSubview(button("戻る", style: .quiet, .cancel))
-        case .markdown(let preview):
-            let omitted = preview.omissions.count
-            let included = count - omitted
-            summary.font = .systemFont(ofSize: 12, weight: .semibold)
-            summary.stringValue = "\(count)件選択・\(included)件コピー可"
-            if omitted > 0 { summary.stringValue += "・\(omitted)件除外" }
-            actions.addArrangedSubview(button("キャンセル", .cancel))
-            if included > 0 {
-                right.addRow(self.preview(of: preview.body, layout: layout))
-                actions.addArrangedSubview(copyButton(included == count ? "コピー" : "\(included)件のみコピー"))
-            }
-        case .idle, .failed:
-            if case .failed(let message, let item) = selection.body {
-                let notice = ShelfNotice(source: "ツールの結果", title: item, names: [item].compactMap { $0 }, message: message)
-                right.addRow(ShelfNoticeRow(notice, width: layout.toolWidth, size: 12))
-            }
-            let visible = selection.input.map { settings.visible(for: $0) } ?? []
-            let candidates = visible.filter { $0 != .markdown || selection.items.contains(where: \.supportsMarkdown) }
-            if candidates.isEmpty {
-                let message: String
-                if count == 1 {
-                    message = selection.items[0].problem?.advice ?? "カードをドラッグして渡せます"
-                } else if visible.contains(.markdown) {
-                    message = "Markdown の対象はテキスト、Web リンク、HTML ファイルです"
-                } else {
-                    message = "利用できるツールがありません"
-                }
-                let hint = NSTextField(wrappingLabelWithString: message)
-                hint.font = .systemFont(ofSize: 12, weight: .medium)
-                hint.textColor = .shelfSecondary
-                hint.alignment = .right
-                hint.preferredMaxLayoutWidth = layout.toolWidth
-                right.addRow(hint)
-            } else {
-                let buttons = candidates.map { toolButton($0, for: selection, settings: settings) }
-                if buttons.count == 1 {
-                    buttons[0].widthAnchor.constraint(equalToConstant: min(280, layout.toolWidth)).isActive = true
-                    right.addArrangedSubview(buttons[0])
-                } else {
-                    let group = NSStackView.row(buttons)
-                    group.distribution = .fillEqually
-                    if layout.compactTools { group.orientation = .vertical; group.alignment = .trailing }
-                    right.addRow(group)
-                    if layout.compactTools {
-                        for button in buttons { button.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true }
-                    }
-                }
-            }
-        }
-        if actions.arrangedSubviews.count > 1 {
-            if layout.narrowTools && actions.fittingSize.width > layout.toolWidth {
-                spacer.removeFromSuperview()
-                actions.orientation = .vertical
-                actions.alignment = .trailing
-            }
-            right.addRow(actions)
-        }
-        let gap = NSView()
-        header.addArrangedSubview(gap)
-        header.setCustomSpacing(0, after: gap)
-        header.addArrangedSubview(button("選択解除", style: .quiet, .clearSelection))
-        if layout.narrowTools && header.fittingSize.width > layout.toolWidth {
-            title.removeFromSuperview()
-            left.insertArrangedSubview(title, at: 0)
-        }
-        if case .markdown(let preview) = selection.body {
-            let list = SelectionList(names: selection.items.map(\.name), preview: preview)
-            left.addRow(list)
-            selectionList = list
-        }
-
-        let content = NSStackView.row([], spacing: layout.wideTools ? 16 : 8)
-        content.edgeInsets = NSEdgeInsets(top: 0, left: 18, bottom: 0, right: 18)
+        let items = selection?.items ?? []
+        let count = items.count
+        let body = selection?.body ?? .idle
+        let content = NSStackView.column([], spacing: 12)
+        content.edgeInsets = NSEdgeInsets(top: 15, left: 18, bottom: 0, right: 18)
         addRow(content)
-        if layout.wideTools {
-            content.addArrangedSubview(left)
-            content.addArrangedSubview(right)
-            left.widthAnchor.constraint(equalToConstant: 288).isActive = true
-            right.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -340).isActive = true
+        let summary = settingsLabel(count == 0 ? "渡す形" : "\(count)件選択中",
+                                    size: layout.narrowTools ? 12 : 14, weight: .semibold)
+        let title = NSStackView.row([summary], spacing: 8)
+        let header = NSStackView.row([title, NSView()], spacing: 4)
+        if count == 0 {
+            title.addArrangedSubview(settingsLabel("カードを選ぶと使えます", size: 12, color: .shelfSecondary))
         } else {
-            content.orientation = .vertical
-            content.addRow(left)
-            content.addRow(right)
+            header.addArrangedSubview(button("選択解除", style: .quiet, .clearSelection))
+        }
+        header.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        content.addRow(header)
+
+        func addList(_ omitted: [OmittedItem], always: Bool = false) {
+            guard always || !omitted.isEmpty else { return }
+            let list = SelectionList(items: items, omitted: omitted)
+            selectionList = list
+            content.addRow(list)
+        }
+
+        func addFile(_ file: FileResult, count: Int, names: [String] = [], expanded: Bool = false) {
+            let origin = fileDragOrigin(for: file, count: count, layout: layout)
+            let row = NSStackView.row([], spacing: 8)
+            if layout.toolWidth < 402 {
+                content.addArrangedSubview(origin)
+            } else {
+                row.addArrangedSubview(origin)
+            }
+            if !names.isEmpty {
+                let contents = button("中身", style: .quiet, .toggleContents)
+                contents.isOn = expanded
+                if layout.toolWidth >= 570 && !expanded {
+                    let hint = settingsLabel(names.prefix(8).joined(separator: "、") + (names.count > 8 ? "…" : ""),
+                                             size: 11, color: .shelfSecondary)
+                    hint.maximumNumberOfLines = 2
+                    hint.lineBreakMode = .byTruncatingTail
+                    hint.toolTip = hint.stringValue
+                    hint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                    let group = NSStackView.column([contents, hint], spacing: 0)
+                    group.widthAnchor.constraint(equalToConstant: layout.toolWidth - 430).isActive = true
+                    hint.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
+                    row.addArrangedSubview(group)
+                } else {
+                    row.addArrangedSubview(contents)
+                }
+            }
+            row.addArrangedSubview(NSView())
+            row.addArrangedSubview(button("戻る", style: .quiet, .cancel))
+            content.addRow(row)
+        }
+
+        switch body {
+        case .idle, .failed:
+            if case .failed(let message, let item, let omitted) = body {
+                let notice = ShelfNotice(source: "渡す形", title: item, names: [item].compactMap { $0 }, message: message)
+                content.addArrangedSubview(ShelfNoticeRow(notice, width: layout.toolWidth, size: 12))
+                addList(omitted)
+            }
+            if case .idle = body, count == 1, let problem = items.first?.problem {
+                let notice = ShelfNotice(source: "選択した項目", message: problem.advice)
+                content.addArrangedSubview(ShelfNoticeRow(notice, width: layout.toolWidth, size: 12))
+            }
+            let tiles = ShelfForm.allCases.map { form in
+                let offer = form.offer(for: items)
+                let tile = ShelfButton(tool: form, detail: offer.detail, target: self, action: #selector(press(_:)))
+                tile.isEnabled = offer.isUsable
+                if count > 0 && !offer.isUsable { tile.alphaValue = 0.68 }
+                return bind(tile, to: .tool(form))
+            }
+            if layout.toolWidth >= 556 {
+                let row = NSStackView.row(tiles, spacing: 8)
+                row.distribution = .fillEqually
+                content.addRow(row)
+            } else {
+                let column = NSStackView.column([], spacing: 6)
+                for tile in tiles { column.addRow(tile) }
+                content.addRow(column)
+            }
+        case .making(let form):
+            title.insertArrangedSubview(ProgressMark(), at: 0)
+            summary.stringValue = switch form {
+            case .pdf: "\(count)件を PDF にしています…"
+            case .zip: "\(count)件を ZIP にまとめています…"
+            case .text: "\(count)件の文字を読み取っています…"
+            }
+            if form == .text {
+                content.addRow(preview(of: "", layout: layout))
+            }
+            let row = NSStackView.row([NSView(), button("キャンセル", .cancel)], spacing: 8)
+            if form == .text {
+                let copy = button("コピー", style: .primary, .copyPreview)
+                copy.isEnabled = false
+                row.addArrangedSubview(copy)
+            }
+            content.addRow(row)
+        case .text(let product, let format):
+            summary.stringValue = product.title
+            addList(product.omitted, always: format == .markdown)
+            content.addRow(preview(of: product.body(format), layout: layout))
+            let actions = NSStackView.row([NSView(), button("キャンセル", .cancel)], spacing: 8)
+            let copy = product.omitted.isEmpty ? "コピー" : "\(product.pieces.count)件のみコピー"
+            actions.addArrangedSubview(button(copy, style: .primary, .copyPreview))
+            let options = NSStackView.row([], spacing: 2)
+            if count > 1 {
+                for (name, choice) in [("本文のみ", TextProduct.Format.plain), ("Markdown", .markdown)] {
+                    let option = button(name, style: choice == format ? .plate : .quiet, .format(choice))
+                    option.isSwitch = true
+                    option.isOn = choice == format
+                    options.addArrangedSubview(option)
+                }
+            } else if product.note != nil {
+                options.addArrangedSubview(button("HTML ファイルにする", .html))
+            }
+            if !options.arrangedSubviews.isEmpty {
+                if options.fittingSize.width + actions.fittingSize.width + 12 > layout.toolWidth {
+                    content.addArrangedSubview(options)
+                } else {
+                    actions.insertArrangedSubview(options, at: 0)
+                }
+            }
+            content.addRow(actions)
+        case .pdf(let product):
+            let included = count - product.omitted.count
+            summary.stringValue = (included == count ? "" : "\(count)件中") + "\(included)件を PDF にしました"
+            addList(product.omitted)
+            addFile(product.file, count: product.pageCount)
+            let strip = PageStrip(product)
+            pageStrip = strip
+            content.addRow(strip)
+        case .zip(let archive, let expanded):
+            summary.stringValue = "\(count)件を ZIP にまとめました"
+            addFile(.zip(archive), count: count, names: archive.names, expanded: expanded)
+            if expanded {
+                let names = archive.names.enumerated().map { "\($0.offset + 1). \($0.element.singleLineFilename)" }
+                content.addRow(preview(of: names.joined(separator: "\n"), layout: layout))
+            }
+        case .html(let html):
+            summary.stringValue = "HTML ファイルにしました"
+            addFile(html, count: 1)
+        }
+        if header.fittingSize.width > layout.toolWidth {
+            title.removeFromSuperview()
+            summary.font = .systemFont(ofSize: 12, weight: .semibold)
+            summary.toolTip = summary.stringValue
+            summary.lineBreakMode = .byTruncatingTail
+            summary.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            title.widthAnchor.constraint(lessThanOrEqualToConstant: layout.toolWidth).isActive = true
+            content.insertArrangedSubview(title, at: 0)
+            content.setCustomSpacing(0, after: title)
         }
         let separator = NSBox()
         separator.boxType = .custom
@@ -215,34 +246,6 @@ final class ToolPane: BackedStack {
         separator.fillColor = .shelfLine
         separator.heightAnchor.constraint(equalToConstant: 1).isActive = true
         addRow(separator)
-    }
-
-    private func copyButton(_ title: String) -> NSButton {
-        let copy = button(title, .copyPreview)
-        copy.style = .primary
-        return copy
-    }
-
-    private func toolButton(_ tool: ShelfTool, for selection: ShelfSelection, settings: ToolSettings) -> NSButton {
-        let detail: String
-        switch tool {
-        case .text:
-            detail = "確認してコピー"
-        case .html:
-            detail = settings.htmlFilename.rawValue
-        case .markdown:
-            let used = selection.items.count { $0.isAvailable && $0.supportsMarkdown }
-            let omitted = selection.ids.count - used
-            detail = omitted == 0 ? "\(used)件を選択順で確認" : "\(used)件が対象・\(omitted)件を除外"
-        case .zip:
-            let unavailable = selection.items.count { !$0.isAvailable || $0.url.hasDirectoryPath }
-            detail = unavailable == 0 ? "\(selection.ids.count)件を1ファイルに" : "\(unavailable)件の問題を確認"
-        case .copyLink:
-            detail = "URL のみ"
-        case .copyName:
-            detail = settings.includesExtension ? "拡張子を含む" : "拡張子を除く"
-        }
-        return bind(ShelfButton(tool: tool, detail: detail, target: self, action: #selector(press(_:))), to: .tool(tool))
     }
 
     private func fileDragOrigin(for result: FileResult, count: Int, layout: ShelfLayout) -> ShelfDragOriginView {
@@ -253,13 +256,18 @@ final class ToolPane: BackedStack {
         icon.unregisterDraggedTypes()
         icon.imageScaling = .scaleProportionallyUpOrDown
         let name = settingsLabel(result.name, size: 15, weight: .semibold)
+        name.lineBreakMode = .byTruncatingMiddle
+        name.toolTip = result.name
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let format = result.type == .zip ? "ZIP" : result.type == .pdf ? "PDF" : "HTML"
+        let unit = result.type == .pdf ? "\(count)ページ" : "\(count)件収録"
+        let entries = result.type == .html ? "" : "（\(unit)）"
         let action = layout.compactTools ? "ドラッグしてコピー" : "何度でもドラッグしてコピー"
-        let detail = switch count {
-        case 1: action
-        case _ where layout.narrowTools: "\(count)件収録・ドラッグ"
-        default: "\(count)件収録・\(action)"
-        }
+        let detail = entries.isEmpty ? action : unit + "・" + (layout.narrowTools ? "ドラッグ" : action)
         let hint = settingsLabel(detail, size: 11, color: .shelfSecondary)
+        hint.toolTip = detail
+        hint.lineBreakMode = .byTruncatingTail
+        hint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let labels = NSStackView.column([name, hint], spacing: 3)
         let grip = settingsIcon("circle.grid.3x3.fill", size: 12)
         grip.unregisterDraggedTypes()
@@ -269,12 +277,11 @@ final class ToolPane: BackedStack {
         NSLayoutConstraint.activate([
             icon.widthAnchor.constraint(equalToConstant: 40),
             icon.heightAnchor.constraint(equalToConstant: 40),
-            origin.widthAnchor.constraint(equalToConstant: min(layout.toolWidth, layout.compactTools ? 262 : 350)),
+            origin.widthAnchor.constraint(equalToConstant: min(layout.toolWidth, layout.toolWidth < 490 ? 262 : 350)),
         ])
         origin.setAccessibilityElement(true)
         origin.setAccessibilityRole(.group)
         origin.setAccessibilityLabel("\(result.name) をドラッグしてコピー")
-        let (format, entries) = result.type == .zip ? ("ZIP", "（\(count)件収録）") : ("HTML", "")
         origin.setAccessibilityValue("\(format) 1件\(entries)")
         origin.onDragOut = { [weak self, weak origin] event in
             guard let self, let origin, origin.isDescendant(of: self) else { return }
@@ -297,7 +304,7 @@ final class ToolPane: BackedStack {
         scroll.wantsLayer = true
         scroll.layer?.cornerRadius = 12
         scroll.layer?.masksToBounds = true
-        scroll.heightAnchor.constraint(equalToConstant: layout.wideTools ? 122 : 90).isActive = true
+        scroll.heightAnchor.constraint(equalToConstant: layout.compactTools ? 90 : 122).isActive = true
         return scroll
     }
 }

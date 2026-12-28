@@ -72,7 +72,7 @@ final class CardClickTests: ShelfViewFixture {
         #expect(controller.selectedIDs == [second.id])
         try click(1, .command)
         #expect(controller.selectedIDs.isEmpty)
-        #expect(controller.toolsHeight == 0)
+        #expect(controller.toolsHeight > 0)
     }
 
     @Test func theButtonSelectsAvailableItemsInShelfOrderAndClearsAnyOrder() async throws {
@@ -90,7 +90,7 @@ final class CardClickTests: ShelfViewFixture {
         #expect(try controller.cell(2).selectionNumber == 2)
         try clickAll()
         #expect(controller.selectedIDs.isEmpty)
-        #expect(controller.toolsHeight == 0)
+        #expect(controller.toolsHeight > 0)
 
         try controller.cell(2).onSelect?(b.id, false)
         try controller.cell(1).onSelect?(a.id, true)

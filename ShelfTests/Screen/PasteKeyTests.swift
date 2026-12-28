@@ -29,7 +29,7 @@ final class PasteKeyTests: ShelfControllerFixture {
         }
     }
 
-    @Test func openingAndSelectingDoesNotRequestAClipboard() throws {
+    @Test func openingAndSelectingDoesNotRequestAClipboard() async throws {
         var requests = 0
         weak var pastingPanel: NSWindow?
         var canTakeKeys: [Bool] = []
@@ -44,7 +44,7 @@ final class PasteKeyTests: ShelfControllerFixture {
         shelf.unfold(near: point)
         let content = try #require(shelf.viewController)
         content.select(file.id, command: true)
-        try content.press("本文を確認")
+        try await content.showText()
         #expect(requests == 0)
         try content.press("コピー")
         #expect(requests == 1 && clipboard.board.string(forType: .string) == "note")
@@ -155,7 +155,7 @@ final class PasteKeyTests: ShelfControllerFixture {
         view.view.layoutSubtreeIfNeeded()
         let tools = try #require(view.view.descendants(of: ToolPane.self).first)
         let padding = tools.convert(NSPoint(x: 12, y: 9), to: nil)
-        try #require(view.view.hitTest(padding) === tools)
+        try #require(view.view.hitTest(padding)?.isDescendant(of: tools) == true)
         let reads = clipboard.metadataReads
         try click(padding, in: panel)
         #expect(other.isKeyWindow)

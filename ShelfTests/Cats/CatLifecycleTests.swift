@@ -97,37 +97,39 @@ struct CatLifecycleTests {
         let b = try add("B", to: cat)
         let work = cat.workbench
         work.select([b.id, a.id])
-        work.makeZIP()
-        let first = try #require(work.zipTask)
+        work.make(.zip)
+        let first = try #require(work.task)
         manager.use(manager.hand)
         #expect(!first.isCancelled)
         await first.value
-        #expect(!first.isCancelled && work.zipTask == nil)
+        #expect(!first.isCancelled && work.task == nil)
         guard case .zip(let archive, _) = work.selection?.body else {
             Issue.record("ZIP did not finish")
             return
         }
         #expect(archive.names == ["B.txt", "A.txt"])
 
-        work.makeZIP()
-        let second = try #require(work.zipTask)
+        work.make(.zip)
+        let second = try #require(work.task)
         try #require(manager.rest(cat))
         #expect(second.isCancelled && work.selection == nil)
         try #require(manager.wake(cat.id) === cat)
         work.select([b.id, a.id])
         await second.value
         #expect(work.selectedIDs == [b.id, a.id] && work.selection?.body.result == nil)
-        #expect(work.zipTask == nil)
+        #expect(work.task == nil)
     }
 
-    @Test func aNewPreviewOfTheSameIDsIsSafeFromAnEarlierCopy() throws {
+    @Test func aNewPreviewOfTheSameIDsIsSafeFromAnEarlierCopy() async throws {
         let cat = Cat(storage: files.storage)
         let a = try add("A", to: cat)
         let b = try add("B", to: cat)
         let ids = [b.id, a.id]
         let work = cat.workbench
         work.select(ids)
-        work.previewMarkdown()
+        work.make(.text)
+        await work.task?.value
+        work.show(.markdown)
         let clipboard = TestClipboard()
         try #require(clipboard.setString("keep", forType: .string))
         let count = clipboard.board.changeCount
@@ -136,24 +138,28 @@ struct CatLifecycleTests {
             cat?.onChange = nil
             work.clear()
             work.select(ids)
-            work.previewMarkdown()
+            work.make(.text)
         }
         try FileManager.default.removeItem(at: a.url)
-        #expect(!work.copyPreview(to: clipboard))
+        #expect(!work.copyText(to: clipboard))
         #expect(clipboard.board.changeCount == count)
-        guard case .markdown(let preview) = work.selection?.body else {
+        await work.task?.value
+        work.show(.markdown)
+        guard case .text(let preview, .markdown) = work.selection?.body else {
             Issue.record("The new preview was overwritten")
             return
         }
-        #expect(preview.ids == ids && preview.omissions.map(\.id) == [a.id])
-        #expect(work.copyPreview(to: clipboard))
-        #expect(clipboard.board.string(forType: .string) == preview.body)
+        #expect(work.selectedIDs == ids && preview.omitted.map(\.id) == [a.id])
+        #expect(work.copyText(to: clipboard))
+        #expect(clipboard.board.string(forType: .string) == preview.body(.markdown))
     }
 
-    @Test func aFailedTransferIsForgottenWithItsResultWhenTheCatRests() throws {
+    @Test func aFailedTransferIsForgottenWithItsResultWhenTheCatRests() async throws {
         let manager = workspaces()
         let cat = try #require(manager.register())
         cat.workbench.select([try add("本文", to: cat).id])
+        cat.workbench.make(.text)
+        await cat.workbench.task?.value
         cat.workbench.makeHTML(filename: .index)
         let transfers = ResultTransfers()
         let offer = cat.offer(try #require(cat.workbench.selection?.body.result), via: transfers)

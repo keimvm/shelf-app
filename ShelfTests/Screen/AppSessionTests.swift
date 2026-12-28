@@ -173,11 +173,11 @@ struct AppSessionTests {
         let app = AppFixture {
             $0.shelfLayout = layout
             $0.hidesWhenEmpty = false
-            $0.toolSettings.setVisible(false, tool: .zip, for: .multiple)
+            $0.toolSettings.htmlFilename = .page
             $0.appearance = .dark
         }
         #expect(app.controller.layout == layout && !app.controller.hidesWhenEmpty)
-        #expect(app.controller.toolSettings.visible(for: .multiple) == [.markdown])
+        #expect(app.controller.toolSettings.htmlFilename == .page)
         #expect(NSApp.appearance?.name == .darkAqua)
         #expect(app.session.dragMonitor.monitors.isEmpty)
         let shaken = AppFixture { $0.isShakeEnabled = true }

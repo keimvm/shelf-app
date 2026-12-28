@@ -111,12 +111,12 @@ final class ShelfAppearanceTests: ShelfAppearanceFixture {
     }
 
     @Test(arguments: Operation.allCases, [false, true])
-    func aResultEndsWhereTheNextOperationStarts(operation: Operation, failed: Bool) throws {
+    func aResultEndsWhereTheNextOperationStarts(operation: Operation, failed: Bool) async throws {
         try fill()
         let file = shelf.items[1].id
         switch operation {
         case .open: try controller.cell(1).onSelect?(file, false)
-        case .dragResult: try controller.press("HTML ファイルにする")
+        case .dragResult: try await controller.showHTMLResult()
         case .undo: cat.remove([file])
         default: break
         }
@@ -125,7 +125,7 @@ final class ShelfAppearanceTests: ShelfAppearanceFixture {
         switch operation {
         case .select: try controller.cell(1).onSelect?(file, true)
         case .selectAll: try controller.press("全選択")
-        case .tool: try controller.press("本文を確認")
+        case .tool: try await controller.showText()
         case .clearSelection: try controller.press("選択解除")
         case .open: try controller.cell(1).onOpen?(file)
         case .takeOut: _ = try controller.drag(#require(try controller.cell(1).view as? ShelfDragOriginView))
@@ -318,9 +318,9 @@ final class ShelfAppearanceTests: ShelfAppearanceFixture {
         }
     }
 
-    @Test func aPlateHiddenDuringAPressDoesNotStayPressed() throws {
+    @Test func aPlateHiddenDuringAPressDoesNotStayPressed() async throws {
         try fill()
-        try controller.press("HTML ファイルにする")
+        try await controller.showHTMLResult()
         let all = try #require(controller.htmlOrigin)
         let before = try pixels(all)
         all.mouseDown(with: try event(.leftMouseDown, in: all))

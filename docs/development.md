@@ -74,8 +74,8 @@ Swift テスト同士は、Xcode から実行するときも 1 つのプロセ�
 | 一時ファイルの保存、渡した後の再読み込み、保持期限と削除 | `scripts/test.sh TemporaryStorageTests HandedOutFilesTests GeneratedFileTests` |
 | 原本の移動、差し替え、上書き保存 | `scripts/test.sh FileReferenceTests DocumentSaveTests` |
 | カードのメニュー、開いた原本の追跡 | `macvm test CardMenuTests OpeningOriginalsTests` |
-| 本文、名前、Markdown の確認とコピー | `scripts/test.sh TextCopyTests NameCopyTests MarkdownTests` |
-| HTML と ZIP の作成、転送、失敗時の案内 | `macvm test ZIPArchiveTests ZIPSelectionTests ResultTransfersTests ResultFailureTests` |
+| PDF の作成、写真やスキャンの文字認識、本文、名前、Markdown の確認とコピー | `scripts/test.sh FormTests TextCopyTests NameCopyTests MarkdownTests` |
+| HTML と ZIP の作成、結果の転送、失敗時の案内 | `macvm test ZIPArchiveTests ZIPSelectionTests ResultTransfersTests ResultFailureTests` |
 | 猫の切り替え、受け取り、移動、箱、次回への保存 | `macvm test CatSwitchingTests CatDropTests CatHandoverTests CatMoveTests CatBoxTests CatRestartTests WorkspaceTests` |
 | 作業場の登録、猫の配置、クリックでの開閉 | `macvm test RegisteringTests CatRowTests PocketTests` |
 | 選択順とページをまたぐ操作 | `macvm test ShelfSelectionTests ShelfPagingTests` |

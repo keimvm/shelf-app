@@ -170,6 +170,18 @@ extension ShelfViewController {
 
     func button(_ title: String) -> NSButton? { view.button(title) }
 
+    func showText(_ format: TextProduct.Format = .plain) async throws {
+        try press("テキストにする")
+        await cat.workbench.task?.value
+        view.layoutSubtreeIfNeeded()
+        if format == .markdown { try press("Markdown") }
+    }
+
+    func showHTMLResult() async throws {
+        try await showText()
+        try press("HTML ファイルにする")
+    }
+
     func press(_ title: String) throws {
         let button = try #require(button(title), "Missing button \(title)")
         button.performClick(nil)

@@ -827,7 +827,9 @@ final class CatDropTests: CatsFixture {
         }
         let card = try content.cell(1).view
         let shown = try #require(badge)
-        #expect(card.visibleRect.contains(card.bounds) && card.bounds.contains(shown.convert(shown.bounds, to: card)))
+        let badgeFrame = shown.convert(shown.bounds, to: card)
+        #expect(card.visibleRect.contains(card.bounds))
+        #expect(card.bounds.contains(badgeFrame))
         // The user can go on looking at other cards.
         content.strip.reveal(at: 9)
         content.reload()

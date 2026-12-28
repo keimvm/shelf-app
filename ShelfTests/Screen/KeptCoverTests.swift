@@ -120,8 +120,8 @@ final class KeptCoverTests: ShelfControllerFixture {
         let preview = try #require(content.quickLookPanel)
         let bench = controller.current.workbench
         bench.select(shelf.items.map(\.id))
-        bench.makeZIP()
-        await bench.zipTask?.value
+        bench.make(.zip)
+        await bench.task?.value
         let result = try #require(bench.selection?.body.result?.id)
 
         let card = try content.cell(0).view

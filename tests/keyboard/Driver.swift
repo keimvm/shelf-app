@@ -620,6 +620,15 @@ enum Driver {
         await Input.press(kVK_Return)
         await Input.press(kVK_RightArrow)
         await Input.press(kVK_Return)
+        guard await focus("PDF にする") else { return }
+        await Input.press(kVK_Return)
+        let pdf = await expectShelf("PDF ができる") { $0["body"] as? String == "pdf" }
+        let pages = pdf["pages"] as? [String] ?? []
+        let originalText = String(decoding: contents, as: UTF8.self).trimmingCharacters(in: .newlines)
+        expect(pages.count == 2 && pages[0].contains(originalText) && pages[1].contains(texts[0]),
+               "PDF の 2 ページが選んだ順に並ぶ")
+        await Input.press(kVK_Escape)
+        await expectShelf("同じ選択で別の形を選べる") { $0["body"] as? String == "idle" && selected($0) == [0, 1] && isKey($0) }
         guard await focus("ZIP にまとめる") else { return }
         await Input.press(kVK_Space)
         let zip = await expectShelf("ZIP ができる") { $0["body"] as? String == "zip" }
@@ -627,14 +636,17 @@ enum Driver {
         await Input.press(kVK_Escape)
         await expectShelf("Esc で戻り、選択とキー入力が残る") { $0["body"] as? String == "idle" && selected($0) == [0, 1] && isKey($0) }
 
-        // The original does not go into Markdown. Only the quotations stay selected.
+        // For Markdown select only the two quotations.
         await Input.press(kVK_LeftArrow)
         await Input.press(kVK_Return)
         await Input.press(kVK_RightArrow)
         await Input.press(kVK_RightArrow)
         await Input.press(kVK_Return)
         await expectShelf("引用の 2 件を選ぶ") { selected($0) == [1, 2] }
-        guard await focus("Markdown にまとめる") else { return }
+        guard await focus("テキストにする") else { return }
+        await Input.press(kVK_Return)
+        await expectShelf("複数の本文を確認する") { $0["body"] as? String == "text" }
+        guard await focus("Markdown") else { return }
         await Input.press(kVK_Return)
         await expectShelf("Markdown の確認が開く") { $0["body"] as? String == "markdown" }
         guard await focus("コピー") else { return }
@@ -645,7 +657,7 @@ enum Driver {
         await Input.press(kVK_RightArrow)
         await Input.press(kVK_Return)
         await expectShelf("引用を 1 件だけ残す") { selected($0) == [1] }
-        guard await focus("本文を確認") else { return }
+        guard await focus("テキストにする") else { return }
         await Input.press(kVK_Space)
         guard await focus("コピー") else { return }
         await Clipboard.receive("本文をコピーする", { $0 == texts[0] }) { await Input.press(kVK_Space) }

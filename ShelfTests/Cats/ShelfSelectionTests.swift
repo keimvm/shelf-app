@@ -16,7 +16,7 @@ struct ShelfSelectionTests {
         let selection = try #require(ShelfSelection([items[2].id, removed.id, items[0].id], in: items))
         #expect(selection.ids == [items[2].id, items[0].id])
         #expect(selection.items == [items[2], items[0]])
-        #expect(selection.input == .multiple)
+        #expect(ShelfForm.text.offer(for: selection.items).detail == "2件の文字を1つに")
         #expect(ShelfSelection([removed.id], in: items) == nil)
         #expect(ShelfSelection([], in: items) == nil)
     }
@@ -24,7 +24,7 @@ struct ShelfSelectionTests {
     @Test func aSingleItemUsesItsOwnTools() throws {
         let link = try generated("Link.webloc", .webURL)
         let selection = try #require(ShelfSelection([link.id], in: [link]))
-        #expect(selection.input == .web)
+        #expect(ShelfForm.text.offer(for: selection.items).detail == "URL をコピー")
     }
 
     @Test func countsOnlyAvailableItemsAndReportsUnreadableText() throws {
@@ -37,6 +37,6 @@ struct ShelfSelectionTests {
         #expect(both.availableCount == 1)
         guard case .idle = both.body else { Issue.record("Two items can still be combined"); return }
         let single = try #require(ShelfSelection([text.id], in: items))
-        guard case .failed = single.body else { Issue.record("The text is gone"); return }
+        #expect(!ShelfForm.text.offer(for: single.items).isUsable)
     }
 }

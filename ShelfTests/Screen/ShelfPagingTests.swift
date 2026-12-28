@@ -5,7 +5,7 @@ import Testing
 /// Many cards on the open shelf: which can be seen, and whether the controls stay in reach.
 @MainActor
 final class ShelfPagingTests: ShelfControllerFixture {
-    @Test func previewKeepsTheGridAndControlsOnScreenAcrossHideAndShow() throws {
+    @Test func previewKeepsTheGridAndControlsOnScreenAcrossHideAndShow() async throws {
         let item = try putText("first\nsecond")
         let view = content
         let panel = try #require(view.view.window as? ShelfPanel)
@@ -23,7 +23,7 @@ final class ShelfPagingTests: ShelfControllerFixture {
         let selectedSize = panel.frame.size
         #expect(selectedSize.height > ShelfLayout.defaultSize.height)
 
-        try view.press("本文を確認")
+        try await view.showText()
         let previewSize = panel.frame.size
         #expect(previewSize.height > selectedSize.height)
         #expect(screen.contains(panel.frame))
@@ -40,7 +40,7 @@ final class ShelfPagingTests: ShelfControllerFixture {
         try view.press("キャンセル")
         #expect(panel.frame.size == selectedSize)
         try view.press("選択解除")
-        #expect(panel.frame.size == ShelfLayout.defaultSize)
+        #expect(panel.frame.size == selectedSize)
         #expect(grid.frame.size == original)
     }
 
@@ -131,7 +131,7 @@ final class ShelfPagingTests: ShelfControllerFixture {
         }
     }
 
-    @Test func thePickedOrderStaysAcrossScrollingAndRemoval() throws {
+    @Test func thePickedOrderStaysAcrossScrollingAndRemoval() async throws {
         let items = try (1...15).map { try putText("テキスト \($0)") }
         let view = content
         let grid = try #require(view.view.descendants(of: NSCollectionView.self).first)
@@ -152,7 +152,7 @@ final class ShelfPagingTests: ShelfControllerFixture {
         #expect(view.selectedIDs == ids)
         #expect(shelf.items == items)
         #expect(try view.cell(13).selectionNumber == 15)
-        try view.press("Markdown にまとめる")
+        try await view.showText(.markdown)
         let list = try #require(view.view.descendants(of: SelectionList.self).first)
         #expect(try #require(list.documentView).frame.height > list.contentSize.height)
         let last = try #require(list.descendants(of: NSTextField.self).last)
@@ -170,7 +170,7 @@ final class ShelfPagingTests: ShelfControllerFixture {
         #expect(try view.cell(0).selectionNumber == 1)
         view.cat.remove(Array(ids.dropFirst(2)))
         #expect(view.selectedIDs == [ids[1]])
-        #expect(view.button("本文を確認") != nil)
+        #expect(view.button("テキストにする") != nil)
         controller.current.clear()
         #expect(view.selectedIDs.isEmpty)
         #expect(view.toolsHeight == 0)

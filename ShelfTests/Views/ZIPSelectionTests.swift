@@ -18,38 +18,26 @@ final class ZIPSelectionTests: ShelfViewFixture {
 
     private func start() throws -> Task<Void, Never> {
         try controller.press("ZIP にまとめる")
-        return try #require(controller.cat.workbench.zipTask)
+        return try #require(controller.cat.workbench.task)
     }
 
-    @Test func matchingToolsFitInThePanelAndFollowSettingsInBothOrders() throws {
-        try select(0, 1)
-        #expect(controller.button("Markdown にまとめる") == nil)
-        #expect(controller.button("ZIP にまとめる") != nil)
-        try select(2)
-        for zipFirst in [false, true] {
-            if zipFirst { controller.toolSettings.move(.zip, to: 0, for: .multiple) }
+    @Test func theThreeFormsStayInPlaceAsTheSelectionChanges() throws {
+        let titles = ["PDF にする", "ZIP にまとめる", "テキストにする"]
+        var positions: [NSRect] = []
+        for index in [nil, 0, 1, 2] as [Int?] {
+            if let index { try select(index) }
             controller.view.layoutSubtreeIfNeeded()
-            let zip = try #require(controller.button("ZIP にまとめる"))
-            let markdown = try #require(controller.button("Markdown にまとめる"))
-            let clear = try #require(controller.button("選択解除"))
-            for button in [zip, markdown, clear] {
-                #expect(button.frame.width >= button.fittingSize.width)
-                #expect(controller.view.bounds.contains(button.convert(button.bounds, to: controller.view)))
+            let frames = try titles.map { title in
+                let button = try #require(controller.button(title))
+                #expect(button.isEnabled == (index != nil))
                 #expect(button.acceptsFirstMouse(for: nil))
                 #expect(!button.needsPanelToBecomeKey)
+                return button.convert(button.bounds, to: controller.view)
             }
-            let left = zipFirst ? zip : markdown
-            let right = zipFirst ? markdown : zip
-            #expect(left.convert(left.bounds, to: controller.view).maxX < right.convert(right.bounds, to: controller.view).minX)
+            #expect(frames[0].maxX < frames[1].minX && frames[1].maxX < frames[2].minX)
+            if positions.isEmpty { positions = frames }
+            #expect(positions == frames)
         }
-        controller.toolSettings.setVisible(false, tool: .zip, for: .multiple)
-        #expect(controller.button("Markdown にまとめる") != nil)
-        #expect(controller.button("ZIP にまとめる") == nil)
-        controller.toolSettings.reset(.multiple)
-        try select(0, 1)
-        #expect(controller.button("Markdown にまとめる") == nil)
-        #expect(controller.button("ZIP にまとめる") == nil)
-        #expect(controller.button("本文を確認") != nil)
     }
 
     @Test func contentsMatchTheDeliveredZIPAfterResolvingDuplicateNames() async throws {
@@ -268,15 +256,14 @@ final class ZIPSelectionTests: ShelfViewFixture {
         try select(0, 1)
         await (try start()).value
         let result = try #require(controller.resultOrigin(named: "Okineko.zip"))
-        controller.toolSettings.setVisible(false, tool: .zip, for: .multiple)
+        controller.toolSettings.htmlFilename = .preview
         shelf.remove([shelf.items[2].id])
         #expect(controller.resultOrigin(named: "Okineko.zip") === result)
         try select(1)
         #expect(controller.resultOrigin(named: "Okineko.zip") == nil)
         try select(1)
         #expect(controller.resultOrigin(named: "Okineko.zip") == nil)
-        #expect(controller.button("ZIP にまとめる") == nil)
-        controller.toolSettings.reset(.multiple)
+        #expect(controller.button("ZIP にまとめる")?.isEnabled == true)
         await (try start()).value
         shelf.remove([shelf.items[0].id])
         #expect(controller.resultOrigin(named: "Okineko.zip") == nil)
@@ -307,7 +294,7 @@ final class ZIPSelectionTests: ShelfViewFixture {
             #expect(controller.selectedIDs == [shelf.items[1].id, shelf.items[0].id])
         case .remove: shelf.remove([shelf.items[0].id])
         case .clear: try controller.press("選択解除")
-        case .quit: controller.cat.workbench.cancelZIPCreation()
+        case .quit: controller.cat.workbench.cancelMaking()
         }
         resume.signal()
         await task.value
