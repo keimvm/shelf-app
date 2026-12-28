@@ -30,9 +30,30 @@ struct WebPreviewFile: Sendable {
         init(_ data: Data, _ mimeType: String) {
             self.data = data
             self.mimeType = mimeType
+            // A charset in the response overrides the document, and legacy bytes can be valid UTF-8 too.
             // ISO-2022-JP uses only ASCII bytes. Let WebKit see the declaration in that case.
             let text = mimeType.hasPrefix("text/") || mimeType.hasSuffix("+xml")
-            encoding = text && data.contains { $0 >= 128 } && data.strictUTF8 != nil ? "utf-8" : nil
+            encoding = text && data.contains { $0 >= 128 } && data.strictUTF8 != nil
+                && !Self.declaresEncoding(data, mimeType) ? "utf-8" : nil
+        }
+
+        private static func declaresEncoding(_ data: Data, _ mimeType: String) -> Bool {
+            // HTML requires the declaration within the first 1024 bytes. Latin-1 reads any byte.
+            var head = String(data: data.prefix(1024), encoding: .isoLatin1) ?? ""
+            if head.hasPrefix("\u{EF}\u{BB}\u{BF}") { return false } // A byte order mark wins over it.
+            let pattern: String
+            if mimeType == "text/css" {
+                pattern = #"^@charset ""#
+            } else if mimeType.hasSuffix("+xml") {
+                pattern = #"^<\?xml\s[^>]*\sencoding\s*="#
+            } else {
+                head = head.replacingOccurrences(of: #"(?s)<!--.*?(-->|$)"#, with: "", options: .regularExpression)
+                // Step over whole attributes so that "charset=" inside a description does not count.
+                let attributes = #"(?:[\s/]+[^\s/>=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*?"#
+                pattern = #"(?i)<meta"# + attributes + #"[\s/]+charset\s*="#
+                    + #"|<meta(?=[^>]*http-equiv\s*=\s*["']?content-type)[^>]*charset\s*="#
+            }
+            return head.range(of: pattern, options: .regularExpression) != nil
         }
     }
 

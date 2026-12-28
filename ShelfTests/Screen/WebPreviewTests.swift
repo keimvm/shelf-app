@@ -75,6 +75,11 @@ final class WebPreviewTests: ShelfControllerFixture {
         content.toggleQuickLook(old.id)
         let mail = try await loaded(panel)
         #expect(try await evaluate("document.body.innerText", in: mail) == "日本語")
+        // EUC-JP "息" is C2 A9, which is also "©" in UTF-8.
+        let ambiguous = try addFile("Old.html", contents: "<meta charset=euc-jp><p>©</p>")
+        content.toggleQuickLook(ambiguous.id)
+        let legacy = try await loaded(panel)
+        #expect(try await evaluate("document.body.innerText", in: legacy) == "息")
     }
 
     @Test func receivedHTMLLoadsAFontRelativeToItsStylesheet() async throws {

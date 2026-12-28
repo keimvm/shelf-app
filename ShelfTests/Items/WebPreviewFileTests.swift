@@ -86,6 +86,27 @@ final class WebPreviewFileTests {
         #expect(WebPreviewFile.Resource(Data("日本語".utf8), "image/png").encoding == nil)
     }
 
+    @Test(arguments: [
+        ("text/html", "<meta charset=euc-jp>"),
+        ("text/html", "<META http-equiv='Content-Type' content='text/html; charset=EUC-JP'>"),
+        ("application/xhtml+xml", "<?xml version='1.0' encoding='EUC-JP'?>"),
+        ("image/svg+xml", "<?xml version=\"1.0\" encoding=\"EUC-JP\"?>"),
+        ("text/css", "@charset \"EUC-JP\";"),
+    ])
+    func aDeclaredEncodingWinsOverBytesThatAlsoReadAsUTF8(_ mime: String, _ declaration: String) {
+        #expect(WebPreviewFile.Resource(Data((declaration + "©").utf8), mime).encoding == nil)
+    }
+
+    @Test(arguments: [
+        "<!-- <meta charset=euc-jp> -->",
+        "<meta name=description content='charset=euc-jp'>",
+        "<p>charset=euc-jp</p>",
+        "\u{FEFF}<meta charset=euc-jp>",
+    ])
+    func textThatOnlyMentionsACharsetStaysUTF8(_ head: String) {
+        #expect(WebPreviewFile.Resource(Data((head + "日本語").utf8), "text/html").encoding == "utf-8")
+    }
+
     @Test func grantsAreForTheContainingFolderAndSurviveRestartUntilRemoved() throws {
         let file = try page()
         let subfolder = try files.storage.makeFolder()
