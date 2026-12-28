@@ -83,7 +83,7 @@ Swift テスト同士は、Xcode から実行するときも 1 つのプロセ�
 | 開閉の途中の操作、画面の端と画面の取り外し | `macvm test ShelfMotionTests ShelfVisibilityTests ScreenAreaTests ShelfPlacementTests` |
 | カードの表紙の内容、読み直す条件と保持した表紙を捨てる時点 | `macvm test ShelfCardPreviewTests KeptCoverTests` |
 | キーボードだけの操作、キー入力を返す時点 | `macvm test ShelfKeyboardTests KeyboardPreviewTests PasteKeyTests QuickLookTests KeyboardShortcutTests` |
-| HTML・SVG のプレビュー、ページの切り替え、フォルダの許可と取り消し | `macvm test WebPreviewFileTests WebPreviewTests SettingsWindowTests` |
+| HTML・SVG のプレビュー、HTML の PDF 化、ページの切り替え、フォルダの許可と取り消し | `macvm test WebPreviewFileTests WebPreviewTests HTMLPDFTests SettingsWindowTests` |
 | すべての大きさと状態での重なり、ボタンの名前、文字のコントラスト | `macvm test ShelfAppearanceTests VisibleShelfTests` |
 | まとめて届いたファイルの件数、順序、失敗と表示 | `macvm test FilePromiseTests PromisePresentationTests ShelfAppearanceTests` |
 | ポインタ進入後の再確認、押したカードの操作、遅いディスク | `scripts/test.sh ShelfModelTests ShelfRefreshTests VolumeQueuesTests CardTests CardClickTests DragOutTests` |

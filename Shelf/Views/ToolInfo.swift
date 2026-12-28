@@ -3,7 +3,7 @@ import AppKit
 extension ShelfForm {
     var info: (symbol: String, color: NSColor, summary: String) {
         switch self {
-        case .pdf: ("doc.richtext", .systemRed, "画像、文章、リンク、PDF を選んだ順に 1 つの書類にします。")
+        case .pdf: ("doc.richtext", .systemRed, "画像、文章、HTML、リンク、PDF を選んだ順に 1 つの書類にします。")
         case .zip: ("doc.zipper", .systemOrange, "元のファイルをそのまままとめます。合計 64 MiB までです。")
         case .text: ("text.alignleft", .systemTeal, "画像や PDF の文字、本文、URL を確認してコピーできます。")
         }

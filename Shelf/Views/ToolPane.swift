@@ -3,10 +3,12 @@ import UniformTypeIdentifiers
 
 /// The tools for the selection, above the cards. It shows what it is given and reports what was pressed.
 final class ToolPane: BackedStack {
+    static let scriptedPDFTitle = "JavaScript を実行して PDF にする"
+
     override var isFlipped: Bool { true }
 
     enum Action: Equatable {
-        case tool(ShelfForm), format(TextProduct.Format), html, copyPreview, cancel, toggleContents, clearSelection
+        case tool(ShelfForm), scriptedPDF, format(TextProduct.Format), html, copyPreview, cancel, toggleContents, clearSelection
     }
 
     var onAction: ((Action) -> Void)?
@@ -46,7 +48,13 @@ final class ToolPane: BackedStack {
             if let button = view as? ShelfButton { return button.canBePressed ? [button] : [] }
             return ((view as? NSStackView)?.arrangedSubviews ?? view.subviews).flatMap(buttons)
         }
-        return buttons(in: self)
+        // Keep the usual Tab stops first, even when the script action fits in the header.
+        var result = buttons(in: self)
+        if let index = result.firstIndex(where: { action(of: $0) == .scriptedPDF }) {
+            let run = result.remove(at: index)
+            result.append(run)
+        }
+        return result
     }
 
     func action(of button: ShelfButton) -> Action? { buttonActions[button] }
@@ -64,6 +72,7 @@ final class ToolPane: BackedStack {
     @objc private func press(_ sender: NSButton) {
         guard sender.isEnabled, let action = buttonActions[sender] else { return }
         if case .tool = action { lastTool = action }
+        if action == .scriptedPDF { lastTool = .tool(.pdf) }
         onAction?(action)
     }
 
@@ -76,7 +85,7 @@ final class ToolPane: BackedStack {
         bind(ShelfButton(title, style: style, target: self, action: #selector(press(_:))), to: action)
     }
 
-    func show(_ selection: ShelfSelection?, hasCards: Bool, layout: ShelfLayout) {
+    func show(_ selection: ShelfSelection?, hasCards: Bool, layout: ShelfLayout, showsScriptedPDFButton: Bool = false) {
         arrangedSubviews.forEach { $0.removeFromSuperview() }
         buttonActions = [:]
         pageStrip = nil
@@ -168,6 +177,25 @@ final class ToolPane: BackedStack {
                 for tile in tiles { column.addRow(tile) }
                 content.addRow(column)
             }
+            let pages = showsScriptedPDFButton ? items.count { $0.isAvailable && $0.material == .html } : 0
+            if pages > 0 {
+                let run = button(Self.scriptedPDFTitle, .scriptedPDF)
+                let notice = "信頼できる HTML だけに使ってください。"
+                let hint = settingsLabel(notice, size: 11, color: .shelfSecondary)
+                run.toolTip = "選択した HTML \(pages)件のスクリプトを実行します。ネット上の素材は読み込みません。"
+                run.setAccessibilityHelp(notice + (run.toolTip ?? ""))
+                let width = run.fittingSize.width + hint.fittingSize.width + 12
+                if header.fittingSize.width + width + 24 <= layout.toolWidth {
+                    let option = NSStackView.row([run, hint], spacing: 6)
+                    run.heightAnchor.constraint(equalToConstant: 28).isActive = true
+                    header.insertArrangedSubview(option, at: 2)
+                    header.insertArrangedSubview(NSView(), at: 3)
+                } else if width <= layout.toolWidth {
+                    content.addRow(NSStackView.row([run, hint, NSView()], spacing: 6))
+                } else {
+                    content.addRow(NSStackView.column([run, hint], spacing: 4))
+                }
+            }
         case .making(let form):
             title.insertArrangedSubview(ProgressMark(), at: 0)
             summary.stringValue = switch form {
@@ -219,6 +247,13 @@ final class ToolPane: BackedStack {
             let strip = PageStrip(product)
             pageStrip = strip
             content.addRow(strip)
+            if product.scriptFailed || product.missingWebResources {
+                let message = product.scriptFailed
+                    ? "一部の JavaScript を実行できませんでした。スクリプトや必要な素材が手元にあるか確認してください。"
+                    : "一部の素材を読み取れませんでした。クイックルックでフォルダの許可を確認してください。"
+                let notice = ShelfNotice(source: "HTML", message: message)
+                content.addArrangedSubview(ShelfNoticeRow(notice, width: layout.toolWidth, size: 12))
+            }
         case .zip(let archive, let expanded):
             summary.stringValue = "\(count)件を ZIP にまとめました"
             addFile(.zip(archive), count: count, names: archive.names, expanded: expanded)

@@ -2,7 +2,8 @@ import Foundation
 
 extension ToolSettings {
     var dictionary: [String: Any] {
-        ["htmlFilename": htmlFilename.rawValue, "includesExtension": includesExtension]
+        ["htmlFilename": htmlFilename.rawValue, "includesExtension": includesExtension,
+         "showsScriptedPDFButton": showsScriptedPDFButton]
     }
 
     init(dictionary: [String: Any]) {
@@ -11,5 +12,6 @@ extension ToolSettings {
             htmlFilename = filename
         }
         if let value = Preferences.boolean(dictionary["includesExtension"]) { includesExtension = value }
+        if let value = Preferences.boolean(dictionary["showsScriptedPDFButton"]) { showsScriptedPDFButton = value }
     }
 }

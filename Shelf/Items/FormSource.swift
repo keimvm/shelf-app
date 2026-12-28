@@ -7,7 +7,7 @@ struct FormBudget: Sendable {
     static let textLimit = 1024 * 1024
     /// All text together.
     var text = 4 * 1024 * 1024
-    /// Pictures and PDFs together, as much as the files of a ZIP.
+    /// Pictures, PDFs and web documents together, as much as the files of a ZIP.
     var files = ZIPArchive.sizeLimit
     var singleNote = false
     /// On disks without reliable change times the copy button compares the bytes instead.
@@ -89,7 +89,7 @@ extension ShelfItem {
             switch material {
             case .other:
                 return .failure(.unsupported)
-            case .text:
+            case .text, .html:
                 let limit = budget.singleNote ? Int.max : min(FormBudget.textLimit, budget.text)
                 let data = try read(limit: limit, from: &budget.text, cancelled: cancelled)
                 if version == nil { budget.recheck?[id] = data }

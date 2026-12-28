@@ -4,7 +4,7 @@ import AppKit
 @MainActor
 final class Workbench {
     private let shelf: Shelf
-    var makePDF: @Sendable ([ShelfItem]) throws -> PDFProduct = { try PDFProduct.make($0) }
+    var previewFolders: PreviewFolders?
     var makeArchive: @Sendable ([ShelfItem]) throws -> ZIPArchive = ZIPArchive.make
     var makeReader: () -> TextReader = { .system }
     var onChange: ((_ previous: ShelfSelection?) -> Void)?
@@ -82,14 +82,23 @@ final class Workbench {
 
     /// Makes `form` of the selection as it is now, off the main thread. The files are read once, in the order they
     /// were picked.
-    func make(_ form: ShelfForm) {
+    func make(_ form: ShelfForm, runsScripts: Bool = false) {
         let ids = selectedIDs
+        let previous = selection?.items
         guard var current = ShelfSelection(ids, in: shelf.refreshedItems(ids)),
               current.ids == ids, selectedIDs == ids, task == nil else { return }
         let items = current.items
+        // Permission is for one press and the HTML selected at that moment.
+        if runsScripts, !items.elementsEqual(previous ?? [], by: { $0.looksLike($1) }) {
+            current.body = .failed("項目が変わりました。再度確認してください")
+            selection = current
+            return
+        }
         let work: @Sendable () async throws -> ShelfSelection.Body
         switch form {
-        case .pdf: work = { [makePDF] in .pdf(try makePDF(items)) }
+        case .pdf:
+            let folders = previewFolders?.folders ?? []
+            work = { .pdf(try await PDFProduct.make(items, folders: folders, runsScripts: runsScripts)) }
         case .zip: work = { [makeArchive] in .zip(try makeArchive(items)) }
         case .text:
             let reader = makeReader()

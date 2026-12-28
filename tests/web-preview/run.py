@@ -54,6 +54,12 @@ def main():
         resources = site / "Report_files"
         resources.mkdir()
         (resources / "empty.css").write_text("")
+        (resources / "draw.js").write_text("""
+            window.addEventListener("load", () => requestAnimationFrame(() => {
+                document.body.style.background = "#ffd087";
+                document.querySelector("h1").textContent = "JavaScript の描画";
+            }));
+        """)
         (resources / "theme.css").write_text("body { background: #e4f6f2 } h1 { color: #096052 } #ready {display:block}")
         (resources / "cat.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="170" height="70">'
                                            '<path d="M15 61 L15 4 L35 19 L68 19 L88 4 L88 61Z" fill="#13836c"/></svg>')
@@ -68,7 +74,15 @@ def main():
             <h1>プレビューの確認</h1><img src="Report_files/cat.svg"><p id="ready">フォルダの画像とスタイル</p>
             <a href="#end">目次</a><a href="{link}" target="_blank" ping="{base}/ping">ブラウザへ</a>
             <img src="{base}/picture"><iframe hidden src="{base}/frame"></iframe>
-            <script>document.body.innerHTML = 'unexpected'; fetch('{base}/script')</script>
+            <script src="Report_files/draw.js"></script>
+            <script src="{base}/remote.js"></script>
+            <script>
+            fetch('{base}/script').catch(() => {{}});
+            navigator.sendBeacon('{base}/beacon', 'trial');
+            new Image().src = '{base}/dynamic';
+            window.open('{base}/popup');
+            setTimeout(() => location.assign('{base}/navigation'), 100);
+            </script>
             <div style="height:600px"></div><a id="end" href="#top">先頭へ</a></html>"""
         page.write_text(html)
         originals = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in site.rglob("*") if p.is_file()}

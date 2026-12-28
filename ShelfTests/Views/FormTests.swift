@@ -78,23 +78,24 @@ final class FormTests: ShelfViewFixture {
         #expect(document.page(at: 2)?.annotations.first?.url?.absoluteString == address)
     }
 
-    @Test func PDFPagesCanBeCombinedAndReadBackInOrder() throws {
+    @Test func PDFPagesCanBeCombinedAndReadBackInOrder() async throws {
         let body = (1...80).map { "Line \($0)" }.joined(separator: "\n")
         let source = ShelfItem.file(try addFile("メモ.txt", contents: body))
-        let part = try PDFProduct.make([source])
+        let part = try await PDFProduct.make([source])
         #expect(part.file.name == "メモ.pdf" && part.pageCount > 1)
         #expect(throws: FormOmission.damaged) { try PDFProduct.image(part.file.data) }
         let pdf = ShelfItem.file(FileReference(url: try files.storage.write(part.file.data, named: part.file.name).url))
         let other = ShelfItem.file(try addFile("next.txt", contents: "After"))
-        let result = try PDFProduct.make([pdf, other])
+        let result = try await PDFProduct.make([pdf, other])
         #expect(result.pageCount == part.pageCount + 1)
         let text = try TextReader.system.textInPDF(result.file.data)
         #expect(text.hasPrefix("Line 1") && text.contains("Line 80") && text.hasSuffix("After"))
     }
 
-    @Test func mergingDrawsTheVisibleAnnotationsOfARotatedPage() throws {
+    @Test func mergingDrawsTheVisibleAnnotationsOfARotatedPage() async throws {
         let note = ShelfItem.file(try addFile("Note.txt", contents: "Note"))
-        let document = try #require(PDFDocument(data: PDFProduct.make([note]).file.data))
+        let part = try await PDFProduct.make([note])
+        let document = try #require(PDFDocument(data: part.file.data))
         let page = try #require(document.page(at: 0))
         let mark = PDFAnnotation(bounds: CGRect(x: 200, y: 300, width: 200, height: 200), forType: .square, withProperties: nil)
         mark.interiorColor = .red
@@ -102,7 +103,7 @@ final class FormTests: ShelfViewFixture {
         page.rotation = 90
         let bytes = try #require(document.dataRepresentation())
         let source = ShelfItem.file(FileReference(url: try files.storage.write(bytes, named: "marked.pdf").url))
-        let merged = try PDFProduct.make([source, note])
+        let merged = try await PDFProduct.make([source, note])
         let pdf = try PDFProduct.open(merged.file.data, merging: false)
         let image = try #require(pdf.page(at: 1)?.image(maximum: 120))
         #expect(image.width > image.height)
@@ -111,13 +112,13 @@ final class FormTests: ShelfViewFixture {
         #expect(color.redComponent > 0.8 && color.greenComponent < 0.2 && color.blueComponent < 0.2)
     }
 
-    @Test func damagedOrUnsupportedItemsAreNamedAndCannotGiveAnEmptyResult() throws {
+    @Test func damagedOrUnsupportedItemsAreNamedAndCannotGiveAnEmptyResult() async throws {
         let bad = ShelfItem.file(try addFile("broken.pdf", contents: "broken"))
         let other = ShelfItem.file(try addFile("other.bin"))
         let note = ShelfItem.file(try addFile("note.txt", contents: "Note"))
-        let pdf = try PDFProduct.make([bad, note, other])
+        let pdf = try await PDFProduct.make([bad, note, other])
         #expect(pdf.pageCount == 1 && pdf.omitted.map(\.reason) == [.damaged, .unsupported])
-        #expect(throws: FormFailure.self) { try PDFProduct.make([bad, other]) }
+        await #expect(throws: FormFailure.self) { try await PDFProduct.make([bad, other]) }
         #expect(throws: FormFailure.self) { try TextProduct.make([bad, other]) }
     }
 
@@ -151,7 +152,7 @@ final class FormTests: ShelfViewFixture {
         let picture = try photo()
         let text = try await Task.detached {
             let recognized = try TextProduct.make([picture])
-            let scanned = try PDFProduct.make([picture])
+            let scanned = try await PDFProduct.make([picture])
             return (recognized.body(.plain), try TextReader.system.textInPDF(scanned.file.data))
         }.value
         for result in [text.0, text.1] { #expect(result.contains("2026")) }

@@ -6,7 +6,7 @@ import AppKit
 /// The states whose layout and legibility are compared, in the tests and in tests/appearance.
 enum ShelfState: String, CaseIterable {
     case empty, single, cards, keeping
-    case text, preview, pdf, file, problem
+    case text, preview, pdf, file, webPage, problem
     case several, markdown, zipping, zipped, zipFailed, html
     case receiving, refusedPaste, failedTransfer, failedOpen, unconfirmed
     case added, copied, restored, undo
@@ -121,6 +121,10 @@ final class ShelfSample {
             if state == .copied { try press("コピー") }
         case .file:
             try drop(names[0])
+            try select(0)
+        case .webPage:
+            view.toolSettings.showsScriptedPDFButton = true
+            try drop("図表.html")
             try select(0)
         case .problem:
             let url = try drop(names[0])

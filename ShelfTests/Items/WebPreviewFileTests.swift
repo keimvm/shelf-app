@@ -79,6 +79,34 @@ final class WebPreviewFileTests {
         }
     }
 
+    @Test func localScriptsAreOnlyAvailableForTheRequestedPDFAndUseTheSameFileChecks() throws {
+        let file = try page()
+        let source = try files.makeFile("chart.js", contents: "draw()")
+        try manager.createSymbolicLink(at: files.storage.root.appendingPathComponent("link.js"), withDestinationURL: source)
+        let request = try #require(URL(string: "chart.js", relativeTo: file.url)?.absoluteURL)
+        #expect(throws: WebPreviewFile.Failure.unavailable) { try file.read(request, folders: [], remaining: 80) }
+        #expect(throws: WebPreviewFile.Failure.tooLarge) {
+            try file.read(request, folders: [], remaining: 4, runsScripts: true)
+        }
+        let script = try file.read(request, folders: [], remaining: 80, runsScripts: true)
+        #expect(script.mimeType == "text/javascript" && script.data == Data("draw()".utf8))
+        for path in ["../chart.js", "link.js", "https://example.invalid/chart.js", source.absoluteString] {
+            let url = try #require(URL(string: path, relativeTo: file.url)?.absoluteURL)
+            #expect(throws: (any Error).self) { try file.read(url, folders: [], remaining: 80, runsScripts: true) }
+        }
+    }
+
+    @Test func anEditWhileOtherPagesRenderDoesNotRunNewScripts() throws {
+        let file = try page()
+        try #require(file.item.version != nil)
+        let changed = Data("<script>draw()</script>".utf8)
+        try changed.write(to: file.item.url)
+        #expect(throws: WebPreviewFile.Failure.unavailable) {
+            try file.read(file.url, folders: [], remaining: 80, runsScripts: true)
+        }
+        #expect(try file.read(file.url, folders: [], remaining: 80).data == changed)
+    }
+
     @Test func letsThePageDeclareItsEncodingForLegacyJapanese() {
         let ascii = Data("<meta charset=ISO-2022-JP>\u{1B}$BF|K\\8l\u{1B}(B".utf8)
         #expect(WebPreviewFile.Resource(ascii, "text/html").encoding == nil)

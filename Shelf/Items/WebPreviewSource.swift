@@ -7,16 +7,17 @@ private actor WebPreviewReader {
 
     private let page: WebPreviewFile
     private let folders: [PreviewFolder]
-    private var remaining = 48 * 1024 * 1024
+    private var remaining: Int
 
-    init(page: WebPreviewFile, folders: [PreviewFolder]) {
+    init(page: WebPreviewFile, folders: [PreviewFolder], limit: Int) {
         self.page = page
         self.folders = folders
+        remaining = min(limit, 48 * 1024 * 1024)
     }
 
-    func read(_ url: URL) throws -> WebPreviewFile.Resource {
+    func read(_ url: URL, runsScripts: Bool) throws -> WebPreviewFile.Resource {
         try Task.checkCancellation()
-        let result = try page.read(url, folders: folders, remaining: remaining)
+        let result = try page.read(url, folders: folders, remaining: remaining, runsScripts: runsScripts)
         remaining -= result.data.count
         return result
     }
@@ -27,16 +28,28 @@ private actor WebPreviewReader {
 final class WebPreviewSource: NSObject, WKURLSchemeHandler, WKScriptMessageHandler {
     private let page: WebPreviewFile
     private let reader: WebPreviewReader
+    let runsScripts: Bool
     private var pending: [ObjectIdentifier: (task: any WKURLSchemeTask, work: Task<Void, Never>)] = [:]
     private var requestCount = 0
+    private var began = false
+    private(set) var bytesRead = 0
     private var resourcesExpired = false
     private var stopped = false
     var onFailure: ((WebPreviewFile.Failure, _ isPage: Bool) -> Void)?
     var onLink: ((URL?) -> Void)?
 
-    init(page: WebPreviewFile, folders: [PreviewFolder]) {
+    init(page: WebPreviewFile, folders: [PreviewFolder], limit: Int = .max, runsScripts: Bool = false) {
         self.page = page
-        reader = WebPreviewReader(page: page, folders: folders)
+        self.runsScripts = runsScripts
+        reader = WebPreviewReader(page: page, folders: folders, limit: limit)
+    }
+
+    /// Both Quick Look and PDF capture are confined to the original document.
+    func policy(for action: WKNavigationAction) -> WKNavigationActionPolicy {
+        guard !stopped, !began, action.targetFrame?.isMainFrame == true,
+              action.request.url == page.url, action.navigationType == .other else { return .cancel }
+        began = true
+        return .allow
     }
 
     func stop() {
@@ -70,10 +83,10 @@ final class WebPreviewSource: NSObject, WKURLSchemeHandler, WKScriptMessageHandl
         }
         requestCount += 1
         let id = ObjectIdentifier(task)
-        let work = Task { [weak self, reader] in
+        let work = Task { [weak self, reader, runsScripts] in
             let resource: WebPreviewFile.Resource
             do {
-                resource = try await reader.read(url)
+                resource = try await reader.read(url, runsScripts: runsScripts)
             } catch {
                 guard let self, pending.removeValue(forKey: id) != nil else { return }
                 task.didFailWithError(URLError(.resourceUnavailable))
@@ -82,16 +95,23 @@ final class WebPreviewSource: NSObject, WKURLSchemeHandler, WKScriptMessageHandl
             }
             // WebKit throws an exception on *any* reply after stop, including an error.
             guard let self, pending.removeValue(forKey: id) != nil else { return }
+            bytesRead += resource.data.count
             var type = resource.mimeType
             if let encoding = resource.encoding { type += "; charset=" + encoding }
-            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [
+            var headers = [
                 "Content-Type": type,
                 "Content-Length": String(resource.data.count),
-                "Content-Security-Policy": Self.policy,
+                "Content-Security-Policy": self.contentPolicy,
                 "X-DNS-Prefetch-Control": "off",
                 "X-Content-Type-Options": "nosniff",
                 "Cache-Control": "no-store",
-            ])!
+            ]
+            if runsScripts && !isPage {
+                // Module scripts and fonts use CORS. Only verified resources in this document's
+                // private URL space can get here, and the sandboxed page has an opaque origin.
+                headers["Access-Control-Allow-Origin"] = "null"
+            }
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: headers)!
             task.didReceive(response)
             if !resource.data.isEmpty { task.didReceive(resource.data) }
             task.didFinish()
@@ -121,14 +141,33 @@ final class WebPreviewSource: NSObject, WKURLSchemeHandler, WKScriptMessageHandl
         return ShelfItem.webURL(String(href[..<slash]) + rest)
     }
 
-    private static let policy = """
+    private var contentPolicy: String {
+        let base = """
         default-src 'none'; base-uri 'none'; form-action 'none'; \
         img-src okineko-preview: data:; style-src 'unsafe-inline' okineko-preview: data:; \
         font-src okineko-preview: data:
         """
+        guard runsScripts else { return base }
+        // The PDF document gets an opaque origin, no frames, workers, forms, pop-ups or network requests.
+        return base + "; sandbox allow-scripts; script-src 'unsafe-inline' okineko-preview:; worker-src 'none'; connect-src 'none'"
+    }
+
+    // Only for the disposable PDF view. WebRTC can use transports outside connect-src.
+    // Detached WebKit pages also receive no animation frames, even with scheduling enabled.
+    private static let rendering = """
+        (() => {
+            for (const key of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport',
+                               'Notification', 'speechSynthesis']) {
+                Object.defineProperty(window, key, {value: undefined, writable: false, configurable: false});
+            }
+            const later = window.setTimeout.bind(window);
+            window.requestAnimationFrame = draw => later(() => draw(performance.now()), 16);
+            window.cancelAnimationFrame = window.clearTimeout.bind(window);
+        })();
+        """
 
     // A navigation delegate alone is too late to prevent speculative connections on clicks (§74).
-    // Only our isolated world can send the link to the app. Nothing supplied by the page runs.
+    // Only the isolated world in Quick Look can send a link to the app.
     private static let controls = #"""
         for (const type of ['mousedown', 'click', 'auxclick', 'dragstart', 'contextmenu', 'submit']) {
             window.addEventListener(type, event => {
@@ -173,14 +212,20 @@ final class WebPreviewSource: NSObject, WKURLSchemeHandler, WKScriptMessageHandl
     func configuration() async throws -> WKWebViewConfiguration {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        config.defaultWebpagePreferences.allowsContentJavaScript = false
+        config.defaultWebpagePreferences.allowsContentJavaScript = runsScripts
+        if runsScripts { config.preferences.inactiveSchedulingPolicy = .none }
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.mediaTypesRequiringUserActionForPlayback = .all
         config.allowsAirPlayForMediaPlayback = false
         config.writingToolsBehavior = .none
         config.setURLSchemeHandler(self, forURLScheme: WebPreviewFile.scheme)
         let content = config.userContentController
-        content.add(self, contentWorld: .defaultClient, name: "openLink")
+        if runsScripts {
+            content.addUserScript(WKUserScript(source: Self.rendering, injectionTime: .atDocumentStart,
+                                               forMainFrameOnly: false, in: .page))
+        } else {
+            content.add(self, contentWorld: .defaultClient, name: "openLink")
+        }
         content.addUserScript(WKUserScript(source: Self.controls, injectionTime: .atDocumentStart,
                                            forMainFrameOnly: false, in: .defaultClient))
         if Self.rules == nil {
