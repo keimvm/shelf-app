@@ -10,12 +10,17 @@ struct WebPreviewFile: Sendable {
     let mimeType: String
     let url: URL
 
+    static func htmlMIMEType(for type: UTType) -> String? {
+        if type.conforms(to: .html) { return "text/html" }
+        if type.identifier == "public.xhtml" { return "application/xhtml+xml" }
+        return nil
+    }
+
     init?(_ item: ShelfItem) {
         let ext = item.url.pathExtension.lowercased()
         guard item.canQuickLook, item.identity?.isDirectory == false, ext != "svgz",
               let type = UTType(filenameExtension: ext) else { return nil }
-        if type.conforms(to: .html) { mimeType = "text/html" }
-        else if type.identifier == "public.xhtml" { mimeType = "application/xhtml+xml" }
+        if let html = Self.htmlMIMEType(for: type) { mimeType = html }
         else if type.conforms(to: .svg) { mimeType = "image/svg+xml" }
         else { return nil }
         self.item = item
@@ -59,18 +64,27 @@ struct WebPreviewFile: Sendable {
 
     enum Failure: Error { case empty, tooLarge, needsPermission, noPersistentAccess, unavailable }
 
-    func read(_ request: URL, folders: [PreviewFolder], remaining: Int) throws -> Resource {
+    func read(_ request: URL, folders: [PreviewFolder], remaining: Int, runsScripts: Bool = false) throws -> Resource {
         guard let identity = item.identity else { throw Failure.unavailable }
         let limit = min(Self.fileLimit, remaining)
         if request == url {
             return try identity.withVerifiedFile(at: item.url, downloading: false) { handle, size in
-                try Self.read(handle, size: size, limit: limit, mime: mimeType)
+                let page = try Self.read(handle, size: size, limit: limit, mime: mimeType)
+                // Earlier items in a PDF may have taken several seconds to render.
+                if runsScripts, let expected = item.version {
+                    var info = stat()
+                    guard fstat(handle.fileDescriptor, &info) == 0, FileIdentity(info)?.version == expected else {
+                        throw Failure.unavailable
+                    }
+                }
+                return page
             }
         }
 
-        guard let file = neighbour(request), let mime = Self.types[file.pathExtension.lowercased()] else {
-            throw Failure.unavailable
-        }
+        guard let file = neighbour(request) else { throw Failure.unavailable }
+        let ext = file.pathExtension.lowercased()
+        let script = runsScripts && (ext == "js" || ext == "mjs")
+        guard let mime = script ? "text/javascript" : Self.types[ext] else { throw Failure.unavailable }
         func load() throws -> Resource {
             guard FileIdentity(item.url) == identity else { throw Failure.unavailable }
             // Opening the parent first would require permission even for an image dropped with the page.

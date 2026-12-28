@@ -46,6 +46,16 @@ final class PreviewUITests: XCTestCase {
         func checkFinder() {
             XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.bundleIdentifier, "com.apple.finder")
         }
+        let scriptTitle = "JavaScript を実行して PDF にする"
+        let scriptButton = app.buttons[scriptTitle].firstMatch
+        func checkPDF(_ name: String, runsScripts: Bool = false) {
+            click(runsScripts ? scriptButton : app.buttons["PDF にする"].firstMatch)
+            let result = app.descendants(matching: .any)["Report.pdf をドラッグしてコピー"].firstMatch
+            XCTAssertTrue(result.waitForExistence(timeout: 10))
+            checkFinder()
+            capture(name)
+            click(app.buttons["戻る"].firstMatch)
+        }
         func drop(_ names: [String], usingEye: Bool = false) {
             let paste = app.buttons["ペースト"].firstMatch
             XCTAssertTrue(paste.waitForExistence(timeout: 5))
@@ -90,6 +100,8 @@ final class PreviewUITests: XCTestCase {
         key(.space)
         capture("closed")
         XCTAssertFalse(panel.exists)
+        XCTAssertFalse(scriptButton.exists)
+        checkPDF("pdf-before")
         key(.space)
         click(allow)
         Thread.sleep(forTimeInterval: 1)
@@ -109,6 +121,23 @@ final class PreviewUITests: XCTestCase {
         checkFinder()
         key(.escape)
         XCTAssertFalse(panel.exists)
+        XCTAssertFalse(scriptButton.exists)
+        app.descendants(matching: .statusItem).firstMatch.click()
+        app.menuItems["設定…"].click()
+        app.buttons["渡す形"].firstMatch.click()
+        capture("tools-off")
+        let toggle = NSPredicate(format: "label == %@ AND elementType != %d", "「\(scriptTitle)」ボタンを表示",
+                                 XCUIElement.ElementType.staticText.rawValue)
+        app.descendants(matching: .any).matching(toggle).firstMatch.click()
+        XCTAssertTrue(scriptButton.waitForExistence(timeout: 5))
+        capture("tools-on")
+        app.dialogs["Okineko 設定"].buttons[XCUIIdentifierCloseWindow].click()
+        // XCUITest activates the app to click its menu item. Start both PDF checks from Finder again.
+        finder.activate()
+        checkFinder()
+        checkPDF("pdf-after")
+        capture("tools")
+        checkPDF("pdf-script", runsScripts: true)
 
         app.terminate()
         app.launchArguments.removeLast(2)
@@ -132,6 +161,7 @@ final class PreviewUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         capture("forgotten")
         click(panel.buttons[XCUIIdentifierCloseWindow])
+        XCTAssertTrue(scriptButton.waitForExistence(timeout: 5))
         // Report is still selected. Clicking its body a second time would clear the selection.
         drop(["Report_files"], usingEye: true)
         checkResources()

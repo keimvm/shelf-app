@@ -47,7 +47,14 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     /// The preview of one card. `ShelfOpening.swift` opens it and forgets it once it is closed.
     var quickLookPanel: ShelfQuickLookPanel?
 
-    var toolSettings = ToolSettings()
+    var toolSettings = ToolSettings() {
+        didSet {
+            guard isViewLoaded, oldValue.showsScriptedPDFButton != toolSettings.showsScriptedPDFButton,
+                  let selection, !selection.body.canGoBack,
+                  selection.items.contains(where: { $0.isAvailable && $0.material == .html }) else { return }
+            updateTools()
+        }
+    }
 
     let cat: Cat
     let dragSession: ShelfDragSession
@@ -183,6 +190,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         self.clipboard = clipboard
         pocket = PocketView(coat: cat.coat)
         super.init(nibName: nil, bundle: nil)
+        workbench.previewFolders = previewFolders
         workbench.onChange = { [weak self] in self?.selectionChanged(from: $0) }
     }
 
@@ -578,12 +586,14 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     func perform(_ action: ToolPane.Action) {
+        if action == .scriptedPDF && !toolSettings.showsScriptedPDFButton { return }
         switch action {
         case .toggleContents, .copyPreview, .format: beginOperation()
-        case .tool, .html, .cancel, .clearSelection: dismissNotices()
+        case .tool, .scriptedPDF, .html, .cancel, .clearSelection: dismissNotices()
         }
         switch action {
         case .tool(let form): workbench.make(form)
+        case .scriptedPDF: workbench.make(.pdf, runsScripts: true)
         case .format(let format): workbench.show(format)
         case .html: workbench.makeHTML(filename: toolSettings.htmlFilename)
         case .copyPreview:
@@ -597,7 +607,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private func renderTools() {
         let focused = focus.button.flatMap(tools.action)
         pendingExpansion = nil
-        tools.show(selection, hasCards: !shelf.items.isEmpty, layout: shelfLayout)
+        tools.show(selection, hasCards: !shelf.items.isEmpty, layout: shelfLayout,
+                   showsScriptedPDFButton: toolSettings.showsScriptedPDFButton)
         toolHeight.constant = tools.fittingSize.height
         if let focused, let button = tools.button(after: focused) { focus.mark(button) }
     }

@@ -20,7 +20,6 @@ final class WebPreview: NSView, WKNavigationDelegate {
     private var loading: Task<Void, Never>?
     private var timeout: DispatchWorkItem?
     private var resourceTimeout: DispatchWorkItem?
-    private var began = false
     private var needsPermission = false
     private var openingLink = false
     private(set) var webView: WKWebView?
@@ -151,7 +150,7 @@ final class WebPreview: NSView, WKNavigationDelegate {
         panel.canCreateDirectories = false
         panel.directoryURL = page.item.url.deletingLastPathComponent()
         panel.prompt = "許可"
-        panel.message = "このファイルを含むフォルダを選んでください。次回からも画像、スタイルシート、フォントを読み取ります。許可は設定で取り消せます。"
+        panel.message = "このファイルを含むフォルダを選んでください。画像、スタイルシート、フォントを読み取ります。JavaScript の実行を選んで PDF を作るときはスクリプトも読み取ります。許可は設定で取り消せます。"
         chooser = panel
         panel.beginSheetModal(for: window) { [weak self, page] response in
             self?.chooser = nil
@@ -172,10 +171,7 @@ final class WebPreview: NSView, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-        guard !began, self.webView === webView, action.targetFrame?.isMainFrame == true,
-              action.request.url == page.url, action.navigationType == .other else { return .cancel }
-        began = true
-        return .allow
+        self.webView === webView ? source.policy(for: action) : .cancel
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

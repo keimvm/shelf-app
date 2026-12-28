@@ -26,6 +26,8 @@ enum ShelfForm: String, CaseIterable, Sendable {
 enum FormMaterial: Equatable, Sendable {
     /// Text that the app saved, or a file of plain text.
     case text
+    /// The PDF shows the rendered document. Text and Markdown keep the source.
+    case html
     /// A Web link that the app saved.
     case link
     case image(isPhoto: Bool)
@@ -48,6 +50,7 @@ extension ShelfItem {
             guard !url.hasDirectoryPath, identity?.isDirectory == false,
                   let type = UTType(filenameExtension: url.pathExtension) else { return .other }
             if type.conforms(to: .pdf) { return .pdf }
+            if WebPreviewFile.htmlMIMEType(for: type) != nil { return .html }
             // The drawing of an SVG is not its source, and nothing here draws it.
             if type.conforms(to: .svg) { return .other }
             if type.conforms(to: .image) {
@@ -102,10 +105,12 @@ extension ShelfForm {
         let material = first.material
         let detail = switch (self, material) {
         case (.pdf, .text): "読みやすい書類に"
+        case (.pdf, .html): "ページの見た目を保存"
         case (.pdf, .link): "リンク付きの書類に"
         case (.pdf, .image): "\(material.noun)を1ページに"
         case (.pdf, _): "ページをそのまま"
         case (_, .text): "本文をコピー"
+        case (_, .html): "HTML コードをコピー"
         case (_, .link): "URL をコピー"
         case (_, .image): "\(material.noun)の文字を読み取る"
         case (_, _): "ページの本文を取り出す"

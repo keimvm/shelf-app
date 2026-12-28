@@ -51,7 +51,7 @@ extension SettingsWindow {
             }
         }
         group([NSStackView.row([list, NSView(), revoke])])
-        note("選んだフォルダ内の HTML や SVG を表示するときに、画像、スタイルシート、フォントを読み取れます。")
+        note("HTML や SVG の表示に、許可したフォルダ内の画像、スタイルシート、フォントを使います。JavaScript の実行を選んで PDF を作るときはスクリプトも読み取ります。")
     }
 
     private func applySize(_ layout: ShelfLayout) {

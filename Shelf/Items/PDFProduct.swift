@@ -10,22 +10,38 @@ struct PDFProduct: Sendable {
     let file: FileResult
     let pageCount: Int
     let omitted: [OmittedItem]
+    let missingWebResources: Bool
+    let scriptFailed: Bool
     /// First page of each included item, for the movement from a card to its page.
     let firstPages: [ShelfItem.ID: Int]
 
     static let pageLimit = 500
 
-    static func make(_ items: [ShelfItem]) throws -> Self {
+    static func make(_ items: [ShelfItem], folders: [PreviewFolder] = [], runsScripts: Bool = false) async throws -> Self {
         let writer = try PageWriter()
         var budget = FormBudget()
         var omitted: [OmittedItem] = []
+        var missingWebResources = false
+        var scriptFailed = false
         var firstPages: [ShelfItem.ID: Int] = [:]
         for item in items {
             try Task.checkCancellation()
             let start = writer.count
             do {
-                try autoreleasepool {
-                    try writer.append(item.source(within: &budget).get())
+                if item.material == .html {
+                    if let problem = item.problem { throw FormOmission.problem(problem) }
+                    guard let page = WebPreviewFile(item) else { throw FormOmission.damaged }
+                    let rendered = await HTMLPDF(page: page, folders: folders, limit: budget.files,
+                                                 runsScripts: runsScripts).render()
+                    budget.files -= rendered.bytesRead
+                    try Task.checkCancellation()
+                    try writer.appendHTML(rendered.pages.get())
+                    if rendered.missingResources { missingWebResources = true }
+                    if rendered.scriptFailed { scriptFailed = true }
+                } else {
+                    try autoreleasepool {
+                        try writer.append(item.source(within: &budget).get())
+                    }
                 }
                 firstPages[item.id] = start
             } catch let reason as FormOmission {
@@ -41,7 +57,8 @@ struct PDFProduct: Sendable {
         let safe = !stem.isEmpty && !stem.hasPrefix(".") && stem.utf8.count <= 251 &&
             stem.rangeOfCharacter(from: .controlCharacters.union(CharacterSet(charactersIn: ":/\\"))) == nil
         return PDFProduct(file: FileResult(name: (safe ? stem : "Okineko") + ".pdf", type: .pdf, data: data),
-                          pageCount: writer.count, omitted: omitted, firstPages: firstPages)
+                          pageCount: writer.count, omitted: omitted, missingWebResources: missingWebResources,
+                          scriptFailed: scriptFailed, firstPages: firstPages)
     }
 
     static func open(_ data: Data, merging: Bool) throws -> CGPDFDocument {
@@ -130,6 +147,22 @@ private final class PageWriter {
         draw()
         context.endPDFPage()
         count += 1
+    }
+
+    /// Keep the WebKit text and graphics, with shorter strips aligned to the top of the sheet.
+    func appendHTML(_ pages: [Data]) throws {
+        for data in pages {
+            try autoreleasepool {
+                let pdf = try PDFProduct.open(data, merging: true)
+                guard pdf.numberOfPages == 1, let strip = pdf.page(at: 1), !strip.pageRect.isEmpty else {
+                    throw FormOmission.damaged
+                }
+                let height = min(a4.height, a4.width * strip.pageRect.height / strip.pageRect.width)
+                try page(a4) {
+                    strip.draw(in: context, rect: CGRect(x: 0, y: a4.height - height, width: a4.width, height: height))
+                }
+            }
+        }
     }
 
     func append(_ source: FormSource) throws {

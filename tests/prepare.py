@@ -113,6 +113,7 @@ return app""")
     elif name == "web-preview":
         start("app.shelf.show(near: CGPoint(x: 1540, y: 400))\napp.shelf.open()",
               setup='if UserDefaults.standard.bool(forKey: "resetPreviewTrial") {\n'
+                    '    UserDefaults.standard.removeObject(forKey: "toolSettings")\n'
                     '    UserDefaults.standard.removeObject(forKey: "previewFolders")\n}\n',
               clipboard="NSPasteboard(name: .init(Bundle.main.bundleIdentifier!))")
     elif name in ("integration", "clipboard"):

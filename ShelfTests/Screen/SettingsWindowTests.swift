@@ -214,6 +214,37 @@ final class SettingsWindowTests: AppFixture {
         #expect(controller.toolSettings.includesExtension)
     }
 
+    @Test func scriptedPDFButtonIsOptInAndUpdatesTheCurrentSelection() async throws {
+        let page = ShelfItem.file(FileReference(url: try files.makeFile("Report.html", contents: "<p>Report</p>")))
+        shelf.append([page])
+        controller.unfold(near: point)
+        let view = try #require(controller.viewController)
+        view.pickOnly(page.id)
+        let title = "JavaScript を実行して PDF にする"
+        let option = "「\(title)」ボタンを表示"
+        try press("渡す形")
+        #expect(!preferences.toolSettings.showsScriptedPDFButton)
+        #expect(views.compactMap { $0 as? NSSwitch }.first { $0.accessibilityLabel() == option }?.state == .off)
+        #expect(view.button(title) == nil && view.button("PDF にする") != nil)
+        #expect(!view.view.texts.contains("信頼できる HTML だけに使ってください。"))
+        try toggle(option)
+        #expect(Preferences(defaults: defaults).toolSettings.showsScriptedPDFButton)
+        #expect(view.selectedIDs == [page.id] && view.button(title) != nil)
+        #expect(view.view.texts.contains("信頼できる HTML だけに使ってください。"))
+        #expect(view.cat.workbench.task == nil)
+        try toggle(option)
+        #expect(view.button(title) == nil && view.button("PDF にする") != nil)
+        #expect(!Preferences(defaults: defaults).toolSettings.showsScriptedPDFButton)
+        try toggle(option)
+        try view.press("PDF にする")
+        await view.cat.workbench.task?.value
+        let pages = try #require(view.tools.pageStrip)
+        try press("標準に戻す")
+        #expect(!preferences.toolSettings.showsScriptedPDFButton && view.tools.pageStrip === pages)
+        try view.press("戻る")
+        #expect(view.selectedIDs == [page.id] && view.button(title) == nil)
+    }
+
     @Test func settingsComeInFrontOfTheShelfEachTimeAndYieldWhenFocusChanges() throws {
         controller.unfold(near: .zero)
         let shelfPanel = try #require(controller.viewController?.view.window)
