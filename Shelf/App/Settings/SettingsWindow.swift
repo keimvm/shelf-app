@@ -322,7 +322,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         let key = shortcut(preferences.shelfHotKey, registered: registeredShortcut(), action: #selector(record))
         let keyboard = shortcut(preferences.keyboardHotKey, registered: registeredKeyboardShortcut(),
                                 action: #selector(recordKeyboard))
-        keyboard.toolTip = "矢印キーと Return でシェルフを操作し、Esc で元のアプリの入力に戻ります"
+        keyboard.toolTip = "矢印キーと Return で操作します。Esc でシェルフをたたんで入力先を戻し、もう一度押すと猫も隠れます"
         let shake = toggle(isOn: preferences.isShakeEnabled, action: #selector(shakeChanged))
         let levels = ShakeSensitivity.allCases
         let sensitivity = NSSegmentedControl(labels: levels.map(\.title), trackingMode: .selectOne,

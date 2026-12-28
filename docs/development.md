@@ -64,7 +64,7 @@ Swift テスト同士は、Xcode から実行するときも 1 つのプロセ�
 
 | 確認する動作 | コマンド |
 |---|---|
-| 起動時の組み立て、2 つのショートカット、設定の反映、終了時に残るもの | `macvm test AppSessionTests AppTerminationTests HotKeyTests` |
+| 起動時の組み立て、ショートカットと Esc、設定の反映、終了時に残るもの | `macvm test AppSessionTests AppTerminationTests HotKeyTests` |
 | メニューバーの件数と項目、設定画面、形式ごとの設定 | `macvm test AppMenuTests SettingsWindowTests ToolSettingsTests` |
 | 更新の検証と再起動時の確認 | `macvm test AppUpdaterTests` |
 | ドラッグの検知、シェイクから受け取るまで、ドロップ前に内容を読まないこと | `macvm test ShakeDetectorTests GlobalDragMonitorTests DragMonitoringTests DropTargetTests ShakenShelfTests` |

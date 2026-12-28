@@ -4,10 +4,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private static let topInset: CGFloat = 12
     private static let noticeInset = ShelfLayout.inset + 8
 
-    /// Called when the hide button is clicked, or when Esc has nothing else to close.
+    /// The hide button and the menu put the cat away as well.
     var onHide: (() -> Void)?
-    /// Called when the cat is clicked.
-    var onPocketPress: (() -> Void)?
+    /// Esc on the open shelf leaves the cat in place.
+    var onFold: (() -> Void)?
     /// The cats that items can go to, by their names.
     var otherCats: () -> [(name: String, take: ([ShelfItem]) -> Void)] = { [] }
     /// Called with the next (1) or the previous (-1) cat to use (F33).
@@ -188,7 +188,6 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         glass.cornerRadius = 28
         background.embed(glass)
 
-        pocket.onPress = { [weak self] in self?.onPocketPress?() }
         pocket.onUndo = { [weak cat] in cat?.undoRemoval() }
         pocket.onHide = { [weak self] in self?.onHide?() }
         pocket.papers.onDragOut = { [weak self] event in

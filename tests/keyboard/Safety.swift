@@ -171,9 +171,9 @@ enum Input {
         CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
     }
 
-    /// Presses and releases without a break, so that nothing can come between. Stops unless a test app is in front and
-    /// gets the keys, or `isExpected` says that another one may.
-    static func press(_ code: Int, _ modifiers: [Modifier] = [], _ isExpected: @MainActor () -> Bool = isTestApp) async {
+    /// Checks the destination before pressing a key and again before each simulated repeat.
+    static func press(_ code: Int, _ modifiers: [Modifier] = [], repeating: Bool = false,
+                      _ isExpected: @MainActor () -> Bool = isTestApp) async {
         // The front can still be changing hands.
         for _ in 0..<40 where !isExpected() { await Driver.pause(0.05) }
         guard isExpected() else { Driver.stop("検証用の画面が前面にないため、キーを送らずに止めました") }
@@ -189,6 +189,15 @@ enum Input {
         }
         post(code, down: true, flags)
         sent += 1
+        if repeating {
+            await Driver.pause(0.6)
+            for _ in 1...3 {
+                guard isExpected() else { Driver.stop("キーの長押し中に入力先が変わりました") }
+                post(code, down: true, flags, repeatEvent: true)
+                sent += 1
+                await Driver.pause(0.09)
+            }
+        }
         usleep(15_000)
         post(code, down: false, flags)
         for modifier in modifiers.reversed() {
@@ -204,9 +213,10 @@ enum Input {
         return front == Driver.field.pid && (keys == Driver.field.pid || keys == Driver.product.pid)
     }
 
-    private static func post(_ code: Int, down: Bool, _ flags: CGEventFlags) {
+    private static func post(_ code: Int, down: Bool, _ flags: CGEventFlags, repeatEvent: Bool = false) {
         let event = CGEvent(keyboardEventSource: origin, virtualKey: CGKeyCode(code), keyDown: down)
         event?.flags = flags
+        if repeatEvent { event?.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
         event?.post(tap: .cghidEventTap)
         usleep(3_000)
     }

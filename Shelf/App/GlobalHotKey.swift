@@ -5,6 +5,7 @@ import Carbon.HIToolbox
 @MainActor
 final class GlobalHotKey {
     var onPress: (() -> Void)?
+    var onRelease: (() -> Void)?
     /// The registered combination. Nil when none is set or the system refused it.
     private(set) var hotKey: HotKey?
 
@@ -16,21 +17,24 @@ final class GlobalHotKey {
     /// `id` tells the shortcuts of the app apart.
     init(id: UInt32) {
         self.id = id
-        var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let events = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+        }
         InstallEventHandler(GetApplicationEventTarget(), { _, event, userData in
-            var pressed = EventHotKeyID()
+            var key = EventHotKeyID()
             GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
-                              MemoryLayout<EventHotKeyID>.size, nil, &pressed)
+                              MemoryLayout<EventHotKeyID>.size, nil, &key)
             let globalHotKey = Unmanaged<GlobalHotKey>.fromOpaque(userData!).takeUnretainedValue()
+            let pressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
             return MainActor.assumeIsolated {
                 // Every shortcut of the app comes to every handler until one takes it.
-                guard pressed.signature == GlobalHotKey.signature, pressed.id == globalHotKey.id else {
+                guard key.signature == GlobalHotKey.signature, key.id == globalHotKey.id else {
                     return OSStatus(eventNotHandledErr)
                 }
-                globalHotKey.onPress?()
+                if pressed { globalHotKey.onPress?() } else { globalHotKey.onRelease?() }
                 return noErr
             }
-        }, 1, &eventType, Unmanaged.passUnretained(self).toOpaque(), &handler)
+        }, events.count, events, Unmanaged.passUnretained(self).toOpaque(), &handler)
     }
 
     isolated deinit {

@@ -94,9 +94,9 @@ final class ShelfKeyboardTests: ShelfKeyboardFixture {
         try press(kVK_RightArrow)
         #expect(marked == [ids[2]] && view.focusedElement === card(2))
         try view.cell(0).onSelect?(ids[0], true)
-        #expect(marked.isEmpty && hides == 0)
+        #expect(marked.isEmpty && folds == 0)
         try press(kVK_Escape)
-        #expect(hides == 1 && view.selectedIDs == [ids[1], ids[0]])
+        #expect(folds == 1 && view.selectedIDs == [ids[1], ids[0]])
     }
 
     /// The button with the focus can be gone after a click, and Return must not go to a card that has no mark then.
@@ -119,7 +119,7 @@ final class ShelfKeyboardTests: ShelfKeyboardFixture {
         #expect(marked == [ids[1]])
     }
 
-    @Test func escapeGoesBackOneStepAtATimeAndThenHidesTheShelf() throws {
+    @Test func escapeGoesBackOneStepAtATimeAndThenFoldsTheShelf() throws {
         let ids = try add("note.text", "1.txt")
         view.startKeyboard()
         try press(kVK_Return)
@@ -135,9 +135,9 @@ final class ShelfKeyboardTests: ShelfKeyboardFixture {
         #expect(view.textPreview == nil && panel.isKeyWindow && marked == [ids[1]])
         try press(kVK_Escape, repeating: true)
         for flags in [NSEvent.ModifierFlags.shift, .command, .option, .control] { try press(kVK_Escape, flags) }
-        #expect(hides == 0)
+        #expect(folds == 0)
         try press(kVK_Escape)
-        #expect(hides == 1 && view.selectedIDs == [ids[0]] && shelf.items.count == 2)
+        #expect(folds == 1 && view.selectedIDs == [ids[0]] && shelf.items.count == 2)
     }
 
     @Test func onlyAClickOrTheShortcutTakesTheKeyboardAgain() throws {
@@ -186,9 +186,9 @@ final class ShelfKeyboardTests: ShelfKeyboardFixture {
         try #require(view.button("中身") != nil)
         view.startKeyboard()
         try press(kVK_Escape)
-        #expect(view.button("中身") == nil && panel.isKeyWindow && view.selectedIDs.count == 2 && hides == 0)
+        #expect(view.button("中身") == nil && panel.isKeyWindow && view.selectedIDs.count == 2 && folds == 0)
         try press(kVK_Escape)
-        #expect(hides == 1)
+        #expect(folds == 1)
     }
 
     @Test func tabGoesThroughEveryButtonThatCanBePressedAndBackToTheCards() throws {

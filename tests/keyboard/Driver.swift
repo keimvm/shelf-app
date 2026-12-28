@@ -91,6 +91,7 @@ enum Driver {
         await field.command("source " + InputSource.latin)
 
         await showing()
+        await escape()
         await clicking()
         await keys()
         await repeating()
@@ -222,7 +223,14 @@ enum Driver {
         print(name)
         await Input.move(to: outside)
         await product.command("reset")
+        let wasInFront = isFieldInFront
         await addOriginal()
+        // Opening the test document can bring its app forward even with open -g. Only undo a switch during setup.
+        if wasInFront, Focus.front == product.pid {
+            await Input.click(field.center)
+            guard await until("原本を開いた後に入力欄を前面に戻す", { isFieldInFront }) else { stop("入力先を戻せません") }
+            await Input.move(to: outside)
+        }
         for text in texts { await product.command("text " + text) }
         await field.command("clear")
     }
@@ -290,6 +298,7 @@ enum Driver {
 
     static func isKey(_ state: [String: Any]) -> Bool { state["key"] as? Bool == true }
     static func isShown(_ state: [String: Any]) -> Bool { state["visible"] as? Bool == true }
+    static func isFolded(_ state: [String: Any]) -> Bool { isShown(state) && state["open"] as? Bool == false && !isKey(state) }
     static func selected(_ state: [String: Any]) -> [Int] { state["selected"] as? [Int] ?? [] }
 
     /// Shows the shelf with its shortcut, opens it and waits until it is at rest.
@@ -337,14 +346,51 @@ enum Driver {
         await expectType(.field, "隠した後")
     }
 
+    static func escape() async {
+        await begin("入力欄にキー入力を残したまま Esc を押す")
+        await toggleShelf()
+        await expectShelf("猫だけが出る", isFolded)
+        await Input.press(kVK_Escape, [.shift])
+        await expectShelf("⇧Esc では隠れない", isFolded)
+        let count = field.events.count
+        await Input.press(kVK_Escape, repeating: true)
+        await expectShelf("Esc の長押しで猫が隠れる") { !isShown($0) }
+        await toggleShelf()
+        let cat = await expectShelf("もう一度猫を呼ぶ", isFolded)
+        guard let face = cat["face"] as? [Double], face.count == 2 else { return expect(false, "猫の顔が見つからない") }
+        let point = CGPoint(x: face[0], y: face[1])
+        let start = product.events.count
+        await Input.click(point, [.control])
+        guard await until("猫のメニューが開く", { product.last("menu", from: start) != nil }) else { return }
+        await Input.press(kVK_Escape)
+        guard await until("猫のメニューが閉じる", { product.last("menuClosed", from: start) != nil }) else { return }
+        await expectShelf("Esc はメニューだけを閉じる", isFolded)
+        await Input.click(point)
+        await expectShelf("顔をクリックしても入力先を変えずに開く") { $0["open"] as? Bool == true && !isKey($0) }
+        await Input.press(kVK_Escape, repeating: true)
+        await expectShelf("Esc を長押ししても猫だけの状態で止まる", isFolded)
+        await toggleKeyboard()
+        await expectShelf("シェルフを開いてキー入力を受ける", isKey)
+        await Input.press(kVK_Escape, repeating: true)
+        await expectShelf("キー入力を返すときも Esc の長押しで猫が残る", isFolded)
+        await Input.press(kVK_Escape)
+        await expectShelf("次の Esc で猫も隠れる") { !isShown($0) }
+        func escapesInField() -> Int { field.events("key", from: count).filter { $0["code"] as? Int == kVK_Escape }.count }
+        expect(isFieldInFront && escapesInField() == 0, "長押しも含めて猫に使った Esc は入力欄に届かない")
+        await Input.press(kVK_Escape)
+        await until("隠した後の Esc は入力欄に届く") { escapesInField() == 1 }
+    }
+
     static func clicking() async {
         await begin("ポインタの操作")
         await show()
         await click(card: 0)
         // Also shows that the letter is found in the shelf when it does go there.
         await expectType(.shelf, "カードをクリックした後")
-        await expectType(.field, "クリックの後に Esc で隠し始めてすぐ") { await Input.press(kVK_Escape) }
-        await expectShelf("Esc でシェルフが隠れ、選択が残る") { !isShown($0) && !isKey($0) && selected($0) == [0] }
+        await expectType(.field, "クリックの後に Esc でたたみ始めてすぐ") { await Input.press(kVK_Escape) }
+        await expectShelf("猫だけになり、選択が残る") { isFolded($0) && selected($0) == [0] }
+        await Input.press(kVK_Escape)
+        await expectShelf("もう一度 Esc で猫が隠れ、選択が残る") { !isShown($0) && selected($0) == [0] }
         await Input.move(to: outside)
         await pause(0.5)
         await show()
@@ -354,6 +400,10 @@ enum Driver {
         await expectShelf("⌘クリックで 3 件目が加わる") { selected($0) == [0, 1, 2] }
         await click(button: "選択解除")
         await expectType(.field, "操作欄のボタンの後")
+        await Input.press(kVK_Escape)
+        await expectShelf("操作欄のボタンの後も Esc でたためる", isFolded)
+        await product.command("open")
+        await pause(0.4)
         await click(card: 0)
         await Input.click(field.center)
         await expectType(.field, "カードをクリックし、入力欄をクリックした後")
@@ -385,8 +435,10 @@ enum Driver {
         await expectShelf("Esc はクイックルックだけを閉じる") { $0["quickLook"] as? Bool == false && isKey($0) && isShown($0) }
 
         await expectType(.shelf, "操作中")
-        await expectType(.field, "Esc で隠し始めてすぐ") { await Input.press(kVK_Escape) }
-        await expectShelf("Esc でシェルフが隠れる") { !isShown($0) && !isKey($0) }
+        await expectType(.field, "Esc でたたみ始めてすぐ") { await Input.press(kVK_Escape) }
+        await expectShelf("Esc で猫だけが残る", isFolded)
+        await Input.press(kVK_Escape)
+        await expectShelf("もう一度 Esc で猫も隠れる") { !isShown($0) && !isKey($0) }
         await pause(0.5)
         await expectType(.field, "Esc で隠した後")
         await expectShortcuts("Esc で隠した後")
@@ -448,10 +500,14 @@ enum Driver {
         }
         await toggleKeyboard()
         await expectShelf("隠れたシェルフで始める", isKey)
-        await expectType(.field, "Esc で隠した後") {
+        await expectType(.field, "Esc でたたんだ後") {
             await Input.press(kVK_Escape)
             await pause(0.6)
         }
+        await expectShelf("設定を開いたままでも猫だけが残る", isFolded)
+        await Input.press(kVK_Escape)
+        await expectShelf("設定を開いたままでも次の Esc で隠れる") { !isShown($0) }
+        await expectType(.field, "設定を開いたまま猫を隠した後")
         await product.command("closeSettings")
     }
 
@@ -466,7 +522,7 @@ enum Driver {
         await pause(0.3)
         expect(product.events("menu", from: count).count == 1, "メニューは 1 回だけ開く")
         await expectShelf("メニューを閉じてもキー入力を受ける", isKey)
-        await expectType(.field, "Esc で隠した後") { await Input.press(kVK_Escape) }
+        await expectType(.field, "Esc でたたんだ後") { await Input.press(kVK_Escape) }
     }
 
     /// Opens the menu of the marked card and returns where its events begin.
@@ -494,7 +550,14 @@ enum Driver {
             note("続けて入力して変換", describe(await field.command("state")))
             await Input.press(kVK_Return)
             await pause(0.3)
-            let after = await field.command("state")
+            var after = await field.command("state")
+            // The first Return can choose a candidate and leave the text marked, even without a shelf (§72).
+            if (after["marked"] as? String)?.isEmpty == false {
+                note("Return 1 回後も未確定", describe(after))
+                await Input.press(kVK_Return)
+                await pause(0.3)
+                after = await field.command("state")
+            }
             note("確定", describe(after))
             let text = after["text"] as? String ?? ""
             expect(text.count > (before["text"] as? String ?? "").count && after["marked"] as? String == ""
@@ -518,6 +581,14 @@ enum Driver {
 
         await field.command("clear")
         start = await compose()
+        await Input.press(kVK_Escape)
+        await expectShelf("変換中に Esc でたたむ", isFolded)
+        await Input.press(kVK_Escape)
+        await expectShelf("変換中にもう一度 Esc で猫を隠す") { !isShown($0) }
+        let hidden = await field.command("state")
+        expect((start["marked"] as? String)?.isEmpty == false && hidden["marked"] as? String == start["marked"] as? String
+               && hidden["text"] as? String == start["text"] as? String,
+               "シェルフと猫に使った Esc で入力欄の変換は取り消されない")
         await toggleKeyboard()
         await expectShelf("未確定の文字列があっても始められる", isKey)
         let held = await field.command("state")
@@ -531,7 +602,9 @@ enum Driver {
         await Input.press(kVK_Tab)
         await expectShelf("ひらがな入力のまま Tab が効く") { $0["focused"] as? String != "" }
         await Input.press(kVK_Escape)
-        await expectShelf("ひらがな入力のまま Esc で隠れる") { !isKey($0) && !isShown($0) }
+        await expectShelf("ひらがな入力のまま Esc でたためる", isFolded)
+        await Input.press(kVK_Escape)
+        await expectShelf("もう一度 Esc で隠れる") { !isKey($0) && !isShown($0) }
         state = await field.command("state")
         note("終えた後", describe(state))
         expect(state["text"] as? String == held["text"] as? String, "操作中のキーが元の文章に混ざらない")
@@ -580,7 +653,7 @@ enum Driver {
         guard Clipboard.write("Okineko に貼り付ける文字") else { return expect(false, "貼り付ける文字を用意できない") }
         await Input.press(kVK_ANSI_V, [.command])
         await expectShelf("⌘V で 1 件加わる") { ($0["names"] as? [String])?.count == 4 && isKey($0) }
-        await expectType(.field, "Esc で隠した後") { await Input.press(kVK_Escape) }
+        await expectType(.field, "Esc でたたんだ後") { await Input.press(kVK_Escape) }
     }
 
     /// The contents of the archive in the order of its entries.

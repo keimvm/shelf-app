@@ -2,8 +2,8 @@ import AppKit
 import Testing
 @testable import Shelf
 
-/// The app as a launch starts it, with settings, shortcuts and workspaces of its own (N8). Nothing watches the mouse
-/// unless a test turns the shake on, so the drags in other apps are told to `session.dragMonitor`.
+/// The app as a launch starts it, with settings, shortcuts and workspaces of its own (N8). Tests tell
+/// `session.dragMonitor` about drags in other apps and control the button state used for Esc separately.
 @MainActor
 class AppFixture {
     let files = TestFiles()
@@ -33,6 +33,7 @@ class AppFixture {
             storage: files.storage, termination: termination, clipboard: { [clipboard] in clipboard }, preferences: preferences,
             store: WorkspaceStore(folder: Self.workspaces(in: files)), clock: time.clock,
             makeHotKey: shortcuts.makeHotKey, dragChangeCount: { [clipboard] in clipboard.board.changeCount })
+        session.escapeShortcut.isLeftButtonDown = { false }
         controller.motion.reducesMotion = { true }
     }
 
@@ -46,19 +47,28 @@ class AppFixture {
         NSApp.appearance = nil
     }
 
-    /// Stands in for the shortcuts of the system, where a combination can be registered only once.
+    /// Simulates this app's bindings and combinations the system refuses to register.
     @MainActor
     final class Shortcuts {
-        private(set) var taken: [HotKey]
+        private var bindings: [(key: HotKey, owner: () -> GlobalHotKey?)]
+        var taken: [HotKey] { bindings.map(\.key) }
 
-        init(taken: [HotKey]) { self.taken = taken }
+        init(taken: [HotKey]) { bindings = taken.map { ($0, { nil }) } }
+
+        func owner(of key: HotKey) -> GlobalHotKey? { bindings.first { $0.key == key }?.owner() }
+
+        func press(_ key: HotKey) {
+            let hotKey = owner(of: key)
+            hotKey?.onPress?()
+            hotKey?.onRelease?()
+        }
 
         func makeHotKey(id: UInt32) -> GlobalHotKey {
             let globalHotKey = GlobalHotKey(id: id)
-            globalHotKey.claim = { [self] hotKey, _ in
+            globalHotKey.claim = { [self, weak globalHotKey] hotKey, _ in
                 guard !taken.contains(hotKey) else { return nil }
-                taken.append(hotKey)
-                return { [self] in taken.removeAll { $0 == hotKey } }
+                bindings.append((hotKey, { [weak globalHotKey] in globalHotKey }))
+                return { [self] in bindings.removeAll { $0.key == hotKey } }
             }
             return globalHotKey
         }

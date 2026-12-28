@@ -8,6 +8,7 @@ struct AppSession {
     let updater: AppUpdater
     let shelfHotKey: GlobalHotKey
     let keyboardHotKey: GlobalHotKey
+    let escapeShortcut: EscapeShortcut
     let dragMonitor: GlobalDragMonitor
 
     static func start(storage: TemporaryStorage, termination: AppTermination, clipboard: @escaping () -> any ShelfClipboard,
@@ -39,9 +40,13 @@ struct AppSession {
         menu.onShakeChanged = { enabled in
             enabled ? dragMonitor.start() : dragMonitor.stop()
         }
-        shelf.onChange = { [weak menu] in menu?.update() }
+        let escape = EscapeShortcut(shelf: shelf, shortcut: makeHotKey(3))
+        shelf.onChange = { [weak menu, weak escape] in
+            escape?.update()
+            menu?.update()
+        }
         return Self(shelf: shelf, menu: menu, updater: updater, shelfHotKey: shelfHotKey, keyboardHotKey: keyboardHotKey,
-                    dragMonitor: dragMonitor)
+                    escapeShortcut: escape, dragMonitor: dragMonitor)
     }
 
     /// Without a place for them the app works as it does for someone who has no workspaces.

@@ -84,7 +84,7 @@ final class CatBoxTests: CatsFixture {
         #expect(content.cover == nil && controller.current.id == cat.id && controller.isOpen)
     }
 
-    @Test func escapeClosesTheBoxBeforeItHidesAllCats() throws {
+    @Test func escapeClosesTheBoxBeforeItFoldsTheShelf() throws {
         try makeCat("会社案内")
         controller.toggleKeyboard(near: point)
         controller.toggleBox()
@@ -92,7 +92,7 @@ final class CatBoxTests: CatsFixture {
         try press(kVK_Escape)
         #expect(content.cover == nil && !row.box.isOpen && controller.isOpen)
         try press(kVK_Escape)
-        #expect(!controller.isVisible && controller.rowPanel?.isVisible == false && NSApp.keyWindow == nil)
+        #expect(controller.isVisible && !controller.isOpen && controller.row.isStacked && NSApp.keyWindow == nil)
     }
 
     @Test func aCatWaitsForItsFilesBeforeItSleeps() async throws {

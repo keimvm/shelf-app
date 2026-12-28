@@ -63,9 +63,10 @@ struct HotKeyTests {
     }
 
     /// Sends what the system sends for a registered shortcut. Nothing is registered.
-    private func press(_ id: UInt32, signature: OSType = 0x5368_6C66) throws -> OSStatus {
+    private func press(_ id: UInt32, signature: OSType = 0x5368_6C66, released: Bool = false) throws -> OSStatus {
         var event: EventRef?
-        try #require(CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), 0, 0, &event) == noErr)
+        let kind = released ? kEventHotKeyReleased : kEventHotKeyPressed
+        try #require(CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kind), 0, 0, &event) == noErr)
         defer { ReleaseEvent(event) }
         var pressed = EventHotKeyID(signature: signature, id: id)
         try #require(SetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
@@ -74,12 +75,16 @@ struct HotKeyTests {
     }
 
     @Test func eachShortcutAnswersOnlyToItself() throws {
-        var presses: [UInt32] = []
+        var presses: [UInt32] = [], releases: [UInt32] = []
         var hotKeys = [UInt32(101), 102].map { GlobalHotKey(id: $0) }
-        for (id, hotKey) in zip([UInt32(101), 102], hotKeys) { hotKey.onPress = { presses.append(id) } }
+        for (id, hotKey) in zip([UInt32(101), 102], hotKeys) {
+            hotKey.onPress = { presses.append(id) }
+            hotKey.onRelease = { releases.append(id) }
+        }
         #expect(try press(101) == noErr)
+        #expect(try press(101, released: true) == noErr)
         #expect(try press(102) == noErr)
-        #expect(presses == [101, 102])
+        #expect(presses == [101, 102] && releases == [101])
         #expect(try press(103) == OSStatus(eventNotHandledErr))
         #expect(try press(101, signature: 0) == OSStatus(eventNotHandledErr))
         hotKeys.removeFirst()

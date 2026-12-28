@@ -119,6 +119,7 @@ enum Report {
             controller.current.shelf.append([.generated(file, .text)])
         case "reset":
             controller.hidesWhenEmpty = true
+            controller.current.keepsItems = false
             tracing = false
             shakesNext = false
             controller.current.clear()
@@ -126,6 +127,7 @@ enum Report {
             controller.hide()
             controller.motion.finish()
         case "keepEmpty": controller.hidesWhenEmpty = false
+        case "keepItems": controller.current.keepsItems = words[1] == "on"
         case "reduceMotion": controller.motion.reducesMotion = { words[1] == "on" }
         default: break
         }
