@@ -75,13 +75,13 @@ final class CardTests: ShelfViewFixture {
         return badges[0]
     }
 
-    @Test func duplicateDropRevealsTheOriginalAndKeepsThePreviewAndOrder() throws {
+    @Test func duplicateDropRevealsTheOriginalAndKeepsThePreviewAndOrder() async throws {
         let urls = try (1...6).map { try files.makeFile("\($0).html", contents: "Page \($0)") }
         try drop(urls)
         let before = shelf.items
         try controller.cell(5).onSelect?(before[5].id, true)
         try controller.cell(4).onSelect?(before[4].id, true)
-        try controller.press("Markdown にまとめる")
+        try await controller.showText(.markdown)
         let body = try #require(controller.textPreview?.string)
 
         try drop([urls[0], urls[5]])
@@ -286,7 +286,7 @@ final class CardTests: ShelfViewFixture {
         for layout in [ShelfLayout(columns: 2, cardSize: .tiny), ShelfLayout()] {
             let item = ShelfItem.file(reference.with(problem))
             let pane = ToolPane()
-            pane.show(ShelfSelection([item.id], in: [item]), settings: ToolSettings(), layout: layout)
+            pane.show(ShelfSelection([item.id], in: [item]), hasCards: true, layout: layout)
             pane.widthAnchor.constraint(equalToConstant: layout.size.width).isActive = true
             pane.setFrameSize(NSSize(width: layout.size.width, height: pane.fittingSize.height))
             pane.layoutSubtreeIfNeeded()

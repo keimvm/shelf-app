@@ -49,7 +49,7 @@ final class DocumentSaveTests: ShelfFixture {
             #expect(item.identity != previous)
             #expect(item.identity == FileIdentity(original.url))
             #expect(try String(contentsOf: item.url, encoding: .utf8) == contents)
-            #expect(shelf.markdown(for: [original.id]).body.contains(contents))
+            #expect(try TextProduct.make(shelf.refreshedInOrder([original.id])).body(.markdown).contains(contents))
         }
         let moved = files.storage.root.appendingPathComponent("moved.html")
         try FileManager.default.moveItem(at: original.url, to: moved)

@@ -43,12 +43,12 @@ final class CatHandoverTests: CatsFixture {
         #expect(!FileManager.default.fileExists(atPath: url.path))
     }
 
-    @Test func switchingKeepsTheResultAndRestingReleasesItWithoutCancellingDelivery() throws {
+    @Test func switchingKeepsTheResultAndRestingReleasesItWithoutCancellingDelivery() async throws {
         let cat = try makeCat("本文")
         controller.unfold(near: point)
         let id = try #require(cat.shelf.items.first?.id)
         content.select(id, command: true)
-        try content.press("HTML ファイルにする")
+        try await content.showHTMLResult()
         let drag = try content.dragResult()
         drag.end(.copy)
         controller.use(hand)

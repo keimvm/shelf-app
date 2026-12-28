@@ -72,7 +72,7 @@ final class ShelfPlacementTests: ShelfControllerFixture {
         }
     }
 
-    @Test func removingItsScreenBringsTheShelfOverAndShowingItAgainRestoresItsSize() throws {
+    @Test func removingItsScreenBringsTheShelfOverAndShowingItAgainRestoresItsSize() async throws {
         let item = try putText("first\nsecond")
         let narrow = ScreenArrangement.all[1].screens[0], wide = ScreenArrangement.all[1].screens[1]
         let small = CGRect(origin: narrow.frame.origin, size: CGSize(width: 800, height: 600))
@@ -84,7 +84,7 @@ final class ShelfPlacementTests: ShelfControllerFixture {
         #expect(wide.visibleFrame.contains(panel.frame))
         #expect(view.shelfLayout == controller.layout)
         try view.cell(0).onSelect?(item.id, true)
-        try view.press("本文を確認")
+        try await view.showText()
         let front = NSApp.keyWindow
 
         // Unplugged: the same size fits the screen that is left.
@@ -119,7 +119,22 @@ final class ShelfPlacementTests: ShelfControllerFixture {
         #expect(view.selectedIDs == [item.id] && view.textPreview?.string == "first\nsecond")
     }
 
-    @Test func onlyAScreenTooLowForTheOpenToolsMakesTheCardsSmaller() throws {
+    @Test func clearingWithoutASelectionRemovesTheCardsBeforeTheToolsShrink() throws {
+        for name in ["first", "second", "third"] { _ = try putText(name) }
+        let low = try #require(ScreenArrangement.all.last?.screens.first)
+        controller.screens = { [low] }
+        controller.layout = ShelfLayout(columns: 2, cardSize: .large)
+        controller.hidesWhenEmpty = false
+        controller.unfold(near: CGPoint(x: low.frame.minX, y: low.frame.midY))
+        let view = content
+        try #require(view.shelfLayout.cardSize != .large && view.selectedIDs.isEmpty)
+        controller.current.clear()
+        view.view.layoutSubtreeIfNeeded()
+        #expect(view.strip.count == 0 && view.toolsHeight == 0)
+        #expect(try shelfPanel().frame.size == view.panelSize)
+    }
+
+    @Test func onlyAScreenTooLowForTheOpenToolsMakesTheCardsSmaller() async throws {
         let items = try ["first", "second", "third"].map(putText)
         let tall = ScreenArrangement.all[2].screens[1]
         controller.screens = { [tall] }
@@ -129,10 +144,10 @@ final class ShelfPlacementTests: ShelfControllerFixture {
         let panel = try shelfPanel()
         for index in items.indices { try view.cell(index).onSelect?(items[index].id, true) }
         let selected = panel.frame.size
-        func openMarkdown() throws {
-            try view.press("Markdown にまとめる")
+        func openMarkdown() async throws {
+            try await view.showText(.markdown)
         }
-        try openMarkdown()
+        try await openMarkdown()
         #expect(view.shelfLayout == controller.layout)
         let opened = panel.frame.height
         try view.press("キャンセル")
@@ -146,11 +161,11 @@ final class ShelfPlacementTests: ShelfControllerFixture {
         #expect(panel.frame.size == selected)
         // A previous screen should not constrain tools opened for the first time on the taller one.
         changeScreens(to: [tall])
-        try openMarkdown()
+        try await openMarkdown()
         #expect(view.shelfLayout == controller.layout)
         try view.press("キャンセル")
         changeScreens(to: [screen])
-        try openMarkdown()
+        try await openMarkdown()
         #expect(view.textPreview != nil)
         #expect(view.shelfLayout.columns == 3 && view.shelfLayout.cardSize != .large)
         #expect(screen.visibleFrame.contains(panel.frame))
@@ -171,17 +186,15 @@ final class ShelfPlacementTests: ShelfControllerFixture {
         #expect(view.shelfLayout == controller.layout)
         #expect(panel.frame.size == selected)
 
-        // Wide tools are lower than narrow ones. Smaller cards would only make this shelf taller.
         let wide = ShelfLayout(columns: 6, cardSize: .small)
-        try #require(wide.wideTools && !ShelfLayout(columns: 6, cardSize: .tiny).wideTools)
         changeScreens(to: [tall])
         controller.layout = wide
-        try openMarkdown()
+        try await openMarkdown()
         let low = ScreenArea(frame: screen.frame, visibleFrame: CGRect(
             origin: screen.frame.origin, size: CGSize(width: 1280, height: panel.frame.height + PocketView.shelfLine - 10)))
         changeScreens(to: [low])
         #expect(low.visibleFrame.contains(panel.frame))
-        #expect(view.shelfLayout == wide)
+        #expect(view.shelfLayout.columns == wide.columns)
     }
 
     @Test func aScreenChangeEndsTheMotionThatItsDisplayDrives() throws {

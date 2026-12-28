@@ -89,7 +89,7 @@ final class PromisePresentationTests: ShelfControllerFixture {
         let grid = try #require(cell.view.enclosingScrollView)
         let gridSize = grid.frame.size
         cell.onSelect?(text.id, false)
-        try view.press("本文を確認")
+        try await view.showText()
         #expect(try messages() == ["受信待ち 1件・失敗 1件"])
         #expect(grid.frame.size == gridSize)
         let status = try notices()
@@ -127,7 +127,7 @@ final class PromisePresentationTests: ShelfControllerFixture {
             cards.scrollToItems(at: [IndexPath(item: index, section: 0)], scrollPosition: .centeredHorizontally)
             try view.cell(index).onSelect?(id, true)
         }
-        try view.press("Markdown にまとめる")
+        try await view.showText(.markdown)
         let copy = try #require(view.button("1件のみコピー"))
         let textView = try #require(view.textPreview)
         #expect(!textView.needsPanelToBecomeKey)
@@ -470,7 +470,7 @@ final class PromisePresentationTests: ShelfControllerFixture {
         let next = try reader.receive(["next.txt"], into: shelf)
         _ = try next.writeNextFile()
         await next.deliver(to: reader)
-        #expect(view.panelSize == layout.size)
+        #expect(view.panelSize.height == layout.size.height + view.toolsHeight)
     }
 
     @Test(arguments: [["failed.txt"], []])

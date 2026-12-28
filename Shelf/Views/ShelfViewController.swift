@@ -47,15 +47,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     /// The preview of one card. `ShelfOpening.swift` opens it and forgets it once it is closed.
     var quickLookPanel: ShelfQuickLookPanel?
 
-    var toolSettings = ToolSettings() {
-        didSet {
-            guard isViewLoaded, let selection, toolSettings != oldValue else { return }
-            switch selection.body {
-            case .idle, .failed: updateTools()
-            case .text, .html, .markdown, .zip, .creatingZIP: break
-            }
-        }
-    }
+    var toolSettings = ToolSettings()
 
     let cat: Cat
     let dragSession: ShelfDragSession
@@ -77,7 +69,16 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             }
         }
         updateTools()
-        if case .creatingZIP = previous?.body, case .zip = selection?.body { animateArchive() }
+        if case .making = previous?.body, selection?.body.result != nil { animateFile() }
+        if case .making(.text) = previous?.body, focus.button === tools.button(for: .cancel),
+           focus.button != nil, let copy = tools.button(for: .copyPreview) { focus.mark(copy) }
+        if case .making(.text) = selection?.body {
+            for case let cell as ShelfItemView in collectionView.visibleItems() where cell.showsSelection {
+                cell.scan()
+            }
+        } else {
+            for case let cell as ShelfItemView in collectionView.visibleItems() { cell.stopScan() }
+        }
     }
 
     /// What a drag from the card of `id` takes: the selection in its order, or only a card outside it.
@@ -304,10 +305,18 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(redraw), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
 
-        if selection != nil { renderTools() }
+        if !shelf.items.isEmpty {
+            renderTools()
+            // Before the panel exists the view itself must leave room for the tools. The first layout
+            // already places the cards and any duplicate badge in the clip view's coordinates.
+            background.setFrameSize(panelSize)
+        }
         reload()
         // The result can be older than the view, whose cards nobody has scrolled yet.
-        if let card = cat.status.result?.card { reveal(card) }
+        if let card = cat.status.result?.card {
+            reveal(card)
+            markDuplicate()
+        }
     }
 
     /// Something over the cards until the next operation. They stay as they are under it.
@@ -440,8 +449,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         case .result(let result):
             pocket.show(cat.status)
             updateFooter()
-            markDuplicate()
             if let card = result?.card { reveal(card) }
+            markDuplicate()
         case .removed, .restored:
             // The menu bar can do this while something is over the cards.
             cover = nil
@@ -489,6 +498,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let shrinking = shelf.items.count < strip.count
         // Resizing the panel can request cells at the old indices before the next layout pass.
         if shrinking { strip.reload(count: shelf.items.count) }
+        if tools.arrangedSubviews.isEmpty != shelf.items.isEmpty { updateTools() }
         if let quickLookPanel, !shelf.items.contains(quickLookPanel.item) {
             quickLookPanel.close()
         }
@@ -569,18 +579,15 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     func perform(_ action: ToolPane.Action) {
         switch action {
-        case .toggleContents, .copyPreview: beginOperation()
-        case .tool, .cancel, .clearSelection: dismissNotices()
+        case .toggleContents, .copyPreview, .format: beginOperation()
+        case .tool, .html, .cancel, .clearSelection: dismissNotices()
         }
         switch action {
-        case .tool(.text): workbench.previewText()
-        case .tool(.html): workbench.makeHTML(filename: toolSettings.htmlFilename)
-        case .tool(.markdown): workbench.previewMarkdown()
-        case .tool(.zip): workbench.makeZIP()
-        case .tool(.copyLink), .tool(.copyName):
-            if workbench.copySelection(to: clipboard(), settings: toolSettings) { cat.confirm(.copied) }
+        case .tool(let form): workbench.make(form)
+        case .format(let format): workbench.show(format)
+        case .html: workbench.makeHTML(filename: toolSettings.htmlFilename)
         case .copyPreview:
-            if workbench.copyPreview(to: clipboard()) { cat.confirm(.copied) }
+            if workbench.copyText(to: clipboard()) { cat.confirm(.copied) }
         case .cancel: workbench.cancel()
         case .toggleContents: workbench.toggleContents()
         case .clearSelection: workbench.clear()
@@ -590,7 +597,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     private func renderTools() {
         let focused = focus.button.flatMap(tools.action)
         pendingExpansion = nil
-        tools.show(selection, settings: toolSettings, layout: shelfLayout)
+        tools.show(selection, hasCards: !shelf.items.isEmpty, layout: shelfLayout)
         toolHeight.constant = tools.fittingSize.height
         if let focused, let button = tools.button(after: focused) { focus.mark(button) }
     }
@@ -614,13 +621,25 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         updateHoverAfterLayout()
     }
 
-    private func animateArchive() {
+    func copyName(_ id: ShelfItem.ID) {
+        beginOperation()
+        if workbench.copyName(id, to: clipboard(), settings: toolSettings) {
+            cat.confirm(.copied)
+        } else {
+            cat.failure = ShelfNotice(source: "ファイル名", message: "コピーできませんでした")
+        }
+    }
+
+    private func animateFile() {
         guard let result = tools.resultOrigin, view.window?.isVisible == true, let layer = view.layer,
               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         view.layoutSubtreeIfNeeded()
         let destination = result.convert(NSPoint(x: 32, y: result.bounds.midY), to: view)
         for case let card as ShelfItemView in collectionView.visibleItems() where card.showsSelection {
-            guard let image = card.item?.icon else { continue }
+            guard let item = card.item else { continue }
+            let image = item.icon
+            let page = tools.pageStrip?.position(for: item.id, in: view)
+            if tools.pageStrip != nil && page == nil { continue }
             let icon = CALayer()
             icon.contents = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
             icon.bounds.size = CGSize(width: 36, height: 36)
@@ -630,7 +649,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             CATransaction.setAnimationDuration(0.32)
             CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
             CATransaction.setCompletionBlock { icon.removeFromSuperlayer() }
-            icon.position = destination
+            icon.position = page ?? destination
             icon.transform = CATransform3DMakeScale(0.45, 0.45, 1)
             icon.opacity = 0
             CATransaction.commit()

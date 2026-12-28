@@ -227,7 +227,9 @@ enum Driver {
     static func markdownAndHTML() async {
         let reads = shelf.lines.count { $0.contains("report read") }
         await click(card: 2, command: true)
-        await press("Markdown にまとめる")
+        await press("テキストにする")
+        await until("the format choices") { shelf.element("Markdown") != nil }
+        await press("Markdown")
         await press("コピー")
         await until("the copy") { shelf.lines.contains { $0.contains("report write string=") } }
         guard let copied = shelf.lines.last(where: { $0.contains("report write string=") })?.value("string") else {
@@ -242,6 +244,8 @@ enum Driver {
         await press("選択解除")
         // Four cards fit. The strip has scrolled to the fifth.
         await click(card: 3)
+        await press("テキストにする")
+        await until("the HTML option") { shelf.element("HTML ファイルにする") != nil }
         await press("HTML ファイルにする")
         await until("the HTML") { shelf.element("index.html をドラッグしてコピー") != nil }
         expect(shelf.element("index.html をドラッグしてコピー") != nil, "貼り付けた Markdown から index.html を作成した")

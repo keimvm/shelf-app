@@ -29,7 +29,7 @@ final class VisibleShelfTests: ShelfAppearanceFixture {
         #expect(pointed == [zip])
 
         // The tools are replaced under a pointer that does not move.
-        controller.toolSettings.move(.zip, to: 0, for: .multiple)
+        try select(1)
         controller.view.layoutSubtreeIfNeeded()
         point(at: try #require(controller.button("ZIP にまとめる")))
         runMainLoopOnce()

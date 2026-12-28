@@ -5,15 +5,15 @@ import Testing
 /// A result that could not be written where it was dropped (F17).
 @MainActor
 final class ResultFailureTests: ShelfViewFixture {
-    private func showHTML(_ text: String) throws -> GeneratedFile {
+    private func showHTML(_ text: String) async throws -> GeneratedFile {
         let file = try addText(text)
         controller.pickOnly(file.id)
-        try controller.press("HTML ファイルにする")
+        try await controller.showHTMLResult()
         return file
     }
 
-    @Test func aFailedTransferKeepsTheResultForAnotherFolder() throws {
-        let source = try showHTML("<p>new</p>")
+    @Test func aFailedTransferKeepsTheResultForAnotherFolder() async throws {
+        let source = try await showHTML("<p>new</p>")
         let before = shelf.items
         let taken = try files.storage.makeFolder().appendingPathComponent("index.html")
         try Data("existing".utf8).write(to: taken)
@@ -56,13 +56,13 @@ final class ResultFailureTests: ShelfViewFixture {
         #expect(controller.htmlOrigin != nil)
     }
 
-    @Test func aLateFailureOfAnOlderResultLeavesTheNewOneAlone() throws {
+    @Test func aLateFailureOfAnOlderResultLeavesTheNewOneAlone() async throws {
         controller.toolSettings.htmlFilename = .page
-        let first = try showHTML("first")
+        let first = try await showHTML("first")
         let old = try controller.dragResult(named: "page.html")
         old.end(.copy)
         controller.toolSettings.htmlFilename = .index
-        let second = try showHTML("second")
+        let second = try await showHTML("second")
         let taken = try files.storage.makeFolder().appendingPathComponent("page.html")
         try Data("existing".utf8).write(to: taken)
         #expect(throws: POSIXError(.EEXIST)) { try old.provider.write(to: taken) }
@@ -83,8 +83,8 @@ final class ResultFailureTests: ShelfViewFixture {
         #expect(!messages.contains("前に作った page.html"))
     }
 
-    @Test func aFailureStaysUntilTheShelfIsShownAgain() throws {
-        _ = try showHTML("page")
+    @Test func aFailureStaysUntilTheShelfIsShownAgain() async throws {
+        _ = try await showHTML("page")
         let drag = try controller.dragResult()
         drag.end(.copy)
         controller.viewWillDisappear()

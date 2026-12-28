@@ -33,7 +33,10 @@ final class ShelfButton: NSButton, PointedView {
     }
     var isPointed: Bool {
         get { face.isPointed }
-        set { if newValue != face.isPointed { face.isPointed = newValue; needsDisplay = true } }
+        set {
+            let pointed = newValue && isEnabled
+            if pointed != face.isPointed { face.isPointed = pointed; needsDisplay = true }
+        }
     }
     /// The keys act on the button (F30).
     var isFocused: Bool {
@@ -64,15 +67,18 @@ final class ShelfButton: NSButton, PointedView {
         }
     }
 
-    convenience init(tool: ShelfTool, detail: String, target: AnyObject, action: Selector) {
+    convenience init(tool: ShelfForm, detail: String, target: AnyObject, action: Selector) {
         self.init(tool.title, radius: 17, target: target, action: action)
         drawsContent = true
         let name = settingsLabel(tool.title, weight: .semibold)
         let hint = settingsLabel(detail, size: 11, color: .shelfSecondary)
+        hint.toolTip = detail
+        hint.lineBreakMode = .byTruncatingTail
+        hint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         setAccessibilityHelp(detail)
         let badge = tool.badge()
         badge.contentView?.unregisterDraggedTypes()
-        embed(NSStackView.row([badge, NSStackView.column([name, hint], spacing: 2), NSView()]), horizontal: 12)
+        embed(NSStackView.row([badge, NSStackView.column([name, hint], spacing: 2), NSView()], spacing: 8), horizontal: 12)
         heightAnchor.constraint(equalToConstant: 57).isActive = true
     }
 
@@ -92,7 +98,7 @@ final class ShelfButton: NSButton, PointedView {
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
 
     override func draw(_ dirtyRect: NSRect) {
-        face.isEnabled = isEnabled
+        face.isEnabled = isEnabled || drawsContent
         face.isPressed = isHighlighted
         face.draw(in: bounds, radius: radius)
         if !drawsContent { super.draw(dirtyRect) }

@@ -31,6 +31,16 @@ final class MarkdownTests {
         try PropertyListSerialization.data(fromPropertyList: ["URL": url], format: .xml, options: 0)
     }
 
+    private struct Omission: Equatable {
+        let id: ShelfItem.ID
+        let reason: FormOmission
+    }
+
+    private func markdown(_ ids: [ShelfItem.ID]) throws -> (body: String, omissions: [Omission]) {
+        let product = try TextProduct.read(shelf.refreshedInOrder(ids))
+        return (product.body(.markdown), product.omitted.map { Omission(id: $0.id, reason: $0.reason) })
+    }
+
     @Test func preservesExactSourcesInRequestedOrderOnly() throws {
         let code = "<p>例</p>\n````\n<script>alert(1)</script>"
         let url = "HTTPS://example.org/a(b)?x=1&y=%3E%0A#top"
@@ -45,13 +55,12 @@ final class MarkdownTests {
         let linkBlock = "出典：<\(url)>"
         let htmlBlock = "ファイル名：` Page.HtMl `\n\n`````html\n\(code)\n`````"
         let ids = [text.id, link.id, html.id]
-        let preview = shelf.markdown(for: ids)
-        #expect(preview.ids == ids)
+        let preview = try markdown(ids)
         #expect(preview.omissions.isEmpty)
         #expect(preview.body.utf8.elementsEqual("\(textBlock)\n\n\(linkBlock)\n\n\(htmlBlock)".utf8))
-        let reordered = shelf.markdown(for: [html.id, text.id])
+        let reordered = try markdown([html.id, text.id])
         #expect(reordered.body.utf8.elementsEqual("\(htmlBlock)\n\n\(textBlock)".utf8))
-        #expect(shelf.markdown(for: []).body.isEmpty)
+        #expect(try markdown([]).body.isEmpty)
         #expect(shelf.items == before)
     }
 
@@ -59,14 +68,14 @@ final class MarkdownTests {
         for ending in ["\n", "\r\n", "\r", "\n\n"] {
             let code = "<p>line</p>" + ending
             let file = try original("sample\(shelf.items.count).html", Data(code.utf8))
-            let body = shelf.markdown(for: [file.id]).body
+            let body = try markdown([file.id]).body
             #expect(body.hasSuffix("```html\n\(code)```"))
         }
     }
 
     @Test func fileNameCannotEndItsCodeSpanOrStartAnotherLine() throws {
         let file = try original("```\n# [title](x)<img>.hTm", Data("<p>".utf8))
-        #expect(shelf.markdown(for: [file.id]).body ==
+        #expect(try markdown([file.id]).body ==
                 "ファイル名：```` ``` # [title](x)<img>.hTm ````\n\n```html\n<p>\n```")
     }
 
@@ -78,7 +87,7 @@ final class MarkdownTests {
                      "https://%0a", "http://%2F", "https://[bad]"]
         let data = try [Data("not a plist".utf8), missingKey, wrongType] + links.map(webloc)
         let ids = try data.map { try generated($0, kind: .webURL).id }
-        let result = shelf.markdown(for: ids)
+        let result = try markdown(ids)
         #expect(result.body.isEmpty)
         #expect(result.omissions == ids.map { .init(id: $0, reason: .invalidLink) })
     }
@@ -88,7 +97,7 @@ final class MarkdownTests {
         let binary = try original("binary.htm", Data([65, 0, 66]))
         let text = try generated(Data([0xC0, 0xAF]))
         let good = try generated(Data("ok".utf8))
-        let other = try original("other.txt", Data("ignored".utf8))
+        let other = try original("other.bin", Data("ignored".utf8))
         let link = try original("original.webloc", webloc("http://example.org"))
         let folder = files.storage.root.appendingPathComponent("folder.html", isDirectory: true)
         try manager.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -98,9 +107,12 @@ final class MarkdownTests {
         let symlink = FileReference(url: shortcut)
         shelf.append([.file(directory), .file(symlink)])
 
+        #expect(!ShelfForm.pdf.offer(for: [.file(symlink)]).isUsable)
+        #expect(!ShelfForm.text.offer(for: [.file(symlink)]).isUsable)
+        #expect(ShelfForm.zip.offer(for: [.file(symlink)]).detail == "1件の問題を確認")
         let unsupported = [directory.id, symlink.id, other.id, link.id]
         let invalid = [text.id, binary.id, bad.id]
-        let result = shelf.markdown(for: unsupported + [good.id] + invalid)
+        let result = try markdown(unsupported + [good.id] + invalid)
         #expect(result.body == "引用\n\n```text\nok\n```")
         #expect(result.omissions == unsupported.map { .init(id: $0, reason: .unsupported) }
                 + invalid.map { .init(id: $0, reason: .invalidText) })
@@ -112,17 +124,17 @@ final class MarkdownTests {
         try manager.moveItem(at: file.url, to: moved)
         try Data("OTHER".utf8).write(to: file.url)
         let expected = "ファイル名：` renamed.htm `\n\n```html\nORIGINAL\n```"
-        #expect(shelf.markdown(for: [file.id]).body == expected)
+        #expect(try markdown([file.id]).body == expected)
 
         let trash = files.storage.root.appendingPathComponent(".Trash", isDirectory: true)
         try manager.createDirectory(at: trash, withIntermediateDirectories: false)
         let trashed = trash.appendingPathComponent("page.html")
         try manager.moveItem(at: moved, to: trashed)
-        #expect(shelf.markdown(for: [file.id]).omissions == [.init(id: file.id, reason: .problem(.trashed))])
+        #expect(try markdown([file.id]).omissions == [.init(id: file.id, reason: .problem(.trashed))])
         try manager.moveItem(at: trashed, to: moved)
-        #expect(shelf.markdown(for: [file.id]).body == expected)
+        #expect(try markdown([file.id]).body == expected)
         try manager.removeItem(at: moved)
-        #expect(shelf.markdown(for: [file.id]).omissions == [.init(id: file.id, reason: .problem(.missing))])
+        #expect(try markdown([file.id]).omissions == [.init(id: file.id, reason: .problem(.missing))])
         #expect(try Data(contentsOf: file.url) == Data("OTHER".utf8))
     }
 
@@ -145,19 +157,19 @@ final class MarkdownTests {
                 Issue.record(error)
             }
         }
-        let result = shelf.markdown(for: [page.id])
+        let result = try markdown([page.id])
         #expect(result.body == (delete ? "" : "ファイル名：` final.html `\n\n```html\nORIGINAL\n```"))
         #expect(result.omissions == (delete ? [.init(id: page.id, reason: .problem(.unverified))] : []))
-        #expect(shelf.markdown(for: [page.id]).hasSameResults(as: result))
+        #expect(try markdown([page.id]).body == result.body)
     }
 
     @Test func aReplacementAfterTheRefreshCannotSupplyTheSource() throws {
         let link = try generated(webloc("https://example.org/original"), kind: .webURL)
         let refreshed = try #require(shelf.refreshedItem(id: link.id))
-        #expect(refreshed.webLinkForCopy() == "https://example.org/original")
+        #expect(try TextProduct.make([refreshed]).body(.plain) == "https://example.org/original")
         try webloc("https://example.org/other").write(to: link.url, options: .atomic)
         #expect(refreshed.isAvailable)
-        #expect(refreshed.webLinkForCopy() == nil)
+        #expect(try TextProduct.read([refreshed]).pieces.isEmpty)
     }
 
     @Test func reportsAReadFailureWithoutSubstitutingAnotherFile() throws {
@@ -165,7 +177,7 @@ final class MarkdownTests {
         let page = try original("private.html", Data("private".utf8))
         try manager.setAttributes([.posixPermissions: 0], ofItemAtPath: file.url.path)
         try manager.setAttributes([.posixPermissions: 0], ofItemAtPath: page.url.path)
-        let preview = shelf.markdown(for: [file.id, page.id])
+        let preview = try markdown([file.id, page.id])
         #expect(preview.body.isEmpty)
         #expect(preview.omissions == [file.id, page.id].map { .init(id: $0, reason: .problem(.unreadable)) })
     }
@@ -176,10 +188,13 @@ final class MarkdownTests {
         let html = try original("large.html", bytes)
         let web = try generated(webloc("http://example.org/" + String(repeating: "a", count: mebibyte)), kind: .webURL)
         let ids = [html.id, quote.id, web.id]
-        let preview = shelf.markdown(for: ids)
+        let preview = try markdown(ids)
         #expect(preview.body.isEmpty)
         #expect(preview.omissions == ids.map { .init(id: $0, reason: .tooLarge) })
         #expect(try quote.readText().utf8.elementsEqual(bytes))
+        let product = try TextProduct.make([.generated(quote, .text)])
+        #expect(product.note?.utf8.elementsEqual(bytes) == true)
+        #expect(product.body(.plain).utf8.elementsEqual(bytes))
     }
 
     @Test func totalCountsInvalidSourcesAndPlistBytesButSkipsWhatDoesNotFit() throws {
@@ -192,7 +207,7 @@ final class MarkdownTests {
         let over = try generated(full)
         let fits = try generated(Data(repeating: 66, count: mebibyte - plist.count))
         let last = try generated(Data("C".utf8))
-        let result = shelf.markdown(for: [bad.id, text.id, html.id, link.id, over.id, fits.id, last.id])
+        let result = try markdown([bad.id, text.id, html.id, link.id, over.id, fits.id, last.id])
         #expect(result.omissions == [.init(id: bad.id, reason: .invalidText),
                                      .init(id: over.id, reason: .tooLarge),
                                      .init(id: last.id, reason: .tooLarge)])
@@ -204,29 +219,24 @@ final class MarkdownTests {
         let a = try generated(Data("a".utf8))
         let b = try generated(Data("b".utf8))
         let ids = [b.id, a.id]
-        let preview = shelf.markdown(for: ids)
-        #expect(preview.matchesSelection(ids, in: shelf))
-        #expect(!preview.matchesSelection([a.id, b.id], in: shelf))
-        #expect(!preview.matchesSelection([a.id], in: shelf))
+        let preview = try markdown(ids)
         shelf.remove([b.id])
         _ = try generated(Data("replacement".utf8))
-        #expect(!preview.matchesSelection(ids, in: shelf))
         #expect(preview.body == "引用\n\n```text\nb\n```\n\n引用\n\n```text\na\n```")
-        let current = shelf.markdown(for: ids)
-        #expect(current.ids == ids)
+        let current = try markdown(ids)
         #expect(current.body == "引用\n\n```text\na\n```")
-        #expect(current.omissions == [.init(id: b.id, reason: .removed)])
+        #expect(current.omissions.isEmpty)
     }
 
     @Test func pendingFailedAndLatePromisesStaySeparateFromTheRequestedItems() async throws {
         let quote = try generated(Data("chosen".utf8))
         let reader = InboundReader(storage: files.storage)
         let receiver = try reader.receive(["bad.html", "late.html"], into: shelf)
-        let preview = shelf.markdown(for: [quote.id])
+        let preview = try markdown([quote.id])
         #expect(reader.promiseStatus.pending == 2)
         #expect(preview.omissions.isEmpty)
         await receiver.deliver(to: reader, error: CocoaError(.fileWriteUnknown))
-        #expect(shelf.markdown(for: [quote.id]).body == preview.body)
+        #expect(try markdown([quote.id]).body == preview.body)
         #expect(reader.promiseStatus.pending == 1)
         #expect(reader.promiseStatus.failed == 1)
         _ = try receiver.writeNextFile()
@@ -234,10 +244,9 @@ final class MarkdownTests {
         #expect(reader.promiseStatus.pending == 0)
         #expect(reader.promiseStatus.failed == 1)
         let late = try #require(shelf.items.last)
-        #expect(preview.matchesSelection([quote.id], in: shelf))
-        #expect(shelf.markdown(for: [quote.id]).body == "引用\n\n```text\nchosen\n```")
-        let both = shelf.markdown(for: [late.id, quote.id])
-        #expect(both.body == preview.body)
-        #expect(both.omissions == [.init(id: late.id, reason: .unsupported)])
+        #expect(try markdown([quote.id]).body == "引用\n\n```text\nchosen\n```")
+        let both = try markdown([late.id, quote.id])
+        #expect(both.body.hasSuffix(preview.body))
+        #expect(both.body.contains("late.html"))
     }
 }

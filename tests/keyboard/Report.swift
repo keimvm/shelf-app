@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 
 /// Added to the test build of the product. Writes one JSON object per line to standard output and takes commands from the
 /// driver. What a key does is up to the product: the commands only prepare a step and tell where things are.
@@ -64,15 +65,19 @@ enum Report {
             "focused": view?.focusedButton.map(name) ?? "", "quickLook": view?.quickLookPanel != nil,
         ]
         switch view?.selection?.body {
-        case .text: values["body"] = "text"
-        case .markdown: values["body"] = "markdown"
-        case .creatingZIP: values["body"] = "creatingZIP"
+        case .text(_, let format): values["body"] = format == .plain ? "text" : "markdown"
+        case .pdf(let product):
+            values["body"] = "pdf"
+            if let document = PDFDocument(data: product.file.data) {
+                values["pages"] = (0..<document.pageCount).map { document.page(at: $0)?.string ?? "" }
+            }
+        case .making(let form): values["body"] = form == .zip ? "creatingZIP" : "making"
         case .zip(let archive, _):
             values["body"] = "zip"
             values["entries"] = archive.names
             values["zip"] = archive.data.base64EncodedString()
         case .html: values["body"] = "html"
-        case .failed(let message, _): values["body"] = "failed: " + message
+        case .failed(let message, _, _): values["body"] = "failed: " + message
         case .idle, nil: values["body"] = "idle"
         }
         if controller.isVisible, let view {

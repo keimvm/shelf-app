@@ -64,6 +64,8 @@ return app""")
         replace("App/DeferredPromiseReceiver.swift", "#if canImport(Shelf)\n@testable import Shelf\n#endif\n", "")
         if (shelf / "Cats").is_dir():
             shutil.copy(HERE / "Comparison.swift", shelf / "App")
+            if not (shelf / "Items/ShelfForm.swift").exists():
+                replace("App/Comparison.swift", "cat.workbench.task", "cat.workbench.zipTask")
     if name == "performance":
         copy("Measurement.swift")
         start('if let mode = ProcessInfo.processInfo.environment["OKINEKO_MEASURE"] { Measurement.start(mode, app.shelf) }')

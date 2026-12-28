@@ -6,7 +6,7 @@ import AppKit
 /// The states whose layout and legibility are compared, in the tests and in tests/appearance.
 enum ShelfState: String, CaseIterable {
     case empty, single, cards, keeping
-    case text, preview, file, problem
+    case text, preview, pdf, file, problem
     case several, markdown, zipping, zipped, zipFailed, html
     case receiving, refusedPaste, failedTransfer, failedOpen, unconfirmed
     case added, copied, restored, undo
@@ -77,8 +77,8 @@ final class ShelfSample {
 
     /// Ends the work and the access that the state has left open.
     func close() async {
-        let task = view.cat.workbench.zipTask
-        view.cat.workbench.cancelZIPCreation()
+        let task = view.cat.workbench.task
+        view.cat.workbench.cancelMaking()
         resume.signal()
         await task?.value
         view.view.window?.orderOut(nil)
@@ -102,16 +102,22 @@ final class ShelfSample {
                 view.cat.remove(shelf.items.suffix(12).map(\.id))
             }
             if state == .restored { view.cat.confirm(.restored(12, from: shelf.items.first?.id)) }
-        case .text, .preview, .copied, .html, .failedTransfer:
+        case .text, .preview, .pdf, .copied, .html, .failedTransfer:
             try write("引用\n二行目の本文です。\n" + String(repeating: "長い本文は折り返して表示します。", count: 12))
             try select(0)
             if state == .text { return }
+            if state == .pdf {
+                try press("PDF にする")
+                await view.cat.workbench.task?.value
+                return
+            }
+            try press("テキストにする")
+            await view.cat.workbench.task?.value
             if state == .html || state == .failedTransfer {
                 try press("HTML ファイルにする")
                 if state == .failedTransfer { try failTransfer() }
                 return
             }
-            try press("本文を確認")
             if state == .copied { try press("コピー") }
         case .file:
             try drop(names[0])
@@ -127,7 +133,10 @@ final class ShelfSample {
             try write("引用\n本文")
             for index in [3, 0, 1, 2] { try select(index) }
             switch state {
-            case .markdown: try press("Markdown にまとめる")
+            case .markdown:
+                try press("テキストにする")
+                await view.cat.workbench.task?.value
+                try press("Markdown")
             case .zipping, .zipped, .zipFailed:
                 let resume = state == .zipping ? resume : nil
                 if state == .zipFailed {
@@ -141,7 +150,7 @@ final class ShelfSample {
                     }
                 }
                 try press("ZIP にまとめる")
-                if state != .zipping { await view.cat.workbench.zipTask?.value }
+                if state != .zipping { await view.cat.workbench.task?.value }
                 if state == .zipped { try press("中身") }
             default: break
             }

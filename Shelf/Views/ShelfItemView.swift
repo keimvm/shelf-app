@@ -102,7 +102,33 @@ final class ShelfItemView: NSCollectionViewItem {
         return hints
     }
 
+    private weak var scanLine: CALayer?
+
+    func stopScan() { scanLine?.removeFromSuperlayer() }
+
+    func scan() {
+        guard case .image = item?.material, view.window?.isVisible == true, let layer = preview.layer,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        stopScan()
+        let line = CALayer()
+        let rect = paper.place(in: preview.bounds)
+        line.frame = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: 2)
+        line.backgroundColor = NSColor.systemCyan.cgColor
+        line.shadowOpacity = 0.8
+        line.shadowColor = NSColor.systemBlue.cgColor
+        line.shadowRadius = 5
+        layer.addSublayer(line)
+        scanLine = line
+        let sweep = CABasicAnimation(keyPath: "position.y")
+        sweep.fromValue = preview.isFlipped ? rect.minY : rect.maxY
+        sweep.toValue = preview.isFlipped ? rect.maxY : rect.minY
+        sweep.duration = 1.2
+        sweep.repeatCount = .infinity
+        line.add(sweep, forKey: "scan")
+    }
+
     func show(_ item: ShelfItem, hint: String? = nil) {
+        if self.item?.id != item.id { stopScan() }
         if self.item?.id != item.id { container.cancelPress() }
         self.item = item
         source.stringValue = switch item {

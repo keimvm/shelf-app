@@ -134,7 +134,7 @@ final class Measurement {
 
         record("add long text", drop("text"))
         toggle(0)
-        record("preview long text", ["ms": time { press("本文を確認"); commit() }])
+        record("preview long text", ["ms": time { press("テキストにする"); wait { self.viewController.zipTask == nil }; commit() }])
         let text = descendants(NSTextView.self)[0].string
         precondition(hash(Data(text.utf8)) == samples["text"]![0].sha256)
         press("キャンセル")
@@ -482,7 +482,8 @@ final class Measurement {
             scrollToEnds()
             drop("text")
             toggle(shelf.items.count - 1)
-            press("本文を確認")
+            press("テキストにする")
+            wait { self.viewController.zipTask == nil }
             commit()
             press("キャンセル")
             clear()
@@ -544,7 +545,8 @@ final class Measurement {
     private var buttons: [NSButton] { descendants(NSButton.self) }
 
     private func press(_ title: String) {
-        let button = buttons.first { $0.title == title }!
+        let button = (buttons.first { $0.title == title }
+                      ?? buttons.first { title == "テキストにする" && $0.title == "本文を確認" })!
         precondition(button.isEnabled)
         // performClick(_:) would add the time for which it shows the button pressed.
         autoreleasepool { precondition(button.sendAction(button.action, to: button.target)) }

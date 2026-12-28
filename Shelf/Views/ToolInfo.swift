@@ -1,34 +1,11 @@
 import AppKit
 
-extension ShelfTool {
-    var info: (symbol: String, color: NSColor, summary: String, explanation: String) {
+extension ShelfForm {
+    var info: (symbol: String, color: NSColor, summary: String) {
         switch self {
-        case .text:
-            ("text.alignleft", .systemTeal, "テキストを確認してコピーします。",
-             "ペーストしたテキストやドラッグした選択範囲を、改行を保ってコピーできます。Finder から置いた TXT ファイルは対象外です。")
-        case .html:
-            ("chevron.left.forwardslash.chevron.right", .systemOrange, "テキストを HTML として取り出せます。",
-             "選んだテキストをそのまま HTML ファイルにします。タグは追加しません。同じ結果を繰り返しドラッグできます。")
-        case .markdown:
-            ("arrow.down.doc", .systemIndigo, "引用や出典を選択順にまとめます。",
-             "2件以上選ぶと、テキストを引用、Web リンクを出典、HTML ファイルをコードとしてまとめます。コピーの前に除外した項目を確認できます。")
-        case .zip:
-            ("doc.zipper", .systemOrange, "選んだ項目を1つの ZIP にします。",
-             "2件以上、合計 \(ZIPArchive.sizeLimitDescription)までのファイルを選択順にまとめます。同名のファイルには連番を付けます。フォルダやシンボリックリンクが含まれると作成できません。")
-        case .copyLink:
-            ("link", .systemBlue, "リンク先の URL をコピーします。",
-             "Web リンクの URL だけをコピーします。リンク先のページは開きません。文字列として届いた URL はテキストとして扱います。")
-        case .copyName:
-            ("doc.on.doc", .systemGray, "ファイルの名前だけをコピーします。",
-             "Finder などから置いたファイルの名前をコピーします。フォルダの場所は含めません。ファイルの中身は読みません。")
-        }
-    }
-
-    func setting(in settings: ToolSettings) -> String? {
-        switch self {
-        case .html: settings.htmlFilename.rawValue
-        case .copyName: settings.includesExtension ? "拡張子あり" : "拡張子なし"
-        default: nil
+        case .pdf: ("doc.richtext", .systemRed, "画像、文章、リンク、PDF を選んだ順に 1 つの書類にします。")
+        case .zip: ("doc.zipper", .systemOrange, "元のファイルをそのまままとめます。合計 64 MiB までです。")
+        case .text: ("text.alignleft", .systemTeal, "画像や PDF の文字、本文、URL を確認してコピーできます。")
         }
     }
 

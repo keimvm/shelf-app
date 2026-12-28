@@ -5,20 +5,18 @@ import Testing
 /// The result of a tool, from the shelf to the app that receives it (F17).
 @MainActor
 final class ResultDragTests: ShelfControllerFixture {
-    @Test func htmlFilenameStaysWithTheResultAndItsPendingProvider() throws {
+    @Test func htmlFilenameStaysWithTheResultAndItsPendingProvider() async throws {
         let item = try putText("<p>page</p>")
         let view = content
         try view.cell(0).onSelect?(item.id, false)
         controller.toolSettings.htmlFilename = .page
-        try view.press("HTML ファイルにする")
+        try await view.showHTMLResult()
         controller.toolSettings.htmlFilename = .preview
-        controller.toolSettings.setVisible(false, tool: .html, for: .text)
         let old = try view.dragResult(named: "page.html")
         old.end(.copy)
         try view.press("戻る")
         #expect(view.button("HTML ファイルにする") == nil)
-        controller.toolSettings.reset(.text)
-        try view.press("HTML ファイルにする")
+        try await view.showHTMLResult()
         let new = try view.dragResult(named: "preview.html")
         new.end(.copy)
         let recipients = TestFiles()
@@ -32,13 +30,13 @@ final class ResultDragTests: ShelfControllerFixture {
         }
     }
 
-    @Test func anHTMLResultCanBeGrabbedAnywhereAndLeftInTwoWays() throws {
+    @Test func anHTMLResultCanBeGrabbedAnywhereAndLeftInTwoWays() async throws {
         let input = try putText("page")
         let view = content
         let grid = try #require(try view.cell(0).view.enclosingScrollView)
         let gridSize = grid.frame.size
         try view.cell(0).onSelect?(input.id, false)
-        try view.press("HTML ファイルにする")
+        try await view.showHTMLResult()
         let origin = try #require(view.htmlOrigin)
         let icon = try #require(origin.descendants(of: NSImageView.self).first)
         let name = try #require(origin.descendants(of: NSTextField.self).first { $0.stringValue == "index.html" })
@@ -54,20 +52,20 @@ final class ResultDragTests: ShelfControllerFixture {
         try view.press("戻る")
         #expect(view.htmlOrigin == nil)
         #expect(view.selectedIDs == [input.id])
-        try view.press("HTML ファイルにする")
+        try await view.showHTMLResult()
         try view.press("選択解除")
         #expect(view.htmlOrigin == nil)
         #expect(view.selectedIDs.isEmpty)
     }
 
-    @Test func htmlDragsReuseTheBytesFromTheButtonPress() throws {
+    @Test func htmlDragsReuseTheBytesFromTheButtonPress() async throws {
         let body = String(repeating: "x", count: 1_000_000)
         let input = try putText("before selection\n" + body)
         let view = content
         try view.cell(0).onSelect?(input.id, false)
         let bytes = Data(("\u{FEFF}<p>棚 🗂️</p>\r\n" + body + "\n末尾\r").utf8)
         try bytes.write(to: input.url)
-        try view.press("HTML ファイルにする")
+        try await view.showHTMLResult()
         let recipients = TestFiles()
         try Data("after generation".utf8).write(to: input.url)
         view.reload()
@@ -91,7 +89,7 @@ final class ResultDragTests: ShelfControllerFixture {
         direct.end([])
     }
 
-    @Test func onlyAnAcceptedDirectDragTakesTheMaterialOut() throws {
+    @Test func onlyAnAcceptedDirectDragTakesTheMaterialOut() async throws {
         let input = try putText("<p>日本語</p>\n")
         let view = content
         var deliveries = 0
@@ -101,7 +99,7 @@ final class ResultDragTests: ShelfControllerFixture {
             update?(change)
         }
         try view.cell(0).onSelect?(input.id, false)
-        try view.press("HTML ファイルにする")
+        try await view.showHTMLResult()
         let target = try files.storage.makeFolder().appendingPathComponent("index.html")
         let cancelled = try view.dragResult()
         cancelled.end([])
@@ -135,16 +133,16 @@ final class ResultDragTests: ShelfControllerFixture {
         #expect(view.htmlOrigin == nil)
     }
 
-    @Test func delayedDragCompletionAndWritesKeepTheirOwnHTMLAfterASelectionChange() throws {
+    @Test func delayedDragCompletionAndWritesKeepTheirOwnHTMLAfterASelectionChange() async throws {
         let first = try putText("first")
         let second = try putText("second")
         let view = content
         try view.cell(0).onSelect?(first.id, false)
-        try view.press("HTML ファイルにする")
+        try await view.showHTMLResult()
         let old = try view.dragResult()
         view.pickOnly(second.id)
         #expect(view.htmlOrigin == nil)
-        try view.press("HTML ファイルにする")
+        try await view.showHTMLResult()
         old.end(.copy)
         #expect(shelf.items == [first, second])
         #expect(view.selectedIDs == [second.id])

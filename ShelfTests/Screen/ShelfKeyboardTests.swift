@@ -119,11 +119,11 @@ final class ShelfKeyboardTests: ShelfKeyboardFixture {
         #expect(marked == [ids[1]])
     }
 
-    @Test func escapeGoesBackOneStepAtATimeAndThenFoldsTheShelf() throws {
+    @Test func escapeGoesBackOneStepAtATimeAndThenFoldsTheShelf() async throws {
         let ids = try add("note.text", "1.txt")
         view.startKeyboard()
         try press(kVK_Return)
-        try view.press("本文を確認")
+        try await view.showText()
         try press(kVK_RightArrow)
         try press(kVK_Space)
         try #require(view.quickLookPanel != nil && view.textPreview != nil)
@@ -175,14 +175,14 @@ final class ShelfKeyboardTests: ShelfKeyboardFixture {
         view.startKeyboard()
         try press(kVK_ANSI_A, .command)
         try view.press("ZIP にまとめる")
-        let task = try #require(view.cat.workbench.zipTask)
+        let task = try #require(view.cat.workbench.task)
         try press(kVK_Escape)
-        #expect(task.isCancelled && view.cat.workbench.zipTask == nil && panel.isKeyWindow)
+        #expect(task.isCancelled && view.cat.workbench.task == nil && panel.isKeyWindow)
         resume.signal()
         await task.value
         view.cat.workbench.makeArchive = ZIPArchive.make
         try view.press("ZIP にまとめる")
-        await view.cat.workbench.zipTask?.value
+        await view.cat.workbench.task?.value
         try #require(view.button("中身") != nil)
         view.startKeyboard()
         try press(kVK_Escape)
@@ -197,13 +197,13 @@ final class ShelfKeyboardTests: ShelfKeyboardFixture {
         try press(kVK_Return)
         view.cat.remove(try add("removed.txt"))
         func stops(_ flags: NSEvent.ModifierFlags) throws -> [String?] {
-            try (1...9).map { _ in
+            try (1...10).map { _ in
                 try press(kVK_Tab, flags, repeating: true)
                 #expect(focusedButtons.count + marked.count == 1)
                 return focusedTitle
             }
         }
-        let forward = ["選択解除", "本文を確認", "HTML ファイルにする", "隠す", "ペースト", "渡しても残す", "1件を元に戻す", "全選択", nil]
+        let forward = ["選択解除", "PDF にする", "ZIP にまとめる", "テキストにする", "隠す", "ペースト", "渡しても残す", "1件を元に戻す", "全選択", nil]
         let stopped = try stops([])
         #expect(stopped == forward)
         #expect(marked == [ids[0]] && view.selectedIDs == [ids[0]])
@@ -235,30 +235,35 @@ final class ShelfKeyboardTests: ShelfKeyboardFixture {
             try #require(focusedTitle == title)
         }
         try press(kVK_Return)
-        try tab(to: "本文を確認")
+        try tab(to: "テキストにする")
         try press(kVK_Space)
+        await view.cat.workbench.task?.value
         #expect(view.textPreview?.string == "本文" && focusedTitle == "コピー")
         try press(kVK_Return)
         #expect(clipboard.board.string(forType: .string) == "本文")
-        #expect(view.textPreview == nil && focusedTitle == "本文を確認")
-        try press(kVK_Tab)
-        #expect(focusedTitle == "HTML ファイルにする")
+        #expect(view.textPreview == nil && focusedTitle == "テキストにする")
+        try press(kVK_Return)
+        await view.cat.workbench.task?.value
+        try tab(to: "HTML ファイルにする")
         try press(kVK_Return)
         #expect(view.htmlOrigin != nil && focusedTitle == "戻る")
         try press(kVK_Escape)
-        #expect(focusedTitle == "HTML ファイルにする")
+        #expect(focusedTitle == "テキストにする")
 
         try press(kVK_ANSI_A, .command)
         #expect(view.selectedIDs.count == 2)
-        try tab(to: "Markdown にまとめる")
+        try tab(to: "テキストにする")
         try press(kVK_Return)
-        #expect(focusedTitle?.hasSuffix("コピー") == true)
+        await view.cat.workbench.task?.value
+        try tab(to: "Markdown")
+        try press(kVK_Return)
+        try tab(to: "コピー")
         try press(kVK_Return)
         #expect(clipboard.board.string(forType: .string)?.contains("本文") == true)
         try tab(to: "ZIP にまとめる")
         try press(kVK_Return)
         #expect(focusedTitle == "キャンセル")
-        await view.cat.workbench.zipTask?.value
+        await view.cat.workbench.task?.value
         #expect(focusedTitle == "戻る")
         try press(kVK_Tab, .shift)
         #expect(focusedTitle == "中身")
@@ -320,7 +325,7 @@ final class ShelfKeyboardTests: ShelfKeyboardFixture {
         try press(kVK_Return, .control)
         let (menu, place) = try #require(menus.first)
         #expect(menus.count == 1 && place === card(1))
-        #expect(menu.items.map(\.title) == ["開く", "クイックルック", "Finder に表示", "シェルフから外す", "", "渡しても残す", "シェルフを空にする"])
+        #expect(menu.items.map(\.title) == ["開く", "クイックルック", "Finder に表示", "ファイル名をコピー", "シェルフから外す", "", "渡しても残す", "シェルフを空にする"])
         menu.performActionForItem(at: menu.indexOfItem(withTitle: "シェルフから外す"))
         #expect(shelf.items.map(\.id) == ids.filter { $0 != ids[1] } && view.cat.undoCount == 1)
         view.cat.undoRemoval()

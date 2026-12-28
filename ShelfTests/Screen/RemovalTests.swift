@@ -9,10 +9,10 @@ final class RemovalTests: ShelfControllerFixture {
 
     // MARK: What stays on the shelf
 
-    @Test func takingOutAnotherItemKeepsSelectionUntilRemovalOrClear() throws {
+    @Test func takingOutAnotherItemKeepsSelectionUntilRemovalOrClear() async throws {
         let first = try putText("selected")
         try content.cell(0).onSelect?(first.id, false)
-        try content.press("本文を確認")
+        try await content.showText()
         let other = try putText("other")
         let dragAll = try #require(content.dragAllOrigin)
         #expect(dragAll.accessibilityLabel() == "ドラッグで渡せる全2件をコピー")
@@ -25,7 +25,7 @@ final class RemovalTests: ShelfControllerFixture {
         let selected = try content.cell(0)
         selected.isHovered = true
         try #require(selected.view.subviews.compactMap { $0 as? NSButton }.first).performClick(nil)
-        #expect(content.selectedIDs.isEmpty && content.toolsHeight == 0)
+        #expect(content.selectedIDs.isEmpty && content.toolsHeight > 0)
         #expect(shelf.items == [next])
         try content.cell(0).onSelect?(next.id, false)
         controller.current.clear()
@@ -231,12 +231,13 @@ final class RemovalTests: ShelfControllerFixture {
         case .none: break
         case .preview, .previewThenDeliverAgain:
             content.perform(.tool(.text))
+            await controller.current.workbench.task?.value
             try #require(content.textPreview?.string == "note")
         case .archive:
             let other = try putText("other")
             content.select(other.id, command: true)
             content.perform(.tool(.zip))
-            await (try #require(controller.current.workbench.zipTask)).value
+            await (try #require(controller.current.workbench.task)).value
             try #require(content.resultOrigin(named: "Okineko.zip") != nil)
         }
         if use == .previewThenDeliverAgain {

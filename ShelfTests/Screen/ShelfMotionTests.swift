@@ -210,11 +210,11 @@ final class ShelfMotionTests: ShelfControllerFixture {
         #expect(drags == 1)
     }
 
-    @Test func aPressBeforeHidingCannotStartADragOfTheResult() throws {
+    @Test func aPressBeforeHidingCannotStartADragOfTheResult() async throws {
         unfold(near: spot(0.3))
         try dropText(1)
         try content.cell(0).onSelect?(shelf.items[0].id, true)
-        try content.press("HTML ファイルにする")
+        try await content.showHTMLResult()
         let result = try #require(content.htmlOrigin)
         var drags = 0
         result.onDragOut = { _ in drags += 1 }

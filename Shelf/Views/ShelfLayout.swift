@@ -38,10 +38,8 @@ struct ShelfLayout: Equatable {
                height: cardSize.size.height + 76)
     }
 
-    // Beside each other the two halves of the tools need this much, whatever the cards are.
-    var wideTools: Bool { size.width >= 796 }
     var compactTools: Bool { size.width < 520 }
-    var toolWidth: CGFloat { size.width - (wideTools ? 340 : 36) }
+    var toolWidth: CGFloat { size.width - 36 }
     var narrowTools: Bool { toolWidth < 280 }
 
     func fitting(width: CGFloat) -> ShelfLayout {

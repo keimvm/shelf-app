@@ -226,7 +226,7 @@ final class PocketTests: ShelfControllerFixture {
         #expect(controller.isVisible && !controller.isOpen && button.isHidden)
     }
 
-    @Test func toolsOpenAboveTheCardsWithoutMovingThem() throws {
+    @Test func toolsStayAboveTheCardsWithoutMovingThem() async throws {
         let items = try add("1.html", "2.html")
         controller.unfold(near: controller.useRoomyScreen().center)
         let panel = try #require(content.view.window)
@@ -238,8 +238,11 @@ final class PocketTests: ShelfControllerFixture {
         let before = place()
         let height = panel.frame.height
         content.select(items[0].id, command: true)
-        #expect(panel.frame.height > height && place() == before)
+        #expect(panel.frame.height == height && place() == before)
         content.select(items[1].id, command: true)
+        #expect(place() == before)
+        try content.press("ZIP にまとめる")
+        await content.cat.workbench.task?.value
         #expect(place() == before)
         try content.press("選択解除")
         #expect(panel.frame.height == height && place() == before)
@@ -298,19 +301,19 @@ final class PocketTests: ShelfControllerFixture {
         try click(card)
         #expect(content.selectedIDs == [items[0].id])
         // A second click could still follow at the same place.
-        #expect(content.toolsHeight == 0)
+        #expect(content.toolsHeight > 0)
         time.advance(by: NSEvent.doubleClickInterval)
         #expect(content.toolsHeight > 0 && area.contains(panel.frame))
     }
 
     @Test(arguments: [600, 620, 640, 660, 700, 750])
-    func thePagerStaysAboveTheCatOnShortScreens(height: Int) throws {
+    func thePagerStaysAboveTheCatOnShortScreens(height: Int) async throws {
         let bounds = CGRect(x: -10000, y: -10000, width: 1280, height: CGFloat(height))
         controller.screens = { [ScreenArea(frame: bounds, visibleFrame: bounds)] }
         for i in 0...5 { _ = try clipboard.dropText("sample \(i)", into: shelf, using: controller.current.reader) }
         controller.unfold(near: CGPoint(x: bounds.midX - 106, y: bounds.midY))
         content.footer.selectAllButton.performClick(nil)
-        try content.press("Markdown にまとめる")
+        try await content.showText(.markdown)
         content.view.layoutSubtreeIfNeeded()
         let panel = try #require(content.view.window)
         let cat = try #require(pocket.window)

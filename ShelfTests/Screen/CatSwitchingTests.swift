@@ -200,11 +200,13 @@ final class CatSwitchingTests: CatsFixture {
         }
     }
 
-    @Test func theFirstWindowShowsAnExistingSelectionResultAndUndo() throws {
+    @Test func theFirstWindowShowsAnExistingSelectionResultAndUndo() async throws {
         let a = try clipboard.dropText("表示する本文", into: hand.shelf, using: hand.reader)
         let b = try clipboard.dropText("取り消し", into: hand.shelf, using: hand.reader)
         hand.remove([b.id])
         hand.workbench.select([a.id])
+        hand.workbench.make(.text)
+        await hand.workbench.task?.value
         hand.workbench.makeHTML(filename: .index)
         try #require(controller.viewController == nil)
         controller.unfold(near: point)

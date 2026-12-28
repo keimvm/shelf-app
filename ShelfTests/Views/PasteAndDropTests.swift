@@ -5,7 +5,7 @@ import Testing
 /// What comes in by a paste or a drop, and what is said when it cannot.
 @MainActor
 final class PasteAndDropTests: ShelfViewFixture {
-    @Test func onlyPasteReadsTheClipboardAndTheResultCanBeDraggedOut() throws {
+    @Test func onlyPasteReadsTheClipboardAndTheResultCanBeDraggedOut() async throws {
         let button = try #require(controller.button("ペースト"))
         #expect(button.acceptsFirstMouse(for: nil))
         #expect(!button.needsPanelToBecomeKey)
@@ -20,7 +20,7 @@ final class PasteAndDropTests: ShelfViewFixture {
         controller.mouseEntered(with: move)
         controller.mouseMoved(with: move)
         try controller.cell(0).onSelect?(file.id, false)
-        try controller.press("本文を確認")
+        try await controller.showText()
         try controller.press("コピー")
         #expect(messages.contains("コピーしました"))
         #expect(clipboard.board.string(forType: .string) == body)
@@ -41,11 +41,11 @@ final class PasteAndDropTests: ShelfViewFixture {
         #expect(clipboard.metadataReads == 2)
     }
 
-    @Test func failedPasteAndRetryKeepThePreviewAndSelectionOrder() throws {
+    @Test func failedPasteAndRetryKeepThePreviewAndSelectionOrder() async throws {
         let a = try addText("first", named: "a.txt")
         let b = try addText("second", named: "b.txt")
         try select(1, 0)
-        try controller.press("Markdown にまとめる")
+        try await controller.showText(.markdown)
         let preview = try #require(controller.textPreview)
         let expected = preview.string
         let before = shelf.items
@@ -76,7 +76,7 @@ final class PasteAndDropTests: ShelfViewFixture {
         #expect(clipboard.metadataReads == 5)
     }
 
-    @Test func pastingAnAnswerKeepsTheMarkdownOrderUntilTheAnswerIsSelected() throws {
+    @Test func pastingAnAnswerKeepsTheMarkdownOrderUntilTheAnswerIsSelected() async throws {
         let originals = TestFiles()
         let page = try originals.storage.write(Data("<p>原本</p>\n".utf8), named: "Page.html")
         try paste("引用文")
@@ -85,7 +85,7 @@ final class PasteAndDropTests: ShelfViewFixture {
         try #require(shelf.items.count == 3)
         let order = [0, 2, 1].map { shelf.items[$0].id }
         try select(0, 2, 1)
-        try controller.press("Markdown にまとめる")
+        try await controller.showText(.markdown)
         try controller.press("コピー")
         let expected = "引用\n\n```text\n引用文\n```\n\n出典：<https://example.org/shelf>\n\nファイル名：` Page.html `\n\n```html\n<p>原本</p>\n```"
         #expect(clipboard.board.data(forType: .string) == Data(expected.utf8))
@@ -99,7 +99,7 @@ final class PasteAndDropTests: ShelfViewFixture {
         let reply = try #require(shelf.items.last)
         controller.pickOnly(reply.id)
         #expect(controller.selectedIDs == [reply.id])
-        try controller.press("HTML ファイルにする")
+        try await controller.showHTMLResult()
         let result = try #require(controller.htmlOrigin)
         let recipients = TestFiles()
         for _ in 0..<2 {
@@ -115,11 +115,11 @@ final class PasteAndDropTests: ShelfViewFixture {
         #expect(try Data(contentsOf: page.url) == Data("<p>原本</p>\n".utf8))
     }
 
-    @Test func pasteLeavesTheHTMLResultReadyToDrag() throws {
+    @Test func pasteLeavesTheHTMLResultReadyToDrag() async throws {
         try paste("<h1>Original</h1>")
         let original = try #require(shelf.items.first)
         try controller.cell(0).onSelect?(original.id, false)
-        try controller.press("HTML ファイルにする")
+        try await controller.showHTMLResult()
         let html = try #require(controller.htmlOrigin)
         #expect(html.accessibilityValue() as? String == "HTML 1件")
         try paste("second")
@@ -192,7 +192,7 @@ final class PasteAndDropTests: ShelfViewFixture {
         #expect(messages.contains(refusal))
         #expect(shelf.items.map(\.name) == ["kept.txt", "late.txt"])
         #expect(controller.selectedIDs == [kept.id])
-        try controller.press("本文を確認")
+        try await controller.showText()
         #expect(!messages.contains(refusal))
     }
 
