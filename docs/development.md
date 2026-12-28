@@ -46,11 +46,11 @@ Mac Studio では対象の作業ツリーから次のコマンドを実行しま
 
 通常の検証（`normal`）には次の項目が含まれます。すべて成功すると終了コードは 0 です。テストのホストはショートカットを登録せず、利用中の一時ファイルも清掃しません。
 
-- 画面を使わない Swift テストを実行します。画面に出さずにビューやボタンを調べるテストも含みます。
+- 画面を使わない Swift テストを実行します。画面に出さずにビューやボタンを調べるテストも含みます。[テストの選択、集計、検証用アプリの終了判定](../tests/test_execution.py)自体も検査します。
 - [File Promise の受信と削除](../.agents/skills/promise-lifetime/SKILL.md)と[専用ボードでのペースト](../tests/paste/README.md)を検証します。一般クリップボードは使いません。
 - [HTML 転送](../tests/result-lifetime/README.md)と[表示の比較](../tests/appearance/README.md)に使うアプリをビルドし、[性能](../tests/performance/README.md)と[シェイク](../tests/shake/README.md)の計測コードと集計を検査します。
 - 画面のコードを含めずに、`Items` 単体、`Drag` と診断ログ、`Items` と `Cats` の組み合わせをそれぞれ型検査します。
-- [検証用アプリの準備](../tests/prepare.py)を実際のビルドと同じ手順でソースのコピーに適用し、起動せずに型検査します。検証用の設定やクリップボードは、コピーの `main.swift` から [AppSession](../Shelf/App/AppSession.swift) に渡します。
+- [検証用アプリの準備](../tests/prepare.py)を実際のビルドと同じ手順でソースのコピーに適用し、起動せずに型検査します。実操作用のドライバも型検査し、Python とシェルスクリプトの構文を確認します。検証用の設定やクリップボードは、コピーの `main.swift` から [AppSession](../Shelf/App/AppSession.swift) に渡します。
 
 通常と全件の検証では、Debug 版とテストのビルド後に、Swift テストと検証用アプリの型検査を並行して進めます。画面テストだけを実行するときは、ペーストや File Promise の別検証と検証用アプリのビルド・型検査を省きます。
 
@@ -60,24 +60,32 @@ Swift テスト同士は、Xcode から実行するときも 1 つのプロセ�
 
 ### 変更した部分に絞る
 
-[ShelfTests](../ShelfTests/) のフォルダは製品の [Shelf](../Shelf/) に対応します。変更したコードと同じフォルダのスイートを選んでください。複数の部品にまたがる動作は、次の表で探せます。
+[ShelfTests](../ShelfTests/) では、通常テストを製品の [Shelf](../Shelf/) と同じ分類に、画面を使うテストを [Screen](../ShelfTests/Screen/) に置いています。複数の部品にまたがる動作は、次の表で探せます。
 
 | 確認する動作 | コマンド |
 |---|---|
-| 起動時の組み立て、2 つのショートカット、設定の反映、終了時に残るもの | `macvm test AppSessionTests HotKeyTests` |
-| メニューバーの件数と項目、設定画面 | `macvm test AppMenuTests SettingsWindowTests` |
-| ドラッグの検知、シェイクから受け取るまで、ドロップ前に内容を読まないこと | `macvm test ShakeDetectorTests GlobalDragMonitorTests ShakenShelfTests` |
+| 起動時の組み立て、2 つのショートカット、設定の反映、終了時に残るもの | `macvm test AppSessionTests AppTerminationTests HotKeyTests` |
+| メニューバーの件数と項目、設定画面、形式ごとの設定 | `macvm test AppMenuTests SettingsWindowTests ToolSettingsTests` |
+| 更新の検証と再起動時の確認 | `macvm test AppUpdaterTests` |
+| ドラッグの検知、シェイクから受け取るまで、ドロップ前に内容を読まないこと | `macvm test ShakeDetectorTests GlobalDragMonitorTests DragMonitoringTests DropTargetTests ShakenShelfTests` |
+| ドロップとペーストで受け入れる形式、値を要求する時点 | `scripts/test.sh InboundReaderTests PastePolicyTests PasteAndDropTests` |
 | ドラッグで渡す内容と、渡した後に残る項目 | `macvm test DragOutTests ResultDragTests RemovalTests` |
-| 渡した一時ファイルの再読み込み、保持期限と削除 | `scripts/test.sh HandedOutFilesTests GeneratedFileTests` |
+| 一時ファイルの保存、渡した後の再読み込み、保持期限と削除 | `scripts/test.sh TemporaryStorageTests HandedOutFilesTests GeneratedFileTests` |
+| 原本の移動、差し替え、上書き保存 | `scripts/test.sh FileReferenceTests DocumentSaveTests` |
+| カードのメニュー、開いた原本の追跡 | `macvm test CardMenuTests OpeningOriginalsTests` |
+| 本文、名前、Markdown の確認とコピー | `scripts/test.sh TextCopyTests NameCopyTests MarkdownTests` |
 | HTML と ZIP の作成、転送、失敗時の案内 | `macvm test ZIPArchiveTests ZIPSelectionTests ResultTransfersTests ResultFailureTests` |
-| 猫の切り替え、受け取り、移動、箱、次回への保存 | `macvm test CatSwitchingTests CatDropTests CatMoveTests CatBoxTests CatRestartTests WorkspaceTests` |
+| 猫の切り替え、受け取り、移動、箱、次回への保存 | `macvm test CatSwitchingTests CatDropTests CatHandoverTests CatMoveTests CatBoxTests CatRestartTests WorkspaceTests` |
+| 作業場の登録、猫の配置、クリックでの開閉 | `macvm test RegisteringTests CatRowTests PocketTests` |
+| 選択順とページをまたぐ操作 | `macvm test ShelfSelectionTests ShelfPagingTests` |
 | 画面を開かずに使う猫の選択、コピー、ZIP 作成、休止 | `scripts/test.sh CatLifecycleTests` |
-| 開閉の途中の操作、画面の端と画面の取り外し | `macvm test ShelfMotionTests ShelfVisibilityTests ShelfPlacementTests` |
-| カードの表紙を読み直す条件と、保持した表紙を捨てる時点 | `macvm test KeptCoverTests` |
-| キーボードだけの操作、キー入力を返す時点 | `macvm test ShelfKeyboardTests PasteKeyTests QuickLookTests KeyboardShortcutTests` |
-| すべての大きさと状態での重なり、ボタンの名前、文字のコントラスト | `macvm test ShelfAppearanceTests` |
-| まとめて届いたファイルの件数、順序、失敗と表示 | `macvm test FilePromiseTests ShelfAppearanceTests` |
-| ポインタ進入後の再確認、押したカードの操作、遅いディスク | `scripts/test.sh ShelfModelTests VolumeQueuesTests CardTests CardClickTests DragOutTests` |
+| 開閉の途中の操作、画面の端と画面の取り外し | `macvm test ShelfMotionTests ShelfVisibilityTests ScreenAreaTests ShelfPlacementTests` |
+| カードの表紙の内容、読み直す条件と保持した表紙を捨てる時点 | `macvm test ShelfCardPreviewTests KeptCoverTests` |
+| キーボードだけの操作、キー入力を返す時点 | `macvm test ShelfKeyboardTests KeyboardPreviewTests PasteKeyTests QuickLookTests KeyboardShortcutTests` |
+| すべての大きさと状態での重なり、ボタンの名前、文字のコントラスト | `macvm test ShelfAppearanceTests VisibleShelfTests` |
+| まとめて届いたファイルの件数、順序、失敗と表示 | `macvm test FilePromiseTests PromisePresentationTests ShelfAppearanceTests` |
+| ポインタ進入後の再確認、押したカードの操作、遅いディスク | `scripts/test.sh ShelfModelTests ShelfRefreshTests VolumeQueuesTests CardTests CardClickTests DragOutTests` |
+| 診断ログに残してよいエラー情報 | `scripts/test.sh DiagnosticLogTests` |
 | 受信と削除の順序だけ | `scripts/test.sh promises` |
 
 スイート名やテスト名は空白で区切ります。名前を指定すると通常・画面の分類にかかわらず、その指定分を実行します。画面を使うものが 1 つでも含まれる場合は `macvm test` を使います。指定した名前が 1 つでも実行されなければ失敗します。`promises` は単独で使います。
@@ -88,7 +96,7 @@ Swift テスト同士は、Xcode から実行するときも 1 つのプロセ�
 scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemoved()'
 ```
 
-失敗したら、出力の `ShelfTests/ファイル名:行: テスト名: 内容` で場所を確認します。Xcode のテスト一覧に失敗の詳細がない場合は、テスト名と実行ログの ✘ の行を表示します。詳しい記録は、末尾に表示される検証用ディレクトリにあります。VM では `macvm` が表示する成果物の場所を確認します。通常・画面・全件のビルドは `Build.xcresult`、テストや名前指定時のビルドは `ShelfTests.xcresult` を Xcode で開きます。成功時はスクリプトがこのディレクトリを削除します。
+失敗したら、出力の `ShelfTests/ファイル名:行: テスト名: 内容` で場所を確認します。Xcode のテスト一覧に失敗の詳細がない場合は、テスト名と実行ログの ✘ の行を表示します。詳しい記録は、末尾に表示される検証用ディレクトリにあります。VM では `macvm` が表示する成果物の場所を確認します。ビルドの記録は `Build.xcresult`、テストの記録は `ShelfTests.xcresult` を Xcode で開きます。成功時はスクリプトがこのディレクトリを削除します。
 
 検証用のコピーを Computer Use で操作するときは、コピー専用の Bundle ID を指定します。アプリ名で指定すると、通常の Debug 版が開くことがあります。テスト用の Debug 版が LaunchServices に残った場合は、次のコマンドでその登録を解除します。
 
@@ -98,18 +106,19 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 
 ### テストを書く
 
-確かめたい動作に必要な分だけを組み立てます。狭いものから順に選びます。
+失敗したときに何が失われるかを決め、その結果を直接確かめられる最小の構成を選びます。たとえば、書き出したファイルの内容は保存先で、失敗後の表示や再試行はビューで、他のアプリにキー入力が戻るかは実操作で確かめます。同じ条件の組み合わせを各段階で繰り返す必要はありません。
 
-`AppFixture` や `ShelfControllerFixture` を継承するスイートは、`CatsFixture` などを介する場合も自動で画面側に入ります。それ以外でウインドウの表示、メニューバー、システムの入力先やイベント監視を使うものは [gui-tests.txt](../tests/gui-tests.txt) にスイート名を 1 行ずつ書きます。同じスイートに通常テストもある場合は `SuiteName/testName(引数名:)` の形で画面を使うものだけを指定します。
-
-[テストの選択](../scripts/select-tests.py)では、ビルドしたテストを Xcode で列挙し、`ShelfTests` の宣言数と照合します。画面側に含まれないものはすべて通常側です。一致しない名前や指定の重複があれば失敗します。実行後は対象と成功したテストの名前が過不足なく一致することも確認します。
+- 1 スイートを同名の Swift ファイル 1 つに置きます。条件だけが異なる例は `@Test(arguments:)` にまとめます。
+- ウインドウ、メニューバー、入力先の切り替え、システムのイベント監視を使うテストは [Screen](../ShelfTests/Screen/) に、そこでだけ使う共通の準備は [Screen/Fixtures](../ShelfTests/Screen/Fixtures/) に置きます。画面を必要としないケースはスイートを分け、共通の準備を [Support](../ShelfTests/Support/) で共有できます。
+- [実行スクリプト](../scripts/test_runner.py)は名前指定時も Xcode の一覧とファイルごとの `@Test` の件数を照合します。無効なテスト、一覧の重複、存在しない指定は失敗です。実行後は、成功したテストと指定分が一致すること、各引数の結果が重複せず、指定回数すべて成功したことを確認します。
+- テストを統合・削除するときは、元の入力と期待結果をどこで検証するか確かめます。[検出力の比較例](verification.md#71-テストの分担と検出力2026-12-28)では、同じ製品の実行行を照合し、検証用コピーに同じ誤りを入れて、以前に検出できたものが引き続き失敗するかを調べました。
 
 | 確かめること | 使うもの |
 |---|---|
 | 値や規則、ファイルの読み書き | 製品の型と [TestFiles](../ShelfTests/Support/TestFiles.swift)・[TestClipboard](../ShelfTests/Support/TestClipboard.swift) |
 | シェルフの中身とボタン | [ShelfViewFixture](../ShelfTests/Support/ShelfViewFixture.swift) を継承する |
-| ウインドウ、猫、キー入力 | [ShelfControllerFixture](../ShelfTests/Support/ShelfControllerFixture.swift) を継承する。作業場も使うなら [CatsFixture](../ShelfTests/Support/CatsFixture.swift) |
-| 部品のつなぎ方（ショートカット、メニュー、設定、シェイク、終了） | [AppFixture](../ShelfTests/Support/AppFixture.swift)。製品と同じ `AppSession.start` で組み立てる |
+| ウインドウ、猫、キー入力 | [ShelfControllerFixture](../ShelfTests/Screen/Fixtures/ShelfControllerFixture.swift) を継承する。作業場も使うなら [CatsFixture](../ShelfTests/Screen/Fixtures/CatsFixture.swift) |
+| 部品のつなぎ方（ショートカット、メニュー、設定、シェイク、終了） | [AppFixture](../ShelfTests/Screen/Fixtures/AppFixture.swift)。製品と同じ `AppSession.start` で組み立てる |
 
 - **時間**　取り消し期限や表示時間は [TestClock](../ShelfTests/Support/TestClock.swift) の `advance(by:)` で進めます。製品側は [MainClock](../Shelf/Items/MainClock.swift) を通して待ちます。アニメーションやディスクの変化のように、システムの通知を待つしかないときだけ `waitUntil` を使います。
 - **操作**　ボタンやカードは [Events.swift](../ShelfTests/Support/Events.swift) の `click`・`press` か `performClick` で押し、画面に出る文字、渡した内容、残った項目で判定します。内部の変数だけを確かめるテストは書きません。
@@ -122,7 +131,7 @@ scripts/test.sh --repeat 2 ShelfModelTests 'HotKeyTests/retiredSettingsAreRemove
 
 Mac Studio ではホストのロックや権限を変更せず、画面を使う自動検証を共有 VM で実行します。たとえば `macvm run -- tests/markdown/run.sh` で Markdown の複数選択を調べられます。記録を残すには `macvm run --artifact リポジトリ内の相対パス -- コマンド` を使います。
 
-共有 VM は 1 件ずつ実行し、Git 履歴を転送しません。1 コマンドで自動的に終わる検証を選びます。以下のうち、人の操作を待つ試験、ターミナルを 2 つ使う試験、Git 履歴を使う比較や性能計測は、それぞれの手順に対応した専用の検証機で行います。
+共有 VM は全作業ツリーで 2 台です。3 件目からは受付順に待ちます。Git 履歴は転送されません。1 コマンドで自動的に終わる検証を選びます。以下のうち、人の操作を待つ試験、ターミナルを 2 つ使う試験、Git 履歴を使う比較や性能計測は、それぞれの手順に対応した専用の検証機で行います。
 
 画面とボタンはまず Computer Use で確認し、実ドラッグやフォーカス移動の再現には XCUITest を使います。コピーの成否は保存先の内容で判定します。
 
@@ -145,7 +154,7 @@ Mac Studio ではホストのロックや権限を変更せず、画面を使う
 - [ドラッグ中の原本の差し替え、ディスクの取り外し、応答しないサーバー、多くの原本、iCloud Drive を試す](../tests/originals/README.md)。原本の照合、アクセス権、待ち時間、使えない項目の表示を変更したら実行します。Finder と Web ページには `/usr/bin/python3 tests/direct-drag/apps.py --originals` で渡し、ドロップの直前に改名した原本と、元の名前で作った別のファイルを区別できるか調べます。
 - [容量不足、強制終了、再マウントを試す](../tests/storage-failure/run.py)には、`/usr/bin/python3 tests/storage-failure/run.py` を実行します。24 MB のディスクイメージだけを満杯にし、Mac のディスクは使い切りません。
 - [作業場が起動し直しても残るか調べる](../tests/workspaces/run.py)には、`/usr/bin/python3 tests/workspaces/run.py` を実行します。毎回専用の Bundle ID を発行し、終了している間に原本を改名、移動、上書き保存、差し替えます。箱に入れた後のアクセス権と、同時に使える件数を超えたときの復帰も確かめます。ファイル番号を再利用する場合の照合には、使い捨ての FAT32 のディスクイメージをマウントし、試験後に取り外します。ウインドウは出しません。
-- [同時起動と異常終了後の清掃を調べる](../tests/storage-lifetime/run.py)には、タグ `v0.2.0` と `v0.3.0` のある作業ツリーで `/usr/bin/python3 tests/storage-lifetime/run.py` を実行します。毎回専用の Bundle ID を発行し、開発版のコピーと両タグの清掃処理を同じ Sandbox コンテナで動かします。
+- [同時起動と異常終了後の清掃を調べる](../tests/storage-lifetime/run.py)。共有 VM では `macvm run -- /usr/bin/python3 tests/storage-lifetime/run.py --current` で開発版を確認します。旧版との相互動作を含めるには、タグ `v0.2.0` と `v0.3.0` のある作業ツリーで `/usr/bin/python3 tests/storage-lifetime/run.py` を実行します。毎回専用の Bundle ID を発行し、開発版のコピーと両タグの清掃処理を同じ Sandbox コンテナで動かします。
 - [ログにファイル名、本文、座標が残らないか調べる](../tests/logs/README.md)には、`/usr/bin/python3 tests/logs/run.py` を実行します。2 分あまりかかり、ポインタや入力先には触れません。ログ、エラーの扱い、一時ファイルの置き場所を変更したら実行します。
 
 性能、原本、ログの `--against` と直接ドラッグの `--revision` には、作業場を導入した `dc91cc8` 以降の版を指定します。それより前の版は、その版の `tests/` で検証してください。初期のドラッグ実験や旧方式との比較は、[過去の試作を再現する手順](verification.md#過去の試作を再現する)を参照してください。

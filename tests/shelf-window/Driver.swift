@@ -43,15 +43,15 @@ enum Driver {
         let start = ContinuousClock.now
         let pointer = CGEvent(source: nil)!.location
         if usesInput {
-            try receiver.launch([])
-            try source.launch([])
+            try receiver.launch(captureErrors: true)
+            try source.launch(captureErrors: true)
             let ready = await until("ドラッグ元と受け取り先の表示", seconds: 20) {
                 source.place("blank") != nil && receiver.place("drop") != nil && receiver.place("nowhere") != nil
             }
             guard ready else { try await failedToStart() }
         }
         try product.launch(["-newShelfHotKey", "{}", "-SUEnableAutomaticChecks", "NO", "-shakeSensitivity", "standard",
-                            "-shakeEnabled", "YES", "-cardSize", "tiny", "-hidesWhenEmpty", "YES"])
+                            "-shakeEnabled", "YES", "-cardSize", "tiny", "-hidesWhenEmpty", "YES"], captureErrors: true)
         guard await until("検証用の Okineko の起動", seconds: 20, { product.last("ready") != nil }) else {
             try await failedToStart()
         }
@@ -571,19 +571,6 @@ enum Driver {
         Input.mouse(.leftMouseUp, at: point)
         await pause(0.4)
     }
-
-    static func pause(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
-
-    @discardableResult
-    static func until(_ what: String, seconds: Double = 5, _ condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(seconds)
-        while ContinuousClock.now < deadline {
-            if condition() { return true }
-            await pause(0.005)
-        }
-        expect(false, "\(what) を待ったが現れない")
-        return false
-    }
 }
 
 @MainActor
@@ -668,57 +655,9 @@ enum Input {
     }
 }
 
-/// An app started through Launch Services, as a user would, that writes a JSON object per line.
-@MainActor
-final class App {
-    let url: URL
-    let id: String
-    private let log: URL
-
-    init(_ url: URL, name: String) {
-        self.url = url
-        id = Bundle(url: url)!.bundleIdentifier!
-        log = Driver.record.appendingPathComponent(name + ".jsonl")
-    }
-
-    var running: NSRunningApplication? { NSRunningApplication.runningApplications(withBundleIdentifier: id).first }
-
-    private lazy var handle = try? FileHandle(forReadingFrom: log)
-    private var rest = Data()
-    private var read: [[String: Any]] = []
-
-    /// Everything the app has written so far.
-    var events: [[String: Any]] {
-        guard let new = try? handle?.readToEnd() else { return read }
-        rest.append(new)
-        while let end = rest.firstIndex(of: UInt8(ascii: "\n")) {
-            if let event = (try? JSONSerialization.jsonObject(with: rest[..<end])) as? [String: Any] { read.append(event) }
-            rest = Data(rest[(end + 1)...])
-        }
-        return read
-    }
-
-    func events(_ name: String, from count: Int = 0) -> [[String: Any]] {
-        events.dropFirst(count).filter { $0["event"] as? String == name }
-    }
-
-    func last(_ name: String, from count: Int = 0) -> [String: Any]? {
-        events.dropFirst(count).last { $0["event"] as? String == name }
-    }
-
+extension App {
     func place(_ name: String) -> CGPoint? {
         guard let place = events("place").last(where: { $0["name"] as? String == name }) else { return nil }
         return CGPoint(x: place["x"] as! Double, y: place["y"] as! Double)
-    }
-
-    func launch(_ arguments: [String]) throws {
-        FileManager.default.createFile(atPath: log.path, contents: nil)
-        let open = Process()
-        open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        open.arguments = ["-n", "--stdout", log.path, "--stderr", log.deletingPathExtension().appendingPathExtension("err").path,
-                          url.path, "--args"] + arguments
-        try open.run()
-        open.waitUntilExit()
-        if open.terminationStatus != 0 { throw CocoaError(.executableLoad) }
     }
 }

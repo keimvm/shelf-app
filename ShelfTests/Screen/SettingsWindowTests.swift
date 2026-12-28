@@ -294,6 +294,36 @@ final class SettingsWindowTests: AppFixture {
         #expect(preferences.toolSettings.visible(for: .text) == [.text, .html])
     }
 
+    @Test func draggingAHandleMovesWholeRowsWithinTheCurrentAssignment() throws {
+        try press("複数選択")
+        func dragFirstRow(downBy rows: CGFloat) throws {
+            settings.window?.contentView?.layoutSubtreeIfNeeded()
+            let handles = views.filter { $0.toolTip == "ドラッグで並べ替え" && !$0.isHiddenOrHasHiddenAncestor }
+            try #require(handles.count == 2)
+            let handle = try #require(handles.max { $0.convert(NSPoint.zero, to: nil).y < $1.convert(NSPoint.zero, to: nil).y })
+            let row = try #require(handle.superview)
+            try #require(row.bounds.height > 0)
+            let x = handle.bounds.midX, y = handle.bounds.midY
+            let end = y + (handle.isFlipped ? 1 : -1) * rows * row.bounds.height
+            let down = try event(.leftMouseDown, in: handle, x: x, y: y)
+            let drag = try event(.leftMouseDragged, in: handle, x: x, y: end)
+            let up = try event(.leftMouseUp, in: handle, x: x, y: end)
+            handle.mouseDown(with: down)
+            handle.mouseDragged(with: drag)
+            #expect(row.alphaValue < 1)
+            handle.mouseUp(with: up)
+            #expect(row.alphaValue == 1)
+        }
+        for rows: CGFloat in [0.25, -1, 2] {
+            try dragFirstRow(downBy: rows)
+            #expect(preferences.toolSettings.order(for: .multiple) == [.markdown, .zip])
+        }
+        try dragFirstRow(downBy: 1)
+        #expect(preferences.toolSettings.order(for: .multiple) == [.zip, .markdown])
+        #expect(controller.toolSettings.visible(for: .multiple) == [.zip, .markdown])
+        #expect(preferences.toolSettings.order(for: .text) == [.text, .html])
+    }
+
     @Test func zipCatalogAndMultipleSelectionShareTheSavedOrderAndVisibility() throws {
         try press("ツール管理")
         try press("ZIP にまとめる")
@@ -347,6 +377,9 @@ final class SettingsWindowTests: AppFixture {
         #expect(saved.visible(for: .jpeg) == [.copyName])
         #expect(saved.visible(for: .png).isEmpty)
         #expect(!saved.includesExtension)
+        try choose("ファイル形式", "PNG")
+        #expect(settings.window?.contentView?.button("標準に戻す")?.isEnabled == false)
+        try choose("ファイル形式", "JPEG")
         try press("標準に戻す")
         #expect(controller.toolSettings.visible(for: .jpeg).isEmpty)
         #expect(!controller.toolSettings.includesExtension)

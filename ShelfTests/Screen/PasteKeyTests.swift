@@ -31,8 +31,11 @@ final class PasteKeyTests: ShelfControllerFixture {
 
     @Test func openingAndSelectingDoesNotRequestAClipboard() throws {
         var requests = 0
+        weak var pastingPanel: NSWindow?
+        var canTakeKeys: [Bool] = []
         let shelf = ShelfController(storage: files.storage, clipboard: { [clipboard] in
             requests += 1
+            if let pastingPanel { canTakeKeys.append(pastingPanel.canBecomeKey) }
             return clipboard
         })
         defer { shelf.hide() }
@@ -45,8 +48,18 @@ final class PasteKeyTests: ShelfControllerFixture {
         #expect(requests == 0)
         try content.press("コピー")
         #expect(requests == 1 && clipboard.board.string(forType: .string) == "note")
-        try content.press("ペースト")
-        #expect(requests == 2 && shelf.hand.shelf.items.count == 2)
+
+        // macOS can ask for permission as soon as the clipboard is requested.
+        let panel = try #require(content.view.window)
+        pastingPanel = panel
+        for recipient in [other, panel] {
+            recipient.makeKeyAndOrderFront(nil)
+            try #require(recipient.isKeyWindow)
+            try content.press("ペースト")
+            #expect(recipient.isKeyWindow && panel.canBecomeKey)
+        }
+        #expect(canTakeKeys == [false, true])
+        #expect(requests == 3 && shelf.hand.shelf.items.count == 3)
     }
 
     @Test func pressingTheBackgroundLetsCommandVPasteOnce() throws {

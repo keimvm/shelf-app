@@ -5,15 +5,13 @@ import Testing
 /// Cats with workspaces that are kept on the disk (F33–F37).
 @MainActor
 class CatsFixture: ShelfControllerFixture {
-    let folder = FileManager.default.temporaryDirectory
-        .appendingPathComponent("ShelfTests-\(UUID().uuidString).noindex", isDirectory: true)
+    private let workspaces = TestFiles()
+    var folder: URL { workspaces.storage.root }
     private(set) var announcements: [String] = []
     var hand: Cat { controller.hand }
     var row: CatRowView { controller.rowPanel!.row }
 
-    init() { super.init(store: WorkspaceStore(folder: folder)) }
-
-    isolated deinit { try? FileManager.default.removeItem(at: folder) }
+    init() { super.init(store: WorkspaceStore(folder: workspaces.storage.root)) }
 
     func recordAnnouncements() {
         controller.announce = { [weak self] in self?.announcements.append($0) }

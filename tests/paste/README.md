@@ -14,6 +14,8 @@ tests/paste/build.sh
 
 スクリプトは両アプリをビルドし、署名を検証する。Source だけをビルドするときは `tests/paste/build.sh Source` を使う。続いて同一プロセスの `Paste test` と、別プロセスの Source と Paste による `exchange` を実行する。どちらも専用ボードを使い、ウインドウは表示しない。
 
+`exchange` は両アプリの Sandbox を確認し、[製品のペースト処理](../../Shelf/Items/InboundReader.swift)で実際に受け取る。テキストと Web URL は保存したファイルを読み返し、ほかの試料は拒否理由と保存先が作られていないことを照合する。値を返さない提供元だけは起動中である必要があるため、`Paste test` で調べる。ログの `product=true` は製品の結果が期待どおりだったことを示す。`queries` や `outside` は試作の Probe が行った問い合わせだけを数える。
+
 `failures=0`、`sandbox=true`、`PASS no-outside-reads` と 10 種類の `PASS exchange` を確認する。下表の混在試料ではすべて `accepted=0`、`outside=0` になる。`outside-control=1` は計測器の確認用に、空の専用ボードをペースト操作の外から 1 回読んだ結果。通常の集計には含めない。
 
 ## 一般クリップボードでの実機確認

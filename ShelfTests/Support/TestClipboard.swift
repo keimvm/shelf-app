@@ -6,7 +6,8 @@ import Testing
 @MainActor
 final class TestClipboard: ShelfClipboard {
     let board = NSPasteboard.withUniqueName()
-    var unavailable = false
+    enum Unavailable { case items, types }
+    var unavailable: Unavailable?
     var refusesWrites = false
     var reportedTypes: [NSPasteboard.PasteboardType]?
     private(set) var metadataReads = 0
@@ -27,12 +28,12 @@ final class TestClipboard: ShelfClipboard {
 
     var pasteboardItems: [NSPasteboardItem]? {
         metadataReads += 1
-        return unavailable ? nil : board.pasteboardItems
+        return unavailable == .items ? nil : board.pasteboardItems
     }
 
     var types: [NSPasteboard.PasteboardType]? {
         metadataReads += 1
-        return reportedTypes ?? board.types
+        return unavailable == .types ? nil : reportedTypes ?? board.types
     }
 
     func clearContents() -> Int { board.clearContents() }

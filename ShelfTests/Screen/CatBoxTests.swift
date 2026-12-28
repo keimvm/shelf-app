@@ -14,8 +14,18 @@ final class CatBoxTests: CatsFixture {
         clipboard.board.clearContents()
         let drag = TestDrag(clipboard.board)
         #expect(row.box.draggingEntered(drag) == [])
+        let idle = try pixels(row.box)
         drag.draggingSource = source
+        #expect(row.box.draggingEntered(drag) == .move)
+        #expect(try pixels(row.box) != idle)
+        row.box.draggingExited(drag)
+        #expect(try pixels(row.box) == idle)
+        row.box.draggingEnded(drag)
+        await drainMainQueue()
+        #expect(controller.workspaces.resting.isEmpty && drag.pasteboardUses == 0)
         #expect(row.box.draggingEntered(drag) == .move && row.box.performDragOperation(drag))
+        // The drop highlight clears before the cat is put to sleep on the next turn.
+        #expect(try pixels(row.box) == idle)
         await drainMainQueue()
         #expect(seats == ["手元", "見積", "+", "箱"] && controller.workspaces.resting.map(\.workspace.name) == ["会社案内"])
         #expect(row.box.label.text == "箱 1" && controller.isOpen)
@@ -50,6 +60,28 @@ final class CatBoxTests: CatsFixture {
         let cover = try #require(content.cover)
         #expect(cover.descendants.contains { $0.accessibilityLabel()?.hasPrefix("first、") == true })
         #expect(!cover.texts.contains("箱は空です"))
+    }
+
+    @Test func aSleeperWakesOnlyWhenTheMouseIsReleasedOnIt() throws {
+        let cat = try makeCat("会社案内")
+        controller.unfold(near: point)
+        controller.rest(cat)
+        controller.toggleBox()
+        let box = try #require(content.cover)
+        box.layoutSubtreeIfNeeded()
+        let sleeper = try #require(box.descendants.first { $0.accessibilityLabel()?.hasPrefix("会社案内、") == true })
+        sleeper.mouseDown(with: try event(.leftMouseDown, in: sleeper))
+        sleeper.mouseUp(with: try event(.leftMouseUp, in: sleeper, x: -1))
+        #expect(content.cover === box && controller.current === hand)
+        try click(sleeper)
+        #expect(controller.current.id == cat.id && content.cover == nil)
+
+        controller.toggleBox()
+        let empty = try #require(content.cover)
+        #expect(empty.texts.contains("箱は空です"))
+        let close = try #require(empty.button("箱を閉じる"))
+        close.performClick(nil)
+        #expect(content.cover == nil && controller.current.id == cat.id && controller.isOpen)
     }
 
     @Test func escapeClosesTheBoxBeforeItHidesAllCats() throws {

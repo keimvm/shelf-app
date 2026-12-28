@@ -59,6 +59,14 @@ struct ShakeDetectorTests {
         #expect(feed(justInside, to: &enough) == [justInside.count - 1])
         #expect(enough.hasFired)
 
+        // Put the first reversal at zero so the span is exact even for a decimal time window.
+        let boundary = (-2..<reversals).map { step in
+            Sample(point: CGPoint(x: step.isMultiple(of: 2) ? 0 : distance, y: 0),
+                   time: step == reversals - 1 ? window : Double(step) * 0.1)
+        }
+        var exact = ShakeDetector(sensitivity: sensitivity)
+        #expect(feed(boundary, to: &exact) == [boundary.count - 1])
+
         var short = ShakeDetector(sensitivity: sensitivity)
         #expect(feed(samples(length: distance - 1, span: window - 0.001), to: &short).isEmpty)
         var slow = ShakeDetector(sensitivity: sensitivity)

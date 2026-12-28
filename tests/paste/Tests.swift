@@ -1,5 +1,28 @@
 import AppKit
 
+/// Exercise the same entry point as ⌘V and read the saved bytes.
+@MainActor
+func checkPaste(_ sample: Sample, on board: NSPasteboard) throws -> Bool {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).noindex", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let result = InboundReader(storage: TemporaryStorage(root: root)).readPaste(board)
+    let error: InboundReader.PasteError
+    switch sample {
+    case .text:
+        guard case .success(.generated(let file, .text)) = result else { return false }
+        return try Data(contentsOf: file.url) == Data(Sample.body.utf8)
+    case .web:
+        guard case .success(.generated(let file, .webURL)) = result else { return false }
+        let link = try PropertyListSerialization.propertyList(from: Data(contentsOf: file.url), format: nil)
+        return link as? [String: String] == ["URL": Sample.link]
+    case .empty: error = .empty
+    case .unsupported: error = .unsupported
+    case .noValue: error = .unavailable
+    case .mixed, .promise, .missing, .sibling, .missingWeb, .separate: error = .file
+    }
+    return result == .failure(error) && !FileManager.default.fileExists(atPath: root.path)
+}
+
 @MainActor
 func runTests() -> Bool {
     let board = NSPasteboard.withUniqueName()
@@ -34,6 +57,9 @@ func runTests() -> Bool {
     test("empty", [], nil, 1)
     test("empty-text", [item([.string: ""])], nil, 4)
     test("unavailable-text", Sample.noValue.items, nil, 4)
+    // A live data provider cannot be passed through the short-lived Source process.
+    precondition(write(Sample.noValue.items, to: board))
+    check("product-unavailable-text", (try? checkPaste(.noValue, on: board)) == true)
     test("unsupported", Sample.unsupported.items, nil, 3)
     test("file", [item([.fileURL: Sample.file])], nil, 3)
     test("file-with-text", Sample.mixed.items, nil, 3)
@@ -59,6 +85,6 @@ func runTests() -> Bool {
     classify("plain-link", [.string: Sample.link], .text(Sample.link))
     classify("file-as-text", [.string: Sample.file], nil)
     classify("http", [.URL: "http://example.invalid"], .web("http://example.invalid"))
-    report("failures=\(failures) sandbox=\(ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil)")
-    return failures == 0
+    report("failures=\(failures) sandbox=\(sandboxed)")
+    return failures == 0 && sandboxed
 }

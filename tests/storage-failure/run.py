@@ -7,9 +7,13 @@ import os
 import plistlib
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from probe import paused_probe
 
 os.chdir(Path(__file__).resolve().parents[2])
 root = Path.cwd()
@@ -60,48 +64,46 @@ def check(condition, message):
         raise SystemExit("FAIL " + message)
 
 
-def holding(volume):
-    process = subprocess.Popen([binary, "receive", volume], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-    line = process.stdout.readline().strip()
-    check(line.startswith("holding "), "receive: " + line)
-    return process, Path(line.removeprefix("holding "))
+@contextmanager
+def holding(volume, *, crash=False):
+    with paused_probe(binary, "receive", volume, crash=crash) as (process, line):
+        check(line.startswith("holding "), "receive: " + line)
+        folder = Path(line.strip().removeprefix("holding ")).resolve()
+        check(folder.is_relative_to(volume / "Okineko"), f"unexpected folder: {folder}")
+        yield process, folder
 
 
 disk, other = image("disk"), image("other")
 with attached(disk) as volume:
     before = seed(volume)
-    subprocess.run([binary, "full", volume], check=True)
+    subprocess.run([binary, "full", volume], check=True, timeout=120)
     after = contents(volume)
     check(after.pop("recipient/index.html", None) is not None, "the retried result is missing")
     check(after == before, f"full: {sorted(after)}")
     (volume / "recipient/index.html").unlink()
 
     # Stopping the process is as close to sleep as this gets without putting the Mac to sleep.
-    process, folder = holding(volume)
-    process.send_signal(signal.SIGSTOP)
-    time.sleep(5)
-    process.send_signal(signal.SIGCONT)
-    out, _ = process.communicate("\n", timeout=30)
-    check(process.returncode == 0, "resume: " + out)
+    with holding(volume) as (process, _):
+        process.send_signal(signal.SIGSTOP)
+        time.sleep(5)
+        process.send_signal(signal.SIGCONT)
     check(contents(volume) == before, "resume left files")
-    print("ok stop and continue:", out.strip())
+    print("ok stop and continue")
 
-    process, folder = holding(volume)
-    foreign = folder.parent / "foreign.txt"
-    foreign.write_text("foreign")
-    process.kill()
-    process.wait()
+    with holding(volume, crash=True) as (_, folder):
+        foreign = folder.parent / "foreign.txt"
+        foreign.write_text("foreign")
+        # Neither of these files was handed to the shelf. Check their paths and bytes after restart.
+        preserved = {str(path.relative_to(volume)): hashlib.sha256(data).hexdigest()
+                     for path, data in [(foreign, b"foreign"), (folder / "half.txt", b"ha")]}
     device = volume.stat().st_dev
 
 # Another volume takes the device number in between, as after a restart.
 with attached(other), attached(disk) as volume:
     print("device", device, "→", volume.stat().st_dev)
     check(volume.stat().st_dev != device, "the volume came back with the same device number")
-    out = subprocess.check_output([binary, "restart", volume], text=True)
+    subprocess.run([binary, "restart", volume], check=True, timeout=30)
     left = contents(volume)
-    items = {name: left.pop(name) for name in list(left) if name.startswith("Okineko/")}
-    check(left == before, f"restart changed {sorted(left)}")
-    # The writer of the unfinished file is unknown, so it stays.
-    check(sorted(Path(name).name for name in items) == ["foreign.txt", "half.txt"], f"restart left {sorted(items)}")
+    check(left == before | preserved, f"restart changed {sorted(left)}")
     print("ok kill, remount and restart")
 print("PASS")

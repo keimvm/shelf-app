@@ -15,6 +15,8 @@ func reportButtons(in window: NSWindow) {
 
 typealias TypeID = NSPasteboard.PasteboardType
 
+var sandboxed: Bool { ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil }
+
 func fileTypeSummary(board: [TypeID]?, items: [[TypeID]]) -> String {
     let file = board.map { String($0.contains(.fileURL)) } ?? "nil"
     let flags = items.map { String($0.contains(.fileURL)) }.joined(separator: ",")
@@ -26,6 +28,10 @@ func testBoard() -> (Sample, NSPasteboard)? {
     let args = CommandLine.arguments
     guard args.count == 4, args[1] == "exchange", let sample = Sample(rawValue: args[2]),
           let id = UUID(uuidString: args[3]) else { return nil }
+    guard sandboxed else {
+        report("exchange requires App Sandbox")
+        exit(1)
+    }
     if sample == .noValue {
         report("noValue requires a live provider. Use Paste test or the Source window.")
         exit(2)

@@ -36,6 +36,20 @@ final class CardClickTests: ShelfViewFixture {
         #expect(try controller.cell(0).selectionNumber == 1 && controller.cell(1).selectionNumber == 2)
     }
 
+    @Test func anAccessibilityPressConsumesTheMousePressAndSelectsOnlyOnce() throws {
+        let (first, _) = try addTwo()
+        let origin = try controller.card(named: "first.txt")
+        origin.mouseDown(with: try event(.leftMouseDown, in: origin))
+        #expect(origin.accessibilityPerformPress())
+        #expect(controller.selectedIDs == [first.id])
+        origin.mouseUp(with: try event(.leftMouseUp, in: origin))
+        #expect(controller.selectedIDs == [first.id] && opened.isEmpty)
+        origin.isHidden = true
+        #expect(!origin.accessibilityPerformPress())
+        #expect(controller.selectedIDs == [first.id])
+        #expect(!ShelfDragOriginView(frame: .zero).accessibilityPerformPress())
+    }
+
     @Test func clicksToggleInClickOrderWithAndWithoutCommand() throws {
         let (first, second) = try addTwo()
         try click(1)

@@ -7,7 +7,8 @@
 | 製品の転送処理で Finder に同じ内容が届くか | [Finder に渡す](#finder-に渡す) |
 | 再変換や終了で転送内容が変わらないか | [書き込みを遅らせる](#再変換後に最初のファイルを受け取る) |
 | 受け取り先が書き込みを要求しない場合に終了できるか | [未開始の転送を取り消す](#要求が来ないときに終了する) |
-| 既存ファイルの保護や転送の取り消しを自動で調べる | `macvm test ResultTransfersTests` |
+| 既存ファイルの保護や転送の取り消しを自動で調べる | `scripts/test.sh ResultTransfersTests` |
+| 転送中に終了を選んだときの確認画面と終了の時点 | `macvm test AppTerminationTests` |
 | テキストを選択して HTML を作る操作も含める | [専用ボードでの通し試験](../integration/README.md) |
 
 [検証記録 §14.7](../../docs/verification.md#147-変換結果の転送と終了確認132026-12-20)に製品の転送と終了、[§14.8](../../docs/verification.md#148-finder-の一覧から保存先を選ぶ2026-12-20)に Finder の保存先を使った結果がある。
@@ -20,7 +21,7 @@
 
 ### Finder に渡す
 
-転送処理だけを変更したときは `macvm test ResultTransfersTests` で同じ HTML の 10 回の書き込みや、取り消し・失敗時の挙動を確認できる。Finder との受け渡しも確かめるときは、リポジトリのルートで次を実行する。
+転送処理だけを変更したときは `scripts/test.sh ResultTransfersTests` で同じ HTML の 10 回の書き込みや、取り消し・失敗時の挙動を確認できる。Finder との受け渡しも確かめるときは、リポジトリのルートで次を実行する。
 
 ```sh
 tests/result-lifetime/run.sh finder

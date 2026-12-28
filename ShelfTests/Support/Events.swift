@@ -68,8 +68,11 @@ func drainMainQueue() async {
 
 /// For what only the system can report, such as the end of an animation or a change on the disk.
 @MainActor
-func waitUntil(_ ready: () -> Bool) async throws {
+func waitUntil(at location: SourceLocation = #_sourceLocation, _ ready: () -> Bool) async throws {
     let deadline = ContinuousClock.now + .seconds(5)
-    while !ready(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-    try #require(ready())
+    while ContinuousClock.now < deadline {
+        if ready() { return }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    try #require(ready(), "Condition was not met within five seconds", sourceLocation: location)
 }

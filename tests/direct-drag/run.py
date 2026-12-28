@@ -4,11 +4,14 @@ from pathlib import Path
 import argparse
 import os
 import plistlib
+import signal
 import subprocess
+import sys
 import tempfile
-import threading
-import time
 import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from probe import read_report
 
 os.chdir(Path(__file__).resolve().parents[2])
 root = Path.cwd()
@@ -51,62 +54,63 @@ def application(role):
     return executable
 
 
+# A missing sender line must not silently remove a scenario from the test.
+names = ("within30", "after45", "kept", "after150", "slow", "reopening", "sequence", "package",
+         "clone", "coordinated", "killed", "cancelled", "unread", "peeking")
+
+
 run = "DirectDrag." + uuid.uuid4().hex
-expected, gone, left = {}, {}, {}
-quit_with = None
-ready = threading.Event()
-sender = subprocess.Popen([application("Sender"), "send", run], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-
-
-def listen():
-    global quit_with
-    for line in sender.stdout:
+receiver = application("Receiver")
+receivers, expected, results = {}, {}, {}
+sender = subprocess.Popen([application("Sender"), "send", run], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+try:
+    report = read_report(sender.stdout, b"ready\n")
+    for line in report.splitlines():
         kind, *fields = line.split()
         if kind == "sent":
-            expected[fields[0]] = fields[1:]
-        elif kind == "ready":
-            ready.set()
-        elif kind == "gone":
-            gone.setdefault(fields[0], []).append(int(fields[1]))
-        elif kind == "left":
-            left[fields[0]] = tuple(int(field.partition("=")[2]) for field in fields[1:])
-        elif kind == "quit":
-            quit_with = int(fields[0])
-    ready.set()
-
-
-listener = threading.Thread(target=listen)
-listener.start()
-receiver = application("Receiver")
-ready.wait(60)
-try:
-    names = list(expected)
-    if sender.poll() is not None or not names:
-        raise SystemExit("送信側を起動できませんでした")
-    receivers = {name: subprocess.Popen([receiver, "receive", run, name], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-                 for name in names}
+            name, *digests = fields
+            if name in expected or len(digests) != (5 if name == "sequence" else 1):
+                raise SystemExit(f"{name} の送信件数が異なります")
+            expected[name] = digests
+    if set(expected) != set(names):
+        raise SystemExit("送信した試料を確認してください " + ", ".join(sorted(set(expected) ^ set(names))))
+    for name in names:
+        receivers[name] = subprocess.Popen([receiver, "receive", run, name], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     print(f"{len(names)} 通りの受け取りを同時に進めています（約 3 分）", flush=True)
-    time.sleep(12)
-    receivers["killed"].kill()
-    results = {}
+    interrupted = receivers["killed"]
+    read_report(interrupted.stderr, b"copying\n", 45)
+    interrupted.kill()
     for name, process in receivers.items():
         out, err = process.communicate(timeout=240)
-        copies = out.split()
-        if name == "killed":
+        copies = out.decode().split()
+        if name == "killed" and process.returncode == -signal.SIGKILL:
             results[name] = "途中で終了"
         elif process.returncode:
-            results[name] = "失敗 " + (err.splitlines() or ["?"])[-1]
+            results[name] = "失敗 " + (err.decode().splitlines() or ["?"])[-1]
         elif not copies:
             results[name] = "読まない"
         else:
             results[name] = "一致" if copies == expected[name] else "不一致"
+    report += sender.communicate(timeout=20)[0].decode()
 finally:
-    if sender.poll() is None:
-        sender.stdin.close()
-        sender.wait(timeout=20)
-    listener.join()
+    for process in [*receivers.values(), sender]:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+
 if sender.returncode:
     raise SystemExit(f"送信側が終了コード {sender.returncode} で終わりました")
+
+gone, left = {}, {}
+quit_with = None
+for line in report.splitlines():
+    kind, *fields = line.split()
+    if kind == "gone":
+        gone.setdefault(fields[0], []).append(int(fields[1]))
+    elif kind == "left":
+        left[fields[0]] = tuple(int(field.partition("=")[2]) for field in fields[1:])
+    elif kind == "quit":
+        quit_with = int(fields[0])
 
 print("| 受け取り方 | 内容 | 残ったカード | 残ったファイル | 削除（ドラッグ終了から秒） |\n|---|---|---|---|---|")
 for name in names:

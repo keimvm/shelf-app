@@ -2,15 +2,21 @@
 """Exercise launch and termination in one disposable App Sandbox container."""
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+import argparse
 import os
 import plistlib
-import select
 import shutil
-import signal
 import subprocess
+import sys
 import tempfile
 import uuid
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from probe import paused_probe
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--current", action="store_true", help="Git 履歴がない環境で、開発版だけを調べる")
+args = parser.parse_args()
 os.chdir(Path(__file__).resolve().parents[2])
 Path("build").mkdir(exist_ok=True)
 trial = tempfile.TemporaryDirectory(prefix="storage.", dir=Path("build").resolve())
@@ -75,32 +81,11 @@ def launch(binary, name, *, crash=False):
     info = plistlib.loads((binary.parents[1] / "Info.plist").read_bytes())
     if info["CFBundleIdentifier"] != bundle_id:
         raise ValueError("検証専用の Bundle ID が必要です")
-    with subprocess.Popen([binary], env=dict(os.environ, TRIAL_NAME=name),
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
-        try:
-            if not select.select([process.stdout], [], [], 15)[0]:
-                raise TimeoutError(name)
-            path = process.stdout.readline().strip()
-            if path:
-                root = Path(path)
-                if root not in (tmp / "Shelves", tmp / "Okineko/Items.noindex") or (root / name).read_text() != name:
-                    raise ValueError(path)
-                yield root / name
-                if crash:
-                    process.kill()
-                else:
-                    process.stdin.close()
-            else:
-                process.wait(timeout=5)
-                if name != "second":
-                    raise RuntimeError(f"{name} did not start")
-                yield None
-            expected = -signal.SIGKILL if crash else 0
-            if process.wait(timeout=5) != expected:
-                raise RuntimeError(f"{name} exited with {process.returncode}")
-        finally:
-            if process.poll() is None:
-                process.kill()
+    with paused_probe(binary, env=dict(os.environ, TRIAL_NAME=name), crash=crash) as (_, line):
+        root = Path(line.strip())
+        if root not in (tmp / "Shelves", tmp / "Okineko/Items.noindex") or (root / name).read_text() != name:
+            raise ValueError(line)
+        yield root / name
 
 
 failures = []
@@ -120,10 +105,15 @@ current = build_current()
 with launch(current, "first") as first:
     foreign = first.parent / "foreign"
     foreign.write_text("foreign")
-    with launch(current, "second") as second:
-        check("second launch", first, foreign)
-        if second is not None:
-            failures.append("second instance started")
+    # A second instance must exit before reaching exercise() or waiting for input.
+    with subprocess.Popen([current], env=dict(os.environ, TRIAL_NAME="second"),
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as second:
+        try:
+            if second.wait(timeout=15) or second.stdout.read():
+                failures.append("second instance failed to exit cleanly without starting")
+        finally:
+            if second.poll() is None:
+                second.kill()
     check("second exit", first, foreign)
 check("normal exit", foreign, removed=[first])
 
@@ -134,7 +124,8 @@ with launch(current, "restart") as restart:
     check("restart", restart, foreign, removed=[interrupted])
 check("restart exit", foreign, removed=[restart])
 
-for tag in ["v0.3.0", "v0.2.0"]:
+tags = [] if args.current else ["v0.3.0", "v0.2.0"]
+for tag in tags:
     old = build_old(tag)
     for earlier, later in [(old, current), (current, old)]:
         order = tag + (" first" if earlier == old else " last")
@@ -157,4 +148,4 @@ for tag in ["v0.3.0", "v0.2.0"]:
 
 if failures:
     raise SystemExit("\n".join(failures))
-print("PASS: duplicate, quit, crash/restart, v0.2.0 and v0.3.0 in both orders")
+print("PASS: duplicate, quit, crash/restart" + (", v0.2.0 and v0.3.0 in both orders" if tags else " (current only)"))

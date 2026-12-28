@@ -51,7 +51,7 @@ final class PasteAndDropTests: ShelfViewFixture {
         let before = shelf.items
         let height = controller.toolsHeight
         clipboard.board.setString("https://example.org/path", forType: .URL)
-        clipboard.unavailable = true
+        clipboard.unavailable = .items
         try controller.press("ペースト")
         #expect(clipboard.metadataReads == 1)
         #expect(messages.contains("クリップボードを読み取れませんでした。コピーし直してからペーストしてください"))
@@ -59,7 +59,7 @@ final class PasteAndDropTests: ShelfViewFixture {
         #expect(controller.selectedIDs == [b.id, a.id])
         #expect(preview.isDescendant(of: controller.view))
 
-        clipboard.unavailable = false
+        clipboard.unavailable = nil
         controller.mouseMoved(with: try event(.mouseMoved, in: controller.view))
         #expect(clipboard.metadataReads == 1)
         #expect(shelf.items == before)
