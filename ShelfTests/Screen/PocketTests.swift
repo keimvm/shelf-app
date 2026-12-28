@@ -332,3 +332,58 @@ final class PocketTests: ShelfControllerFixture {
         }
     }
 }
+
+extension PocketTests {
+    @Test(arguments: [false, true])
+    func theCatLeansOnlyForAnAcceptedDragAndStopsAfterReceivingIt(reduced: Bool) throws {
+        controller.show(near: point)
+        controller.motion.reducesMotion = { reduced }
+        defer { controller.motion.reducesMotion = { true } }
+        clipboard.board.clearContents()
+        clipboard.board.setString("メモ", forType: .string)
+        let frame = pocket.frame
+        let drag = TestDrag(clipboard.board, at: CGPoint(x: 116, y: 78))
+        try #require(pocket.draggingEntered(drag) == .copy)
+        pocket.advanceMotion(by: 0.2)
+        #expect(!pocket.isMoving && pocket.face.isTargeted)
+        #expect((pocket.face.pose.tilt > 0) == !reduced)
+        #expect(drag.pasteboardUses == 0 && pocket.frame == frame)
+        try #require(pocket.performDragOperation(drag))
+        #expect(pocket.isMoving == !reduced && !pocket.face.isTargeted)
+        #expect((pocket.face.flight != nil) == !reduced)
+        let item = try #require(shelf.items.last)
+        let sheet = try #require(pocket.sheet(for: item.id))
+        #expect(sheet.alphaValue == (reduced ? 1 : 0))
+        pocket.advanceMotion(by: 0.28)
+        #expect(sheet.alphaValue == 1 && pocket.face.flight == nil && pocket.isMoving == !reduced)
+        #expect(pocket.papers.layer?.affineTransform().isIdentity == reduced)
+        pocket.advanceMotion(by: 0.55)
+        #expect(!pocket.isMoving && pocket.face.pose == .still && pocket.frame == frame)
+        #expect(pocket.papers.layer?.affineTransform().isIdentity == true)
+    }
+
+    @Test func leavingOrFoldingMidTurnResetsThePicture() throws {
+        controller.show(near: point)
+        controller.motion.reducesMotion = { false }
+        defer { controller.motion.reducesMotion = { true } }
+        let drag = TestDrag(clipboard.board, at: CGPoint(x: 36, y: 56))
+        try #require(pocket.draggingEntered(drag) == .copy)
+        pocket.advanceMotion(by: 0.1)
+        #expect(pocket.face.pose.tilt < 0)
+        pocket.draggingExited(nil)
+        pocket.advanceMotion(by: 0.16)
+        #expect(!pocket.isMoving && pocket.face.pose == .still && drag.pasteboardUses == 0)
+        clipboard.board.clearContents()
+        clipboard.board.setString("連続", forType: .string)
+        for sequence in 2...3 {
+            let next = TestDrag(clipboard.board, at: nose, sequence: sequence)
+            try #require(pocket.draggingEntered(next) == .copy && pocket.performDragOperation(next))
+            pocket.advanceMotion(by: 0.04)
+            #expect(pocket.face.flight?.paper.inFront == true)
+        }
+        #expect(shelf.items.count == 2)
+        pocket.isOpen = true
+        #expect(!pocket.isMoving && pocket.face.flight == nil && pocket.face.pose == .still)
+        #expect(pocket.papers.subviews.allSatisfy { $0.alphaValue == 1 })
+    }
+}

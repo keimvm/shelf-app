@@ -32,7 +32,7 @@ final class PocketView: DropTargetView {
     /// The papers. A drag from here takes everything that can be handed over (F6).
     let papers = ShelfDragOriginView()
     private var sheets: [ShelfCardPreview] = []
-    private let message = BackedStack()
+    private let message = CatMessage()
     private let label = settingsLabel("", size: 11, weight: .semibold)
     private let symbol = settingsIcon("checkmark.circle.fill", color: .shelfSuccess, size: 11)
     private let progress = ProgressMark()
@@ -58,6 +58,8 @@ final class PocketView: DropTargetView {
     var isOpen = false {
         didSet {
             guard isOpen != oldValue else { return }
+            stopMotion()
+            if !isSmall { face.setFrameSize(isOpen ? CGSize(width: Self.size.width, height: Self.openHeight) : Self.size) }
             papers.cancelPress()
             updateParts()
             updateLabel()
@@ -68,6 +70,7 @@ final class PocketView: DropTargetView {
     var isBehind = false {
         didSet {
             guard isBehind != oldValue else { return }
+            if isBehind { stopMotion() }
             updateParts()
             updateLabel()
         }
@@ -92,19 +95,20 @@ final class PocketView: DropTargetView {
         wantsLayer = true
         // The window gets lower when the shelf opens. The cat stays where it is.
         if !isSmall { autoresizingMask = [.width, .height] }
+        // The whole fan rocks with the head, independently of the fixed drop rectangle.
+        papers.wantsLayer = true
         let paperLine = center.y + 6 * scale
         papers.frame = NSRect(x: 0, y: paperLine, width: size.width, height: size.height - paperLine)
         papers.onClick = { [weak self] _ in self?.onPress?() }
         papers.setAccessibilityElement(true)
         papers.setAccessibilityRole(.button)
         addSubview(papers)
-        face.frame = NSRect(x: 0, y: 0, width: size.width, height: isSmall ? size.height : Self.openHeight)
+        face.frame = NSRect(x: 0, y: 0, width: size.width, height: size.height)
         face.center = center
         face.onPress = { [weak self] in self?.onPress?() }
         addSubview(face)
 
         symbol.unregisterDraggedTypes()
-        message.radius = 11
         message.spacing = 3
         message.edgeInsets = NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
         for part in [progress, symbol, label] { message.addArrangedSubview(part) }
@@ -150,6 +154,7 @@ final class PocketView: DropTargetView {
         face.isPinned = !isSmall && !status.isWorkspace && keepsItems
         if !isSmall, undoCount != status.undoCount { offerUndo(of: status.undoCount) }
         let grew = items.count > face.count
+        if landing != nil, !grew, (items.count != face.count || items.last?.id != sheets.last?.item?.id) { stopMotion() }
         availableCount = status.availableCount
         success = (isSmall ? status.result?.short.replacingOccurrences(of: "\n", with: "") : status.result?.text) ?? ""
         reception = status.pending == 0 ? "" : (isSmall ? "" : "受信待ち ") + "\(status.pending)件"
@@ -183,7 +188,7 @@ final class PocketView: DropTargetView {
         [(0, 47, -4)],
         [(-17, 47, -10), (16, 45, 9)],
         [(-21, 46, -11), (21, 43, 13), (-1, 39, -3)],
-        [(13, 51, 8), (-21, 46, -11), (23, 40, 15), (-7, 38, -4)],
+        [(-21, 46, -11), (23, 42, 14), (12, 51, 8), (-7, 38, -4)],
     ]
 
     func sheet(for id: ShelfItem.ID) -> ShelfCardPreview? { sheets.first { $0.item?.id == id } }
@@ -300,27 +305,110 @@ final class PocketView: DropTargetView {
         CATransaction.commit()
     }
 
-    /// The cat gives a little under something that drops into it.
+    var reducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    private var dropPoint: CGPoint?
+    private var link: CADisplayLink?
+    var isMoving: Bool { link != nil }
+    private var start: CFTimeInterval = 0
+    private var initial = CatPose.still
+    private var goal = CatPose.still
+    private var landing: CatLanding?
+
+    private func offset(at point: CGPoint) -> CGPoint {
+        CGPoint(x: (point.x - center.x) / scale, y: (point.y - center.y) / scale)
+    }
+
+    /// Only the position is known before the drop. A delayed delivery has no longer got a drag image to follow.
+    func watchDrag(at point: CGPoint?) {
+        guard let window, window.isVisible, !reducesMotion() else { return stopMotion() }
+        let next = point.map { CatPose.watching(offset(at: convert(window.convertPoint(fromScreen: $0), from: nil))) } ?? .still
+        guard next != goal else { return }
+        goal = next
+        beginMotion()
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        dropPoint = offset(at: convert(sender.draggingLocation, from: nil))
+        defer { dropPoint = nil }
+        return super.performDragOperation(sender)
+    }
+
     private func land() {
-        guard window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-        func squash(_ amount: CGFloat) -> CATransform3D {
-            let x = 1 + amount * 0.5, y = 1 - amount
-            let base = floor
-            return CATransform3D(m11: x, m12: 0, m13: 0, m14: 0, m21: 0, m22: y, m23: 0, m24: 0, m31: 0, m32: 0, m33: 1, m34: 0,
-                                 m41: center.x * (1 - x), m42: base * (1 - y), m43: 0, m44: 1)
+        guard window?.isVisible == true, !isBehind, !reducesMotion(), !isTargeted,
+              let place = Self.places[sheets.count].last else { return }
+        goal = .still
+        let arrival = CatLanding(initial: face.pose, from: isOpen ? nil : dropPoint,
+                                 to: CGPoint(x: place.x, y: place.y), tilt: place.tilt)
+        beginMotion(arrival)
+    }
+
+    private func beginMotion(_ arrival: CatLanding? = nil) {
+        initial = face.pose
+        start = CACurrentMediaTime()
+        landing = arrival
+        if link == nil {
+            link = displayLink(target: self, selector: #selector(tick))
+            link?.add(to: .main, forMode: .common)
         }
-        let squeeze = CAKeyframeAnimation(keyPath: "transform")
-        squeeze.values = [0, 0.12, -0.04, 0].map { NSValue(caTransform3D: squash($0)) }
-        squeeze.keyTimes = [0, 0.35, 0.7, 1]
-        squeeze.duration = 0.36
-        face.layer?.add(squeeze, forKey: "land")
+        advanceMotion(by: 0)
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        guard window?.isVisible == true, !reducesMotion() else { return stopMotion() }
+        advanceMotion(by: max(0, link.targetTimestamp - start))
+    }
+
+    func advanceMotion(by elapsed: Double) {
+        guard isMoving else { return }
+        if let landing {
+            guard elapsed < CatLanding.duration else { return stopMotion() }
+            let pose = landing.pose(at: elapsed)
+            draw(pose, flight: landing.paper(at: elapsed, pose: pose))
+        } else {
+            let duration = initial == .still || goal == .still ? 0.15 : 0.085
+            let t = min(1, elapsed / duration)
+            draw(initial.toward(goal, by: 1 - pow(1 - t, 3)))
+            if t == 1 { endMotion() }
+        }
+    }
+
+    private func draw(_ pose: CatPose, flight: CatLanding.Paper? = nil) {
+        face.pose = pose
+        if let flight, let sheet = sheets.last {
+            face.flight = (sheet, flight)
+        } else {
+            face.flight = nil
+        }
+        let pivot = CGPoint(x: center.x, y: floor + CatPose.pivotHeight * scale - papers.frame.minY)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        papers.layer?.setAffineTransform(pose.transform(around: pivot, scale: scale))
+        CATransaction.commit()
+    }
+
+    private func endMotion() {
+        link?.invalidate()
+        link = nil
+        landing = nil
+    }
+
+    func stopMotion() {
+        endMotion()
+        initial = .still
+        goal = .still
+        draw(.still)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { stopMotion() }
     }
 }
 
 /// The head of the cat, with the same outline as the icon in the menu bar.
 final class CatFaceView: NSView {
     /// From the middle of the head down to the chin.
-    static let chin: CGFloat = 53.475
+    static let chin = CatPose.chin
 
     private let coat: Coat
     private let scale: CGFloat
@@ -339,6 +427,16 @@ final class CatFaceView: NSView {
     /// A drag is over the cat.
     var isTargeted = false { didSet { if isTargeted != oldValue { needsDisplay = true } } }
     var isAsleep = false { didSet { if isAsleep != oldValue { needsDisplay = true } } }
+    var pose = CatPose.still { didSet { if pose != oldValue { needsDisplay = true } } }
+    var flight: (sheet: ShelfCardPreview, paper: CatLanding.Paper)? {
+        didSet {
+            if oldValue?.sheet !== flight?.sheet {
+                oldValue?.sheet.alphaValue = 1
+                flight?.sheet.alphaValue = 0
+            }
+            if oldValue != nil || flight != nil { needsDisplay = true }
+        }
+    }
     private var press: NSEvent?
 
     init(coat: Coat = .kuro, scale: CGFloat = 1, bellScale: CGFloat = 1) {
@@ -422,21 +520,73 @@ final class CatFaceView: NSView {
             .draw(fromCenter: .zero, radius: 0, toCenter: .zero, radius: 1, options: [])
         NSGraphicsContext.restoreGraphicsState()
 
-        CatHead(coat: coat, isTargeted: isTargeted, isAsleep: isAsleep).draw(at: chinPoint, scale: scale)
+        let g = NSGraphicsContext.current!.cgContext
+        g.saveGState()
+        defer { g.restoreGState() }
+        let pivot = CGPoint(x: center.x, y: chinPoint.y + CatPose.pivotHeight * scale)
+        // When the shelf is open the window ends just above the ear tips.
+        if bounds.height == PocketView.openHeight {
+            g.translateBy(x: 0, y: -abs(pose.tilt) - 3 * pose.alert)
+        }
+        g.concatenate(pose.transform(around: pivot, scale: scale))
+        if let flight, !flight.paper.inFront { drawFlight(flight.sheet, at: flight.paper, in: g) }
+        CatHead(coat: coat, isTargeted: isTargeted, isAsleep: isAsleep, pose: pose)
+            .draw(at: chinPoint, scale: scale, contrast: increasesContrast)
+        if let flight, flight.paper.inFront { drawFlight(flight.sheet, at: flight.paper, in: g) }
 
         guard bellIsVisible else { return }
         let bell = bell
-        let shape = NSBezierPath(roundedRect: bell.insetBy(dx: 0.5, dy: 0.5), xRadius: (bell.height - 1) / 2, yRadius: (bell.height - 1) / 2)
-        let colors = hasProblem ? (0xd42a35, 0xb3121f) : (0xffe28a, 0xf7a823)
-        NSGradient(starting: NSColor(rgb: colors.0), ending: NSColor(rgb: colors.1))?.draw(in: shape, angle: -90)
-        NSColor.white.withAlphaComponent(0.55).setStroke()
-        shape.stroke()
+        g.translateBy(x: bell.midX, y: bell.midY)
+        g.rotate(by: -pose.bell * .pi / 180)
+        g.translateBy(x: -bell.midX, y: -bell.midY)
+        drawBell(in: bell)
+    }
+
+    private func drawFlight(_ sheet: ShelfCardPreview, at paper: CatLanding.Paper, in g: CGContext) {
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: g, flipped: true)
+        g.translateBy(x: center.x + paper.center.x * scale, y: center.y + paper.center.y * scale)
+        g.rotate(by: -paper.angle * .pi / 180)
+        g.scaleBy(x: paper.width * scale, y: -paper.height * scale)
+        let size = sheet.paperFrame.size
+        sheet.paper.draw(in: CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height))
+    }
+
+    private func drawBell(in bell: NSRect) {
+        let radius = bell.height / 2 - 0.8
+        let shape = NSBezierPath(roundedRect: bell.insetBy(dx: 0.8, dy: 0.8), xRadius: radius, yRadius: radius)
+        NSGraphicsContext.saveGraphicsState()
+        let bellShadow = NSShadow()
+        bellShadow.shadowColor = NSColor(rgb: 0x0a0818, alpha: 0.45)
+        bellShadow.shadowBlurRadius = 3.5 * bellScale
+        bellShadow.shadowOffset = CGSize(width: 0, height: -bellScale)
+        bellShadow.set()
+        shape.fill(hasProblem ? 0xa5121e : 0xc98d24)
+        NSGraphicsContext.restoreGraphicsState()
+        let colors = hasProblem ? [0xd3303a, 0xb81a27, 0x7d0a16] : [0xffe9a4, 0xefc354, 0xdda036, 0xc68a2c, 0xe6b358]
+        shape.shade(colors, angle: -68)
+        shape.stroke(0xfff0c2, width: 0.9, alpha: 0.65)
+        let left = AffineTransform(m11: bellScale, m12: 0, m21: 0, m22: bellScale, tX: bell.minX, tY: bell.midY)
+        NSBezierPath.outline("M3 4Q5 10 10 11.6L13 9.6Q8 7.6 6.6 2.6Z").placed(left).fill(0xffffff, alpha: 0.50)
+        let slot = NSBezierPath.outline("M-7.4 -8Q0 -11.8 7.4 -8")
+        let cut = hasProblem ? 0x4a040b : 0x4a2a05
+        var place = left
+        place.tX = bell.midX
+        slot.placed(place).stroke(cut, width: bellScale)
+        NSBezierPath(ovalIn: CGRect(x: -1.35, y: -11.95, width: 2.7, height: 2.7)).placed(place).fill(cut)
         let text = bellText
         let textSize = text.size()
         let start = bell.midX - (pinWidth + textSize.width) / 2
         if pinWidth > 0, let pin = Self.pin {
             pin.draw(in: NSRect(x: start, y: bell.midY - pin.size.height / 2, width: pin.size.width, height: pin.size.height))
         }
-        text.draw(at: NSPoint(x: start + pinWidth, y: bell.midY - textSize.height / 2))
+        text.draw(at: NSPoint(x: start + pinWidth, y: bell.midY - textSize.height / 2 + bellScale))
+    }
+}
+
+private final class CatMessage: BackedStack {
+    override func draw(_ dirtyRect: NSRect) {
+        NameTag.drawPlate(in: bounds, dark: effectiveAppearance.isDark)
     }
 }

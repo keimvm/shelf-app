@@ -17,6 +17,7 @@ final class CatRowPanel: OverlayPanel, FoldingPanel {
     }
 
     func disappear() {
+        for case let cat as PocketView in row.subviews { cat.stopMotion() }
         parent?.removeChildWindow(self)
         orderOut(nil)
     }
