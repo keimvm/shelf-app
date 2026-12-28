@@ -10,8 +10,8 @@ class ShelfKeyboardFixture {
     let shelf: Shelf
     let view: ShelfViewController
     let panel: ShelfPanel
-    /// How often the shelf has asked to be hidden.
-    private(set) var hides = 0
+    /// How often the shelf has asked to fold.
+    private(set) var folds = 0
 
     init() {
         let cat = Cat(storage: files.storage)
@@ -23,7 +23,7 @@ class ShelfKeyboardFixture {
         view.onSizeChange = { [weak panel, weak view] in
             if let view { panel?.setContentSize(view.panelSize) }
         }
-        view.onHide = { [weak self] in self?.hides += 1 }
+        view.onFold = { [weak self] in self?.folds += 1 }
         panel.orderFrontRegardless()
     }
 

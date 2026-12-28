@@ -57,7 +57,7 @@ enum Report {
     private static func state() {
         let shelf = controller.current.shelf, view = controller.viewController
         var values: [String: Any] = [
-            "visible": controller.isVisible, "key": NSApp.keyWindow is ShelfPanel, "names": shelf.items.map(\.name),
+            "visible": controller.isVisible, "open": controller.isOpen, "key": NSApp.keyWindow is ShelfPanel, "names": shelf.items.map(\.name),
             "offered": offered.map { (try? Data(contentsOf: $0)) != nil } ?? false,
             "selected": view?.selectedIDs.map { id in shelf.items.firstIndex { $0.id == id } ?? -1 } ?? [],
             "mark": view?.markedCard.flatMap { id in shelf.items.firstIndex { $0.id == id } } ?? -1,
@@ -76,6 +76,7 @@ enum Report {
         case .idle, nil: values["body"] = "idle"
         }
         if controller.isVisible, let view {
+            values["face"] = center(view.pocket.face)
             view.view.layoutSubtreeIfNeeded()
             let cards = view.collectionView.visibleItems().compactMap { $0 as? ShelfItemView }
                 .sorted { $0.view.frame.minX < $1.view.frame.minX }

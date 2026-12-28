@@ -71,7 +71,7 @@ final class KeyboardShortcutTests: ShelfControllerFixture {
 
     /// After a click the shelf has the keyboard as well, so Esc ends that in the same way.
     @Test(arguments: [true, false])
-    func escapeHidesTheShelfWithItsCatAndGivesTheKeyboardBack(afterClick: Bool) throws {
+    func escapeFoldsTheShelfAndGivesTheKeyboardBack(afterClick: Bool) throws {
         let file = ShelfItem.file(try addFile("1.txt"))
         let front = NSWorkspace.shared.frontmostApplication
         controller.motion.reducesMotion = { false }
@@ -92,11 +92,11 @@ final class KeyboardShortcutTests: ShelfControllerFixture {
         try press(kVK_Escape)
         #expect(content.quickLookPanel == nil && controller.isOpen && panel.isKeyWindow)
         try press(kVK_Escape)
-        #expect(!controller.isVisible && !controller.isOpen && !panel.isKeyWindow && NSApp.keyWindow == nil)
+        #expect(controller.isVisible && !controller.isOpen && !panel.isKeyWindow && NSApp.keyWindow == nil)
         #expect(NSWorkspace.shared.frontmostApplication == front)
         controller.motion.finish()
-        #expect(!panel.isVisible && !cat.isVisible && NSApp.keyWindow == nil)
-        controller.unfold(near: point)
+        #expect(!panel.isVisible && cat.isVisible && NSApp.keyWindow == nil)
+        controller.open()
         #expect(shelf.items == [file] && content.selectedIDs == [file.id])
         #expect(controller.isOpen && NSApp.keyWindow == nil)
     }

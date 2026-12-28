@@ -122,18 +122,22 @@ extension ShelfViewController {
             if !press() { look() }
         case .menu:
             return showCardMenu()
-        case .close:
-            if let quickLookPanel {
-                quickLookPanel.close()
-            } else if cover != nil {
-                cover = nil
-            } else if tools.button(for: .cancel) != nil {
-                perform(.cancel)
-            } else {
-                onHide?()
-            }
+        case .close: escape()
         }
         return true
+    }
+
+    /// The same order applies when another app has the keyboard and Esc comes through the shortcut.
+    func escape() {
+        if let quickLookPanel {
+            quickLookPanel.close()
+        } else if cover != nil {
+            cover = nil
+        } else if tools.button(for: .cancel) != nil {
+            perform(.cancel)
+        } else {
+            onFold?()
+        }
     }
 
     private var cardsInView: [ShelfItem.ID] { strip.indexesInView.map { shelf.items[$0].id } }

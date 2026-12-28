@@ -242,6 +242,7 @@ enum Driver {
         await drag("\(mode)：受け取らない場所で離す", to: .nowhere, stays: false)
         await drag("\(mode)：シェルフの外で Esc を押す", to: .escape, stays: false)
         await drag("\(mode)：シェルフの上で Esc を押す", to: .escapeOverShelf, stays: false)
+        await drag("\(mode)：手で呼んだ猫の上で Esc でドラッグだけをやめる", before: ["toggle 0"], shaking: false, to: .escapeOverShelf, stays: true)
         await drag("\(mode)：ファイルをシェルフに落とす", to: .shelf, stays: true)
         await drag("\(mode)：テキストをシェルフに落とす", "text", to: .shelf, stays: true)
         await drag("\(mode)：渡すのに 1.5 秒かかる内容をシェルフに落とす", "lazy", to: .shelf, stays: true)
@@ -551,15 +552,48 @@ enum Driver {
         guard let last = corner() else { return expect(false, "猫がない") }
         let paper = CGPoint(x: last.x + 74, y: last.y - 145)
         let received = receiver.events("received").count
-        await Input.move(to: paper)
-        Input.mouse(.leftMouseDown, at: paper)
-        Input.drag(from: paper, to: drop)
-        await pause(0.3)
-        Input.mouse(.leftMouseUp, at: drop)
-        await pause(1.2)
+        let kept = Data("Kept".utf8).base64EncodedString()
+        func delivered() -> [String] {
+            receiver.events("received").dropFirst(received).compactMap { $0["contents"] as? String }
+        }
+        func dragPaper(cancel: Bool) async {
+            await Input.move(to: paper)
+            Input.mouse(.leftMouseDown, at: paper)
+            Input.drag(from: paper, to: drop)
+            await pause(0.3)
+            if cancel {
+                Input.key(kVK_Escape)
+                await pause(0.4)
+            }
+            Input.mouse(.leftMouseUp, at: drop)
+            await pause(1.2)
+        }
+        func hideAndShow(_ step: String) async -> Bool {
+            guard await isSourceInFront() else { stop() }
+            Input.key(kVK_Escape)
+            await pause(0.4)
+            let hidden = await command("report")["visible"] as? Bool == false
+            expect(hidden, "\(step)後の Esc で猫が隠れる")
+            guard hidden else { return false }
+            await command("toggle 0")
+            await pause(0.6)
+            return true
+        }
+        await dragPaper(cancel: true)
+        let cancelled = await command("report")
+        expect(cancelled["visible"] as? Bool == true && cancelled["items"] as? [String] == [kept]
+               && receiver.events("received").count == received, "紙を渡す途中の Esc はドラッグだけを取り消す")
+        guard await hideAndShow("取り消した") else { return }
+        await command("keepItems on")
+        await dragPaper(cancel: false)
+        let pinned = await command("report")
+        expect(pinned["visible"] as? Bool == true && pinned["items"] as? [String] == [kept] && delivered() == [kept],
+               "「渡しても残す」がオンなら受け取り先と猫の両方に内容が残る")
+        guard await hideAndShow("渡した") else { return }
+        await command("keepItems off")
+        await dragPaper(cancel: false)
         let state = await command("report")
-        expect(receiver.events("received", from: 0).dropFirst(received).compactMap { $0["contents"] as? String }
-                   == [Data("Kept".utf8).base64EncodedString()], "紙のドラッグで受け取り先に届いた内容が一致する")
+        expect(delivered() == [kept, kept], "紙のドラッグで受け取り先に届いた内容が一致する")
         expect((state["items"] as? [String])?.isEmpty == true && state["visible"] as? Bool == false, "渡した項目が外れ、空になった猫が隠れる")
         await checkFocus(state, "渡した後、")
     }

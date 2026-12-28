@@ -361,10 +361,11 @@ final class ShelfController {
         let content = ShelfViewController(cat: cat, transfers: transfers, opening: opening, clipboard: clipboard, dragSession: dragSession)
         content.shelfLayout = layout
         content.toolSettings = toolSettings
-        content.onPocketPress = { [weak self] in
+        content.pocket.onPress = { [weak self] in
             guard let self else { return }
             isOpen ? fold() : open()
         }
+        content.onFold = { [weak self] in self?.fold() }
         content.onHide = { [weak self] in self?.hide() }
         content.onSizeChange = { [weak self, weak cat] in
             guard let self, let cat, cat === current, let area else { return }
