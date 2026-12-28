@@ -3,6 +3,7 @@ import AppKit
 /// The box in which the cats of finished work sleep. Two of them look over the edge (F36).
 final class CatBoxView: NSView {
     private static let floor: CGFloat = 14
+    var design = CatDesign.classic { didSet { if design != oldValue { needsDisplay = true } } }
     let label = NameTag("箱")
     var onPress: (() -> Void)?
     /// Puts a cat into the box that was dropped on it.
@@ -110,10 +111,13 @@ final class CatBoxView: NSView {
             shape("M-31 -41H31V-30H-31Z").shade([0xe3c59a, 0x84603a], angle: -90)
             shape("M-31 -37L-26 -41L-13 -36L-5 -39L14 -36L23 -42L31 -37V-28H-31Z").fill(0xe6e2ed)
             let shown = sleepers.suffix(2)
+            // The round cheeks are wider and the eyes sit lower, just above the rim.
+            let separation: CGFloat = design == .round ? 11 : 14
+            let height: CGFloat = (isOpen ? 22 : 19.5) + (design == .round ? 5 : 0)
             for (index, coat) in shown.enumerated() {
-                let x: CGFloat = shown.count == 1 ? 0 : index == 0 ? -14 : 14
-                let chin = place.transform(NSPoint(x: x, y: isOpen ? -22 : -19.5))
-                CatHead(coat: coat, isAsleep: true).draw(at: chin, scale: 0.36)
+                let x: CGFloat = shown.count == 1 ? 0 : index == 0 ? -separation : separation
+                let chin = place.transform(NSPoint(x: x, y: -height))
+                CatHead(coat: coat, design: design, isAsleep: true).draw(at: chin, scale: design == .round ? 0.32 : 0.36)
             }
             shape("M-31 -34L-22 -37L-13 -34L-2 -36L6 -34L18 -37L31 -34V-30H-31Z").fill(0xffffff)
         }
@@ -123,7 +127,7 @@ final class CatBoxView: NSView {
         }
         shape("M-32 -32H32").stroke(0xfffbf0, width: 1)
         shape("M-25 -17H-17V-9H-25Z").fill(0xb8432f)
-        CatShape.head.placed(CatShape.transform(chin: NSPoint(x: 23, y: Self.floor + 11), scale: 0.042)).fill(0xfbeedd)
+        design.head.placed(CatShape.transform(chin: NSPoint(x: 23, y: Self.floor + 11), scale: 0.042)).fill(0xfbeedd)
         if lifted {
             board(shape("M32 -33L37 -34L43 0L38 1Z"))
             cord("M19 -33Q19 -27 16 -20M21 -33Q22 -22 23 -13", width: 2.2)
@@ -167,6 +171,11 @@ final class SleepingCatsView: DropTargetView {
 
     var onWake: ((UUID) -> Void)?
     private var onClose: () -> Void
+    private let cats = NSStackView.row([], spacing: 4)
+
+    func setDesign(_ design: CatDesign) {
+        for case let cat as SleepingCatView in cats.arrangedSubviews { cat.face.design = design }
+    }
 
     init(_ sleepers: [Sleeper], onClose: @escaping () -> Void) {
         self.onClose = onClose
@@ -182,9 +191,9 @@ final class SleepingCatsView: DropTargetView {
         let close = ShelfButton("", symbol: "xmark", radius: 14, target: self, action: #selector(close(_:)))
         close.toolTip = "箱を閉じる"
         close.setAccessibilityLabel("箱を閉じる")
-        let cats = NSStackView.row(sleepers.map { sleeper in
-            SleepingCatView(sleeper) { [weak self] in self?.onWake?(sleeper.id) }
-        }, spacing: 4)
+        for sleeper in sleepers {
+            cats.addArrangedSubview(SleepingCatView(sleeper) { [weak self] in self?.onWake?(sleeper.id) })
+        }
         let scroll = NSScrollView()
         scroll.drawsBackground = false
         scroll.hasHorizontalScroller = true
@@ -237,7 +246,7 @@ final class SleepingCatsView: DropTargetView {
 private final class SleepingCatView: NSView {
     static let size = NSSize(width: 104, height: 126)
     private let onPress: () -> Void
-    private let face: CatFaceView
+    let face: CatFaceView
 
     init(_ sleeper: SleepingCatsView.Sleeper, onPress: @escaping () -> Void) {
         self.onPress = onPress

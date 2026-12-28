@@ -2,6 +2,15 @@ import AppKit
 import ServiceManagement
 import Sparkle
 
+extension CatDesign {
+    func menuBarImage(asleep: Bool) -> NSImage {
+        switch self {
+        case .classic: NSImage(resource: asleep ? .statusCatSleeping : .statusCatAwake)
+        case .round: NSImage(resource: asleep ? .statusRoundCatSleeping : .statusRoundCatAwake)
+        }
+    }
+}
+
 /// Menu bar item (F1). Its icon shows whether anything is at hand and how many items, so hidden
 /// items are not forgotten. The menu shows or hides the shelf, empties it, and holds the settings and the way to help.
 /// What the workspaces keep is not counted, as it is meant to stay (F33).
@@ -45,11 +54,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         update()
     }
 
-    /// Shows the number of items at hand. Call after it changes.
+    /// Shows the chosen cat and the number of items at hand.
     func update() {
         let count = shelf.hand.shelf.items.count
         let isEmpty = count == 0
-        statusItem.button?.image = NSImage(resource: isEmpty ? .statusCatSleeping : .statusCatAwake)
+        statusItem.button?.image = preferences.menuBarCatDesign.menuBarImage(asleep: isEmpty)
         let version = updater.availableVersion
         let title = isEmpty ? "" : "\(count)"
         let label = isEmpty ? "Okineko" : "Okineko（\(count) 項目）"
@@ -184,6 +193,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         window.changeKeyboardShortcut = { [unowned self] in changeKeyboardShortcut() }
         window.toggleShake = { [unowned self] in toggleShake() }
         window.toggleLogin = { [unowned self] in toggleOpenAtLogin() }
+        window.onMenuBarDesignChanged = { [weak self] in self?.update() }
         settings = window
         return window
     }

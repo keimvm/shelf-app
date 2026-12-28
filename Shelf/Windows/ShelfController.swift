@@ -31,6 +31,17 @@ final class ShelfController {
     var pointer: () -> CGPoint = { NSEvent.mouseLocation }
     var pressedMouseButtons: () -> Int = { NSEvent.pressedMouseButtons }
     var screens: () -> [ScreenArea] = { ScreenArea.current }
+    var catDesign = CatDesign.classic {
+        didSet {
+            guard catDesign != oldValue else { return }
+            for view in views.values {
+                view.content?.pocket.design = catDesign
+                view.small?.design = catDesign
+                (view.content?.cover as? SleepingCatsView)?.setDesign(catDesign)
+            }
+            rowPanel?.row.design = catDesign
+        }
+    }
     var layout = ShelfLayout() {
         didSet {
             guard layout != oldValue, isOpen, let area else { return }
@@ -374,6 +385,7 @@ final class ShelfController {
                                           dragSession: dragSession, previewFolders: previewFolders)
         content.shelfLayout = layout
         content.toolSettings = toolSettings
+        content.pocket.design = catDesign
         content.pocket.onPress = { [weak self] in
             guard let self else { return }
             isOpen ? fold() : open()

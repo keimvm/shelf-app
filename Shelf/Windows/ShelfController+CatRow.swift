@@ -187,6 +187,7 @@ extension ShelfController {
 
     private func makeRowPanel(beside pocketPanel: PocketPanel) -> CatRowPanel {
         let panel = CatRowPanel(pocket: pocketPanel)
+        panel.row.design = catDesign
         panel.row.newcomer.onPress = { [weak self] in self?.register() }
         panel.row.box.onPress = { [weak self] in self?.toggleBox() }
         panel.row.box.accepts = { [weak self] id in self?.cats.first { $0.id == id }?.canRest == true }
@@ -202,6 +203,7 @@ extension ShelfController {
     func small(of cat: Cat) -> PocketView {
         if let small = views[cat.id]?.small { return small }
         let small = PocketView(coat: cat.coat, isSmall: true)
+        small.design = catDesign
         small.dragHint = cat.isWorkspace ? "箱へドラッグすると休む" : ""
         small.show(cat.status)
         small.onPress = { [weak self, weak cat] in if let cat { self?.use(cat) } }
@@ -507,6 +509,7 @@ extension ShelfController {
             SleepingCatsView.Sleeper(id: entry.workspace.id, name: entry.workspace.name, coat: entry.workspace.coat,
                                      count: entry.items.count, since: entry.workspace.restingSince ?? .now)
         }) { [weak content] in content?.cover = nil }
+        view.setDesign(catDesign)
         view.onWake = { [weak self] id in self?.wake(id) }
         content.cover = view
     }
@@ -517,7 +520,7 @@ extension ShelfController {
         let writer = NSPasteboardItem()
         writer.setString(cat.id.uuidString, forType: CatDragSource.type)
         let item = NSDraggingItem(pasteboardWriter: writer)
-        let image = CatHead(coat: cat.coat).image(scale: PocketView.smallScale)
+        let image = CatHead(coat: cat.coat, design: catDesign).image(scale: PocketView.smallScale)
         let point = small.convert(event.locationInWindow, from: nil)
         item.setDraggingFrame(NSRect(x: point.x - image.size.width / 2, y: point.y - image.size.height / 2,
                                      width: image.size.width, height: image.size.height), contents: image)

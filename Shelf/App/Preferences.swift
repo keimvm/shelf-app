@@ -19,8 +19,20 @@ final class Preferences {
         set { defaults.set(newValue.rawValue, forKey: Key.appearance) }
     }
 
+    var catDesign: CatDesign {
+        get { defaults.string(forKey: Key.catDesign).flatMap(CatDesign.init(rawValue:)) ?? .classic }
+        set { defaults.set(newValue.rawValue, forKey: Key.catDesign) }
+    }
+
+    var menuBarCatDesign: CatDesign {
+        get { defaults.string(forKey: Key.menuBarCatDesign).flatMap(CatDesign.init(rawValue:)) ?? .classic }
+        set { defaults.set(newValue.rawValue, forKey: Key.menuBarCatDesign) }
+    }
+
     private enum Key {
         static let appearance = "appearance"
+        static let catDesign = "catDesign"
+        static let menuBarCatDesign = "menuBarCatDesign"
         static let shakeEnabled = "shakeEnabled"
         static let shakeSensitivity = "shakeSensitivity"
         static let shelfColumns = "shelfColumns"
@@ -59,6 +71,7 @@ final class Preferences {
     /// Apply the persisted values both at startup and when the settings window changes one.
     @MainActor
     func apply(to shelf: ShelfController) {
+        shelf.catDesign = catDesign
         shelf.layout = shelfLayout
         shelf.toolSettings = toolSettings
         shelf.hidesWhenEmpty = hidesWhenEmpty

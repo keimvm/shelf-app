@@ -65,8 +65,11 @@ enum Driver {
             }
         }
         await command("at \(Int(shakePoint.x)) \(Int(shakePoint.y))")
-        if sorts { await sortIntoCats() }
-        else { await checkShelf() }
+        if sorts {
+            for round in [false, true] { await sortIntoCats(round: round) }
+        } else {
+            await checkShelf()
+        }
         if usesInput { Input.mouse(.mouseMoved, at: pointer) }
         let seconds = Int((ContinuousClock.now - start) / .seconds(1))
         await quit()
@@ -616,21 +619,22 @@ enum Driver {
 extension Driver {
     enum Destination: Equatable { case crowded(Int), outerCheek, cheek, ear, tag, paper, crossing, escape }
 
-    static func sortIntoCats() async {
+    static func sortIntoCats(round: Bool) async {
+        await command("design \(round ? "round" : "classic")")
         for monitor in ["on", "off"] {
             for dx in [17, 24] {
-                await dropOnCat(.crowded(dx), monitor: monitor, filled: false)
-                await dropOnCat(.crowded(dx), monitor: monitor, filled: true)
+                await dropOnCat(.crowded(dx), monitor: monitor, filled: false, round: round)
+                await dropOnCat(.crowded(dx), monitor: monitor, filled: true, round: round)
             }
             for destination in [Destination.outerCheek, .cheek, .ear, .tag, .paper, .crossing, .escape] {
-                await dropOnCat(destination, monitor: monitor, filled: destination == .paper)
+                await dropOnCat(destination, monitor: monitor, filled: destination == .paper, round: round)
             }
         }
         await command("reset")
     }
 
-    static func dropOnCat(_ destination: Destination, monitor: String, filled: Bool) async {
-        await begin("仕分け \(destination) シェイク \(monitor) \(filled ? "紙あり" : "空")")
+    static func dropOnCat(_ destination: Destination, monitor: String, filled: Bool, round: Bool) async {
+        await begin("仕分け \(round ? "もっちり" : "きりり") \(destination) シェイク \(monitor) \(filled ? "紙あり" : "空")")
         let narrow = switch destination { case .crowded, .outerCheek, .tag: true; default: false }
         let state = await command("row \(monitor) \(narrow ? "narrow" : "wide") \(filled ? "filled" : "empty")")
         guard let x = state["x"] as? [Double], x.count == 4, let bottom = state["bottom"] as? Double,
@@ -639,22 +643,24 @@ extension Driver {
         if narrow { expect(x[2] - x[1] == 56, "隣の猫まで 56 pt") }
         let (to, recipient): (CGPoint, Int?) = switch destination {
         case .crowded(let dx): (CGPoint(x: x[1] + Double(dx), y: bottom - 60), 1)
-        case .outerCheek: (CGPoint(x: x[3] + 34, y: bottom - 60), 3)
+        case .outerCheek: (CGPoint(x: x[3] + 34, y: bottom - (round ? 49 : 60)), 3)
         case .cheek: (CGPoint(x: x[0] + 52, y: bottom - 70), 0)
-        case .ear: (CGPoint(x: x[0] + 58, y: bottom - 110), 0)
+        case .ear: (CGPoint(x: x[0] + (round ? 40 : 58), y: bottom - 110), 0)
         case .tag: (CGPoint(x: x[1] + 18, y: tag - 3), nil)
         case .paper: (CGPoint(x: x[1], y: bottom - 142), 1)
         case .crossing: (CGPoint(x: x[2], y: bottom - 60), 2)
         case .escape: (CGPoint(x: x[1], y: bottom - 60), nil)
         }
-        let first = destination == .crossing || destination == .paper
-            ? CGPoint(x: x[1], y: bottom - 60) : CGPoint(x: to.x, y: to.y - 170)
+        let startsOnCat = destination == .crossing || destination == .paper
+        let first = startsOnCat ? CGPoint(x: x[1], y: bottom - 60) : CGPoint(x: to.x, y: to.y - 170)
         let sourceCount = source.events.count
         await Input.move(to: tile)
         await command("trace")
         Input.mouse(.leftMouseDown, at: tile)
         await pause(0.1)
-        Input.drag(from: tile, to: first)
+        // Slow down near the intended cat. With uniform steps the very last event can be the only one
+        // on the ear, and AppKit can report entry only on mouse-up or the next movement.
+        Input.drag(from: tile, to: first, easeOut: startsOnCat)
         guard await until("ファイルのドラッグ", { source.last("began", from: sourceCount) != nil }) else { return Input.releaseButton() }
         await pause(0.15)
         let slow = destination == .crossing
@@ -664,7 +670,7 @@ extension Driver {
                 && ((start["scales"] as? [Double])?.first ?? 1) < 1, "手元の隣の猫から移り始める")
         }
         let count = product.events.count
-        Input.drag(from: first, to: to, steps: slow ? 96 : 24, over: slow ? 1.6 : 0.35)
+        Input.drag(from: first, to: to, steps: slow ? 96 : 24, over: slow ? 1.6 : 0.35, easeOut: !slow)
         await pause(0.12)
         let hover = await command("report")
         let target = destination == .escape ? 1 : recipient
@@ -741,19 +747,20 @@ enum Input {
         if remaining > 0 { usleep(useconds_t(remaining * 1_000_000)) }
     }
 
-    static func drag(from start: CGPoint, to end: CGPoint, steps: Int = 16, over seconds: Double = 0.24,
+    static func drag(from start: CGPoint, to end: CGPoint, steps: Int = 16, over seconds: Double = 0.24, easeOut: Bool = false,
                      until done: () -> Bool = { false }) {
         let began = CACurrentMediaTime()
         var sent: [Double] = []
         for step in 1...steps {
-            let part = CGFloat(step) / CGFloat(steps)
+            let elapsed = CGFloat(step) / CGFloat(steps)
+            let part = easeOut ? 1 - (1 - elapsed) * (1 - elapsed) : elapsed
             sent.append(CACurrentMediaTime())
             mouse(.leftMouseDragged, at: CGPoint(x: start.x + (end.x - start.x) * part, y: start.y + (end.y - start.y) * part))
-            wait(until: began + seconds * part)
+            wait(until: began + seconds * elapsed)
             if done() { break }
         }
         Driver.results.append(["trial": Driver.trial, "from": [start.x, start.y], "to": [end.x, end.y],
-                               "steps": steps, "seconds": seconds, "sent": sent])
+                               "steps": steps, "seconds": seconds, "easeOut": easeOut, "sent": sent])
     }
 
     static func key(_ code: Int) {

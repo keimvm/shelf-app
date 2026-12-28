@@ -4,5 +4,6 @@ set -eu
 cd "$(dirname "$0")/.."
 mkdir -p build
 xcrun swiftc -swift-version 6 -parse-as-library scripts/make-icon.swift Shelf/Cats/Coat.swift \
-    Shelf/Views/CatFur.swift Shelf/Views/CatHead.swift Shelf/Views/CatPose.swift -o build/make-icon
+    Shelf/Views/CatDesign.swift Shelf/Views/CatFur.swift Shelf/Views/CatHead.swift Shelf/Views/CatPose.swift \
+    Shelf/Views/RoundCat.swift -o build/make-icon
 build/make-icon

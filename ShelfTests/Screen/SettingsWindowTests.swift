@@ -195,6 +195,65 @@ final class SettingsWindowTests: AppFixture {
         }
     }
 
+    @Test func theShelfAndMenuBarDesignsChangeIndependentlyAndKeepTheSelection() throws {
+        try press("ねこ")
+        let root = try #require(settings.window?.contentView)
+        for title in ["シェルフの猫", "メニューバーアイコン"] {
+            #expect(root.button("\(title)、きりり")?.state == .on)
+            #expect(root.button("\(title)、もっちり")?.state == .off)
+        }
+        let button = try #require(session.menu.statusItem.button)
+        let asleep = try #require(button.image?.tiffRepresentation)
+        let item = ShelfItem.file(FileReference(url: try files.makeFile("資料.txt")))
+        shelf.append([item])
+        controller.unfold(near: point)
+        let content = try #require(controller.viewController)
+        content.pickOnly(item.id)
+        let awake = try #require(button.image?.tiffRepresentation)
+        let original = try pixels(pocket.face)
+        #expect(root.button("標準に戻す")?.isEnabled == false)
+
+        try press("シェルフの猫、もっちり")
+        let roundFace = try pixels(pocket.face)
+        #expect(roundFace != original && button.image?.tiffRepresentation == awake)
+        #expect(Preferences(defaults: defaults).catDesign == .round)
+        try press("メニューバーアイコン、もっちり")
+        let round = try #require(button.image)
+        #expect(round.isTemplate && round.tiffRepresentation != awake)
+        #expect(button.title == "1" && button.accessibilityLabel() == "Okineko（1 項目）")
+        #expect(try pixels(pocket.face) == roundFace)
+        #expect(controller.isOpen && content.selectedIDs == [item.id] && shelf.items == [item])
+
+        try press("シェルフ")
+        try press("ねこ")
+        #expect(root.button("シェルフの猫、もっちり")?.state == .on)
+        #expect(root.button("メニューバーアイコン、もっちり")?.state == .on)
+        try press("シェルフの猫、きりり")
+        #expect(try pixels(pocket.face) == original)
+        #expect(Preferences(defaults: defaults).menuBarCatDesign == .round)
+        controller.hand.clear()
+        let sleeping = try #require(button.image)
+        #expect(sleeping.isTemplate && sleeping.tiffRepresentation != asleep && sleeping.tiffRepresentation != round.tiffRepresentation)
+        #expect(button.title.isEmpty)
+        try press("シェルフの猫、もっちり")
+        try press("標準に戻す")
+        #expect(button.image?.tiffRepresentation == asleep)
+        #expect(Preferences(defaults: defaults).catDesign == .classic && preferences.menuBarCatDesign == .classic)
+    }
+
+    @Test func anUnknownCatDesignFallsBackOnlyForThatSetting() throws {
+        preferences.menuBarCatDesign = .round
+        defaults.set("unknown", forKey: "catDesign")
+        try press("ねこ")
+        #expect(settings.window?.contentView?.button("シェルフの猫、きりり")?.state == .on)
+        #expect(settings.window?.contentView?.button("メニューバーアイコン、もっちり")?.state == .on)
+        try press("シェルフの猫、もっちり")
+        defaults.set(42, forKey: "menuBarCatDesign")
+        try press("ねこ")
+        #expect(settings.window?.contentView?.button("シェルフの猫、もっちり")?.state == .on)
+        #expect(settings.window?.contentView?.button("メニューバーアイコン、きりり")?.state == .on)
+    }
+
     @Test func outputOptionsCanBeChangedAndReset() throws {
         try press("渡す形")
         for form in ShelfForm.allCases {
