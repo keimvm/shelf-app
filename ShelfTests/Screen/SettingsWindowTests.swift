@@ -82,6 +82,35 @@ final class SettingsWindowTests: AppFixture {
         #expect(preferences.shelfLayout == ShelfLayout(columns: 3, cardSize: .standard))
     }
 
+    @Test func onlyTheSelectedPreviewFolderIsForgottenAndTheOpenPageIsReloaded() throws {
+        try press("シェルフ")
+        let page = ShelfItem.file(FileReference(url: try files.makeFile("Page.html")))
+        let folder = try PreviewFolder(files.storage.root, for: page)
+        let child = try files.storage.makeFolder()
+        let url = child.appendingPathComponent("another.html")
+        try Data("別のページ".utf8).write(to: url)
+        let other = try PreviewFolder(child, for: .file(FileReference(url: url)))
+        controller.previewFolders.allow(folder)
+        controller.previewFolders.allow(other)
+        shelf.append([page])
+        controller.unfold(near: point)
+        let view = try #require(controller.viewController)
+        view.toggleQuickLook(page.id)
+        let panel = try #require(view.quickLookPanel)
+        let first = try #require(panel.contentView as? WebPreview)
+        let list = try #require(views.compactMap { $0 as? NSPopUpButton }.first)
+        #expect(list.itemTitles == [child.path, files.storage.root.path])
+        list.menu?.update()
+        #expect(list.itemArray.allSatisfy { $0.isEnabled })
+        list.selectItem(at: 1)
+        try press("許可を取り消す")
+        #expect(panel.contentView is WebPreview && panel.contentView !== first)
+        #expect(Preferences(defaults: defaults).previewFolders.folders == [other])
+        try press("許可を取り消す")
+        #expect(controller.previewFolders.folders.isEmpty)
+        #expect(settings.window?.contentView?.button("許可を取り消す") == nil)
+    }
+
     @Test func hidingTheShelfDoesNotLeaveTheKeyboardToTheOpenSettings() throws {
         settings.showWindow(nil)
         NSApp.deactivate()

@@ -8,13 +8,15 @@ final class ShelfQuickLookPanel: NSPanel {
 
     /// Called with the item to open its original (F28).
     var onOpen: ((ShelfItem.ID) -> Void)?
+    var onOpenLink: ((URL, WebPreview) -> Void)?
 
     private let preview: QLPreviewView
+    private let folders: PreviewFolders
     private(set) var item: ShelfItem
     private(set) lazy var openButton = ShelfButton("", radius: 7, target: self, action: #selector(open(_:)))
     private let openAccessory = NSTitlebarAccessoryViewController()
 
-    init?(item: ShelfItem, near shelf: NSWindow) {
+    init?(item: ShelfItem, near shelf: NSWindow, folders: PreviewFolders = PreviewFolders()) {
         guard let screen = shelf.screen ?? NSScreen.main else { return nil }
         let rect = Self.placement(near: Self.area(of: shelf), in: screen.visibleFrame)
         let style: NSWindow.StyleMask = [.nonactivatingPanel, .titled, .closable, .resizable]
@@ -23,6 +25,7 @@ final class ShelfQuickLookPanel: NSPanel {
             return nil
         }
         self.preview = preview
+        self.folders = folders
         self.item = item
         super.init(contentRect: content, styleMask: style, backing: .buffered, defer: false)
         isReleasedWhenClosed = false
@@ -64,12 +67,44 @@ final class ShelfQuickLookPanel: NSPanel {
 
     @objc private func open(_ sender: NSButton) { onOpen?(item.id) }
 
+    override func close() {
+        (contentView as? WebPreview)?.stop()
+        super.close()
+    }
+
     func show(_ item: ShelfItem) {
+        (contentView as? WebPreview)?.stop()
         self.item = item
-        preview.previewItem = item.url as NSURL
+        if let page = WebPreviewFile(item) {
+            preview.previewItem = nil
+            load(page)
+        } else {
+            if contentView !== preview { contentView = preview }
+            preview.previewItem = item.url as NSURL
+        }
         showOpenButton(for: item.original)
         title = item.name.singleLineFilename
         orderFrontRegardless()
+    }
+
+    /// A change in Settings must not bring the preview in front of that window.
+    func reloadWebPreview() {
+        guard let web = contentView as? WebPreview, let page = WebPreviewFile(item) else { return }
+        web.stop()
+        load(page)
+    }
+
+    private func load(_ page: WebPreviewFile) {
+        let web = WebPreview(frame: contentView?.bounds ?? preview.bounds, page: page, folders: folders.folders)
+        web.onAllow = { [weak self] folder in
+            guard let self else { return }
+            folders.allow(folder)
+            reloadWebPreview()
+        }
+        web.onLink = { [weak self, weak web] url in
+            if let web { self?.onOpenLink?(url, web) }
+        }
+        contentView = web
     }
 
     private func showOpenButton(for original: FileReference?) {

@@ -22,6 +22,7 @@ final class ShelfController {
     var views: [UUID: CatViews] = [:]
     var viewController: ShelfViewController? { views[current.id]?.content }
     let dragSession = ShelfDragSession()
+    let previewFolders: PreviewFolders
     private let transfers: ResultTransfers
     private(set) lazy var opening = OpeningOriginals { [weak self] in self?.cats ?? [] }
     private let clipboard: () -> any ShelfClipboard
@@ -97,7 +98,9 @@ final class ShelfController {
     }
 
     init(storage: TemporaryStorage, transfers: ResultTransfers = ResultTransfers(), store: WorkspaceStore? = nil,
-         clock: MainClock = MainClock(), clipboard: @escaping () -> any ShelfClipboard) {
+         clock: MainClock = MainClock(), previewFolders: PreviewFolders = PreviewFolders(),
+         clipboard: @escaping () -> any ShelfClipboard) {
+        self.previewFolders = previewFolders
         self.transfers = transfers
         self.clipboard = clipboard
         self.clock = clock
@@ -367,7 +370,8 @@ final class ShelfController {
     @discardableResult
     func content(of cat: Cat) -> ShelfViewController {
         if let content = views[cat.id]?.content { return content }
-        let content = ShelfViewController(cat: cat, transfers: transfers, opening: opening, clipboard: clipboard, dragSession: dragSession)
+        let content = ShelfViewController(cat: cat, transfers: transfers, opening: opening, clipboard: clipboard,
+                                          dragSession: dragSession, previewFolders: previewFolders)
         content.shelfLayout = layout
         content.toolSettings = toolSettings
         content.pocket.onPress = { [weak self] in

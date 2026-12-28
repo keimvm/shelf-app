@@ -83,6 +83,7 @@ Swift テスト同士は、Xcode から実行するときも 1 つのプロセ�
 | 開閉の途中の操作、画面の端と画面の取り外し | `macvm test ShelfMotionTests ShelfVisibilityTests ScreenAreaTests ShelfPlacementTests` |
 | カードの表紙の内容、読み直す条件と保持した表紙を捨てる時点 | `macvm test ShelfCardPreviewTests KeptCoverTests` |
 | キーボードだけの操作、キー入力を返す時点 | `macvm test ShelfKeyboardTests KeyboardPreviewTests PasteKeyTests QuickLookTests KeyboardShortcutTests` |
+| HTML・SVG のプレビュー、ページの切り替え、フォルダの許可と取り消し | `macvm test WebPreviewFileTests WebPreviewTests SettingsWindowTests` |
 | すべての大きさと状態での重なり、ボタンの名前、文字のコントラスト | `macvm test ShelfAppearanceTests VisibleShelfTests` |
 | まとめて届いたファイルの件数、順序、失敗と表示 | `macvm test FilePromiseTests PromisePresentationTests ShelfAppearanceTests` |
 | ポインタ進入後の再確認、押したカードの操作、遅いディスク | `scripts/test.sh ShelfModelTests ShelfRefreshTests VolumeQueuesTests CardTests CardClickTests DragOutTests` |
@@ -139,6 +140,7 @@ Mac Studio ではホストのロックや権限を変更せず、画面を使う
 専用の検証機でポインタやキーを自動で動かす場合は、実行するターミナルに許可が要ります。macOS 27.3 では、**システム設定 > プライバシーとセキュリティ > システムとアプリの保護の上書き** にターミナルを追加し、**システム保護を上書き** を選びます。**アクセシビリティ** の一覧には追加できません。全データの読み書きや入力の監視まで含む広い許可なので、検証が終わったら外してください。
 
 - [100 件から選んだ資料だけを Markdown の確認時に読み取るか調べる](../tests/markdown/README.md)。終了まで前面アプリを切り替えないでください。
+- [Finder から HTML をドラッグし、クイックルックの表示、フォルダの許可、リンク先への接続を調べる](../tests/web-preview/README.md)。共有 VM で `macvm run -- /usr/bin/python3 tests/web-preview/run.py` を実行します。
 - [テキストを選び、Markdown をコピーし、HTML を Safari と Finder に渡す](../tests/integration/README.md)。専用ボードを使うので、一般クリップボードの許可画面は検証できません。
 - [リリース候補から Finder、メール、Safari に渡す](../tests/integration/README.md#3-件から選んだ-2-件を渡す)。原本、メールの添付、保存したファイル、展開後の内容を照合します。
 - [HTML の転送中に再変換や終了を試す](../tests/result-lifetime/README.md#finder-に渡す)。Finder の 1 つのウインドウに保存先を並べます。

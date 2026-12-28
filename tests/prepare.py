@@ -108,6 +108,11 @@ return app""")
         copy("Exercise.swift")
         # Keep both app lifecycle callbacks. Replace shortcut registration, UI and updates.
         entry("try! exercise(storage)\nNSApp.terminate(nil)\nreturn nil")
+    elif name == "web-preview":
+        start("app.shelf.show(near: CGPoint(x: 1540, y: 400))\napp.shelf.open()",
+              setup='if UserDefaults.standard.bool(forKey: "resetPreviewTrial") {\n'
+                    '    UserDefaults.standard.removeObject(forKey: "previewFolders")\n}\n',
+              clipboard="NSPasteboard(name: .init(Bundle.main.bundleIdentifier!))")
     elif name in ("integration", "clipboard"):
         board = "NSPasteboard(name: .init(Bundle.main.bundleIdentifier!))" if name == "integration" else "ReportedClipboard()"
         show = "app.shelf.show(near: NSEvent.mouseLocation)\napp.shelf.open()"
@@ -162,10 +167,14 @@ def check():
         subprocess.run([*swift, "-parse-as-library", *sources], cwd=HERE, check=True)
     for source in ("Board.swift", "Attachments.swift"):
         subprocess.run(["xcrun", "swiftc", "-typecheck", HERE / "integration" / source], check=True)
+    platform = Path(subprocess.check_output(["xcrun", "--show-sdk-platform-path"], text=True).strip()) / "Developer"
+    subprocess.run([*swift, "-F", platform / "Library/Frameworks", "-I", platform / "usr/lib",
+                    HERE / "web-preview/PreviewUITests.swift"], check=True)
 
     if not symbols.is_file():
         raise SystemExit("先に scripts/test.sh でテスト用のアプリをビルドしてください。")
-    apps = ("keyboard", "clipboard", "shelf-window", "displays", "logs", "storage-lifetime", "integration", "performance")
+    apps = ("keyboard", "clipboard", "shelf-window", "displays", "logs", "storage-lifetime", "integration", "performance",
+            "web-preview")
     for name in apps:
         with tempfile.TemporaryDirectory(dir=ROOT / "build") as folder:
             shelf = Path(folder) / "Shelf"

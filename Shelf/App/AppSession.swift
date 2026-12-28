@@ -17,7 +17,7 @@ struct AppSession {
                       dragChangeCount: (() -> Int)? = nil) -> Self {
         NSApp.appearance = preferences.appearance.value
         let shelf = ShelfController(storage: storage, transfers: termination.transfers, store: store, clock: clock,
-                                    clipboard: clipboard)
+                                    previewFolders: preferences.previewFolders, clipboard: clipboard)
         preferences.apply(to: shelf)
         let updater = AppUpdater(termination: termination)
         let shelfHotKey = makeHotKey(1)
