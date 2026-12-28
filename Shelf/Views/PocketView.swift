@@ -12,11 +12,14 @@ final class PocketView: DropTargetView {
     static let shelfLine: CGFloat = 121
     static let smallSize = CGSize(width: 88, height: 100)
     static let smallScale: CGFloat = 0.58
+    static let maximumMagnification: CGFloat = 1.4
 
     let isSmall: Bool
     private let scale: CGFloat
     /// The middle of the head.
     private let center: CGPoint
+    /// In frame coordinates. The drop area can be narrower on one side of the face.
+    private(set) var chinX: CGFloat
     /// Where the cat sits, from the lower edge of the view.
     var floor: CGFloat { center.y - CatFaceView.chin * scale }
 
@@ -80,21 +83,22 @@ final class PocketView: DropTargetView {
         self.isSmall = isSmall
         scale = isSmall ? Self.smallScale : 1
         let size = isSmall ? Self.smallSize : Self.size
-        // AppKit uses this rectangle for drops. Leave room above for the papers, but never widen it into the next cat.
-        let margin = (Self.size.height - size.height) / 2
-        center = CGPoint(x: size.width / 2, y: margin + (isSmall ? 45.5 : 78))
+        center = CGPoint(x: size.width / 2, y: isSmall ? 45.5 : 78)
+        chinX = center.x
         face = CatFaceView(coat: coat, scale: scale, bellScale: isSmall ? 0.72 : 1)
-        super.init(frame: NSRect(x: 0, y: 0, width: size.width, height: Self.size.height))
+        // Only the top needs extra room for enlarged papers. Below the chin are the name tags.
+        let height = isSmall ? size.height * Self.maximumMagnification : size.height
+        super.init(frame: NSRect(x: 0, y: 0, width: size.width, height: height))
         wantsLayer = true
         // The window gets lower when the shelf opens. The cat stays where it is.
         if !isSmall { autoresizingMask = [.width, .height] }
         let paperLine = center.y + 6 * scale
-        papers.frame = NSRect(x: 0, y: paperLine, width: size.width, height: margin + size.height - paperLine)
+        papers.frame = NSRect(x: 0, y: paperLine, width: size.width, height: size.height - paperLine)
         papers.onClick = { [weak self] _ in self?.onPress?() }
         papers.setAccessibilityElement(true)
         papers.setAccessibilityRole(.button)
         addSubview(papers)
-        face.frame = isSmall ? bounds : NSRect(x: 0, y: 0, width: size.width, height: Self.openHeight)
+        face.frame = NSRect(x: 0, y: 0, width: size.width, height: isSmall ? size.height : Self.openHeight)
         face.center = center
         face.onPress = { [weak self] in self?.onPress?() }
         addSubview(face)
@@ -109,8 +113,8 @@ final class PocketView: DropTargetView {
             part.translatesAutoresizingMaskIntoConstraints = false
             addSubview(part)
             NSLayoutConstraint.activate([
-                part.centerXAnchor.constraint(equalTo: centerXAnchor),
-                part.centerYAnchor.constraint(equalTo: bottomAnchor, constant: isSmall ? -margin - 13 : -22),
+                part.centerXAnchor.constraint(equalTo: leftAnchor, constant: center.x),
+                part.centerYAnchor.constraint(equalTo: bottomAnchor, constant: isSmall ? -13 : -22),
                 part.widthAnchor.constraint(lessThanOrEqualToConstant: size.width),
             ])
         }
@@ -233,6 +237,14 @@ final class PocketView: DropTargetView {
 
     // MARK: Mouse
 
+    /// The visible parts of a small cat, including what overlaps the next drop area.
+    func picture(at point: CGPoint) -> NSView? {
+        guard face.frame.contains(point) else { return nil }
+        if let hit = face.hitTest(point) { return hit }
+        if !papers.isHidden, sheets.contains(where: { $0.containsPaper(at: $0.convert(point, from: self)) }) { return papers }
+        return nil
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
         if hit.isDescendant(of: message) { return face }
@@ -260,16 +272,22 @@ final class PocketView: DropTargetView {
 
     private(set) var magnification: CGFloat = 1
 
-    /// Zoom around the chin. AppKit draws and hit-tests the face and its papers in the same coordinates.
-    func magnify(by factor: CGFloat, width: CGFloat, animated: Bool) {
-        guard factor != magnification || width != frame.width else { return }
+    /// AppKit can pick the destination again after mouse-up. Keep its frame fixed for the whole layout.
+    func place(at chin: CGPoint, space: (left: CGFloat, right: CGFloat)) {
+        chinX = space.left
+        frame = CGRect(x: chin.x - chinX, y: chin.y - floor, width: space.left + space.right, height: frame.height)
+        setBoundsOrigin(CGPoint(x: center.x - chinX, y: 0))
+    }
+
+    /// Zoom around the chin without changing the drop rectangle.
+    func magnify(by factor: CGFloat, animated: Bool) {
+        guard factor != magnification else { return }
         let previous = magnification
         magnification = factor
-        if width != frame.width { frame = frame.insetBy(dx: (frame.width - width) / 2, dy: 0) }
-        bounds = CGRect(x: center.x - width / (2 * factor), y: floor * (1 - 1 / factor),
-                        width: width / factor, height: frame.height / factor)
+        bounds = CGRect(x: center.x - chinX / factor, y: floor * (1 - 1 / factor),
+                        width: frame.width / factor, height: frame.height / factor)
         face.needsDisplay = true
-        if animated { glide(from: 0, size: previous / factor, around: CGPoint(x: width / 2, y: floor)) }
+        if animated { glide(from: 0, size: previous / factor, around: CGPoint(x: chinX, y: floor)) }
     }
 
     func draw(openness: CGFloat) {

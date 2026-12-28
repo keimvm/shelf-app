@@ -61,6 +61,13 @@ class CatsFixture: ShelfControllerFixture {
         }
     }
 
+    /// A fixed point on the face, independent of magnification and the room reserved for papers.
+    func middle(of pocket: PocketView) throws -> CGPoint {
+        let window = try #require(pocket.window)
+        let place = NSPoint(x: pocket.frame.minX + pocket.chinX, y: pocket.frame.minY + pocket.face.frame.midY)
+        return window.convertPoint(toScreen: try #require(pocket.superview).convert(place, to: nil))
+    }
+
     func middle(of view: NSView) throws -> CGPoint {
         let window = try #require(view.window)
         return window.convertPoint(toScreen: view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil))
@@ -71,13 +78,14 @@ class CatsFixture: ShelfControllerFixture {
         clipboard.board.clearContents()
         clipboard.board.setString(text, forType: .string)
         let picture = cat === controller.current ? pocket : controller.small(of: cat)
-        let target = try #require(controller.target(at: middle(of: picture)))
+        let place = try middle(of: picture)
+        let target = try #require(controller.target(at: place))
         #expect(target === picture)
-        let drag = TestDrag(clipboard.board, at: picture.convert(.zero, to: nil))
+        let drag = TestDrag(clipboard.board, at: try #require(picture.window).convertPoint(fromScreen: place))
         #expect(target.draggingEntered(drag) == .copy)
         #expect(target.performDragOperation(drag))
         target.draggingEnded(drag)
-        controller.dragEnded(at: try middle(of: picture))
+        controller.dragEnded(at: place)
     }
 
     /// Drops what `source` carries on `target`, as AppKit does it. Returns whether it was taken.

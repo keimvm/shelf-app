@@ -27,6 +27,31 @@ struct CatRow: Equatable {
     /// The cats cover each other, and the one in use covers them all.
     private(set) var isStacked = false
 
+    /// Divide overlapping drop targets halfway between their actual (rounded) centers.
+    /// The outermost cheek still takes the full width, and the box and outline keep theirs.
+    func dropSpace(at x: CGFloat) -> (left: CGFloat, right: CGFloat) {
+        let half = Self.smallWidth / 2
+        var space = (left: half, right: half)
+        guard step < Self.smallWidth else { return space }
+        for (member, other) in places where other != x {
+            let distance = abs(other - x)
+            let room = switch member {
+            case .cat: distance / 2
+            case .box, .newcomer: distance - half
+            }
+            if other < x { space.left = min(space.left, room) }
+            else { space.right = min(space.right, room) }
+        }
+        return space
+    }
+
+    /// The cat in use sits at zero. Neither the box nor the newcomer extends the row of drop targets.
+    func isBetweenCats(at x: CGFloat) -> Bool {
+        guard !isStacked, x != 0 else { return false }
+        for case (.cat, let center) in places where x.sign == center.sign && abs(x) < abs(center) { return true }
+        return false
+    }
+
     /// Between two cats the enlargement passes smoothly from one to the other, even when space is tight.
     /// Zero is the cat in use. Beyond the last cat the effect fades over one more step.
     func emphasis(at x: CGFloat) -> [UUID: CGFloat] {
@@ -38,6 +63,12 @@ struct CatRow: Equatable {
             let place = abs(center)
             if place <= distance, place > inner.x { inner = (id, place) }
             if place > distance, place < outer.x { outer = (id, place) }
+        }
+        // Shrinking the cat in use while the pointer is still on its cheek or ear lets the drag fall
+        // through the window. Start the transition at the near edge of the first small cat instead.
+        if inner.id == nil {
+            inner.x = outer.x - Self.smallWidth / 2
+            guard distance > inner.x else { return [:] }
         }
         let span = outer.id == nil ? step : outer.x - inner.x
         let t = min(1, (distance - inner.x) / span)

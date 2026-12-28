@@ -39,6 +39,7 @@ Mac Studio では対象の作業ツリーから次のコマンドを実行しま
 | 画面を使う Swift テストだけ。シェルフの開閉、キー入力、設定画面など | `macvm run -- scripts/test.sh gui` |
 | 上の両方を一度に実行 | `macvm test` または `macvm test all` |
 | [アプリ間の実ドラッグとキー入力](../tests/shelf-window/README.md) | `macvm run --artifact build/shelf-window/results -- tests/shelf-window/run.sh run` |
+| [猫の仕分けとドロップ先](../tests/shelf-window/README.md#猫の仕分けだけを確かめる) | `macvm run --artifact build/shelf-window/results -- tests/shelf-window/run.sh run --cats` |
 
 `macvm` が見つからない場合は `~/.local/bin/macvm` を使います。`macvm test` は VM 内で `scripts/test.sh` を呼び出し、引数をそのまま渡します。引数なしの既定は手元の Mac で通常、共有 VM（`MACVM=1`）と GitHub Actions（`GITHUB_ACTIONS=true`）で全件です。VM で通常の検証だけを行うには `macvm test normal` を使います。共有 VM を使わない開発環境では、画面が使えるセッションで `scripts/test.sh gui` または `scripts/test.sh all` を実行します。
 

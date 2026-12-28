@@ -14,6 +14,7 @@ enum Driver {
     static let usesInput = !arguments.contains("--without-input")
     /// Shakes the pointer, instead of telling the test build to take the next movement for a shake.
     static let shakes = arguments.contains("--real-shake")
+    static let sorts = arguments.contains("--cats")
     static var results: [[String: Any]] = []
     static var failures = 0
     static var trial = ""
@@ -64,6 +65,17 @@ enum Driver {
             }
         }
         await command("at \(Int(shakePoint.x)) \(Int(shakePoint.y))")
+        if sorts { await sortIntoCats() }
+        else { await checkShelf() }
+        if usesInput { Input.mouse(.mouseMoved, at: pointer) }
+        let seconds = Int((ContinuousClock.now - start) / .seconds(1))
+        await quit()
+        try save(["seconds": seconds])
+        print(failures == 0 ? "PASS \(seconds) 秒" : "FAIL \(failures) 件")
+        exit(failures == 0 ? 0 : 1)
+    }
+
+    static func checkShelf() async {
         for reduced in [false, true] {
             let mode = reduced ? "視差効果を減らす" : "通常"
             await command("reduceMotion \(reduced ? "on" : "off")")
@@ -74,12 +86,6 @@ enum Driver {
                 await keyboard(mode)
             }
         }
-        if usesInput { Input.mouse(.mouseMoved, at: pointer) }
-        let seconds = Int((ContinuousClock.now - start) / .seconds(1))
-        await quit()
-        try save(["seconds": seconds])
-        print(failures == 0 ? "PASS \(seconds) 秒" : "FAIL \(failures) 件")
-        exit(failures == 0 ? 0 : 1)
     }
 
     static func save(_ more: [String: Any]) throws {
@@ -87,7 +93,7 @@ enum Driver {
         let result: [String: Any] = [
             "macOS": ProcessInfo.processInfo.operatingSystemVersionString, "screen": "\(NSScreen.screens[0].frame.size)",
             "hz": ready["hz"] ?? 0, "reducedBySystem": ready["reducedBySystem"] ?? false,
-            "shake": !usesInput ? "none" : shakes ? "real" : "signal", "failures": failures, "trials": results,
+            "shake": !usesInput ? "none" : sorts ? "on/off" : shakes ? "real" : "signal", "failures": failures, "trials": results,
         ].merging(more) { $1 }
         try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
             .write(to: record.appendingPathComponent("result.json"))
@@ -604,6 +610,87 @@ enum Driver {
         await pause(0.05)
         Input.mouse(.leftMouseUp, at: point)
         await pause(0.4)
+    }
+}
+
+extension Driver {
+    enum Destination: Equatable { case crowded(Int), outerCheek, cheek, ear, tag, paper, crossing, escape }
+
+    static func sortIntoCats() async {
+        for monitor in ["on", "off"] {
+            for dx in [17, 24] {
+                await dropOnCat(.crowded(dx), monitor: monitor, filled: false)
+                await dropOnCat(.crowded(dx), monitor: monitor, filled: true)
+            }
+            for destination in [Destination.outerCheek, .cheek, .ear, .tag, .paper, .crossing, .escape] {
+                await dropOnCat(destination, monitor: monitor, filled: destination == .paper)
+            }
+        }
+        await command("reset")
+    }
+
+    static func dropOnCat(_ destination: Destination, monitor: String, filled: Bool) async {
+        await begin("仕分け \(destination) シェイク \(monitor) \(filled ? "紙あり" : "空")")
+        let narrow = switch destination { case .crowded, .outerCheek, .tag: true; default: false }
+        let state = await command("row \(monitor) \(narrow ? "narrow" : "wide") \(filled ? "filled" : "empty")")
+        guard let x = state["x"] as? [Double], x.count == 4, let bottom = state["bottom"] as? Double,
+              let tag = state["tagBottom"] as? Double, var expected = state["contents"] as? [[String]],
+              expected.count == 4, let tile = source.place("file") else { stop() }
+        if narrow { expect(x[2] - x[1] == 56, "隣の猫まで 56 pt") }
+        let (to, recipient): (CGPoint, Int?) = switch destination {
+        case .crowded(let dx): (CGPoint(x: x[1] + Double(dx), y: bottom - 60), 1)
+        case .outerCheek: (CGPoint(x: x[3] + 34, y: bottom - 60), 3)
+        case .cheek: (CGPoint(x: x[0] + 52, y: bottom - 70), 0)
+        case .ear: (CGPoint(x: x[0] + 58, y: bottom - 110), 0)
+        case .tag: (CGPoint(x: x[1] + 18, y: tag - 3), nil)
+        case .paper: (CGPoint(x: x[1], y: bottom - 142), 1)
+        case .crossing: (CGPoint(x: x[2], y: bottom - 60), 2)
+        case .escape: (CGPoint(x: x[1], y: bottom - 60), nil)
+        }
+        let first = destination == .crossing || destination == .paper
+            ? CGPoint(x: x[1], y: bottom - 60) : CGPoint(x: to.x, y: to.y - 170)
+        let sourceCount = source.events.count
+        await Input.move(to: tile)
+        await command("trace")
+        Input.mouse(.leftMouseDown, at: tile)
+        await pause(0.1)
+        Input.drag(from: tile, to: first)
+        guard await until("ファイルのドラッグ", { source.last("began", from: sourceCount) != nil }) else { return Input.releaseButton() }
+        await pause(0.15)
+        let slow = destination == .crossing
+        if slow {
+            let start = await command("report")
+            expect(start["targets"] as? [Bool] == [false, true, false, false]
+                && ((start["scales"] as? [Double])?.first ?? 1) < 1, "手元の隣の猫から移り始める")
+        }
+        let count = product.events.count
+        Input.drag(from: first, to: to, steps: slow ? 96 : 24, over: slow ? 1.6 : 0.35)
+        await pause(0.12)
+        let hover = await command("report")
+        let target = destination == .escape ? 1 : recipient
+        expect(hover["targets"] as? [Bool] == x.indices.map { $0 == target }, "受け取れる猫だけに輪郭が付く")
+        if destination == .cheek || destination == .ear {
+            let callbacks = product.events("drag", from: count).compactMap { $0["callback"] as? String }
+            expect(callbacks == ["entered"], "手元に入った後は出入りを繰り返さない")
+        }
+        if slow {
+            let scales = product.events("frame", from: count).compactMap { $0["handScale"] as? Double }
+            expect(!scales.contains(1) && ((hover["scales"] as? [Double])?.first ?? 1) < 1, "猫の間で手元が大きく戻らない")
+        }
+        if destination == .escape {
+            guard hover["front"] as? String == source.id else { stop() }
+            Input.key(kVK_Escape)
+            await pause(0.3)
+        }
+        Input.mouse(.leftMouseUp, at: to)
+        guard await until("追加の入力なしでドラッグが終了", seconds: 4, { source.last("ended", from: sourceCount) != nil }) else { stop() }
+        await pause(0.4)
+        let after = await command("report")
+        let operation = source.last("ended", from: sourceCount)?["operation"] as? Int
+        expect(operation == (recipient == nil ? 0 : Int(NSDragOperation.copy.rawValue)), "ドラッグ元にも結果が届く")
+        if let recipient { expected[recipient].append(encoded("file")) }
+        expect(after["contents"] as? [[String]] == expected, "全員の件数とファイルの内容が一致する")
+        expect(after["scales"] as? [Double] == [1, 1, 1, 1], "猫の大きさが戻る")
     }
 }
 

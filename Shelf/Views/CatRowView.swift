@@ -25,6 +25,8 @@ final class CatRowView: NSView {
     private var origin: CGFloat = 0
     private(set) var row = CatRow()
     private var dropScale: CGFloat? { didSet { if dropScale != oldValue { needsDisplay = true } } }
+    var hasDropTarget: Bool { residents.contains { $0.small?.isTargeted == true } }
+    var isMagnifying: Bool { dropScale != nil }
 
     init() {
         super.init(frame: .zero)
@@ -45,7 +47,7 @@ final class CatRowView: NSView {
         case .box: [box, box.label]
         }
         return views.compactMap(\.self).filter { $0.superview === self }
-            .map { ($0, NSPoint(x: $0.frame.width / 2, y: Self.floor - $0.frame.minY)) }
+            .map { ($0, NSPoint(x: ($0 as? PocketView)?.chinX ?? $0.frame.width / 2, y: Self.floor - $0.frame.minY)) }
     }
 
     /// Puts everything where `row` says. Whatever is not in it goes.
@@ -55,10 +57,11 @@ final class CatRowView: NSView {
         origin = (Self.margin - row.left).rounded()
         var shown: [NSView] = []
         for resident in residents {
-            let x = origin + (row.places[.cat(resident.id)] ?? 0)
+            let place = row.places[.cat(resident.id)] ?? 0
+            let x = origin + place
             if let small = resident.small {
                 small.isBehind = row.isStacked
-                small.setFrameOrigin(NSPoint(x: x - PocketView.smallSize.width / 2, y: Self.floor - small.floor))
+                small.place(at: NSPoint(x: x, y: Self.floor), space: row.dropSpace(at: place))
                 shown.append(small)
             }
             if let tag = resident.tag {
@@ -89,18 +92,17 @@ final class CatRowView: NSView {
     func magnify(_ emphasis: [UUID: CGFloat]?, beside pocket: PocketView, animated: Bool) {
         guard emphasis != nil || dropScale != nil else { return }
         // The open shelf leaves less room for papers above the heads.
-        let maximum: CGFloat = pocket.isOpen ? 1.18 : 1.4
+        let maximum: CGFloat = pocket.isOpen ? 1.18 : PocketView.maximumMagnification
         dropScale = emphasis == nil ? nil : maximum
         let weights = emphasis ?? [:]
         let share = min(1, weights.values.reduce(0, +))
-        pocket.magnify(by: 1 - (1 - PocketView.smallScale) * share, width: pocket.frame.width, animated: animated)
-        // Where the cats have to overlap, keep the closest one in front and give each its own strip for drops.
-        let width = emphasis == nil ? CatRow.smallWidth : min(CatRow.smallWidth, row.step.rounded(.down))
+        pocket.magnify(by: 1 - (1 - PocketView.smallScale) * share, animated: animated)
+        // Where the cats have to overlap, keep the closest one in front.
         for resident in residents {
             guard let cat = resident.small else { continue }
             let weight = weights[resident.id, default: 0]
             if row.step < CatRow.smallWidth { cat.layer?.zPosition = weight }
-            cat.magnify(by: 1 + (maximum - 1) * weight, width: width, animated: animated)
+            cat.magnify(by: 1 + (maximum - 1) * weight, animated: animated)
         }
     }
 
@@ -113,7 +115,7 @@ final class CatRowView: NSView {
         for cat in residents.compactMap(\.small) {
             let top = cat.papers.isHidden ? head : cat.papers.frame.maxY - cat.floor
             let width = min(row.step - 8, cat.papers.isHidden ? 68 : 44)
-            let area = CGRect(x: cat.frame.midX - width / 2, y: Self.floor + head,
+            let area = CGRect(x: cat.frame.minX + cat.chinX - width / 2, y: Self.floor + head,
                               width: width, height: top * dropScale - head)
             NSBezierPath(roundedRect: area, xRadius: 10, yRadius: 10).fill()
         }
@@ -135,8 +137,23 @@ final class CatRowView: NSView {
 
     /// Clicks beside the cats go to what is behind.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        let hit = super.hitTest(point)
+        guard let hit = super.hitTest(point) else { return nil }
+        // A cheek or a paper can cover the next cat's drop area. For clicks follow the drawing
+        // order, leaving the tags, the box and the newcomer in front of the cats.
+        if row.step < CatRow.smallWidth, !isMagnifying, !hasDropTarget, let superview,
+           hit === self || hit is CatFaceView || hit is ShelfDragOriginView {
+            for case let cat as PocketView in subviews.reversed() where !cat.isHidden {
+                if let part = cat.picture(at: cat.convert(point, from: superview)) { return part }
+            }
+        }
         return hit === self ? nil : hit
+    }
+
+    /// AppKit uses the registered rectangles, even where the frontmost picture is another cat.
+    func dropTarget(at point: CGPoint) -> PocketView? {
+        guard let window else { return nil }
+        let local = convert(window.convertPoint(fromScreen: point), from: nil)
+        return residents.lazy.compactMap(\.small).first { NSMouseInRect(local, $0.frame, isFlipped) }
     }
 
     /// The cat at `point` on the screen.

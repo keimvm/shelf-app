@@ -5,32 +5,212 @@ import Testing
 /// What other apps give to a cat, with its shelf open or not (F35).
 @MainActor
 final class CatDropTests: CatsFixture {
-    @Test func crowdedCatsKeepSeparateDropTargets() throws {
+    private func crowdedRow() throws -> [Cat] {
         let cats = try ["広報", "イラスト", "写真"].map(makeCat)
         controller.use(hand)
         let area = CGRect(x: point.x - 58, y: point.y - 300, width: 390, height: 600)
         controller.screens = { [ScreenArea(frame: area, visibleFrame: area)] }
-        controller.show(near: point)
-        controller.spreadCompany()
+        controller.showForDrag(near: point)
+        try #require(controller.row.step.rounded(.down) == 56)
+        return cats
+    }
+
+    @Test(arguments: [CGFloat(17), 24], [false, true])
+    func crowdedCatsKeepSeparateDropTargets(offset: CGFloat, hasPaper: Bool) throws {
+        let cats = try crowdedRow()
+        if !hasPaper { cats.forEach { $0.clear(); $0.finishRemoval() } }
         controller.motion.reducesMotion = { false }
         defer { controller.motion.reducesMotion = { true } }
         let a = controller.small(of: cats[0]), b = controller.small(of: cats[1])
         let before = [a.frame, b.frame]
-        try #require(a.frame.intersects(b.frame))
-        let center = try middle(of: a)
-        let place = CGPoint(x: center.x + 17, y: center.y)
-        controller.followDrag(at: place)
         #expect(!a.frame.intersects(b.frame))
+        let center = try middle(of: a)
+        let place = CGPoint(x: center.x + offset, y: try #require(pocket.window).frame.minY + 60)
+        let location = try #require(a.window).convertPoint(fromScreen: place)
+        clipboard.board.clearContents()
+        try #require(clipboard.board.setString("追加", forType: .string))
+        let drag = TestDrag(clipboard.board, at: location)
+        controller.followDrag(at: place)
+        #expect([a.frame, b.frame] == before)
         #expect(try middle(of: a) == center)
         #expect(a.magnification > b.magnification && a.layer!.zPosition > b.layer!.zPosition)
         #expect(controller.target(at: place) === a)
+        try #require(a.draggingEntered(drag) == .copy && a.face.isTargeted)
+        controller.dragEnded(at: place)
         controller.followDrag(at: nil)
+        // AppKit still has to choose the registered view under the release point.
+        time.advance(by: 0.5)
+        #expect([a.frame, b.frame] == before && a.frame.contains(location) && !b.frame.contains(location))
+        #expect(a.face.isTargeted && !b.face.isTargeted && drag.pasteboardUses == 0)
+        #expect(a.performDragOperation(drag))
+        a.draggingEnded(drag)
+        time.advance(by: 0.2)
+        #expect(try cats[0].shelf.items.last?.generatedFile?.readText() == "追加")
+        #expect(cats.map { $0.shelf.items.count } == (hasPaper ? [2, 1, 1] : [1, 0, 0]))
+        #expect(controller.current === hand && hand.shelf.items.isEmpty)
+        #expect(!a.isTargeted && a.magnification == 1 && pocket.magnification == 1)
         #expect([a.frame, b.frame] == before)
         #expect(a.layer!.zPosition == 0 && b.layer!.zPosition == 0)
+        a.layoutSubtreeIfNeeded()
+        let message = try #require(a.descendants(of: BackedStack.self).first { !$0.isHiddenOrHasHiddenAncestor })
+        #expect(abs(try middle(of: message).x - center.x) < 1)
+    }
+
+    @Test func theLastCatsOuterCheekStillTakesClicksAndDrops() throws {
+        let cats = try crowdedRow()
+        let last = controller.small(of: cats[2])
+        let x = try #require(controller.spots[.cat(cats[2].id)]).x + 34
+        let place = CGPoint(x: x, y: try #require(pocket.window).frame.minY + 60)
+        let location = try #require(last.window).convertPoint(fromScreen: place)
+        #expect(row.cat(at: place) == cats[2].id)
+        controller.motion.reducesMotion = { false }
+        defer { controller.motion.reducesMotion = { true } }
+        controller.followDrag(at: place)
+        #expect(row.cat(at: place) == cats[2].id && last.frame.contains(location))
+        #expect(!last.frame.intersects(controller.small(of: cats[1]).frame))
+        controller.resetDrag()
+        controller.motion.reducesMotion = { true }
+        try click(last.face, at: last.face.convert(location, from: nil))
+        #expect(controller.current === cats[2] && controller.isOpen)
+    }
+
+    @Test(arguments: [false, true])
+    func aClickOnAnOverlappingCheekOpensTheVisibleCat(hasPaper: Bool) throws {
+        let cats = try crowdedRow()
+        if !hasPaper { cats.forEach { $0.clear(); $0.finishRemoval() } }
+        let front = controller.small(of: cats[1])
+        let x = try #require(controller.spots[.cat(cats[1].id)]).x - 32
+        let place = CGPoint(x: x, y: try #require(pocket.window).frame.minY + 60)
+        let location = try #require(front.window).convertPoint(fromScreen: place)
+        try #require(controller.small(of: cats[0]).frame.contains(location))
+        #expect(row.view(at: place) === front.face)
+        try click(front.face, at: front.face.convert(location, from: nil))
+        #expect(controller.current === cats[1] && controller.isOpen)
+    }
+
+    @Test(arguments: [CGFloat(22), 30])
+    func aVisiblePaperTakesTheClickEvenAcrossADropBoundary(offset: CGFloat) throws {
+        let cats = try crowdedRow()
+        let front = controller.small(of: cats[1])
+        for n in 1...(offset == 22 ? 1 : 2) {
+            let file = try cats[1].storage.write(Data("紙".utf8), named: "紙\(n).txt")
+            cats[1].shelf.append([.generated(file, .text)])
+        }
+        let x = try #require(controller.spots[.cat(cats[1].id)]).x - offset
+        let bottom = try #require(pocket.window).frame.minY
+        let place = CGPoint(x: x, y: bottom + (offset == 22 ? 82 : 85))
+        let location = try #require(front.window).convertPoint(fromScreen: place)
+        if offset == 30 {
+            #expect(row.view(at: CGPoint(x: x, y: bottom + 82)) === front.face)
+            #expect(controller.small(of: cats[0]).frame.contains(location))
+        }
+        #expect(row.view(at: place) === front.papers)
+        try click(front.papers, at: front.papers.convert(location, from: nil))
+        #expect(controller.current === cats[1] && controller.isOpen)
+    }
+
+    @Test func theNewcomerInFrontOfACheekTakesTheClick() throws {
+        let cats = try crowdedRow()
+        controller.open()
+        let x = try #require(controller.spots[.cat(cats[2].id)]).x + 33
+        let place = CGPoint(x: x, y: try #require(pocket.window).frame.minY + 67)
+        let location = try #require(row.window).convertPoint(fromScreen: place)
+        try #require(row.newcomer.hitTest(row.convert(location, from: nil)) === row.newcomer)
+        #expect(row.view(at: place) === row.newcomer)
+        try click(row.newcomer, at: row.newcomer.convert(location, from: nil))
+        #expect(controller.cats.count == 5)
+    }
+
+    @Test func anEntryAfterReleaseUsesTheDropAreaForCancellation() throws {
+        let cats = try crowdedRow()
+        let a = controller.small(of: cats[0])
+        let x = try #require(controller.spots[.cat(cats[0].id)]).x + 24
+        let place = CGPoint(x: x, y: try #require(pocket.window).frame.minY + 60)
+        let location = try #require(a.window).convertPoint(fromScreen: place)
+        try #require(a.frame.contains(location) && row.view(at: place) === controller.small(of: cats[1]).face)
+        controller.dragEnded(at: place)
+        let drag = TestDrag(clipboard.board, at: location)
+        try #require(a.draggingEntered(drag) == .copy)
+        a.draggingEnded(drag)
+        #expect(!controller.isVisible && drag.pasteboardUses == 0)
+    }
+
+    @Test func anOutlinedCatCanReceiveBelowItsChin() throws {
+        let cats = try crowdedRow()
+        let cat = cats[2]
+        cat.clear()
+        cat.finishRemoval()
+        let target = controller.small(of: cat)
+        let x = try #require(controller.spots[.cat(cat.id)]).x
+        let place = CGPoint(x: x, y: try #require(pocket.window).frame.minY + pocket.floor - 4)
+        let location = try #require(target.window).convertPoint(fromScreen: place)
+        try #require(!controller.contains(place) && target.frame.contains(location))
+        clipboard.board.clearContents()
+        try #require(clipboard.board.setString("影", forType: .string))
+        let drag = TestDrag(clipboard.board, at: location)
+        try #require(target.draggingEntered(drag) == .copy && target.face.isTargeted)
+        controller.dragEnded(at: place)
+        #expect(controller.isVisible && target.face.isTargeted)
+        #expect(target.performDragOperation(drag))
+        #expect(try cat.shelf.items.first?.generatedFile?.readText() == "影")
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func releasingOnANameAfterAShakeRespectsTheHideSetting(onHand: Bool, hides: Bool) throws {
+        let cats = try crowdedRow()
+        controller.hidesWhenEmpty = hides
+        let tag = controller.tag(of: onHand ? hand : cats[0])
+        let place = try middle(of: tag)
+        try #require(controller.isForDrag && controller.contains(place))
+        controller.dragEnded(at: place)
+        time.advance(by: 2)
+        #expect(controller.isVisible == !hides && controller.rowPanel?.isVisible == !hides)
+        #expect(hand.shelf.items.isEmpty && cats.allSatisfy { $0.shelf.items.count == 1 })
+    }
+
+    @Test func aSmallCatLeavesItsNameOutsideTheDropTargets() throws {
+        let cats = try crowdedRow()
+        let tag = controller.tag(of: cats[0])
+        let place = CGPoint(x: tag.frame.midX + 18, y: tag.frame.minY + 3)
+        try #require(tag.frame.contains(place))
+        let screen = try #require(tag.window).convertPoint(toScreen: place)
+        controller.motion.reducesMotion = { false }
+        defer { controller.motion.reducesMotion = { true } }
+        controller.followDrag(at: screen)
+        #expect(row.view(at: screen) === tag)
+        for cat in cats {
+            #expect(!controller.small(of: cat).frame.intersects(tag.frame))
+        }
+    }
+
+    @Test(arguments: [CGPoint(x: 52, y: 70), CGPoint(x: 58, y: 110)], [false, true])
+    func theEdgeOfTheFaceAndTheEarStayUnderThePointer(offset: CGPoint, monitored: Bool) throws {
+        let cat = try makeCat("隣")
+        controller.use(hand)
+        controller.showForDrag(near: point)
+        controller.motion.reducesMotion = { false }
+        defer { controller.motion.reducesMotion = { true } }
+        let panel = try #require(pocket.window)
+        let location = CGPoint(x: panel.frame.width / 2 + offset.x, y: offset.y)
+        let place = panel.convertPoint(toScreen: location)
+        try #require(pocket.updateHover(at: place) === pocket.face)
+        clipboard.board.clearContents()
+        try #require(clipboard.board.setString("手元へ", forType: .string))
+        let drag = TestDrag(clipboard.board, at: location)
+        if monitored { controller.followDrag(at: place) }
+        try #require(pocket.draggingEntered(drag) == .copy)
+        #expect(pocket.draggingUpdated(drag) == .copy)
+        #expect(pocket.updateHover(at: place) === pocket.face && pocket.face.isTargeted)
+        #expect(drag.pasteboardUses == 0)
+        if monitored { controller.followDrag(at: nil) }
+        #expect(pocket.performDragOperation(drag))
+        #expect(try hand.shelf.items.first?.generatedFile?.readText() == "手元へ")
+        #expect(cat.shelf.items.count == 1)
     }
 
     /// AppKit can report the release before the drop. The top of the paper is above the original picture.
-    @Test func theMagnifiedPaperCanReceiveADrop() throws {
+    @Test(arguments: [false, true])
+    func theMagnifiedPaperCanReceiveADrop(releaseBeforeEntry: Bool) throws {
         let cat = try makeCat("イラスト")
         controller.use(hand)
         controller.showForDrag(near: point)
@@ -38,7 +218,7 @@ final class CatDropTests: CatsFixture {
         defer { controller.motion.reducesMotion = { true } }
         let small = controller.small(of: cat)
         let panel = try #require(controller.pocketPanel)
-        let top = CGPoint(x: try middle(of: small).x, y: panel.frame.minY + 130)
+        let top = CGPoint(x: try middle(of: small).x, y: panel.frame.minY + 142)
         #expect(row.view(at: top) == nil)
         controller.followDrag(at: top)
         let window = try #require(small.window)
@@ -48,13 +228,96 @@ final class CatDropTests: CatsFixture {
         clipboard.board.clearContents()
         try #require(clipboard.board.setString("追加", forType: .string))
         let drag = TestDrag(clipboard.board, at: location)
-        try #require(small.draggingEntered(drag) == .copy)
+        if !releaseBeforeEntry { try #require(small.draggingEntered(drag) == .copy) }
         controller.dragEnded(at: top)
         controller.followDrag(at: nil)
+        if releaseBeforeEntry {
+            time.advance(by: 0.1)
+            #expect(row.view(at: top) === small.papers && !small.face.isTargeted)
+            try #require(small.draggingEntered(drag) == .copy)
+        }
+        time.advance(by: 0.5)
+        #expect(row.view(at: top) === small.papers && small.face.isTargeted)
         #expect(drag.pasteboardUses == 0 && controller.isVisible)
         #expect(small.performDragOperation(drag))
+        time.advance(by: 0.2)
+        #expect(small.magnification == 1 && pocket.magnification == 1)
         #expect(try cat.shelf.items.last?.generatedFile?.readText() == "追加")
         #expect(controller.current === hand && hand.shelf.items.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func cancellationRestoresTheCrowdedRow(outside: Bool) throws {
+        let cats = try crowdedRow()
+        controller.hidesWhenEmpty = false
+        controller.motion.reducesMotion = { false }
+        defer { controller.motion.reducesMotion = { true } }
+        let first = controller.small(of: cats[0])
+        let place = try middle(of: first)
+        controller.followDrag(at: place)
+        let (target, drag) = try enter("中止", on: cats[0])
+        try #require(first.magnification > 1 && pocket.magnification < 1)
+        if outside {
+            target.draggingExited(drag)
+            controller.followDrag(at: .zero)
+        }
+        controller.dragEnded(at: outside ? .zero : place)
+        controller.followDrag(at: nil)
+        target.draggingEnded(drag)
+        time.advance(by: 1)
+        #expect(controller.isVisible && !target.isTargeted && drag.pasteboardUses == 0)
+        #expect(first.magnification == 1 && pocket.magnification == 1 && first.layer?.zPosition == 0)
+        #expect(cats.allSatisfy { $0.shelf.items.count == 1 } && hand.shelf.items.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func aSlowCrossingWithoutShakeKeepsTheHandSmall(open: Bool) throws {
+        let cats = try ["広報", "写真"].map(makeCat)
+        controller.use(hand)
+        controller.show(near: point)
+        if open { controller.open() } else { controller.spreadCompany() }
+        controller.motion.reducesMotion = { false }
+        defer { controller.motion.reducesMotion = { true } }
+        controller.pressedMouseButtons = { 1 }
+        let (a, drag) = try enter("仕分け", on: cats[0])
+        let b = controller.small(of: cats[1])
+        let x = try (middle(of: a).x + middle(of: b).x) / 2
+        setPointer(CGPoint(x: x, y: try #require(pocket.window).frame.minY + 60))
+        a.draggingExited(drag)
+        time.advance(by: 1)
+        #expect(!a.isTargeted && !b.isTargeted && pocket.magnification < 1)
+        #expect(a.magnification > 1 && b.magnification > 1)
+        let next = TestDrag(clipboard.board, at: b.convert(b.bounds.center, to: nil))
+        try #require(b.draggingEntered(next) == .copy)
+        time.advance(by: 1)
+        #expect(b.isTargeted && b.magnification > a.magnification && pocket.magnification < 1)
+        controller.pressedMouseButtons = { 0 }
+        #expect(b.performDragOperation(next))
+        time.advance(by: 1)
+        #expect(pocket.magnification == 1 && b.magnification == 1 && drag.pasteboardUses == 0)
+        #expect(try cats[1].shelf.items.last?.generatedFile?.readText() == "仕分け")
+    }
+
+    @Test(arguments: [false, true])
+    func aDragCanEndBetweenCatsOrLeaveTheRow(released: Bool) throws {
+        let cats = try ["広報", "写真"].map(makeCat)
+        controller.use(hand)
+        controller.unfold(near: point)
+        controller.motion.reducesMotion = { false }
+        defer { controller.motion.reducesMotion = { true } }
+        controller.pressedMouseButtons = { 1 }
+        let (a, drag) = try enter("中止", on: cats[0])
+        let b = controller.small(of: cats[1])
+        let gap = CGPoint(x: try (middle(of: a).x + middle(of: b).x) / 2, y: try middle(of: a).y)
+        setPointer(gap)
+        a.draggingExited(drag)
+        time.advance(by: 0.5)
+        try #require(pocket.magnification < 1)
+        if released { controller.pressedMouseButtons = { 0 } } else { setPointer(.zero) }
+        time.advance(by: 0.3)
+        #expect(pocket.magnification == 1 && a.magnification == 1 && b.magnification == 1)
+        #expect(controller.endMagnification == nil && drag.pasteboardUses == 0)
+        #expect(cats.allSatisfy { $0.shelf.items.count == 1 } && hand.shelf.items.isEmpty)
     }
 
     /// With shake detection off, only the destination knows the position of an incoming file.
@@ -66,6 +329,7 @@ final class CatDropTests: CatsFixture {
         controller.spreadCompany()
         controller.motion.reducesMotion = { reduced }
         defer { controller.motion.reducesMotion = { true } }
+        controller.pressedMouseButtons = { 1 }
         let small = controller.small(of: cat)
         let (target, drag) = try enter("受け取り", on: cat)
         let scale = small.magnification
@@ -83,6 +347,7 @@ final class CatDropTests: CatsFixture {
         time.advance(by: 0.2)
         #expect(target.face.isTargeted && small.magnification == scale)
         target.draggingExited(drag)
+        controller.pressedMouseButtons = { 0 }
         time.advance(by: 0.2)
         #expect(!target.face.isTargeted && small.magnification == 1 && pocket.magnification == 1)
         #expect(drag.pasteboardUses == 0 && edge.pasteboardUses == 0)
@@ -145,7 +410,7 @@ final class CatDropTests: CatsFixture {
         try #require(controller.target(at: place) === target)
         clipboard.board.clearContents()
         try #require(clipboard.board.setString(text, forType: .string))
-        let drag = TestDrag(clipboard.board, at: target.convert(target.bounds.center, to: nil))
+        let drag = TestDrag(clipboard.board, at: try #require(target.window).convertPoint(fromScreen: place))
         try #require(target.draggingEntered(drag) == .copy)
         return (target, drag)
     }

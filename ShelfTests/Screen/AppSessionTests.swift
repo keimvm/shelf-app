@@ -241,6 +241,8 @@ struct AppSessionTests {
         #expect(scales() == [1, 1, 1])
         move(x)
         app.release(at: CGPoint(x: x, y: app.point.y))
+        // When no cat gets an entry, the monitor alone must still end the enlargement.
+        app.time.advance(by: 0.2)
         #expect(scales() == [1, 1, 1])
     }
 

@@ -173,10 +173,16 @@ extension ShelfController {
 
     /// The picture of a cat that takes a drop at `point`.
     func target(at point: CGPoint) -> PocketView? {
-        if company != .none, let id = rowPanel?.row.cat(at: point), let cat = cats.first(where: { $0.id == id }), cat !== current {
-            return small(of: cat)
+        if company != .none, let row = rowPanel?.row {
+            let small = row.dropTarget(at: point)
+            // The pointer can be on the shadow just below the chin, outside the clickable picture.
+            if small?.isTargeted == true { return small }
+            if let hit = row.view(at: point) {
+                if hit is NameTag { return nil }
+                if viewController?.pocket.isTargeted != true { return small }
+            }
         }
-        return viewController?.pocket
+        return contains(point) ? viewController?.pocket : nil
     }
 
     private func makeRowPanel(beside pocketPanel: PocketPanel) -> CatRowPanel {
@@ -248,7 +254,7 @@ extension ShelfController {
         let cat = pocketPanel.frame
         let zone = CGRect(x: cat.midX + row.left, y: cat.minY, width: row.right - row.left, height: cat.height)
             .insetBy(dx: -Self.nearness, dy: -Self.nearness)
-        let isBusy = isForDrag || delivery != nil || carrying != nil || naming != nil || NSEvent.pressedMouseButtons != 0
+        let isBusy = isForDrag || delivery != nil || carrying != nil || naming != nil || pressedMouseButtons() != 0
             // The menu of a cat is open.
             || RunLoop.main.currentMode == .eventTracking
         if isBusy || zone.contains(pointer()) {
@@ -262,9 +268,16 @@ extension ShelfController {
     // MARK: Sorting (F35)
 
     /// Follow the pointer across the gaps, where AppKit has no drop target to notify.
-    func followDrag(at point: CGPoint?) {
+    func followDrag(at point: CGPoint?, fromSource: Bool = false) {
         followsDrag = point != nil
-        magnifyCats(at: point)
+        // Our own source reports the end of the session. The monitor sees only mouse-up.
+        guard point == nil, !fromSource, let view = rowPanel?.row, view.isMagnifying else {
+            return magnifyCats(at: point)
+        }
+        // An outlined cat gets a drop or cancellation, however late. Only an entry that has
+        // not arrived yet needs a timeout, as there may be no callback at all (§50.5).
+        guard pocketPanel?.pocket.isTargeted != true, !view.hasDropTarget else { return }
+        endMagnification = clock.after(0.2) { [weak self] in self?.magnifyCats(at: nil) }
     }
 
     func resetMagnification() {
@@ -291,6 +304,22 @@ extension ShelfController {
         rowPanel.row.magnify(weights, beside: pocketPanel.pocket, animated: point == nil)
     }
 
+    /// With shaking off, AppKit reports no position in the transparent space between cats.
+    /// A slow crossing can take much longer than the interval between two updates.
+    private func waitForNextCat() {
+        guard rowPanel?.row.isMagnifying == true else { return }
+        endMagnification = clock.after(0.2) { [weak self] in
+            guard let self else { return }
+            guard pressedMouseButtons() & 1 != 0, let frame = pocketPanel?.frame else { return magnifyCats(at: nil) }
+            let point = pointer()
+            guard point.y > frame.minY, point.y < frame.maxY, row.isBetweenCats(at: point.x - frame.midX) else {
+                return magnifyCats(at: nil)
+            }
+            magnifyCats(at: point)
+            waitForNextCat()
+        }
+    }
+
     /// For a drag that has come over one of the cats. They change places only when AppKit is done with telling so.
     private func spreadLater() {
         DispatchQueue.main.async { [weak self] in self?.spreadCompany() }
@@ -302,12 +331,8 @@ extension ShelfController {
         if target is PocketView {
             target.onDragLocation = { [weak self] point in
                 guard let self, !followsDrag else { return }
-                if let point {
-                    magnifyCats(at: point)
-                } else {
-                    // AppKit sends an exit before the next cat gets its entrance, even across a very short gap.
-                    endMagnification = clock.after(0.1) { [weak self] in self?.magnifyCats(at: nil) }
-                }
+                if point == nil, pressedMouseButtons() & 1 != 0 { return waitForNextCat() }
+                magnifyCats(at: point)
             }
         }
         target.onDrop = { [weak self, weak cat] board in cat.map { self?.receive(board, on: $0) == true } ?? false }
