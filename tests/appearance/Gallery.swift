@@ -30,11 +30,12 @@ final class Gallery: NSObject, NSApplicationDelegate {
         /// Only the cat, which has the items in it.
         var isFolded = false
         var company: Company?
+        var design = CatDesign.classic
 
         var name: String {
             ([isDark ? "dark" : "light"] + options.map(\.name).sorted()
                 + [background.rawValue, state.rawValue, isFolded ? "folded" : "\(layout.columns)-\(layout.cardSize)"]
-                + [company.map { "cats-\($0.rawValue)" }].compactMap(\.self)).joined(separator: "_")
+                + [company.map { "cats-\($0.rawValue)" }, design == .classic ? nil : design.rawValue].compactMap(\.self)).joined(separator: "_")
         }
     }
 
@@ -85,6 +86,9 @@ final class Gallery: NSObject, NSApplicationDelegate {
             }
         }
         for isDark in [false, true] {
+            for company in [Company.spread, .asleep] {
+                try await save(Shot(state: .single, isDark: isDark, isFolded: company.isFolded, company: company, design: .round))
+            }
             for background in Background.allCases {
                 for state in [ShelfState.empty, .single, .cards, .keeping, .receiving, .failedTransfer, .added, .undo] {
                     try await save(Shot(state: state, isDark: isDark, background: background, isFolded: true))
@@ -139,6 +143,7 @@ final class Gallery: NSObject, NSApplicationDelegate {
             panel.setContentSize(view.panelSize)
         }
         sample.view.shelfLayout = shot.layout
+        sample.view.pocket.design = shot.design
         panel.setContentSize(sample.view.panelSize)
         let cat = PocketPanel(sample.view.pocket)
         cat.appearance = panel.appearance
@@ -195,9 +200,11 @@ final class Gallery: NSObject, NSApplicationDelegate {
     /// The other cats, placed as the controller does it.
     private func companions(_ company: Company, of sample: ShelfSample, beside cat: PocketPanel) throws -> CatRowPanel {
         let storage = TemporaryStorage(root: files.appendingPathComponent(UUID().uuidString, isDirectory: true))
+        let design = sample.view.pocket.design
         let cats = try zip(["会社案内のパンフレット", "見積", "撮影", "写真"], [Coat.chatora, .mike, .hachiware, .shiro]).map { name, coat in
             let cat = Cat(Workspace(name: name, coat: coat), storage: storage)
             let small = PocketView(coat: coat, isSmall: true)
+            small.design = design
             cat.shelf.append([.generated(try storage.write(Data("\(name)の本文".utf8), named: "\(name).txt"), .text)])
             if company == .spread, coat == .mike { cat.confirm(.init(addedCount: 1), done: "追加") }
             small.show(cat.status)
@@ -210,6 +217,7 @@ final class Gallery: NSObject, NSApplicationDelegate {
         case .open, .asleep: .open([hand] + cats.map(\.id), using: hand, extras: [.newcomer, .box], onLeft: false, width: 1400)
         }
         let panel = CatRowPanel(pocket: cat)
+        panel.row.design = design
         panel.ignoresMouseEvents = true
         panel.row.box.sleepers = [.saba, .chatora]
         panel.row.arrange(row, [CatRowView.Resident(id: hand, tag: NameTag("手元"))] + cats)
@@ -218,9 +226,11 @@ final class Gallery: NSObject, NSApplicationDelegate {
                               size: CatRowView.size(for: row)), display: false)
         if company == .asleep {
             panel.row.box.isOpen = true
-            sample.view.cover = SleepingCatsView([("サイトの改修", Coat.saba, 12), ("引っ越し", .chatora, 3)].map { name, coat, count in
+            let box = SleepingCatsView([("サイトの改修", Coat.saba, 12), ("引っ越し", .chatora, 3)].map { name, coat, count in
                 SleepingCatsView.Sleeper(id: UUID(), name: name, coat: coat, count: count, since: Date(timeIntervalSince1970: 1_790_000_000))
             }) {}
+            box.setDesign(design)
+            sample.view.cover = box
         }
         return panel
     }

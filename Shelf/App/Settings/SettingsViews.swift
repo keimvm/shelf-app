@@ -47,6 +47,14 @@ final class SettingsButton: NSButton {
             NSColor.labelColor.withAlphaComponent(0.08).setStroke()
             path.stroke()
         }
+        if state == .on {
+            let inset = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: radius, yRadius: radius)
+            NSColor.controlAccentColor.withAlphaComponent(0.06).setFill()
+            inset.fill()
+            NSColor.controlAccentColor.setStroke()
+            inset.lineWidth = 2
+            inset.stroke()
+        }
         if isHighlighted {
             NSColor.labelColor.withAlphaComponent(0.09).setFill()
             path.fill()

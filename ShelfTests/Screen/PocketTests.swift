@@ -57,6 +57,18 @@ final class PocketTests: ShelfControllerFixture {
         #expect(pocket.hitTest(NSPoint(x: 26, y: 46)) == nil)
     }
 
+    @Test func theRoundCheeksAndEarsLeaveThePaperAndBackgroundClickable() throws {
+        _ = try add("1.txt")
+        controller.catDesign = .round
+        controller.show(near: point)
+        #expect(pocket.hitTest(NSPoint(x: 26, y: 46)) === pocket.face)
+        #expect(pocket.hitTest(NSPoint(x: 18, y: 122)) == nil)
+        #expect(pocket.hitTest(NSPoint(x: 34, y: 122)) === pocket.face)
+        #expect(pocket.hitTest(NSPoint(x: 74, y: 122)) === pocket.papers)
+        try click(pocket.face, at: NSPoint(x: 26, y: 46))
+        #expect(controller.isOpen)
+    }
+
     @Test func aDragFromThePapersTakesEverythingLeftWhateverIsSelected() throws {
         let items = try add("1.txt", "2.txt", "3.txt", "4.txt", "5.txt")
         controller.unfold(near: point)
@@ -150,7 +162,9 @@ final class PocketTests: ShelfControllerFixture {
         #expect(controller.isOpen)
     }
 
-    @Test func dropsOnTheCatAreConfirmedThereAndCanBeUndone() throws {
+    @Test(arguments: CatDesign.allCases)
+    func dropsOnTheCatAreConfirmedThereAndCanBeUndone(design: CatDesign) throws {
+        controller.catDesign = design
         controller.hidesWhenEmpty = false
         controller.show(near: point)
         clipboard.board.clearContents()
@@ -162,6 +176,9 @@ final class PocketTests: ShelfControllerFixture {
         #expect(pocket.texts.isEmpty && marks.isEmpty)
         controller.current.clear()
         #expect(pocket.papers.isHidden && !pocket.undoButton.isHidden)
+        pocket.isHovered = true
+        pocket.layoutSubtreeIfNeeded()
+        #expect(!pocket.hideButton.frame.intersects(pocket.undoButton.frame))
         #expect(pocket.undoButton.accessibilityLabel() == "外した1件を元に戻す")
         pocket.undoButton.performClick(nil)
         #expect(shelf.items.count == 1 && pocket.undoButton.isHidden)
@@ -188,7 +205,9 @@ final class PocketTests: ShelfControllerFixture {
         #expect(!controller.isVisible && shelf.items.count == 1)
     }
 
-    @Test func theButtonThatHidesTheCatIsOnlyThereUnderThePointer() throws {
+    @Test(arguments: CatDesign.allCases)
+    func theButtonThatHidesTheCatIsOnlyThereUnderThePointer(design: CatDesign) throws {
+        controller.catDesign = design
         let items = try add("1.txt")
         controller.show(near: point)
         let window = try #require(pocket.window)
@@ -334,8 +353,9 @@ final class PocketTests: ShelfControllerFixture {
 }
 
 extension PocketTests {
-    @Test(arguments: [false, true])
-    func theCatLeansOnlyForAnAcceptedDragAndStopsAfterReceivingIt(reduced: Bool) throws {
+    @Test(arguments: [false, true], CatDesign.allCases)
+    func theCatLeansOnlyForAnAcceptedDragAndStopsAfterReceivingIt(reduced: Bool, design: CatDesign) throws {
+        controller.catDesign = design
         controller.show(near: point)
         controller.motion.reducesMotion = { reduced }
         defer { controller.motion.reducesMotion = { true } }

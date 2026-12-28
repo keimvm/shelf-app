@@ -19,11 +19,12 @@ private final class SettingsPanel: NSPanel {
 
 final class SettingsWindow: NSWindowController, NSWindowDelegate {
     enum Page: CaseIterable {
-        case general, shelf, catalog, about
+        case general, cats, shelf, catalog, about
 
         var title: String {
             switch self {
             case .general: "一般"
+            case .cats: "ねこ"
             case .shelf: "シェルフ"
             case .catalog: "渡す形"
             case .about: "Okineko について"
@@ -33,6 +34,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         var icon: (String, NSColor) {
             switch self {
             case .general: ("gearshape", .secondaryLabelColor)
+            case .cats: ("cat", .systemOrange)
             case .shelf: ("tray", .systemBlue)
             case .catalog: ("square.grid.2x2", .systemIndigo)
             case .about: ("info.circle", .secondaryLabelColor)
@@ -45,6 +47,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     var changeKeyboardShortcut: (() -> Void)?
     var toggleShake: (() -> Void)?
     var toggleLogin: (() -> Void)?
+    var onMenuBarDesignChanged: (() -> Void)?
 
     let preferences: Preferences
     let shelf: ShelfController
@@ -183,14 +186,12 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
     func render() {
         content.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        if page == .catalog {
-            showCatalog()
-        } else if page == .shelf {
-            showShelf()
-        } else if page == .about {
-            showAbout()
-        } else {
-            showGeneral()
+        switch page {
+        case .general: showGeneral()
+        case .cats: showCats()
+        case .shelf: showShelf()
+        case .catalog: showCatalog()
+        case .about: showAbout()
         }
     }
 

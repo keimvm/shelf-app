@@ -29,6 +29,13 @@ final class PocketView: DropTargetView {
     var onHide: (() -> Void)?
 
     let face: CatFaceView
+    var design: CatDesign {
+        get { face.design }
+        set {
+            face.design = newValue
+            if !isSmall { placeHideButton() }
+        }
+    }
     /// The papers. A drag from here takes everything that can be handed over (F6).
     let papers = ShelfDragOriginView()
     private var sheets: [ShelfCardPreview] = []
@@ -217,10 +224,12 @@ final class PocketView: DropTargetView {
         face.showsBell = message.isHidden && undoButton.isHidden && (!isBehind || face.hasProblem)
     }
 
-    /// Beside the jaw, above what is told in the place of the bell.
+    /// Keep clear of the message and undo button below the face, and the whiskers on the round cheeks.
     private func placeHideButton() {
         let size = Self.hideButtonSize
-        hideButton.frame = NSRect(x: center.x + (hidesOnRight ? 56 : -56) - size / 2, y: 45 - size / 2, width: size, height: size)
+        let height = design == .round ? center.y : 50
+        hideButton.frame = NSRect(x: center.x + (hidesOnRight ? 61 : -61) - size / 2,
+                                  y: height - size / 2, width: size, height: size)
     }
 
     @objc private func undo(_ sender: NSButton) { onUndo?() }
@@ -242,7 +251,7 @@ final class PocketView: DropTargetView {
 
     // MARK: Mouse
 
-    /// The visible parts of a small cat, including what overlaps the next drop area.
+    /// The visible parts of the cat, including any paper that overlaps the next drop area.
     func picture(at point: CGPoint) -> NSView? {
         guard face.frame.contains(point) else { return nil }
         if let hit = face.hitTest(point) { return hit }
@@ -253,6 +262,8 @@ final class PocketView: DropTargetView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
         if hit.isDescendant(of: message) { return face }
+        // Clicks beside the ears can pass through. During a drag keep the whole magnified drop area.
+        if hit === papers, magnification == 1, !isTargeted { return picture(at: convert(point, from: superview)) }
         return hit === self ? nil : hit
     }
 
@@ -405,12 +416,13 @@ final class PocketView: DropTargetView {
     }
 }
 
-/// The head of the cat, with the same outline as the icon in the menu bar.
+/// The face and bell of a cat on the shelf or in the box.
 final class CatFaceView: NSView {
     /// From the middle of the head down to the chin.
     static let chin = CatPose.chin
 
     private let coat: Coat
+    var design = CatDesign.classic { didSet { if design != oldValue { needsDisplay = true } } }
     private let scale: CGFloat
     private let bellScale: CGFloat
     /// Around the middle of the head, in the coordinates of this view.
@@ -456,7 +468,7 @@ final class CatFaceView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, let superview else { return nil }
         let point = convert(point, from: superview)
-        let head = CatShape.head.placed(CatShape.transform(chin: chinPoint, scale: scale))
+        let head = design.head.placed(CatShape.transform(chin: chinPoint, scale: scale))
         return head.contains(point) || bellIsVisible && bell.contains(point) ? self : nil
     }
 
@@ -530,7 +542,7 @@ final class CatFaceView: NSView {
         }
         g.concatenate(pose.transform(around: pivot, scale: scale))
         if let flight, !flight.paper.inFront { drawFlight(flight.sheet, at: flight.paper, in: g) }
-        CatHead(coat: coat, isTargeted: isTargeted, isAsleep: isAsleep, pose: pose)
+        CatHead(coat: coat, design: design, isTargeted: isTargeted, isAsleep: isAsleep, pose: pose)
             .draw(at: chinPoint, scale: scale, contrast: increasesContrast)
         if let flight, flight.paper.inFront { drawFlight(flight.sheet, at: flight.paper, in: g) }
 

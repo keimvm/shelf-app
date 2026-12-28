@@ -56,11 +56,13 @@ final class CatDropTests: CatsFixture {
         #expect(abs(try middle(of: message).x - center.x) < 1)
     }
 
-    @Test func theLastCatsOuterCheekStillTakesClicksAndDrops() throws {
+    @Test(arguments: CatDesign.allCases)
+    func theLastCatsOuterCheekStillTakesClicksAndDrops(design: CatDesign) throws {
+        controller.catDesign = design
         let cats = try crowdedRow()
         let last = controller.small(of: cats[2])
         let x = try #require(controller.spots[.cat(cats[2].id)]).x + 34
-        let place = CGPoint(x: x, y: try #require(pocket.window).frame.minY + 60)
+        let place = CGPoint(x: x, y: try #require(pocket.window).frame.minY + (design == .round ? 49 : 60))
         let location = try #require(last.window).convertPoint(fromScreen: place)
         #expect(row.cat(at: place) == cats[2].id)
         controller.motion.reducesMotion = { false }
@@ -183,8 +185,11 @@ final class CatDropTests: CatsFixture {
         }
     }
 
-    @Test(arguments: [CGPoint(x: 52, y: 70), CGPoint(x: 58, y: 110)], [false, true])
-    func theEdgeOfTheFaceAndTheEarStayUnderThePointer(offset: CGPoint, monitored: Bool) throws {
+    @Test(arguments: [(CatDesign.classic, CGPoint(x: 52, y: 70)), (.classic, CGPoint(x: 58, y: 110)),
+                      (.round, CGPoint(x: 52, y: 70)), (.round, CGPoint(x: 40, y: 110))], [false, true])
+    func theEdgeOfTheFaceAndTheEarStayUnderThePointer(sample: (CatDesign, CGPoint), monitored: Bool) throws {
+        let (design, offset) = sample
+        controller.catDesign = design
         let cat = try makeCat("隣")
         controller.use(hand)
         controller.showForDrag(near: point)
@@ -209,8 +214,9 @@ final class CatDropTests: CatsFixture {
     }
 
     /// AppKit can report the release before the drop. The top of the paper is above the original picture.
-    @Test(arguments: [false, true])
-    func theMagnifiedPaperCanReceiveADrop(releaseBeforeEntry: Bool) throws {
+    @Test(arguments: [false, true], CatDesign.allCases)
+    func theMagnifiedPaperCanReceiveADrop(releaseBeforeEntry: Bool, design: CatDesign) throws {
+        controller.catDesign = design
         let cat = try makeCat("イラスト")
         controller.use(hand)
         controller.showForDrag(near: point)

@@ -5,22 +5,38 @@ import AppKit
 struct CatShape {
     static let chin = CGPoint(x: 72, y: 112)
     static let plus = NSBezierPath.outline("M72 45V83M53 64H91")
-    static let head = CatShape().outline
 
     static func transform(chin: NSPoint, scale: CGFloat) -> AffineTransform {
         AffineTransform(m11: scale, m12: 0, m21: 0, m22: -scale, tX: chin.x - Self.chin.x * scale, tY: chin.y + Self.chin.y * scale)
     }
 
     let pose: CatPose
+    let design: CatDesign
 
-    init(_ pose: CatPose = .still) { self.pose = pose }
+    init(_ pose: CatPose = .still, design: CatDesign = .classic) {
+        self.pose = pose
+        self.design = design
+    }
+
+    /// How far the tips of the ears rise and spread while the cat is alert.
+    var earLift: CGVector {
+        let lift = pose.alert * (1 - min(1, abs(pose.tilt) / 8))
+        return CGVector(dx: 2 * lift, dy: pose.alert * 2 + 3 * lift)
+    }
 
     func ear(_ right: Bool) -> CGPoint {
-        let lift = pose.alert * (1 - min(1, abs(pose.tilt) / 8))
-        return pose.point(right ? 137 + 2 * lift : 7 - 2 * lift, 4.5 - pose.alert * 2 - 3 * lift, -7)
+        let lift = earLift
+        return pose.point(right ? 137 + lift.dx : 7 - lift.dx, 4.5 - lift.dy, -7)
     }
 
     var outline: NSBezierPath {
+        switch design {
+        case .classic: folded
+        case .round: round
+        }
+    }
+
+    private var folded: NSBezierPath {
         let p = pose.point
         let corners = [p(15, 72, -11), ear(false), p(45, 24, 8), p(72, 24 + 5 * pose.alert, 14),
                        p(99, 24, 8), ear(true), p(129, 72, -11), p(110, 99, 1), p(72, 112, 8), p(34, 99, 1)]
@@ -44,12 +60,13 @@ struct CatShape {
 @MainActor
 struct CatHead {
     let coat: Coat
+    var design = CatDesign.classic
     var isTargeted = false
     var isAsleep = false
     var pose = CatPose.still
 
-    private var night: Bool { coat == .kuro || coat == .hachiware }
-    private var shape: CatShape { CatShape(pose) }
+    var night: Bool { coat == .kuro || coat == .hachiware }
+    var shape: CatShape { CatShape(pose, design: design) }
 
     func draw(at chin: NSPoint, scale: CGFloat, contrast: Bool = false) {
         NSGraphicsContext.saveGraphicsState()
@@ -68,27 +85,37 @@ struct CatHead {
         g.saveGState()
         outline.addClip()
         drawPainting(fur, in: g)
-        for right in [false, true] {
-            facets(right: right, fur: fur)
+        switch design {
+        case .classic:
+            for right in [false, true] {
+                facets(right: right, fur: fur)
+            }
+            if tiny == nil {
+                let p = pose.point
+                reflection(in: g, at: p(50, 34, 17), fine: fine)
+                foot(NSBezierPath(points: [p(34, 99, 1), p(72, 112, 8), p(110, 99, 1)]), fur: fur)
+            }
+            for right in [false, true] { eye(right: right, tiny: tiny) }
+        case .round:
+            paintRound(fur, in: g, fine: fine)
         }
-        if tiny == nil {
-            reflection(in: g, fine: fine)
-            let p = pose.point
-            let foot = NSBezierPath(points: [p(34, 99, 1), p(72, 112, 8), p(110, 99, 1)])
-            foot.stroke(0x331a12, width: 9, alpha: 0.15)
-            foot.stroke(fur.rim, width: 5, alpha: 0.35)
-            foot.stroke(0xc59771, width: 3.2, alpha: night ? 0.48 : 0.82)
-        }
-        for right in [false, true] { eye(right: right, tiny: tiny) }
         g.restoreGState()
         outline.stroke(fur.rim, width: tiny == nil ? 1 : 3, alpha: night ? 0.85 : 0.6)
         if isTargeted || contrast {
             outline.stroke(isTargeted ? 0x0a7aff : night ? 0xc9cff1 : 0x563d36, width: isTargeted ? 3 : 2)
         }
+        guard design == .classic else { return }
         let w: CGFloat = tiny == nil ? 5.5 : 8
         let nose = NSBezierPath(points: [pose.point(72 - w, 76, 31), pose.point(72 + w, 76, 31), pose.point(72, 82, 31)], closed: true)
         nose.shade(coat == .kuro ? Self.gold : [0xb75545, 0x74302a])
         nose.stroke(coat == .kuro ? 0xf0c251 : 0x74302a, width: 0.8)
+    }
+
+    /// The bare clay below the glaze, where the figurine stands.
+    func foot(_ line: NSBezierPath, fur: CatFur) {
+        line.stroke(0x331a12, width: 9, alpha: 0.15)
+        line.stroke(fur.rim, width: 5, alpha: 0.35)
+        line.stroke(0xc59771, width: 3.2, alpha: night ? 0.48 : 0.82)
     }
 
     private func drawPainting(_ fur: CatFur, in g: CGContext) {
@@ -142,10 +169,9 @@ struct CatHead {
         NSBezierPath(points: [side, tip, brow, middle]).stroke(0xffffff, width: 2.6, alpha: right ? 0.24 : 0.42)
     }
 
-    private func reflection(in g: CGContext, fine: Bool) {
+    func reflection(in g: CGContext, at center: CGPoint, fine: Bool) {
         g.saveGState()
         defer { g.restoreGState() }
-        let center = pose.point(50, 34, 17)
         g.translateBy(x: center.x - 15 * pose.turn, y: center.y - 9 * pose.nod)
         g.rotate(by: -0.20)
         g.saveGState()
@@ -164,7 +190,7 @@ struct CatHead {
         NSBezierPath.outline("M-18 -2L10 0").stroke(0x2c3158, width: 1.5, alpha: night ? 0.18 : 0.06)
     }
 
-    private static let gold = [0xfff2bd, 0xf3c955, 0xd99a2b, 0xf0c251, 0xb87a1e]
+    static let gold = [0xfff2bd, 0xf3c955, 0xd99a2b, 0xf0c251, 0xb87a1e]
 
     private func eye(right: Bool, tiny: Int?) {
         let gold = night || coat == .mike && right

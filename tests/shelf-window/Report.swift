@@ -141,6 +141,7 @@ enum Report {
         switch words[0] {
         case "at": point = CGPoint(x: Double(words[1])!, y: NSScreen.screens[0].frame.maxY - Double(words[2])!)
         case "trace": tracing = true
+        case "design": controller.catDesign = CatDesign(rawValue: words[1])!
         case "row": row(monitoring: words[1] == "on", crowded: words[2] == "narrow", filled: words[3] == "filled")
         case "shake": shakesNext = true
         case "toggle":

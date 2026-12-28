@@ -20,6 +20,12 @@ final class CatRowView: NSView {
 
     let newcomer = NewcomerView()
     let box = CatBoxView()
+    var design = CatDesign.classic {
+        didSet {
+            newcomer.design = design
+            box.design = design
+        }
+    }
     private var residents: [Resident] = []
     /// From the left edge of this view to the middle of the cat in use.
     private var origin: CGFloat = 0
@@ -185,6 +191,7 @@ extension NSView {
 /// The place for a cat that is not there yet. A click makes a workspace (F33).
 final class NewcomerView: NSView {
     fileprivate static let floor: CGFloat = 14
+    var design = CatDesign.classic { didSet { if design != oldValue { needsDisplay = true } } }
     let label = NameTag("作業場にする")
     var onPress: (() -> Void)?
     /// What a click does, or why there is nothing to do.
@@ -217,7 +224,7 @@ final class NewcomerView: NSView {
         CatShape.transform(chin: NSPoint(x: bounds.midX, y: Self.floor), scale: PocketView.smallScale)
     }
 
-    private var outline: NSBezierPath { CatShape.head.placed(place) }
+    private var outline: NSBezierPath { design.head.placed(place) }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, let superview, outline.contains(convert(point, from: superview)) else { return nil }
@@ -246,8 +253,10 @@ final class NewcomerView: NSView {
         outline.shade(colors, angle: -65)
         NSGraphicsContext.saveGraphicsState()
         outline.addClip()
-        NSBezierPath.outline("M7 4L40 75L72 78L34 99L15 72Z M137 4L72 78V112L110 99L129 72Z")
-            .placed(place).fill(0x402a1c, alpha: 0.09)
+        if design == .classic {
+            NSBezierPath.outline("M7 4L40 75L72 78L34 99L15 72Z M137 4L72 78V112L110 99L129 72Z")
+                .placed(place).fill(0x402a1c, alpha: 0.09)
+        }
         for i in 1...170 {
             let spot = NSRect(x: CGFloat(i * 53 % 139), y: CGFloat(i * i * 31 % 113), width: 1.5, height: 1.4)
             NSBezierPath(ovalIn: spot).placed(place).fill(i.isMultiple(of: 2) ? 0xffffff : 0x583824, alpha: 0.13)
