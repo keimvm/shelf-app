@@ -238,20 +238,28 @@ final class NewcomerView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let line: NSColor = isPointed && isEnabled ? .shelfAccent : effectiveAppearance.isDark ? .white : ShelfCardPreview.ink
-        NSColor.shelfBacking.withAlphaComponent(isPointed && isEnabled ? 0.95 : 0.7).setFill()
+        let dark = effectiveAppearance.isDark, pointed = isPointed && isEnabled
+        let line = pointed ? (dark ? 0xa9d0ff : 0x0a5ed1) : (dark ? 0xfff6ea : 0x4d3a2f)
+        let colors = pointed ? (dark ? [0x5b7196, 0x40516f] : [0xe3edfb, 0xc6daf5])
+            : (dark ? [0x86776d, 0x685b52] : [0xf3eadf, 0xe9dbca])
         let outline = outline
-        outline.fill()
+        outline.shade(colors, angle: -65)
+        NSGraphicsContext.saveGraphicsState()
+        outline.addClip()
+        NSBezierPath.outline("M7 4L40 75L72 78L34 99L15 72Z M137 4L72 78V112L110 99L129 72Z")
+            .placed(place).fill(0x402a1c, alpha: 0.09)
+        for i in 1...170 {
+            let spot = NSRect(x: CGFloat(i * 53 % 139), y: CGFloat(i * i * 31 % 113), width: 1.5, height: 1.4)
+            NSBezierPath(ovalIn: spot).placed(place).fill(i.isMultiple(of: 2) ? 0xffffff : 0x583824, alpha: 0.13)
+        }
+        NSGraphicsContext.restoreGraphicsState()
         outline.setLineDash([5.3, 4], count: 2, phase: 0)
-        outline.lineWidth = increasesContrast ? 2.2 : 1.6
-        outline.lineCapStyle = .round
-        outline.lineJoinStyle = .round
-        line.withAlphaComponent(increasesContrast ? 1 : 0.8).setStroke()
-        outline.stroke()
         let plus = CatShape.plus.placed(place)
-        plus.lineWidth = 2.6
-        plus.lineCapStyle = .round
-        line.setStroke()
-        plus.stroke()
+        for path in [outline, plus] {
+            let weight: CGFloat = path === plus ? 2.6 : increasesContrast ? 2.2 : 1.5
+            path.placed(AffineTransform(translationByX: 0.4, byY: -0.65))
+                .stroke(dark ? 0x140c08 : 0xffffff, width: weight, alpha: 0.8)
+            path.stroke(line, width: weight)
+        }
     }
 }

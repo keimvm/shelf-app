@@ -21,6 +21,7 @@ final class PocketPanel: OverlayPanel, FoldingPanel {
 
     func appear() { orderFrontRegardless() }
     func disappear() {
+        pocket.stopMotion()
         orderOut(nil)
         // It comes back somewhere else.
         pocket.isHovered = false

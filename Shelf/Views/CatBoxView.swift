@@ -83,35 +83,57 @@ final class CatBoxView: NSView {
     // MARK: Drawing
 
     override func draw(_ dirtyRect: NSRect) {
-        // The drawing has its origin in the middle of the floor and goes down.
+        let lifted = isOpen || isTargeted || !sleepers.isEmpty
         var place = AffineTransform(translationByX: bounds.midX, byY: Self.floor)
         place.scale(x: 1, y: -1)
-        func shape(_ letters: String) -> NSBezierPath { .outline(letters).placed(place) }
-        let floor = place.transform(NSPoint.zero)
-        NSGradient(starting: NSColor(rgb: 0x0a1c3c, alpha: 0.34), ending: NSColor(rgb: 0x0a1c3c, alpha: 0))?
-            .draw(in: NSBezierPath(ovalIn: NSRect(x: floor.x - 44, y: floor.y - 10, width: 88, height: 20)), relativeCenterPosition: .zero)
-        NSColor(rgb: 0x8d5f33).setFill()
-        shape("M-31 -40H31V-6H-31Z").fill()
-
-        let shown = sleepers.suffix(2)
-        for (index, coat) in shown.enumerated() {
-            let x: CGFloat = shown.count == 1 ? 0 : index == 0 ? -14 : 14
-            let chin = place.transform(NSPoint(x: x, y: isOpen ? -22 : -19))
-            CatHead(coat: coat, isAsleep: true).draw(at: chin, scale: 0.36)
+        func shape(_ path: String) -> NSBezierPath { .outline(path).placed(place) }
+        func board(_ path: NSBezierPath) {
+            path.shade([0xfbf0d9, 0xe9d3af, 0xd5b68f], angle: -65)
+            NSGraphicsContext.saveGraphicsState()
+            path.addClip()
+            for i in 1...21 {
+                let y = path.bounds.minY + CGFloat(i) * 1.63
+                let grain = NSBezierPath(points: [CGPoint(x: 0, y: y), CGPoint(x: 40, y: y + sin(CGFloat(i)) * 0.46), CGPoint(x: 88, y: y)])
+                grain.stroke(i.isMultiple(of: 3) ? 0x8c6036 : 0xfff7e9, width: i.isMultiple(of: 2) ? 0.5 : 0.94, alpha: 0.32)
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            path.stroke(0x68441e, width: 0.8, alpha: increasesContrast ? 1 : 0.65)
         }
-
-        let flap: (x: Int, y: Int) = isOpen || isTargeted ? (47, -17) : (43, -27)
-        NSColor(rgb: 0xd3a068).setFill()
-        shape("M-32 -33L-\(flap.x) \(flap.y)L-\(flap.x - 6) \(flap.y + 7)L-32 -25Z").fill()
-        NSColor(rgb: 0xc08a50).setFill()
-        shape("M32 -33L\(flap.x) \(flap.y)L\(flap.x - 6) \(flap.y + 7)L32 -25Z").fill()
-        let front = shape("M-32 -33H32L30 -2Q30 0 28 0H-28Q-30 0 -30 -2Z")
-        NSGradient(starting: NSColor(rgb: 0xe4b67c), ending: NSColor(rgb: 0xc98f52))?.draw(in: front, angle: -90)
-        front.lineWidth = isTargeted ? 3 : increasesContrast ? 2 : 1
-        (isTargeted ? NSColor.controlAccentColor : NSColor(rgb: 0x603a14, alpha: increasesContrast ? 1 : 0.5)).setStroke()
-        front.stroke()
-        NSColor(rgb: 0xf2dcb4, alpha: 0.85).setFill()
-        shape("M-7 -33H7V-20L3.5 -22L0 -20L-3.5 -22L-7 -20Z").fill()
+        func cord(_ path: String, width: CGFloat) {
+            shape(path).stroke(0x2f2c60, width: width)
+            shape(path).stroke(0xa8a1d6, width: width * 0.25)
+        }
+        let shadow = NSRect(x: 0, y: Self.floor - 9, width: 88, height: 18)
+        NSGradient(starting: NSColor(rgb: 0x0c0e24, alpha: 0.42), ending: NSColor(rgb: 0x0c0e24, alpha: 0))?
+            .draw(in: NSBezierPath(ovalIn: shadow), relativeCenterPosition: .zero)
+        if lifted {
+            shape("M-31 -41H31V-30H-31Z").shade([0xe3c59a, 0x84603a], angle: -90)
+            shape("M-31 -37L-26 -41L-13 -36L-5 -39L14 -36L23 -42L31 -37V-28H-31Z").fill(0xe6e2ed)
+            let shown = sleepers.suffix(2)
+            for (index, coat) in shown.enumerated() {
+                let x: CGFloat = shown.count == 1 ? 0 : index == 0 ? -14 : 14
+                let chin = place.transform(NSPoint(x: x, y: isOpen ? -22 : -19.5))
+                CatHead(coat: coat, isAsleep: true).draw(at: chin, scale: 0.36)
+            }
+            shape("M-31 -34L-22 -37L-13 -34L-2 -36L6 -34L18 -37L31 -34V-30H-31Z").fill(0xffffff)
+        }
+        board(shape("M-32 -33H32V-1Q32 0 31 0H-31Q-32 0 -32 -1Z"))
+        for y in [28, 18, 8] {
+            shape("M-32 -\(y)H-29V-\(y - 5)H-32Z M32 -\(y)H29V-\(y - 5)H32Z").fill(0x966638, alpha: 0.44)
+        }
+        shape("M-32 -32H32").stroke(0xfffbf0, width: 1)
+        shape("M-25 -17H-17V-9H-25Z").fill(0xb8432f)
+        CatShape.head.placed(CatShape.transform(chin: NSPoint(x: 23, y: Self.floor + 11), scale: 0.042)).fill(0xfbeedd)
+        if lifted {
+            board(shape("M32 -33L37 -34L43 0L38 1Z"))
+            cord("M19 -33Q19 -27 16 -20M21 -33Q22 -22 23 -13", width: 2.2)
+        } else {
+            board(shape("M-34 -39L-31 -42H31L34 -39V-32H-34Z"))
+            shape("M-34 -39H34").stroke(0xfffbf0, width: 1.2)
+            cord("M16 -41L17 -36V-1", width: 4)
+            cord("M12 -26Q17 -42 22 -25", width: 2.4)
+        }
+        if isTargeted { shape("M-32 -41H32V0H-32Z").stroke(0x0a7aff, width: 3) }
     }
 }
 

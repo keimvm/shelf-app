@@ -328,8 +328,10 @@ extension ShelfController {
     /// What can be dropped on a cat: things from other apps, and items of the other cats (F37). Both sizes and the open
     /// shelf take them alike. A small cat needs no shelf for that.
     private func accept(on target: DropTargetView, for cat: Cat) {
-        if target is PocketView {
-            target.onDragLocation = { [weak self] point in
+        if let pocket = target as? PocketView {
+            pocket.reducesMotion = { [weak self] in self?.motion.reducesMotion() ?? true }
+            target.onDragLocation = { [weak self, weak pocket] point in
+                pocket?.watchDrag(at: point)
                 guard let self, !followsDrag else { return }
                 if point == nil, pressedMouseButtons() & 1 != 0 { return waitForNextCat() }
                 magnifyCats(at: point)

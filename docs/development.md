@@ -207,7 +207,7 @@ macOS 27 と Xcode 27.3 のランナー（`xcode-27`）を使います。Xcode �
 
 ## アイコンを再生成する
 
-[scripts/make-icon.swift](../scripts/make-icon.swift) の描画を変更し、`swift scripts/make-icon.swift` を実行します。[AppIcon.appiconset](../Shelf/Resources/Assets.xcassets/AppIcon.appiconset) の PNG を確認します。
+アプリアイコンの黒猫はシェルフと同じ [CatHead](../Shelf/Views/CatHead.swift) と [CatFur](../Shelf/Views/CatFur.swift) で描きます。背景と紙、サイズ別の配置は [make-icon.swift](../scripts/make-icon.swift) にあります。変更後は `scripts/make-icon.sh` を実行し、[AppIcon.appiconset](../Shelf/Resources/Assets.xcassets/AppIcon.appiconset) の PNG を確認します。16、32 ピクセルでは目を少し大きくし、ひげと細かな反射を省きます。
 
 ## 配布用 DMG を確認する
 

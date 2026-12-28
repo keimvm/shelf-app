@@ -1,6 +1,4 @@
-#!/usr/bin/env swift
-// Draws the origami cat on the Okineko app icon.
-// Usage: swift scripts/make-icon.swift
+// Run scripts/make-icon.sh to compile this with the cat on the shelf.
 import AppKit
 
 // The tile sits on a 256-unit square inside the macOS icon grid (824 of 1024 pixels).
@@ -27,18 +25,15 @@ func tilePath() -> CGPath {
     return path
 }
 
-func polygon(_ vertices: (CGFloat, CGFloat)...) -> CGPath {
-    let path = CGMutablePath()
-    path.addLines(between: vertices.map { CGPoint(x: $0.0, y: $0.1) })
-    path.closeSubpath()
-    return path
-}
-
+@MainActor
 func render(pixels: Int) -> NSBitmapImageRep {
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
                                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
     let ctx = NSGraphicsContext(bitmapImageRep: rep)!.cgContext
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
     let inset = CGFloat(pixels) * 100 / 1024
     let scale = (CGFloat(pixels) - 2 * inset) / canvas.width
     ctx.translateBy(x: inset, y: CGFloat(pixels) - inset)
@@ -79,116 +74,71 @@ func render(pixels: Int) -> NSBitmapImageRep {
     shadow(tile, offset: 5, blur: 12, alpha: 0.26)
     ctx.addPath(tile)
     ctx.clip()
-    shade(tile, [0xFFF0FF, 0xD8BBFF, 0xA091FF, 0x5951DA],
-          from: CGPoint(x: 38, y: 0), to: CGPoint(x: 205, y: 256))
-    glow(CGPoint(x: 20, y: 13), radius: 230, tint: 0xFFFFFF, alpha: 0.45)
-    ctx.addPath(tile)
-    ctx.setLineWidth(3)
-    ctx.setStrokeColor(color(0xFFFFFF, alpha: 0.48))
-    ctx.strokePath()
-
-    ctx.saveGState()
-    ctx.translateBy(x: 128, y: 102)
-    ctx.rotate(by: -11 * .pi / 180)
-    let note = CGPath(roundedRect: CGRect(x: -65, y: -63, width: 130, height: 120),
-                      cornerWidth: 16, cornerHeight: 16, transform: nil)
-    shadow(note, offset: 5, blur: 16, alpha: 0.31)
-    shade(note, [0xFFFFFF, 0xFFFCF3, 0xE6D6BB], from: CGPoint(x: 0, y: -63), to: CGPoint(x: 0, y: 57))
-    if pixels > 16 {
-        ctx.setLineWidth(pixels <= 32 ? 10 : 8)
-        ctx.setStrokeColor(color(0x8272FF))
-        ctx.strokeLineSegments(between: [CGPoint(x: -41, y: -40), CGPoint(x: 8, y: -40)])
-        ctx.setStrokeColor(color(0x8272FF, alpha: 0.66))
-        ctx.strokeLineSegments(between: [CGPoint(x: -41, y: -24), CGPoint(x: 36, y: -24)])
-    }
-    ctx.restoreGState()
-
-    // The folds use the same 144-point drawing as CatHead. At Finder's smallest
-    // sizes the gold eyes take the place of the pupils, whiskers and fine seams.
+    shade(tile, [0xe9e2f7, 0xc4b6ec, 0x8f81d8], from: CGPoint(x: 56, y: 0), to: CGPoint(x: 180, y: 256))
     let small = pixels <= 32
-    ctx.translateBy(x: 128 - 72 * 1.53, y: 51.5)
-    ctx.scaleBy(x: 1.53, y: 1.53)
-    let head = CGMutablePath()
-    head.move(to: CGPoint(x: 7, y: 9))
-    head.addQuadCurve(to: CGPoint(x: 11, y: 6), control: CGPoint(x: 6.5, y: 4))
-    head.addLine(to: CGPoint(x: 45, y: 24))
-    head.addLine(to: CGPoint(x: 99, y: 24))
-    head.addLine(to: CGPoint(x: 133, y: 6))
-    head.addQuadCurve(to: CGPoint(x: 137, y: 9), control: CGPoint(x: 137.5, y: 4))
-    for point in [(129, 72), (110, 99), (72, 112), (34, 99), (15, 72)] {
-        head.addLine(to: CGPoint(x: point.0, y: point.1))
+    if !small {
+        glow(CGPoint(x: 88, y: 65), radius: 162, tint: 0xffffff, alpha: 0.7)
+        for width in 1...16 {
+            ctx.addPath(tile)
+            ctx.setLineWidth(CGFloat(width * width) * 0.25 + 1)
+            ctx.setStrokeColor(color(0x604eac, alpha: 0.026))
+            ctx.strokePath()
+        }
+        ctx.addPath(tile)
+        ctx.setLineWidth(4)
+        ctx.setStrokeColor(color(0xffffff, alpha: 0.58))
+        ctx.strokePath()
     }
-    head.closeSubpath()
-    shadow(head, offset: 9, blur: 16, alpha: 0.36)
-    shade(head, [0x373969, 0x23274E, 0x0F122D], from: CGPoint(x: 43, y: 10), to: CGPoint(x: 95, y: 112))
 
-    func fill(_ shape: CGPath, _ tint: UInt32, alpha: CGFloat = 1) {
-        ctx.setFillColor(color(tint, alpha: alpha))
-        ctx.addPath(shape)
+    ctx.translateBy(x: 128, y: small ? 235 : 231)
+    let size: CGFloat = small ? 1.66 : 1.52
+    ctx.scaleBy(x: size, y: size)
+    ctx.translateBy(x: -72, y: -112)
+    ctx.saveGState()
+    ctx.translateBy(x: 72, y: 12)
+    ctx.rotate(by: -4 * .pi / 180)
+    let page = CGRect(x: -31, y: small ? -24 : -38, width: 62, height: 76)
+    let outline = CGPath(roundedRect: page, cornerWidth: 7, cornerHeight: 7, transform: nil)
+    shadow(outline, offset: 2, blur: 6, alpha: 0.24)
+    shade(outline, [0xffffff, 0xeef3fa], from: .zero, to: CGPoint(x: 16, y: 38))
+    for (y, w) in [(9, 32), (20, 44), (26, 35)] {
+        if small && y > 9 { break }
+        let line = CGRect(x: -22, y: page.minY + CGFloat(y), width: CGFloat(w), height: y == 9 ? 5 : 3)
+        ctx.addPath(CGPath(roundedRect: line, cornerWidth: 1.5, cornerHeight: 1.5, transform: nil))
+        ctx.setFillColor(color(y == 9 ? 0x23324a : 0x94a0b2))
         ctx.fillPath()
     }
-
-    func bothSides(_ draw: () -> Void) {
-        draw()
+    ctx.restoreGState()
+    if !small {
         ctx.saveGState()
-        ctx.translateBy(x: 144, y: 0)
-        ctx.scaleBy(x: -1, y: 1)
-        draw()
+        ctx.translateBy(x: 72, y: 111)
+        ctx.scaleBy(x: 1, y: 0.21)
+        glow(.zero, radius: 65, tint: 0x080c28, alpha: 0.46)
         ctx.restoreGState()
     }
-
-    ctx.saveGState()
-    ctx.addPath(head)
-    ctx.clip()
-    bothSides {
-        fill(polygon((7, 4), (45, 24), (18, 46)), 0x666EE0)
-        fill(polygon((7, 4), (45, 24), (23, 26)), 0xA9ADFF)
-        fill(polygon((6, 5), (40, 75), (15, 72)), 0x050924, alpha: 0.45)
-        fill(polygon((15, 72), (40, 75), (34, 99)), 0x8690ED, alpha: 0.22)
-        fill(polygon((34, 99), (40, 75), (72, 78), (72, 112)), 0x050924, alpha: 0.37)
-        fill(polygon((34, 99), (72, 78), (72, 112)), 0x505BA7, alpha: 0.31)
-    }
-    fill(polygon((45, 24), (99, 24), (72, 78)), 0xFFFFFF, alpha: 0.08)
-    fill(polygon((45, 24), (72, 24), (72, 78)), 0xFFFFFF, alpha: 0.16)
-    fill(polygon((72, 78), (133, 4), (152, 120), (72, 120)), 0x0D0D25, alpha: 0.17)
-    ctx.restoreGState()
-
-    bothSides {
-        if small {
-            fill(polygon((23, 49), (60, 57), (47, 73), (32, 68)), 0xFFE481)
-        } else {
-            ctx.setStrokeColor(color(0xFFFFFF, alpha: 0.2))
-            ctx.setLineWidth(0.8)
-            ctx.addLines(between: [CGPoint(x: 8, y: 6), CGPoint(x: 40, y: 75), CGPoint(x: 72, y: 78), CGPoint(x: 45, y: 24)])
-            ctx.strokePath()
-            shade(polygon((28, 54), (57, 60), (45, 68), (35, 65)), [0xFFE481, 0xFFAE36],
-                  from: CGPoint(x: 43, y: 54), to: CGPoint(x: 43, y: 68))
-            fill(polygon((40, 56), (48, 58), (44, 66)), 0x1F1B40)
-            ctx.setStrokeColor(color(0xC8CEFF, alpha: 0.9))
-            ctx.setLineWidth(1.85)
-            ctx.strokeLineSegments(between: [CGPoint(x: 19, y: 74), CGPoint(x: 31, y: 76),
-                                             CGPoint(x: 25, y: 82), CGPoint(x: 34, y: 80)])
-        }
-    }
-    if !small { fill(polygon((66.5, 76), (77.5, 76), (72, 82)), 0xFED480) }
+    CatHead(coat: .kuro).paint(in: ctx, fine: true, tiny: small ? pixels : nil)
     return rep
 }
 
-let outputDir = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
-    .appendingPathComponent("../Shelf/Resources/Assets.xcassets/AppIcon.appiconset").standardized
-try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+@main
+enum AppIcon {
+    @MainActor static func main() throws {
+        let outputDir = URL(fileURLWithPath: "Shelf/Resources/Assets.xcassets/AppIcon.appiconset")
+        try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
 
-var images: [[String: String]] = []
-for points in [16, 32, 128, 256, 512] {
-    for factor in [1, 2] {
-        let filename = "icon_\(points)x\(points)\(factor == 2 ? "@2x" : "").png"
-        let data = render(pixels: points * factor).representation(using: .png, properties: [:])!
-        try data.write(to: outputDir.appendingPathComponent(filename))
-        images.append(["filename": filename, "idiom": "mac", "scale": "\(factor)x", "size": "\(points)x\(points)"])
+        var images: [[String: String]] = []
+        for points in [16, 32, 128, 256, 512] {
+            for factor in [1, 2] {
+                let filename = "icon_\(points)x\(points)\(factor == 2 ? "@2x" : "").png"
+                let data = render(pixels: points * factor).representation(using: .png, properties: [:])!
+                try data.write(to: outputDir.appendingPathComponent(filename))
+                images.append(["filename": filename, "idiom": "mac", "scale": "\(factor)x", "size": "\(points)x\(points)"])
+            }
+        }
+
+        let contents: [String: Any] = ["images": images, "info": ["author": "xcode", "version": 1]]
+        let json = try JSONSerialization.data(withJSONObject: contents, options: [.prettyPrinted, .sortedKeys])
+        try json.write(to: outputDir.appendingPathComponent("Contents.json"))
+        print(outputDir.path)
     }
 }
-
-let contents: [String: Any] = ["images": images, "info": ["author": "xcode", "version": 1]]
-let json = try JSONSerialization.data(withJSONObject: contents, options: [.prettyPrinted, .sortedKeys])
-try json.write(to: outputDir.appendingPathComponent("Contents.json"))
-print(outputDir.path)

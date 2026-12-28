@@ -1,158 +1,137 @@
 import AppKit
 
-/// The colors and the markings under the folds of each cat (F33).
+/// Paint under the glaze. Cache one texture per coat, so neither a redraw nor a turn of the head changes the brushwork.
 @MainActor
-private struct CatFur {
-    let base: NSGradient
-    let dark: Bool
-    let marks: [(NSBezierPath, NSColor)]
+struct CatFur {
+    let painting: CGImage
+    let ear: [Int]
+    let rim: Int
+    private static var cache: [Coat: CatFur] = [:]
 
-    init(_ colors: [Int], dark: Bool = false, marks: [(NSBezierPath, NSColor)] = []) {
-        base = NSGradient(colors: colors.map { NSColor(rgb: $0) })!
-        self.dark = dark
-        self.marks = marks
+    static func forCoat(_ coat: Coat) -> CatFur {
+        if let ready = cache[coat] { return ready }
+        let fur = CatFur(coat)
+        cache[coat] = fur
+        return fur
     }
 
-    static let all: [Coat: CatFur] = [
-        .kuro: CatFur([0x373969, 0x23274e, 0x0f122d], dark: true),
-        .chatora: tabby([0xfbbf6b, 0xe18a2d], stripes: 0xbd5624, chin: 0xfff6e6),
-        .mike: CatFur([0xfffdf7, 0xebe0ce], marks: [
-            (.outline("M0 0H72L46 49L13 66Z"), NSColor(rgb: 0xf29740)),
-            (.outline("M102 0H144V91L100 75L86 47Z"), NSColor(rgb: 0x292536)),
-        ]),
-        .hachiware: CatFur([0x3b4052, 0x12141d], dark: true, marks: [
-            (.outline("M72 36L87 71L137 87L72 117L7 87L57 71Z"), NSColor(rgb: 0xfff6e6)),
-        ]),
-        .shiro: CatFur([0xffffff, 0xdde5f1]),
-        .saba: tabby([0xc2cad6, 0x8692a5], stripes: 0x45536f, chin: 0xf7f8ff),
-    ]
-
-    private static func tabby(_ colors: [Int], stripes: Int, chin: Int) -> CatFur {
-        CatFur(colors, marks: [
-            (.outline("M43 18H57L62 39ZM63 18H81L72 44ZM87 18H101L82 39ZM0 62L37 72L0 78ZM144 62L107 72L144 78Z"), NSColor(rgb: stripes)),
-            (.outline("M72 71L111 100L72 112L33 100Z"), NSColor(rgb: chin)),
-        ])
-    }
-}
-
-/// The folded paper, in points on the large cat with the origin at the top left.
-@MainActor
-enum CatShape {
-    static let chin = NSPoint(x: 72, y: 112)
-    static let head = NSBezierPath.outline("M7 9Q6.5 4 11 6L45 24H99L133 6Q137.5 4 137 9L129 72L110 99L72 112L34 99L15 72Z")
-    static let plus = NSBezierPath.outline("M72 45V83M53 64H91")
-
-    /// Both drawing and hit testing use this transform, including for the empty outline in the row.
-    static func transform(chin: NSPoint, scale: CGFloat) -> AffineTransform {
-        AffineTransform(m11: scale, m12: 0, m21: 0, m22: -scale, tX: chin.x - Self.chin.x * scale, tY: chin.y + Self.chin.y * scale)
-    }
-}
-
-/// Draws the head without its bell. The left and right folds meet at the nose.
-@MainActor
-struct CatHead {
-    let coat: Coat
-    var isTargeted = false
-    var isAsleep = false
-
-    private static let ear = NSBezierPath.outline("M7 4L45 24L18 46Z")
-    private static let tip = NSBezierPath.outline("M7 4L45 24L23 26Z")
-    private static let side = NSBezierPath.outline("M6 5L40 75L15 72Z")
-    private static let cheek = NSBezierPath.outline("M15 72L40 75L34 99Z")
-    private static let jaw = NSBezierPath.outline("M34 99L40 75L72 78L72 112Z")
-    private static let chinFold = NSBezierPath.outline("M34 99L72 78L72 112Z")
-    private static let seam = NSBezierPath.outline("M8 6L40 75L72 78L45 24")
-    private static let forehead = NSBezierPath.outline("M45 24H99L72 78Z")
-    private static let highlight = NSBezierPath.outline("M45 24H72V78Z")
-    private static let shade = NSBezierPath.outline("M72 78L133 4L152 120H72Z")
-    private static let eye = NSBezierPath.outline("M28 54L57 60L45 68L35 65Z")
-    private static let wideEye = NSBezierPath.outline("M28 51L57 59L44 70L34 64Z")
-    private static let pupil = NSBezierPath.outline("M40 56L48 58L44 66Z")
-    private static let closedEye = NSBezierPath.outline("M31 60L44 65L55 61")
-    private static let gold = NSGradient(starting: NSColor(rgb: 0xffe481), ending: NSColor(rgb: 0xffae36))!
-    private static let ink = NSGradient(starting: NSColor(rgb: 0x482537), ending: NSColor(rgb: 0x161124))!
-    private static let whiskers = NSBezierPath.outline("M19 74L31 76M25 82L34 80")
-    private static let nose = NSBezierPath.outline("M66.5 76H77.5L72 82Z")
-
-    func draw(at chin: NSPoint, scale: CGFloat) {
-        let fur = CatFur.all[coat]!
-        let place = CatShape.transform(chin: chin, scale: scale)
-        let head = CatShape.head.placed(place)
-        var right = place
-        right.translate(x: 2 * CatShape.chin.x, y: 0)
-        right.scale(x: -1, y: 1)
-
+    private init(_ coat: Coat) {
+        let base: [Int]
+        (base, ear, rim) = switch coat {
+        case .kuro: ([0x272a5e, 0x15173a, 0x0b0c22], [0xb2aeff, 0x524eaa, 0x312f71], 0x9c7458)
+        case .hachiware: ([0x383841, 0x211f27, 0x131217], [0xb4a8b4, 0x6a6572, 0x3f3b47], 0x8f7e72)
+        case .chatora: ([0xf7b45c, 0xe88e2f, 0xd57a20], [0xffccae, 0xf5a886, 0xd46a46], 0x7a3d17)
+        case .mike: ([0xfdf9f0, 0xf8f1e4, 0xefe4d2], [0xffdac2, 0xf6b9a2, 0xd8816a], 0x86705a)
+        case .shiro: ([0xfffefb, 0xfaf9f5, 0xd5ebe6], [0xffdfd8, 0xf7cdc3, 0xe8aba0], 0x74888a)
+        case .saba: ([0xb7c3cc, 0x9aa8b5, 0x8292a1], [0xeac5bf, 0xdab0ac, 0xbc8a8a], 0x3a4962)
+        }
+        let g = CGContext(data: nil, width: 576, height: 544, bitsPerComponent: 8, bytesPerRow: 0,
+                          space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         NSGraphicsContext.saveGraphicsState()
-        head.addClip()
-        fur.base.draw(from: place.transform(NSPoint(x: 43, y: 10)), to: place.transform(NSPoint(x: 95, y: 112)),
-                      options: [.drawsBeforeStartingLocation, .drawsAfterEndingLocation])
-        for (mark, color) in fur.marks {
-            color.setFill()
-            mark.placed(place).fill()
-        }
-        for side in [place, right] {
-            drawFolds(at: side, dark: fur.dark)
-        }
-        Self.forehead.placed(place).fill(0xffffff, alpha: 0.08)
-        Self.highlight.placed(place).fill(0xffffff, alpha: 0.16)
-        Self.shade.placed(place).fill(0x0d0d25, alpha: 0.17)
-        for side in [place, right] {
-            Self.seam.placed(side).stroke(0xffffff, width: 0.8 * scale, alpha: 0.2)
-        }
-        NSGraphicsContext.restoreGraphicsState()
-
-        // Keep the outside edge visible on both light and dark desktops, even on the smallest cat.
-        let edge = NSColor(rgb: fur.dark ? 0x909bbc : 0x6a4b46, alpha: increasesContrast ? 1 : fur.dark ? 0.72 : 0.51)
-        (isTargeted ? NSColor.controlAccentColor : edge).setStroke()
-        head.lineWidth = isTargeted ? 3 : increasesContrast ? 2 : 1.1
-        head.lineJoinStyle = .round
-        head.stroke()
-
-        // The calico's right eye sits on a black patch.
-        drawEye(at: place, scale: scale, dark: fur.dark)
-        drawEye(at: right, scale: scale, dark: fur.dark || coat == .mike)
-        Self.nose.placed(place).fill(coat == .kuro ? 0xfed480 : 0x73382c)
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: g, flipped: true)
+        g.translateBy(x: 0, y: 512)
+        g.scaleBy(x: 4, y: -4)
+        NSBezierPath(rect: CGRect(x: 0, y: -8, width: 144, height: 136)).shade(base, angle: 79)
+        Self.paint(coat)
+        painting = g.makeImage()!
     }
 
-    private func drawFolds(at place: AffineTransform, dark: Bool) {
-        let shadow = dark ? 0x050924 : 0x572929
-        Self.ear.placed(place).fill(dark ? 0x666ee0 : 0xf29074)
-        Self.tip.placed(place).fill(dark ? 0xa9adff : 0xffcd8e)
-        Self.side.placed(place).fill(shadow, alpha: 0.45)
-        Self.cheek.placed(place).fill(0x8690ed, alpha: 0.22)
-        Self.jaw.placed(place).fill(shadow, alpha: 0.37)
-        Self.chinFold.placed(place).fill(dark ? 0x505ba7 : 0xfff8d4, alpha: 0.31)
-    }
-
-    private func drawEye(at place: AffineTransform, scale: CGFloat, dark: Bool) {
-        if isAsleep {
-            Self.closedEye.placed(place).stroke(dark ? 0xffca49 : 0x30212a, width: 3.4 * scale)
-        } else {
-            let eye = (isTargeted ? Self.wideEye : Self.eye).placed(place)
-            (dark ? Self.gold : Self.ink).draw(in: eye, angle: -90)
-            Self.pupil.placed(place).fill(dark ? 0x1f1b40 : 0xf9ab54)
+    private static func paint(_ coat: Coat) {
+        var seed: UInt32 = 27
+        func random() -> CGFloat {
+            seed = 1664525 &* seed &+ 1013904223
+            return CGFloat(seed) / CGFloat(UInt32.max)
         }
-        Self.whiskers.placed(place).stroke(dark ? 0xc8ceff : 0x3e3135, width: 1.85 * scale, alpha: 0.9)
-    }
 
-    /// The head alone, as it is under the pointer while it is dragged.
-    func image(scale: CGFloat) -> NSImage {
-        NSImage(size: NSSize(width: 144 * scale, height: 120 * scale), flipped: false) { bounds in
-            MainActor.assumeIsolated {
-                draw(at: NSPoint(x: bounds.midX, y: 7 * scale), scale: scale)
+        func patch(_ outline: String, _ color: Int, slant: CGFloat = 0) {
+            let shape = NSBezierPath.outline(outline)
+            shape.stroke(color, width: 2.8, alpha: 0.25)
+            shape.fill(color)
+            NSGraphicsContext.saveGraphicsState()
+            shape.addClip()
+            for x in stride(from: -80, to: 222, by: 7) {
+                let start = CGPoint(x: x, y: 0)
+                NSBezierPath(points: [start, CGPoint(x: start.x + slant, y: 120)])
+                    .stroke(random() < 0.5 ? 0xffecd1 : 0x2e170d, width: 2 + 5 * random(), alpha: 0.09 * random())
             }
-            return true
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        switch coat {
+        case .chatora, .saba:
+            let color = coat == .saba ? 0x2f4168 : 0x8c3d12
+            patch("M72 70Q90 80 110 99L72 119L34 99Q54 81 72 70Z", coat == .saba ? 0xf3f4f1 : 0xfff3dc)
+            let stripes = ["M43 17Q48 36 62 48L56 17Z", "M65 17Q66 38 72 55Q78 38 79 17Z",
+                           "M0 58Q23 61 41 73L0 68Z", "M0 79Q19 79 37 90L0 86Z"]
+            for (index, stripe) in stripes.enumerated() {
+                let path = NSBezierPath.outline(stripe)
+                for side in index == 1 ? [1] : [1, -1] {
+                    if side < 0 { path.transform(using: AffineTransform(m11: -1, m12: 0, m21: 0, m22: 1, tX: 144, tY: 0)) }
+                    path.stroke(color, width: 3, alpha: 0.2)
+                    path.fill(color, alpha: 0.91)
+                    path.stroke(0xffddb5, width: 0.9, alpha: 0.34)
+                }
+            }
+        case .mike:
+            patch("M0 0H71Q78 36 45 51Q18 62 0 72Z", 0xec8a34, slant: 56)
+            patch("M98 0H144V89Q99 75 92 62Q80 41 98 0Z", 0x2b2738, slant: -38)
+        case .hachiware:
+            patch("M72 33Q58 72 43 74L0 88L72 124L144 88L101 74Q86 72 72 33Z", 0xfdf8ee)
+        case .shiro:
+            // Fine cracks in celadon. Adjacent cells share their corners.
+            var previous: [CGPoint] = []
+            for y in stride(from: 0, through: 120, by: 6) {
+                var row: [CGPoint] = []
+                for x in stride(from: 0, through: 144, by: 6) {
+                    let point = CGPoint(x: CGFloat(x) + 5 * random(), y: CGFloat(y) + 5 * random())
+                    for other in [row.last, previous.isEmpty ? nil : previous[row.count]].compactMap(\.self) where random() > 0.22 {
+                        NSBezierPath(points: [other, point]).stroke(0x638984, width: 0.42, alpha: 0.11 + 0.23 * random())
+                    }
+                    row.append(point)
+                }
+                previous = row
+            }
+        case .kuro: break
+        }
+        if coat == .kuro || coat == .hachiware {
+            // Streaks where the liquid glaze ran down from the rim.
+            for _ in 0..<200 {
+                let x = 8 + 128 * random(), y = 23 - max(0, abs(x - 72) - 27) * 0.5 + random() * 5
+                if coat == .hachiware, abs(x - 72) < 15 { continue }
+                let length = 8 + random() * 30
+                let color = NSColor(rgb: coat == .kuro ? 0x9ba4f0 : 0xc3bfcc, alpha: 0.08 + 0.27 * random())
+                let streak = NSBezierPath(points: [CGPoint(x: x, y: y), CGPoint(x: x + 0.8, y: y),
+                                                   CGPoint(x: x + (x - 72) * 0.04, y: y + length)], closed: true)
+                NSGradient(starting: color, ending: color.withAlphaComponent(0))?.draw(in: streak, angle: 90)
+            }
+        } else {
+            for _ in 0..<40 {
+                let size = 0.4 + random() * 0.65
+                NSBezierPath(ovalIn: CGRect(x: random() * 144, y: random() * 110, width: size, height: size)).fill(0x70482c, alpha: 0.24)
+            }
         }
     }
 }
 
 extension NSBezierPath {
-    fileprivate func fill(_ rgb: Int, alpha: CGFloat = 1) {
+    convenience init(points: [CGPoint], closed: Bool = false) {
+        self.init()
+        guard let first = points.first else { return }
+        move(to: first)
+        for point in points.dropFirst() { line(to: point) }
+        if closed { close() }
+    }
+
+    func shade(_ colors: [Int], angle: CGFloat = 90) {
+        NSGradient(colors: colors.map { NSColor(rgb: $0) })?.draw(in: self, angle: angle)
+    }
+
+    func fill(_ rgb: Int, alpha: CGFloat = 1) {
         NSColor(rgb: rgb, alpha: alpha).setFill()
         fill()
     }
 
-    fileprivate func stroke(_ rgb: Int, width: CGFloat, alpha: CGFloat = 1) {
+    func stroke(_ rgb: Int, width: CGFloat, alpha: CGFloat = 1) {
         NSColor(rgb: rgb, alpha: alpha).setStroke()
         lineCapStyle = .round
         lineJoinStyle = .round
