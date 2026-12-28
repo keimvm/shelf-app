@@ -78,6 +78,7 @@ extension ShelfController {
     /// Puts the other cats where they belong beside the one in use.
     func placeCompany(_ openRow: CatRow? = nil) {
         guard let pocketPanel else { return }
+        resetMagnification()
         pocketPanel.pocket.hidesOnRight = isCompanyOnLeft
         let middle = pocketPanel.frame.midX
         switch company {
@@ -172,10 +173,16 @@ extension ShelfController {
 
     /// The picture of a cat that takes a drop at `point`.
     func target(at point: CGPoint) -> PocketView? {
-        if company != .none, let id = rowPanel?.row.cat(at: point), let cat = cats.first(where: { $0.id == id }), cat !== current {
-            return small(of: cat)
+        if company != .none, let row = rowPanel?.row {
+            let small = row.dropTarget(at: point)
+            // The pointer can be on the shadow just below the chin, outside the clickable picture.
+            if small?.isTargeted == true { return small }
+            if let hit = row.view(at: point) {
+                if hit is NameTag { return nil }
+                if viewController?.pocket.isTargeted != true { return small }
+            }
         }
-        return viewController?.pocket
+        return contains(point) ? viewController?.pocket : nil
     }
 
     private func makeRowPanel(beside pocketPanel: PocketPanel) -> CatRowPanel {
@@ -247,7 +254,7 @@ extension ShelfController {
         let cat = pocketPanel.frame
         let zone = CGRect(x: cat.midX + row.left, y: cat.minY, width: row.right - row.left, height: cat.height)
             .insetBy(dx: -Self.nearness, dy: -Self.nearness)
-        let isBusy = isForDrag || delivery != nil || carrying != nil || naming != nil || NSEvent.pressedMouseButtons != 0
+        let isBusy = isForDrag || delivery != nil || carrying != nil || naming != nil || pressedMouseButtons() != 0
             // The menu of a cat is open.
             || RunLoop.main.currentMode == .eventTracking
         if isBusy || zone.contains(pointer()) {
@@ -260,6 +267,59 @@ extension ShelfController {
 
     // MARK: Sorting (F35)
 
+    /// Follow the pointer across the gaps, where AppKit has no drop target to notify.
+    func followDrag(at point: CGPoint?, fromSource: Bool = false) {
+        followsDrag = point != nil
+        // Our own source reports the end of the session. The monitor sees only mouse-up.
+        guard point == nil, !fromSource, let view = rowPanel?.row, view.isMagnifying else {
+            return magnifyCats(at: point)
+        }
+        // An outlined cat gets a drop or cancellation, however late. Only an entry that has
+        // not arrived yet needs a timeout, as there may be no callback at all (§50.5).
+        guard pocketPanel?.pocket.isTargeted != true, !view.hasDropTarget else { return }
+        endMagnification = clock.after(0.2) { [weak self] in self?.magnifyCats(at: nil) }
+    }
+
+    func resetMagnification() {
+        endMagnification = nil
+        guard let pocketPanel else { return }
+        rowPanel?.row.magnify(nil, beside: pocketPanel.pocket, animated: false)
+    }
+
+    private func magnifyCats(at point: CGPoint?) {
+        endMagnification = nil
+        guard company != .none, !row.isStacked, let pocketPanel, let rowPanel, isVisible else { return }
+        if motion.reducesMotion() { return resetMagnification() }
+        let frame = pocketPanel.frame
+        var weights: [UUID: CGFloat]?
+        if let point {
+            // Ease back to the ordinary sizes when crossing the top or bottom of the row.
+            let edge = min(point.y - frame.minY, frame.maxY - point.y)
+            let x = point.x - frame.midX
+            if edge > 0, x > row.left - Self.nearness, x < row.right + Self.nearness {
+                let nearby = row.emphasis(at: x)
+                weights = edge < 18 ? nearby.mapValues { $0 * edge / 18 } : nearby
+            }
+        }
+        rowPanel.row.magnify(weights, beside: pocketPanel.pocket, animated: point == nil)
+    }
+
+    /// With shaking off, AppKit reports no position in the transparent space between cats.
+    /// A slow crossing can take much longer than the interval between two updates.
+    private func waitForNextCat() {
+        guard rowPanel?.row.isMagnifying == true else { return }
+        endMagnification = clock.after(0.2) { [weak self] in
+            guard let self else { return }
+            guard pressedMouseButtons() & 1 != 0, let frame = pocketPanel?.frame else { return magnifyCats(at: nil) }
+            let point = pointer()
+            guard point.y > frame.minY, point.y < frame.maxY, row.isBetweenCats(at: point.x - frame.midX) else {
+                return magnifyCats(at: nil)
+            }
+            magnifyCats(at: point)
+            waitForNextCat()
+        }
+    }
+
     /// For a drag that has come over one of the cats. They change places only when AppKit is done with telling so.
     private func spreadLater() {
         DispatchQueue.main.async { [weak self] in self?.spreadCompany() }
@@ -268,6 +328,13 @@ extension ShelfController {
     /// What can be dropped on a cat: things from other apps, and items of the other cats (F37). Both sizes and the open
     /// shelf take them alike. A small cat needs no shelf for that.
     private func accept(on target: DropTargetView, for cat: Cat) {
+        if target is PocketView {
+            target.onDragLocation = { [weak self] point in
+                guard let self, !followsDrag else { return }
+                if point == nil, pressedMouseButtons() & 1 != 0 { return waitForNextCat() }
+                magnifyCats(at: point)
+            }
+        }
         target.onDrop = { [weak self, weak cat] board in cat.map { self?.receive(board, on: $0) == true } ?? false }
         target.acceptsItems = { [weak self, weak cat] ids in cat.map { self?.workspaces.canMove(ids, to: $0) == true } ?? false }
         target.onItems = { [weak self, weak cat] items in cat.map { self?.move(items, to: $0) == true } ?? false }

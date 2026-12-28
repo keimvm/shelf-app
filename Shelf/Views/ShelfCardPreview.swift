@@ -94,16 +94,29 @@ final class ShelfCardPreview: NSView {
         paper = CardPaper()
     }
 
+    private var paperTransform: NSAffineTransform? {
+        guard let tilt else { return nil }
+        let turn = NSAffineTransform()
+        turn.translateX(by: bounds.midX, yBy: bounds.midY)
+        turn.rotate(byDegrees: tilt)
+        turn.scale(by: tuckedScale)
+        turn.translateX(by: -bounds.midX, yBy: -bounds.midY)
+        return turn
+    }
+
+    /// A paper that sticks out over another cat can take a click or start a drag.
+    func containsPaper(at point: CGPoint) -> Bool {
+        let turn = paperTransform
+        turn?.invert()
+        let local = turn?.transform(point) ?? point
+        let rect = paperFrame
+        guard paper.isSheet else { return rect.contains(local) }
+        return NSBezierPath(roundedRect: rect, xRadius: CardPaper.radius, yRadius: CardPaper.radius).contains(local)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let rect = paperFrame
-        if let tilt {
-            let turn = NSAffineTransform()
-            turn.translateX(by: bounds.midX, yBy: bounds.midY)
-            turn.rotate(byDegrees: tilt)
-            turn.scale(by: tuckedScale)
-            turn.translateX(by: -bounds.midX, yBy: -bounds.midY)
-            turn.concat()
-        }
+        paperTransform?.concat()
         paper.draw(in: rect)
         if isSelected {
             let ring = NSBezierPath(roundedRect: rect.insetBy(dx: -4, dy: -4), xRadius: 10, yRadius: 10)

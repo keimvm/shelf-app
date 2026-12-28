@@ -28,6 +28,7 @@ final class ShelfController {
     let clock: MainClock
     /// Where the pointer is. A shelf under it does not hide by itself.
     var pointer: () -> CGPoint = { NSEvent.mouseLocation }
+    var pressedMouseButtons: () -> Int = { NSEvent.pressedMouseButtons }
     var screens: () -> [ScreenArea] = { ScreenArea.current }
     var layout = ShelfLayout() {
         didSet {
@@ -72,6 +73,10 @@ final class ShelfController {
     }
     var company = Company.none
     var row = CatRow()
+    /// The drag monitor or our own drag source reports positions even in the gaps between cats.
+    var followsDrag = false
+    /// While waiting for a possible entry, in a gap or just after an external mouse-up.
+    var endMagnification: DispatchWorkItem? { willSet { endMagnification?.cancel() } }
     /// Only the current drag has called for the shelf, by a shake. It goes away with that drag unless it gets something.
     var isForDrag = false
     /// The same, until someone uses the shelf. Any cat can get a drop after the drag ends.
@@ -99,6 +104,7 @@ final class ShelfController {
         workspaces = WorkspaceController(storage: storage, store: store, clock: clock)
         workspaces.onSaveFailure = { [weak self] in self?.showSaveProblem() }
         dragSession.onTakeOut = { [weak self] in self?.spreadCompany() }
+        dragSession.onDragLocation = { [weak self] in self?.followDrag(at: $0, fromSource: true) }
         cats.forEach(connect)
         CardCover.Store.shared.heldItems = { [weak self] in self?.cats.flatMap(\.heldItems) ?? [] }
         NotificationCenter.default.addObserver(
@@ -270,6 +276,8 @@ final class ShelfController {
 
     func resetDrag() {
         isForDrag = false
+        followsDrag = false
+        resetMagnification()
         viewController?.resetDrag()
         resetCompanyDrag()
     }
@@ -287,9 +295,10 @@ final class ShelfController {
         guard isForDrag else { return }
         isForDrag = false
         guard hidesWhenEmpty, hasNothingToShow else { return }
-        guard contains(point) else { return hide() }
+        // A name tag is part of the row for clicks, but gets no drop or cancellation callback.
+        guard let target = target(at: point) else { return hide() }
         // Over a cat, the drop can still be on its way.
-        target(at: point)?.ifDragCancelled { [weak self] in
+        target.ifDragCancelled { [weak self] in
             guard let self, canHideAfterEmptyDrop else { return nil }
             defer { hide() }
             // A late drop needs the whole row to show the result and hide again (F35).
@@ -411,6 +420,7 @@ final class ShelfController {
             showSaveProblem()
         }
         guard let panel, let pocketPanel else { return }
+        resetMagnification()
         delayedHide = nil
         delivery = nil
         let wasOpen = isOpen

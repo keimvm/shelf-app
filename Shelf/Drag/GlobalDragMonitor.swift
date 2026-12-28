@@ -15,6 +15,9 @@ final class GlobalDragMonitor {
     /// Called when something has been picked up in another app.
     var onExternalDrag: (() -> Void)?
 
+    /// The pointer, including between drop targets. Nil when the button comes up.
+    var onDragLocation: ((CGPoint?) -> Void)?
+
     /// Called with the cursor position (global, bottom-left origin) when a shake completes.
     var onShake: ((CGPoint) -> Void)?
 
@@ -96,10 +99,12 @@ final class GlobalDragMonitor {
             if press == nil { begin(inThisApp: inThisApp) }
             drag(to: point, time: time)
         case .up:
-            if case .external = press?.source { log.debug("External drag ended") }
-            let shaken = press?.detector.hasFired == true
+            let ended = press
             press = nil
-            if shaken { onShakenDragEnd?(point) }
+            guard let ended, case .external = ended.source else { return }
+            log.debug("External drag ended")
+            if ended.detector.hasFired { onShakenDragEnd?(point) }
+            onDragLocation?(nil)
         }
     }
 
@@ -119,6 +124,7 @@ final class GlobalDragMonitor {
             onExternalDrag?()
         case .external: break
         }
+        onDragLocation?(point)
         guard isOverShelf?(point) != true, press?.detector.add(point, at: time) == true,
               let detector = press?.detector else { return }
         log.info("Shake", detector.sensitivity.logName)

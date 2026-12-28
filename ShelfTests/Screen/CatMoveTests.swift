@@ -5,6 +5,20 @@ import Testing
 /// Items that go from one cat to another (F37).
 @MainActor
 final class CatMoveTests: CatsFixture {
+    @Test func cancellingAPaperDragRestoresBothCats() throws {
+        let cat = try makeCat("写真")
+        controller.show(near: point)
+        let papers = try content.drag(pocket.papers)
+        controller.motion.reducesMotion = { false }
+        defer { controller.motion.reducesMotion = { true } }
+        let other = controller.small(of: hand)
+        papers.source.onMove?(try middle(of: other))
+        #expect(other.magnification > 1 && pocket.magnification < 1)
+        papers.end([])
+        #expect(other.magnification == 1 && pocket.magnification == 1)
+        #expect(controller.current === cat && cat.shelf.items.count == 1 && hand.shelf.items.isEmpty)
+    }
+
     private func moves(_ id: ShelfItem.ID) throws -> NSMenuItem {
         try #require(content.menu(for: id)?.items.first { $0.title.hasSuffix("別の作業場に移す") })
     }

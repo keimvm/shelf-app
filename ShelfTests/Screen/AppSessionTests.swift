@@ -195,6 +195,57 @@ struct AppSessionTests {
         #expect(!app.controller.row.isStacked)
     }
 
+    @Test(arguments: [false, true])
+    func aDragMagnifiesTheNearbyCatWithoutSwitchingShelves(open: Bool) throws {
+        let app = AppFixture()
+        let shelf = app.controller
+        let first = try #require(shelf.register())
+        let second = try #require(shelf.register())
+        shelf.use(shelf.hand, opening: false)
+        shelf.show(near: app.point)
+        if open { shelf.open() }
+        app.beginDrag(shaking: false)
+        shelf.motion.reducesMotion = { false }
+        defer { shelf.motion.reducesMotion = { true } }
+        let a = shelf.small(of: first), b = shelf.small(of: second)
+        let views = [app.pocket, a, b]
+        let frames = views.map(\.frame)
+        let panel = try #require(shelf.pocketPanel)
+        let feet = views.map { $0.convert(CGPoint(x: $0.bounds.midX, y: $0.floor), to: nil) }
+        let x = try #require(shelf.spots[.cat(first.id)]?.x)
+        let next = try #require(shelf.spots[.cat(second.id)]?.x)
+        func scales() -> [CGFloat] { views.map(\.magnification) }
+        func move(_ x: CGFloat, _ y: CGFloat = 0) {
+            let point = CGPoint(x: x, y: app.point.y + y)
+            app.session.dragMonitor.handle(.dragged, at: point, time: 0.2, inThisApp: false)
+        }
+        move(x)
+        let overFirst = scales()
+        #expect(overFirst[0] < 1 && overFirst[1] > 1 && overFirst[2] == 1)
+        #expect(!a.frame.intersects(b.frame))
+        for (view, foot) in zip(views, feet) {
+            let now = view.convert(CGPoint(x: view.bounds.midX, y: view.floor), to: nil)
+            #expect(abs(now.x - foot.x) < 0.01 && abs(now.y - foot.y) < 0.01)
+        }
+        move((x + next) / 2)
+        let between = scales()
+        #expect(between[0] == overFirst[0] && between[1] == between[2])
+        #expect(between[1] > 1 && between[1] < overFirst[1])
+        move(next)
+        #expect(scales() == [overFirst[0], 1, overFirst[1]])
+        #expect(views.map(\.frame) == frames && shelf.current === shelf.hand && shelf.isOpen == open)
+        #expect(shelf.views[first.id]?.content == nil && shelf.views[second.id]?.content == nil)
+        move(next, panel.frame.maxY - app.point.y - 9)
+        #expect(b.magnification > 1 && b.magnification < overFirst[1])
+        move(next, 250)
+        #expect(scales() == [1, 1, 1])
+        move(x)
+        app.release(at: CGPoint(x: x, y: app.point.y))
+        // When no cat gets an entry, the monitor alone must still end the enlargement.
+        app.time.advance(by: 0.2)
+        #expect(scales() == [1, 1, 1])
+    }
+
     /// The workspaces are there after the next launch. What was at hand is not (F34).
     @Test func quittingKeepsOnlyTheWorkspaces() throws {
         let app = AppFixture()

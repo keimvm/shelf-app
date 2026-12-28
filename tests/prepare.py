@@ -82,7 +82,8 @@ return app""")
             ("        case .menu:\n", '            Report.line("menuKey", ["route": "keyDown"])\n'))
     elif name == "shelf-window":
         copy("Report.swift")
-        start("Report.start(app.shelf)")
+        start("Report.start(app.shelf, app.dragMonitor)",
+              arguments=", store: WorkspaceStore(folder: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))")
         add("Drag/ShakeDetector.swift",
             ("        guard !hasFired else { return false }\n",
              "        if Report.takeShake() {\n            hasFired = true\n            return true\n        }\n"))

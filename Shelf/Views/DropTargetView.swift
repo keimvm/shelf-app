@@ -17,7 +17,16 @@ class DropTargetView: NSView {
 
     /// A drop is over the view.
     var isTargeted = false
-    private var target: Int? { didSet { if (target != nil) != isTargeted { isTargeted = target != nil } } }
+    /// Where an accepted drag is on the screen, even when the monitor for shakes is off.
+    var onDragLocation: ((CGPoint?) -> Void)?
+    private var target: Int? {
+        didSet {
+            if (target != nil) != isTargeted {
+                isTargeted = target != nil
+                if !isTargeted { onDragLocation?(nil) }
+            }
+        }
+    }
 
     typealias UndoCancellation = () -> Void
     private var onCancel: (() -> UndoCancellation?)?
@@ -69,11 +78,16 @@ class DropTargetView: NSView {
         if let target, target != sender.draggingSequenceNumber { onCancel = nil }
         target = sender.draggingSequenceNumber
         cancelled = nil
+        onDragLocation?(window?.convertPoint(toScreen: sender.draggingLocation))
         return operation
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        operation(for: sender)
+        let operation = operation(for: sender)
+        if target == sender.draggingSequenceNumber {
+            onDragLocation?(operation.isEmpty ? nil : window?.convertPoint(toScreen: sender.draggingLocation))
+        }
+        return operation
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) {

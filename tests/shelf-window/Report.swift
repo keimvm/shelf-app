@@ -7,6 +7,7 @@ enum Report {
     /// The next movement of a drag counts as the end of a shake, so that the pointer need not be shaken.
     nonisolated(unsafe) static var shakesNext = false
     private static var controller: ShelfController!
+    private static var monitor: GlobalDragMonitor!
     /// Where the commands show the shelf.
     private static var point = CGPoint.zero
     private static var last: [String: Double] = [:]
@@ -26,8 +27,9 @@ enum Report {
         FileHandle.standardOutput.write(data + Data("\n".utf8))
     }
 
-    static func start(_ shelf: ShelfController) {
+    static func start(_ shelf: ShelfController, _ dragMonitor: GlobalDragMonitor) {
         controller = shelf
+        monitor = dragMonitor
         controller.motion.reducesMotion = { false }
         // Core Animation commits at the end of a run loop pass. This looks right before, so it sees each committed state.
         observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_999_999) { _, _ in
@@ -56,6 +58,7 @@ enum Report {
             "scaleX": transform.a, "scaleY": transform.d, "opacity": Double(layer.opacity),
             "closing": controller.motion.isClosing(panel) ? 1 : 0, "ignoresMouse": panel.ignoresMouseEvents ? 1 : 0,
             "children": Double(panel.childWindows?.count ?? 0),
+            "handScale": view.magnification,
         ]
         if !panel.isVisible { state = ["visible": 0, "ignoresMouse": state["ignoresMouse"]!, "children": state["children"]!] }
         guard state != last else { return }
@@ -86,12 +89,50 @@ enum Report {
             let place = window.convertToScreen(cell.convert(cell.bounds, to: nil))
             card = [place.midX, NSScreen.screens[0].frame.maxY - place.midY]
         }
-        line("state", [
+        var state: [String: Any] = [
             "card": card,
             "visible": controller.isVisible, "items": shelf.items.map { (try? Data(contentsOf: $0.url))?.base64EncodedString() ?? "" },
             "pending": controller.current.reader.pendingFileCount, "key": NSApp.keyWindow != nil,
             "front": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil",
-        ])
+        ]
+        if controller.cats.count > 1, controller.isVisible, let panel = controller.pocketPanel {
+            let cats = controller.cats
+            let views = cats.compactMap { $0 === controller.current ? panel.pocket : controller.views[$0.id]?.small }
+            state["x"] = cats.compactMap { controller.spots[.cat($0.id)]?.x }
+            state["bottom"] = NSScreen.screens[0].frame.maxY - panel.frame.minY
+            state["targets"] = views.map { $0.face.isTargeted }
+            state["scales"] = views.map(\.magnification)
+            state["contents"] = cats.map { cat in
+                cat.shelf.items.map { (try? Data(contentsOf: $0.url))?.base64EncodedString() ?? "" }
+            }
+            let tag = controller.tag(of: cats[1])
+            if let window = tag.window {
+                state["tagBottom"] = NSScreen.screens[0].frame.maxY - window.convertToScreen(tag.frame).minY
+            }
+        }
+        line("state", state)
+    }
+
+    /// One hand and three workspaces, with either ordinary spacing or the 390 pt area from #171.
+    private static func row(monitoring: Bool, crowded: Bool, filled: Bool) {
+        monitoring ? monitor.start() : monitor.stop()
+        if controller.cats.count == 1 {
+            for name in ["会社案内", "イラスト", "写真"] { controller.register()!.rename(name) }
+            controller.use(controller.hand, opening: false)
+        }
+        for cat in controller.cats.dropFirst() {
+            cat.clear()
+            cat.finishRemoval()
+            if filled {
+                let file = try! cat.storage.write(Data(cat.name.utf8), named: "Kept.txt")
+                cat.shelf.append([.generated(file, .text)])
+            }
+        }
+        let area = CGRect(x: point.x - 58, y: point.y - 300, width: 390, height: 600)
+        controller.screens = { crowded ? [ScreenArea(frame: area, visibleFrame: area)] : ScreenArea.current }
+        controller.show(near: point)
+        controller.spreadCompany()
+        controller.motion.finish()
     }
 
     fileprivate static func run(_ command: String) {
@@ -100,6 +141,7 @@ enum Report {
         switch words[0] {
         case "at": point = CGPoint(x: Double(words[1])!, y: NSScreen.screens[0].frame.maxY - Double(words[2])!)
         case "trace": tracing = true
+        case "row": row(monitoring: words[1] == "on", crowded: words[2] == "narrow", filled: words[3] == "filled")
         case "shake": shakesNext = true
         case "toggle":
             // Offsets in milliseconds, so that the calls come close together whatever the driver does.

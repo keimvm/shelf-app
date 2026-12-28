@@ -101,6 +101,25 @@ final class GlobalDragMonitorTests: DragMonitorFixture {
         #expect(count == 2)
     }
 
+    @Test func onlyExternalDragsTellTheCatsWhereToGrow() {
+        let (monitor, _) = makeMonitor()
+        var positions: [CGPoint?] = []
+        monitor.onDragLocation = { positions.append($0) }
+        press(monitor, changePasteboardAfter: nil)
+        press(monitor, inThisApp: true)
+        #expect(positions.isEmpty)
+
+        monitor.isOverShelf = { _ in true }
+        monitor.handle(.down, at: .zero, time: 0, inThisApp: false)
+        monitor.handle(.dragged, at: .zero, time: 0.1, inThisApp: false)
+        pasteboard.changeCount += 1
+        let a = CGPoint(x: 100, y: 200), b = CGPoint(x: 180, y: 200)
+        monitor.handle(.dragged, at: a, time: 0.2, inThisApp: false)
+        monitor.handle(.dragged, at: b, time: 0.3, inThisApp: false)
+        monitor.handle(.up, at: b, time: 0.4, inThisApp: false)
+        #expect(positions == [a, b, nil])
+    }
+
     @Test func reportsWhereAShakenDragEnds() {
         let (monitor, shakes) = makeMonitor()
         var ends: [CGPoint] = []
