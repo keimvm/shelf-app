@@ -1,18 +1,20 @@
 import AppKit
 
 if let (sample, board) = testBoard() {
+    let product = (try? checkPaste(sample, on: board)) == true
     let probe = Probe { board }
     let result = probe.paste()
     board.releaseGlobally()
-    let ok = switch sample {
+    let observed = switch sample {
     case .text: result == .text(Sample.body) && probe.queries == 4
     case .web: result == .web(Sample.link) && probe.queries == 4
     case .empty: result == nil && probe.queries == 1
     case .separate: result == nil && probe.queries == 4
     default: result == nil && probe.queries == 3
     }
-    report("\(ok ? "PASS" : "FAIL") exchange \(sample.rawValue) \(probe.summary)")
-    exit(ok && probe.outside == 0 ? 0 : 1)
+    let ok = product && observed && probe.outside == 0
+    report("\(ok ? "PASS" : "FAIL") exchange \(sample.rawValue) product=\(product) \(probe.summary)")
+    exit(ok ? 0 : 1)
 }
 
 if CommandLine.arguments.dropFirst() == ["test"] {

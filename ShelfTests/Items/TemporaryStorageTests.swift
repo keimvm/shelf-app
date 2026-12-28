@@ -231,13 +231,16 @@ struct TemporaryStorageTests {
         #expect(TemporaryStorage.uniqueURL(for: "README", in: directory).lastPathComponent == "README 2")
     }
 
-    @Test func longNameStaysWritableWhenNumberGainsADigit() throws {
+    @Test(arguments: [248, 300])
+    func longNameStaysWritableWhenNumberGainsADigit(stemLength: Int) throws {
         let directory = try storage.directory()
-        let name = String(repeating: "a", count: 300) + ".webloc"
+        let name = String(repeating: "a", count: stemLength) + ".webloc"
         var urls: Set<URL> = []
         for _ in 1...12 {
             let url = TemporaryStorage.uniqueURL(for: name, in: directory)
-            #expect(url.lastPathComponent.utf8.count <= 255)
+            // ASCII fills the entire budget. An already valid 255-byte name must survive unchanged.
+            if urls.isEmpty && stemLength == 248 { #expect(url.lastPathComponent == name) }
+            #expect(url.lastPathComponent.utf8.count == 255)
             #expect(url.pathExtension == "webloc")
             #expect(urls.insert(url).inserted)
             try Data("x".utf8).write(to: url, options: .atomic)

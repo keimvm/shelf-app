@@ -171,8 +171,8 @@ struct FileReferenceTests {
         // The bookmark leads to the file that has the place now.
         let moved = directory.appendingPathComponent("moved.txt")
         try FileManager.default.moveItem(at: original, to: moved)
-        Thread.sleep(forTimeInterval: 0.01)
         try Data("OTHER".utf8).write(to: original)
+        try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: original.path)
         let lost = refresh(back)
         #expect(lost.problem == .unverified && lost.record == record)
         try FileManager.default.removeItem(at: original)

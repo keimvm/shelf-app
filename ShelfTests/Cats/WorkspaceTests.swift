@@ -5,14 +5,11 @@ import Testing
 /// What a workspace is called, and what is left of it for the next start of the app (F33, F34).
 @MainActor
 final class WorkspaceTests {
-    private let folder = FileManager.default.temporaryDirectory
-        .appendingPathComponent("ShelfTests-\(UUID().uuidString).noindex", isDirectory: true)
     private let files = TestFiles()
+    private let workspaces = TestFiles()
+    private var folder: URL { workspaces.storage.root }
     private var list: URL { folder.appendingPathComponent("Workspaces.json") }
-
-    isolated deinit {
-        try? FileManager.default.removeItem(at: folder)
-    }
+    private var recovery: URL { folder.appendingPathComponent("Workspaces.noindex/Recovery.json") }
 
     private func original(_ path: String, isFolder: Bool = false) throws -> ShelfItem {
         let url = try files.storage.directory().appendingPathComponent(path)
@@ -145,24 +142,78 @@ final class WorkspaceTests {
         #expect(!exists(cats[0].storage.root) && exists(cats[1].storage.root))
     }
 
-    /// Nothing is lost only because this version of the app cannot read it.
-    @Test(arguments: ["{", #"{"version":2,"entries":[]}"#])
-    func aListThatCannotBeReadIsPutAside(text: String) throws {
+    // MARK: Recovery
+
+    /// Only the directory of the main list is read-only. Workspaces.noindex remains writable.
+    private func withoutListWrites<T>(_ body: () throws -> T) throws -> T {
+        let manager = FileManager.default
+        let permissions = try #require(manager.attributesOfItem(atPath: folder.path)[.posixPermissions])
+        try manager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        defer { try? manager.setAttributes([.posixPermissions: permissions], ofItemAtPath: folder.path) }
+        return try body()
+    }
+
+    @Test(arguments: ["{", #"{"version":2,"entries":[]}"#], [false, true])
+    func aListThatCannotBeReadIsPutAside(text: String, withRecovery: Bool) throws {
         let store = WorkspaceStore(folder: folder)
         let cat = cat("会社案内", in: store)
         let file = try cat.storage.write(Data("本文".utf8), named: "本文.txt")
         cat.shelf.append([.generated(file, .text)])
         try save([cat], in: store)
         try Data(text.utf8).write(to: list)
+        let unread = folder.appendingPathComponent("Workspaces-unread.json")
+        let earlier = folder.appendingPathComponent("Workspaces-unread-recovery.json")
+        if withRecovery {
+            try Data("previous".utf8).write(to: earlier)
+            try Data("pending".utf8).write(to: recovery)
+        }
 
         let (next, contents) = restart()
         #expect(next.hasUnreadList && contents.entries.isEmpty)
-        #expect(!exists(list))
-        #expect(try String(contentsOf: folder.appendingPathComponent("Workspaces-unread.json"), encoding: .utf8) == text)
+        #expect(!exists(list) && !exists(recovery))
+        #expect(try String(contentsOf: unread, encoding: .utf8) == text)
+        if withRecovery {
+            #expect(try String(contentsOf: earlier, encoding: .utf8) == "previous")
+            let copy = folder.appendingPathComponent("Workspaces-unread-recovery 2.json")
+            #expect(try String(contentsOf: copy, encoding: .utf8) == "pending")
+        }
         let other = self.cat("見積", in: next)
         try save([other], in: next)
         #expect(restart().contents.entries.map(\.workspace.name) == ["見積"])
-        #expect(exists(file.url))
+        #expect(try Data(contentsOf: file.url) == Data("本文".utf8))
+    }
+
+    @Test(arguments: ["{", #"{"contents":{"version":2,"entries":[]}}"#])
+    func anUnreadableRecoveryProtectsTheListAndUnlistedFiles(text: String) throws {
+        let store = WorkspaceStore(folder: folder)
+        let known = cat("記録済み", in: store)
+        try save([known], in: store)
+        let saved = try Data(contentsOf: list)
+        let pending = try cat("未保存", in: store).storage.write(Data("未保存".utf8), named: "pending.txt")
+        try Data(text.utf8).write(to: recovery)
+
+        let (next, contents) = restart()
+        #expect(next.hasUnreadList && contents.current == known.id)
+        #expect(contents.entries.map(\.workspace.id) == [known.id])
+        #expect(throws: CocoaError(.fileWriteNoPermission)) { try next.save(.init()) }
+        next.cleanUp(keeping: .init())
+        #expect(try Data(contentsOf: list) == saved)
+        #expect(try Data(contentsOf: recovery) == Data(text.utf8))
+        #expect(try Data(contentsOf: pending.url) == Data("未保存".utf8))
+    }
+
+    @Test func failingToPutTheListAsideBlocksLaterWritesAndCleanup() throws {
+        let store = WorkspaceStore(folder: folder)
+        let pending = try cat("未保存", in: store).storage.write(Data("本文".utf8), named: "pending.txt")
+        try Data("{".utf8).write(to: list)
+        let (next, contents) = try withoutListWrites { restart() }
+        #expect(next.hasUnreadList && contents.entries.isEmpty)
+        // Even after the directory becomes writable we still have no safe inventory.
+        let other = cat("新規", in: next)
+        #expect(throws: CocoaError(.fileWriteNoPermission)) { try save([other], in: next) }
+        next.cleanUp(keeping: .init())
+        #expect(try Data(contentsOf: list) == Data("{".utf8))
+        #expect(try Data(contentsOf: pending.url) == Data("本文".utf8))
     }
 
     @Test func whatCannotBeWrittenIsReported() throws {
@@ -177,18 +228,15 @@ final class WorkspaceTests {
 
     /// The app can quit between replacing the list and removing its recovery copy.
     @Test func anOlderRecoveryNeverReplacesANewerList() throws {
-        let manager = FileManager.default
         let store = WorkspaceStore(folder: folder)
         let cat = cat("会社案内", in: store)
         try save([cat], in: store)
-        let directory = try cat.storage.directory().deletingLastPathComponent()
-        let recovery = directory.appendingPathComponent("Recovery.json")
-        try manager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
-        defer { try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
-        cat.rename("途中")
-        #expect(throws: (any Error).self) { try save([cat], in: store) }
-        let pending = try Data(contentsOf: recovery)
-        try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        _ = try cat.storage.directory()
+        let pending = try withoutListWrites {
+            cat.rename("途中")
+            #expect(throws: (any Error).self) { try save([cat], in: store) }
+            return try Data(contentsOf: recovery)
+        }
         cat.rename("完了")
         try save([cat], in: store)
         #expect(!exists(recovery))
@@ -218,20 +266,17 @@ final class WorkspaceTests {
     }
 
     @Test func aReplacementAtTheRecoveryPathIsNeitherOverwrittenNorRemoved() throws {
-        let manager = FileManager.default
         let store = WorkspaceStore(folder: folder)
         let cat = cat("会社案内", in: store)
         try save([cat], in: store)
-        let directory = try cat.storage.directory().deletingLastPathComponent()
-        let recovery = directory.appendingPathComponent("Recovery.json")
-        try manager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
-        defer { try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
-        cat.rename("見積")
-        #expect(throws: (any Error).self) { try save([cat], in: store) }
-        try manager.removeItem(at: recovery)
-        try Data("OTHER".utf8).write(to: recovery)
-        #expect(throws: (any Error).self) { try save([cat], in: store) }
-        try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        _ = try cat.storage.directory()
+        try withoutListWrites {
+            cat.rename("見積")
+            #expect(throws: (any Error).self) { try save([cat], in: store) }
+            try FileManager.default.removeItem(at: recovery)
+            try Data("OTHER".utf8).write(to: recovery)
+            #expect(throws: (any Error).self) { try save([cat], in: store) }
+        }
         #expect(throws: (any Error).self) { try save([cat], in: store) }
         #expect(try String(contentsOf: recovery, encoding: .utf8) == "OTHER")
     }
@@ -359,8 +404,8 @@ final class WorkspaceTests {
         _ = try FileManager.default.replaceItemAt(urls[1], withItemAt: draft)
         try FileManager.default.removeItem(at: urls[2])
         try FileManager.default.removeItem(at: urls[3])
-        Thread.sleep(forTimeInterval: 0.01)
         try Data("OTHER".utf8).write(to: urls[3])
+        try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: urls[3].path)
 
         let back = Cat(try #require(restart().contents.entries.first), storage: store.storage(for: cat.id))
         defer { back.shelf.releaseAccess() }

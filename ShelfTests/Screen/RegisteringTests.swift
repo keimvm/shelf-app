@@ -99,12 +99,26 @@ final class RegisteringTests: CatsFixture {
 
     @Test(arguments: [false, true])
     func filesOnTheirWayComeFirst(alreadyHasItems: Bool) async throws {
+        func checkHover(_ button: NewcomerView, enabled: Bool) throws {
+            let move = try event(.mouseMoved, in: button)
+            button.mouseExited(with: move)
+            let idle = try pixels(button)
+            button.mouseEntered(with: move)
+            #expect((try pixels(button) != idle) == enabled)
+            #expect(button.label.isPointed == enabled)
+            button.mouseExited(with: move)
+            #expect(!button.label.isPointed)
+        }
+
         controller.unfold(near: point)
         if alreadyHasItems { hand.shelf.append([try original("a.txt")]) }
         let pending = try hand.reader.receive(["late.txt"], into: hand.shelf)
+        try checkHover(row.newcomer, enabled: false)
+        #expect(!row.newcomer.accessibilityPerformPress())
         #expect(!row.newcomer.isEnabled && controller.register() == nil)
         _ = try pending.writeNextFile()
         await pending.deliver(to: hand.reader)
+        try checkHover(row.newcomer, enabled: true)
         #expect(row.newcomer.isEnabled)
         #expect(controller.register()?.shelf.items.count == (alreadyHasItems ? 2 : 1))
     }

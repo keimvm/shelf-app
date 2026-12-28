@@ -443,58 +443,13 @@ enum InputSource {
 
 // MARK: - Apps
 
-/// A test app that writes a JSON object per line and takes commands.
-@MainActor
-final class App {
-    let url: URL
-    let id: String
-    private let log: URL
-
-    init(_ url: URL, name: String) {
-        self.url = url
-        id = Bundle(url: url)?.bundleIdentifier ?? ""
-        log = Driver.record.appendingPathComponent(name + ".jsonl")
-    }
-
-    var running: NSRunningApplication? { NSRunningApplication.runningApplications(withBundleIdentifier: id).first }
+extension App {
     var pid: pid_t? { running?.processIdentifier }
-
-    private lazy var handle = try? FileHandle(forReadingFrom: log)
-    private var rest = Data()
-    private var read: [[String: Any]] = []
-
-    /// Everything the app has written so far.
-    var events: [[String: Any]] {
-        guard let new = try? handle?.readToEnd() else { return read }
-        rest.append(new)
-        while let end = rest.firstIndex(of: UInt8(ascii: "\n")) {
-            if let event = (try? JSONSerialization.jsonObject(with: rest[..<end])) as? [String: Any] { read.append(event) }
-            rest = Data(rest[(end + 1)...])
-        }
-        return read
-    }
-
-    func events(_ name: String, from count: Int = 0) -> [[String: Any]] {
-        events.dropFirst(count).filter { $0["event"] as? String == name }
-    }
-
-    func last(_ name: String, from count: Int = 0) -> [String: Any]? { events(name, from: count).last }
 
     /// The middle of the text field.
     var center: CGPoint {
         let ready = last("ready")
         return CGPoint(x: ready?["x"] as? Double ?? 0, y: ready?["y"] as? Double ?? 0)
-    }
-
-    /// Only the text field comes to the front.
-    func launch(_ arguments: [String] = []) throws {
-        FileManager.default.createFile(atPath: log.path, contents: nil)
-        let open = Process()
-        open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        open.arguments = (self === Driver.product ? ["-g"] : []) + ["-n", "--stdout", log.path, url.path, "--args"] + arguments
-        try open.run()
-        open.waitUntilExit()
-        if open.terminationStatus != 0 { throw CocoaError(.executableLoad) }
     }
 
     @discardableResult

@@ -63,13 +63,34 @@ struct ZIPArchiveTests {
         #expect(try Data(contentsOf: original) == Data("x".utf8))
     }
 
-    @Test func rejectsASelectionOneByteOverTheCombinedLimit() throws {
+    @Test(arguments: [65_534, 65_535])
+    func entryCountIsCheckedBeforeReadingFiles(count: Int) throws {
+        let missing = FileReference(url: files.storage.root.appendingPathComponent("missing"))
+        let entries = Array(repeating: ShelfItem.file(missing), count: count)
+        #expect {
+            _ = try ZIPArchive.make(entries)
+        } throws: { error in
+            guard let failure = error as? ZIPArchive.Failure else { return false }
+            // At the limit it reaches the missing first file. The next count is reserved for ZIP64.
+            if count == 65_534 { return failure.index == 0 && failure.reason.contains(ItemProblem.missing.advice) }
+            return failure.index == 65_534 && failure.reason.contains("65,534")
+        }
+    }
+
+    @Test func theCombinedSizeLimitIncludesTheLastByte() throws {
         let first = try files.makeFile("1.txt")
         let large = try files.makeFile("2.bin")
         let handle = try FileHandle(forWritingTo: large)
-        try handle.truncate(atOffset: 64 * 1024 * 1024)
-        try handle.close()
-        let items: [ShelfItem] = [.file(FileReference(url: first)), .file(FileReference(url: large))]
+        defer { try? handle.close() }
+        let limit = 64 * 1024 * 1024
+        try handle.truncate(atOffset: UInt64(limit - 1))
+        func selection() -> [ShelfItem] { [.file(FileReference(url: first)), .file(FileReference(url: large))] }
+        let archive = try ZIPArchive.make(selection())
+        #expect(archive.names == ["1.txt", "2.bin"])
+        #expect(archive.data.count > limit)
+
+        try handle.truncate(atOffset: UInt64(limit))
+        let items = selection()
         #expect {
             _ = try ZIPArchive.make(items)
         } throws: { error in
@@ -115,21 +136,5 @@ struct ZIPArchiveTests {
         let task = Task { try ZIPArchive.make(items) }
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
-    }
-}
-
-extension TemporaryStorage {
-    func checkZIP(at archive: URL, contents expected: [String: Data]) throws {
-        let output = try makeFolder()
-        let ditto = Process()
-        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        ditto.arguments = ["-xk", archive.path, output.path]
-        try ditto.run()
-        ditto.waitUntilExit()
-        try #require(ditto.terminationStatus == 0)
-        #expect(try Set(FileManager.default.contentsOfDirectory(atPath: output.path)) == Set(expected.keys))
-        for (name, bytes) in expected {
-            #expect(try Data(contentsOf: output.appendingPathComponent(name)) == bytes)
-        }
     }
 }

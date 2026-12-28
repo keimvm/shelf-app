@@ -139,7 +139,11 @@ private enum DirectDrag {
             }
             let range = size * UInt64(part) / UInt64(parts)..<size * UInt64(part + 1) / UInt64(parts)
             try input.seek(toOffset: range.lowerBound)
-            try output.write(contentsOf: input.read(upToCount: range.count) ?? Data())
+            let bytes = try input.read(upToCount: range.count) ?? Data()
+            try output.write(contentsOf: bytes)
+            if part == 1, pause > 0, !bytes.isEmpty {
+                FileHandle.standardError.write(Data("copying\n".utf8))
+            }
         }
         try output.close()
     }

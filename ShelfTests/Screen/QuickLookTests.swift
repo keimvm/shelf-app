@@ -65,7 +65,7 @@ final class QuickLookTests: ShelfControllerFixture {
         let preview = try #require(panel.contentView as? QLPreviewView)
         #expect(panel.isVisible && !panel.canBecomeKey && !panel.canBecomeMain)
         #expect(panel.styleMask.contains(.nonactivatingPanel) && panel.becomesKeyOnlyIfNeeded)
-        #expect(panel.level == .floating)
+        #expect(panel.level == .floating && !panel.hidesOnDeactivate)
         #expect(preview.previewItem?.previewItemURL == original.url)
         // The title bar with the button is part of the height that was planned.
         let place = ShelfQuickLookPanel.placement(

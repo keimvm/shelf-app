@@ -128,6 +128,13 @@ return app""")
 
 def check():
     """Only type check. No app launches or access to the user's input, clipboard or data."""
+    for folder in (HERE, ROOT / "scripts"):
+        for source in [*folder.glob("*"), *folder.glob("*/*")]:
+            if source.suffix == ".py":
+                compile(source.read_bytes(), str(source), "exec")
+            elif source.suffix == ".sh":
+                subprocess.run(["/bin/sh", "-n", source], check=True)
+
     build = ROOT / "build/DerivedData.noindex/Build"
     symbols = build / "Intermediates.noindex/Shelf.build/Debug/Shelf.build/DerivedSources/GeneratedAssetSymbols.swift"
     swift = ["xcrun", "swiftc", "-swift-version", "6", "-target", os.uname().machine + "-apple-macos26.0",
@@ -144,6 +151,16 @@ def check():
     check_group("--shelf", HERE / "markdown/Panel.swift")
     for source in ("direct-drag/DirectDrag.swift", "direct-drag/Drop.swift", "originals/Probe.swift"):
         check_group("--comparison", HERE / source)
+
+    # The programs driving the probes are separate executables. Building the product never checks them.
+    for sources in (["originals/Opener.swift"], ["originals/Peer.swift"],
+                    ["InputDriver.swift", "keyboard/Driver.swift", "keyboard/Safety.swift"], ["keyboard/Field.swift"],
+                    ["InputDriver.swift", "shelf-window/Driver.swift"], ["shelf-window/Peer.swift"], ["clipboard/Driver.swift"],
+                    ["displays/Driver.swift"], ["-import-objc-header", "displays/VirtualDisplay.h",
+                                               "displays/Commands.swift", "displays/Stage.swift"]):
+        subprocess.run([*swift, "-parse-as-library", *sources], cwd=HERE, check=True)
+    for source in ("Board.swift", "Attachments.swift"):
+        subprocess.run(["xcrun", "swiftc", "-typecheck", HERE / "integration" / source], check=True)
 
     if not symbols.is_file():
         raise SystemExit("先に scripts/test.sh でテスト用のアプリをビルドしてください。")

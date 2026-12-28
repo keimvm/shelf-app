@@ -12,7 +12,7 @@ final class TestDrag: NSObject, NSDraggingInfo {
     }
     let draggingLocation: NSPoint
     let draggingDestinationWindow: NSWindow? = nil
-    let draggingSourceOperationMask: NSDragOperation = .copy
+    var draggingSourceOperationMask: NSDragOperation = .copy
     var draggedImageLocation: NSPoint { draggingLocation }
     let draggedImage: NSImage? = nil
     var draggingSource: Any?

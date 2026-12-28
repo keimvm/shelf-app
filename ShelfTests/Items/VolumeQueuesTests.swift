@@ -20,36 +20,46 @@ struct VolumeQueuesTests {
     @Test func aVolumeThatDoesNotAnswerHoldsUpOnlyItsOwnWork() async throws {
         let answer = DispatchSemaphore(value: 0)
         defer { answer.signal() }
-        await confirmation { arrived in
-            await withCheckedContinuation { continuation in
-                let start = ContinuousClock.now
-                let result = run(on: "/Volumes/A", for: .milliseconds(20), late: {
-                    #expect($0 == 1)
-                    #expect(!volumes.hasPendingAnswer("/Volumes/A"))
-                    arrived()
-                    continuation.resume()
-                }) {
-                    answer.wait()
-                    return 1
-                }
-                #expect(result == nil)
-                #expect(ContinuousClock.now - start < .seconds(1))
-                #expect(volumes.hasPendingAnswer("/Volumes/A"))
-                #expect(run(on: "/Volumes/B") { 2 } == 2)
-                #expect(!volumes.hasPendingAnswer("/Volumes/B"))
-                answer.signal()
-            }
+        var received: [Int] = []
+        let start = ContinuousClock.now
+        let result = run(on: "/Volumes/A", for: .milliseconds(20), late: {
+            #expect(!volumes.hasPendingAnswer("/Volumes/A"))
+            received.append($0)
+        }) {
+            answer.wait()
+            return 1
         }
+        #expect(result == nil)
+        #expect(ContinuousClock.now - start < .seconds(1))
+        #expect(volumes.hasPendingAnswer("/Volumes/A"))
+        #expect(run(on: "/Volumes/B") { 2 } == 2)
+        #expect(!volumes.hasPendingAnswer("/Volumes/B") && received.isEmpty)
+        answer.signal()
+        try await waitUntil { !volumes.hasPendingAnswers }
+        #expect(received == [1])
         #expect(run(on: "/Volumes/A") { 3 } == 3)
     }
 
-    @Test func aSlowVolumeGetsMoreWorkButOneThatStaysSilentDoesNot() {
+    @Test func theWarningDeadlineRunsFromTheStartOfTheWork() async throws {
+        var warnings: [String] = []
+        volumes.onUnresponsive = { warnings.append($0) }
         let answer = DispatchSemaphore(value: 0)
-        #expect(run(on: "/Volumes/A", for: .milliseconds(1)) { answer.wait(); return 1 } == nil)
+        defer { answer.signal() }
+        let work = try #require(volumes.start(on: "/Volumes/A") { answer.wait(); return 1 })
+        time.advance(by: 0.75)
+        let result = volumes.finish(work, by: .now()) { #expect($0 == 1) }
+        #expect(result == nil)
+        time.advance(by: 0.125)
+        #expect(warnings.isEmpty)
         #expect(volumes.start(on: "/Volumes/A") { 2 } != nil)
-        time.advance(by: 1)
+        time.advance(by: 0.125)
+        #expect(warnings == ["/Volumes/A"])
         #expect(volumes.start(on: "/Volumes/A") { 3 } == nil)
         answer.signal()
+        try await waitUntil { !volumes.hasPendingAnswers }
+        time.advance(by: 1)
+        #expect(warnings == ["/Volumes/A"])
+        #expect(run(on: "/Volumes/A") { 4 } == 4)
     }
 
     @Test func theVolumeComesFromTheMountTable() {

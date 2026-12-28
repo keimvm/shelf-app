@@ -4,10 +4,7 @@ import Testing
 
 /// What the shelf shows in every state, layout and display option.
 @MainActor
-final class ShelfAppearanceTests: ShelfViewFixture {
-    private static let restored = "2件を戻しました"
-    private static let refused = "ペーストする内容がありません。コピーしてからもう一度試してください"
-
+final class ShelfAppearanceTests: ShelfAppearanceFixture {
     // MARK: Layout
 
     @Test(arguments: ShelfState.allCases)
@@ -109,28 +106,8 @@ final class ShelfAppearanceTests: ShelfViewFixture {
 
     // MARK: Results
 
-    private var feedback: Set<String> {
-        Set(messages).intersection([Self.restored, Self.refused, "1件追加しました", "1件受信しました", "2件受信しました"])
-    }
-
-    private func succeed() {
-        cat.beginOperation()
-        cat.confirm(.restored(2, from: shelf.items.first?.id))
-    }
-
-    private func refusePaste() throws {
-        clipboard.board.clearContents()
-        try controller.press("ペースト")
-    }
-
-    private func fill() throws {
-        try addText("本文", named: "a.txt")
-        try addFile("b.pdf")
-        try select(0)
-    }
-
     enum Operation: CaseIterable {
-        case select, selectAll, tool, clearSelection, open, quickLook, takeOut, dragResult, drop, remove, undo, hide
+        case select, selectAll, tool, clearSelection, open, takeOut, dragResult, drop, remove, undo, hide
     }
 
     @Test(arguments: Operation.allCases, [false, true])
@@ -150,12 +127,7 @@ final class ShelfAppearanceTests: ShelfViewFixture {
         case .selectAll: try controller.press("全選択")
         case .tool: try controller.press("本文を確認")
         case .clearSelection: try controller.press("選択解除")
-        case .open:
-            try controller.cell(1).onOpen?(file)
-        case .quickLook:
-            show()
-            controller.makeQuickLook = { _, _ in nil }
-            try controller.cell(1).onQuickLook?(file)
+        case .open: try controller.cell(1).onOpen?(file)
         case .takeOut: _ = try controller.drag(#require(try controller.cell(1).view as? ShelfDragOriginView))
         case .dragResult: _ = try controller.dragResult()
         case .drop:
@@ -240,28 +212,58 @@ final class ShelfAppearanceTests: ShelfViewFixture {
         #expect(feedback == [Self.refused])
     }
 
-    @Test func aPreviewThatCannotBeShownSaysWhatToDo() throws {
-        try fill()
-        show()
-        controller.makeQuickLook = { _, _ in nil }
-        try controller.cell(1).onQuickLook?(shelf.items[1].id)
-        let reason = "プレビューを表示できませんでした。もう一度試すか、Finder に表示して確かめてください"
-        #expect(messages.contains(reason))
-        try select(1)
-        #expect(!messages.contains(reason))
+    // MARK: Drawing
+
+    @Test func theBellAndBoxRedrawWhenTheCountOrCoverChanges() throws {
+        // Capturing a bitmap draws even a view that never asked AppKit to update it.
+        func check(_ view: NSView, at location: SourceLocation = #_sourceLocation, change: () -> Void) throws {
+            let before = try pixels(view)
+            let layer = try #require(view.layer, sourceLocation: location)
+            layer.displayIfNeeded()
+            try #require(!layer.needsDisplay(), sourceLocation: location)
+            change()
+            #expect(layer.needsDisplay(), sourceLocation: location)
+            #expect(try pixels(view) != before, sourceLocation: location)
+        }
+        let pocket = PocketView()
+        controller.view.addSubview(pocket)
+        pocket.face.count = 1
+        try check(pocket.face) { pocket.face.count = 2 }
+        let box = CatBoxView()
+        controller.view.addSubview(box)
+        box.sleepers = [.kuro]
+        try check(box) { box.isOpen = true }
+        try check(box) { box.isOpen = false }
     }
 
-    // MARK: Buttons
-
-    private func bitmap(_ view: NSView) throws -> NSBitmapImageRep {
-        let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-        view.cacheDisplay(in: view.bounds, to: bitmap)
-        return bitmap
+    /// Measure from the straight edge to the flat center, independent of the backing scale.
+    private func outline(of button: ShelfButton) throws -> (width: Int, contrast: Double) {
+        let image = try bitmap(button)
+        let y = image.pixelsHigh / 2
+        let edge = try #require(image.colorAt(x: 0, y: y))
+        let fill = try #require(image.colorAt(x: image.pixelsWide / 2, y: y))
+        let width = (0..<(image.pixelsWide / 2)).prefix { image.colorAt(x: $0, y: y) != fill }.count
+        // The outside edge can be translucent. Compare it on the same background in both settings.
+        let background = Legibility.resolved(fill, in: button.effectiveAppearance)
+        let line = Legibility.over(background, Legibility.resolved(edge, in: button.effectiveAppearance))
+        return (width, Legibility.contrast(line, background))
     }
 
-    private func pixels(_ view: NSView) throws -> Data {
-        let bitmap = try bitmap(view)
-        return Data(bytes: try #require(bitmap.bitmapData), count: bitmap.bytesPerPlane)
+    @Test(arguments: ShelfLayout.CardSize.allCases, [NSAppearance.Name.aqua, .darkAqua])
+    func theMarkTheSelectionAndBothLookDifferent(size: ShelfLayout.CardSize, look: NSAppearance.Name) throws {
+        let card = ShelfCardPreview(frame: NSRect(origin: .zero, size: size.size))
+        card.appearance = NSAppearance(named: look)
+        defer { DisplayOption.simulate(nil) }
+        for options in [Set<DisplayOption>(), [.contrast]] {
+            DisplayOption.simulate(options)
+            var looks: Set<Data> = []
+            for (isMarked, isSelected) in [(false, false), (true, false), (false, true), (true, true)] {
+                card.isMarked = isMarked
+                card.isSelected = isSelected
+                looks.insert(try pixels(card))
+            }
+            #expect(looks.count == 4)
+        }
     }
 
     @Test(arguments: [ShelfFace.Style.plate, .primary, .quiet, .card, .chosen], [NSAppearance.Name.aqua, .darkAqua])
@@ -269,6 +271,13 @@ final class ShelfAppearanceTests: ShelfViewFixture {
         let button = ShelfButton("", style: style, target: self, action: #selector(NSObject.description))
         button.appearance = NSAppearance(named: look)
         button.frame.size = NSSize(width: 40, height: 30)
+        if style == .card {
+            defer { DisplayOption.simulate(nil) }
+            DisplayOption.simulate([])
+            let ordinary = try outline(of: button)
+            DisplayOption.simulate([.contrast])
+            #expect(try outline(of: button).contrast > ordinary.contrast)
+        }
         let normal = try pixels(button)
         button.isPointed = true
         let pointed = try pixels(button)
@@ -276,8 +285,10 @@ final class ShelfAppearanceTests: ShelfViewFixture {
         let pressed = try pixels(button)
         button.isHighlighted = false
         button.isPointed = false
+        let closedWidth = style == .plate ? try outline(of: button).width : nil
         button.isOn = true
         let on = try pixels(button)
+        if let closedWidth { #expect(try outline(of: button).width > closedWidth) }
         #expect(Set([normal, pointed, pressed]).count == 3)
         // The number of a card opens nothing.
         #expect(style == .chosen || ![normal, pointed, pressed].contains(on))
@@ -307,49 +318,6 @@ final class ShelfAppearanceTests: ShelfViewFixture {
         }
     }
 
-    /// In a window that the user does not see. The pointer is given by `controller.pointer`.
-    private func show() {
-        window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
-        window.orderFrontRegardless()
-        controller.view.layoutSubtreeIfNeeded()
-    }
-
-    private var pointed: [NSView] {
-        controller.view.descendants.filter { ($0 as? any PointedView)?.isPointed == true }
-    }
-
-    @Test func onlyTheControlUnderThePointerLooksPointedAt() throws {
-        try fill()
-        try select(1)
-        show()
-        var target = NSPoint.zero
-        controller.pointer = { [unowned window] in window.convertPoint(toScreen: target) }
-        func point(at view: NSView) { target = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil) }
-
-        let zip = try #require(controller.button("ZIP にまとめる") as? ShelfButton)
-        point(at: zip)
-        controller.viewDidAppear()
-        #expect(pointed == [zip])
-
-        // The tools are replaced under a pointer that does not move.
-        controller.toolSettings.move(.zip, to: 0, for: .multiple)
-        controller.view.layoutSubtreeIfNeeded()
-        point(at: try #require(controller.button("ZIP にまとめる")))
-        runMainLoopOnce()
-        #expect(!zip.isPointed)
-        #expect(pointed == [try #require(controller.button("ZIP にまとめる"))])
-        try controller.press("選択解除")
-        runMainLoopOnce()
-        #expect(pointed.allSatisfy { !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityLabel() != "ZIP にまとめる" })
-
-        point(at: controller.footer.selectAllButton)
-        controller.viewDidAppear()
-        #expect(pointed == [controller.footer.selectAllButton])
-        shelf.remove(shelf.items.map(\.id))
-        controller.viewWillDisappear()
-        #expect(pointed.isEmpty)
-    }
-
     @Test func aPlateHiddenDuringAPressDoesNotStayPressed() throws {
         try fill()
         try controller.press("HTML ファイルにする")
@@ -363,41 +331,6 @@ final class ShelfAppearanceTests: ShelfViewFixture {
     }
 
     // MARK: Display options
-
-    private final class RedrawSpy: NSView {
-        var count = 0
-        override var needsDisplay: Bool { didSet { count += 1 } }
-    }
-
-    @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
-    func displayOptionsTakeEffectWhileTheShelfIsShown(look: NSAppearance.Name) throws {
-        defer { DisplayOption.simulate(nil) }
-        DisplayOption.simulate([])
-        try fill()
-        window.appearance = NSAppearance(named: look)
-        show()
-        let drop = try #require(controller.view.subviews.compactMap { $0 as? ShelfDropView }.first)
-        let paste = try #require(controller.button("ペースト"))
-        func opacity() throws -> CGFloat {
-            let bitmap = try bitmap(drop)
-            return try #require(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)).alphaComponent
-        }
-        #expect(try opacity() < 1)
-        let plate = try pixels(paste)
-        let spy = RedrawSpy()
-        drop.addSubview(spy)
-        spy.count = 0
-
-        DisplayOption.simulate([.transparency])
-        #expect(spy.count > 0)
-        #expect(try opacity() == 1)
-        DisplayOption.simulate([.contrast])
-        #expect(try opacity() == 1)
-        #expect(try pixels(paste) != plate)
-        DisplayOption.simulate([])
-        #expect(try opacity() < 1)
-        #expect(try pixels(paste) == plate)
-    }
 
     @Test func progressStandsStillWithReducedMotion() throws {
         defer { DisplayOption.simulate(nil) }

@@ -216,6 +216,27 @@ final class ZIPSelectionTests: ShelfViewFixture {
         #expect(controller.selectedIDs == [shelf.items[0].id, shelf.items[3].id])
     }
 
+    @Test func anUnexpectedArchiveFailureLeavesTheSameSelectionReadyToRetry() async throws {
+        try select(1, 0)
+        let ids = controller.selectedIDs
+        let makeArchive = cat.workbench.makeArchive
+        cat.workbench.makeArchive = { _ in throw CocoaError(.fileReadUnknown) }
+        await (try start()).value
+        let reason = "ZIP を作成できませんでした"
+        #expect(messages.contains(reason))
+        #expect(controller.resultOrigin(named: "Okineko.zip") == nil)
+        #expect(controller.selectedIDs == ids)
+
+        cat.workbench.makeArchive = makeArchive
+        await (try start()).value
+        #expect(!messages.contains(reason))
+        let drag = try controller.dragResult(named: "Okineko.zip")
+        drag.end(.copy)
+        let copy = try files.storage.makeFolder().appendingPathComponent("Okineko.zip")
+        try drag.provider.write(to: copy)
+        try files.storage.checkZIP(at: copy, contents: ["地図.pdf": Data("map".utf8), "湖.png": Data("photo".utf8)])
+    }
+
     @Test func aZIPThatCouldNotBeWrittenCanBeDraggedAgain() async throws {
         try select(1, 0)
         let ids = controller.selectedIDs

@@ -133,7 +133,7 @@ enum Driver {
         }
         do {
             try product.launch(["-newShelfHotKey", hotKey(kVK_F18), "-keyboardHotKey", hotKey(kVK_F17), "-SUEnableAutomaticChecks", "NO",
-                                "-shakeEnabled", "NO", "-cardSize", "tiny", "-hidesWhenEmpty", "YES"])
+                                "-shakeEnabled", "NO", "-cardSize", "tiny", "-hidesWhenEmpty", "YES"], inBackground: true)
         } catch { return false }
         guard await until("検証用の Okineko の起動", seconds: 20, { product.last("ready") != nil }) else { return false }
         expect(product.last("ready")?["hotKeys"] as? [Bool] == [true, true], "2 つのショートカット（⌃⌥⌘F18、⌃⌥⌘F17）を登録できる")
@@ -229,19 +229,6 @@ enum Driver {
 
     /// Beside the text field. The shelf shows up on the right.
     static let outside = CGPoint(x: 520, y: 300)
-
-    static func pause(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
-
-    @discardableResult
-    static func until(_ what: String, seconds: Double = 5, _ condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(seconds)
-        while ContinuousClock.now < deadline {
-            if condition() { return true }
-            await pause(0.005)
-        }
-        expect(false, "\(what) を待ったが現れない")
-        return false
-    }
 
     // MARK: Steps
 

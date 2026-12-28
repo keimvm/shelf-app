@@ -6,8 +6,12 @@ import json
 import os
 import plistlib
 import subprocess
+import sys
 import tempfile
 import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from probe import paused_probe
 
 os.chdir(Path(__file__).resolve().parents[2])
 root = Path.cwd()
@@ -41,32 +45,18 @@ def application(version):
 
 @contextmanager
 def running(app, *command, crash=False):
-    with subprocess.Popen([app, *command], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
-        try:
-            line = process.stdout.readline()
-            if not line:
-                raise SystemExit(f"{command} が終了コード {process.wait()} で終わりました")
-            yield json.loads(line)
-            if crash:
-                process.kill()
-            else:
-                process.stdin.write("\n")
-                process.stdin.close()
-                if process.wait(timeout=10):
-                    failures.append(f"{command}: 終了コード {process.returncode}")
-        finally:
-            if process.poll() is None:
-                process.kill()
+    # Registering the two large groups can wait for settle() three times, up to 22 seconds each.
+    with paused_probe(app, *command, crash=crash, timeout=120 if command[0] == "crowd" else 60) as (_, line):
+        yield json.loads(line)
 
 
 @contextmanager
 def handing(board, *files):
     """Offers the files for as long as Finder would run."""
-    with subprocess.Popen([binary, "hand", board, *files], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as finder:
-        if finder.stdout.readline() != "ready\n":
+    with paused_probe(binary, "hand", board, *files) as (_, line):
+        if line != "ready\n":
             raise SystemExit("原本を渡せませんでした")
         yield
-        finder.stdin.close()
 
 
 def check(step, actual, expected):

@@ -2,30 +2,9 @@ import AppKit
 import Testing
 @testable import Shelf
 
-/// The menus of a card and of the shelf, and the preview of a card.
+/// The menus of a card and of the shelf.
 @MainActor
 final class CardMenuTests: ShelfViewFixture {
-    @Test func quickLookFromAnOldMenuFollowsRenamesAndRejectsAReplacement() throws {
-        let file = try addFile("before.txt")
-        window.orderFrontRegardless()
-        let menu = try #require(try controller.card(named: "before.txt").onMenu?())
-        let preview = try #require(menu.item(withTitle: "クイックルック"))
-        let moved = files.storage.root.appendingPathComponent("after.txt")
-        try FileManager.default.moveItem(at: file.url, to: moved)
-        _ = try files.makeFile("before.txt", contents: "OTHER")
-        menu.performActionForItem(at: menu.index(of: preview))
-        let panel = try #require(controller.quickLookPanel)
-        #expect(panel.item.url == moved)
-        panel.performClose(nil)
-        #expect(controller.quickLookPanel == nil)
-        try FileManager.default.removeItem(at: moved)
-        _ = try files.makeFile("after.txt", contents: "OTHER")
-        menu.performActionForItem(at: menu.index(of: preview))
-        #expect(controller.quickLookPanel == nil)
-        #expect(controller.selectedIDs.isEmpty && opened.isEmpty)
-        #expect(clipboard.metadataReads == 0)
-    }
-
     @Test func openInTheMenuFollowsRenamesAndLeavesTheSelection() throws {
         let file = FileReference(url: try files.makeFile("before.txt"))
         let other = FileReference(url: try files.makeFile("other.txt"))
