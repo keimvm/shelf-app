@@ -136,6 +136,9 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         search.setAccessibilityLabel("ツールを検索")
         search.delegate = self
         search.widthAnchor.constraint(equalToConstant: 218).isActive = true
+        shelf.previewFolders.onChange = { [weak self] in
+            if self?.page == .shelf { self?.render() }
+        }
         navigate(to: .general)
     }
 

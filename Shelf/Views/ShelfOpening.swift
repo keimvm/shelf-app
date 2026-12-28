@@ -46,6 +46,14 @@ extension ShelfViewController {
             }
             panel.delegate = self
             panel.onOpen = { [weak self] in self?.openOriginal($0) }
+            panel.onOpenLink = { [weak self] url, web in
+                self?.openLink(url) { [weak self, weak web] success in
+                    guard let self, let web, let panel = quickLookPanel, panel.contentView === web else { return }
+                    guard success else { return web.linkFailed() }
+                    panel.close()
+                    (view.window as? ShelfPanel)?.releaseKeyboard()
+                }
+            }
             quickLookPanel = panel
         }
         takeKeyboard()

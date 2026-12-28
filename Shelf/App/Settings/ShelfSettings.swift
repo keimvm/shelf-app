@@ -24,6 +24,34 @@ extension SettingsWindow {
             option("カードのサイズ", icon: "rectangle.expand.vertical", control: sizes),
         ])
         note("開いたシェルフが画面に収まらないときは、表示枚数を減らします。2枚でも収まらない場合は、カードも一時的に小さくなります。")
+
+        section("クイックルック")
+        let folders = shelf.previewFolders.folders
+        guard !folders.isEmpty else {
+            note("HTML や SVG の表示用に許可したフォルダはありません。")
+            return
+        }
+        let list = NSPopUpButton()
+        list.setAccessibilityLabel("許可したフォルダ")
+        list.autoenablesItems = false
+        list.cell?.lineBreakMode = .byTruncatingMiddle
+        list.widthAnchor.constraint(equalToConstant: 332).isActive = true
+        for folder in folders {
+            let item = NSMenuItem(title: folder.path.singleLineFilename, action: nil, keyEquivalent: "")
+            item.representedObject = folder
+            list.menu?.addItem(item)
+        }
+        list.selectItem(at: 0)
+        let revoke = SettingsButton("許可を取り消す", content: settingsLabel("許可を取り消す", color: .linkColor),
+                                    padding: 6) { [weak self] in
+            guard let self, let selected = list.selectedItem?.representedObject as? PreviewFolder else { return }
+            shelf.previewFolders.forget(selected)
+            if let panel = shelf.viewController?.quickLookPanel, selected.contains(panel.item.url) {
+                panel.reloadWebPreview()
+            }
+        }
+        group([NSStackView.row([list, NSView(), revoke])])
+        note("選んだフォルダ内の HTML や SVG を表示するときに、画像、スタイルシート、フォントを読み取れます。")
     }
 
     private func applySize(_ layout: ShelfLayout) {

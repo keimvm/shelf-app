@@ -27,7 +27,17 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             DispatchQueue.main.async { finish(isOpen) }
         }
     }
-    var makeQuickLook: (ShelfItem, NSWindow) -> ShelfQuickLookPanel? = { ShelfQuickLookPanel(item: $0, near: $1) }
+    /// Use the browser for the scheme, even if a particular site also has an installed app.
+    var openLink: OpeningOriginals.Open = { url, finish in
+        let workspace = NSWorkspace.shared
+        guard let scheme = url.scheme, let base = URL(string: scheme + ":"),
+              let browser = workspace.urlForApplication(toOpen: base) else { return finish(false) }
+        workspace.open([url], withApplicationAt: browser, configuration: .init()) { app, _ in
+            let isOpen = app != nil
+            DispatchQueue.main.async { finish(isOpen) }
+        }
+    }
+    var makeQuickLook: (ShelfItem, NSWindow) -> ShelfQuickLookPanel?
     /// Shows the menu of a card for the keys.
     var popUpMenu: (NSMenu, NSView) -> Void = { menu, card in
         menu.popUp(positioning: nil, at: NSPoint(x: card.bounds.midX, y: card.bounds.midY), in: card)
@@ -162,7 +172,9 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     }
 
     init(cat: Cat, transfers: ResultTransfers = ResultTransfers(), opening: OpeningOriginals? = nil,
-         clipboard: @escaping () -> any ShelfClipboard, dragSession: ShelfDragSession = ShelfDragSession()) {
+         clipboard: @escaping () -> any ShelfClipboard, dragSession: ShelfDragSession = ShelfDragSession(),
+         previewFolders: PreviewFolders = PreviewFolders()) {
+        makeQuickLook = { ShelfQuickLookPanel(item: $0, near: $1, folders: previewFolders) }
         self.cat = cat
         self.transfers = transfers
         self.opening = opening ?? OpeningOriginals { [cat] }

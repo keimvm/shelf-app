@@ -34,6 +34,7 @@ final class Preferences {
     }
 
     private let defaults: UserDefaults
+    @MainActor lazy var previewFolders = PreviewFolders(defaults: defaults)
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults

@@ -82,6 +82,12 @@ enum Trial {
         let preview = ShelfQuickLookPanel(item: controller.current.shelf.items.last!, near: controller.viewController!.view.window!)
         try await Task.sleep(for: .seconds(1))
         preview?.close()
+        let page = folder.appendingPathComponent(word("page") + ".html")
+        let html = #"<a href="https://example.invalid/\#(word("link"))">\#(word("body"))</a><img src="\#(word("picture")).png">"#
+        try Data(html.utf8).write(to: page)
+        let web = ShelfQuickLookPanel(item: .file(FileReference(url: page)), near: controller.viewController!.view.window!)
+        try await Task.sleep(for: .seconds(2))
+        web?.close()
 
         await step("原本がなくなる")
         try files.removeItem(at: originals[0])
