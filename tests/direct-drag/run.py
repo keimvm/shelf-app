@@ -3,7 +3,6 @@
 from pathlib import Path
 import argparse
 import os
-import plistlib
 import signal
 import subprocess
 import sys
@@ -12,10 +11,10 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from probe import read_report
+from programs import application, build
 
 os.chdir(Path(__file__).resolve().parents[2])
 root = Path.cwd()
-source = root / "tests/direct-drag"
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--revision", help="比較するために、このコミットの製品コードで動かす")
@@ -24,35 +23,8 @@ options = parser.parse_args()
 Path("build/direct-drag").mkdir(parents=True, exist_ok=True)
 trial = tempfile.TemporaryDirectory(prefix="run.", dir=root / "build/direct-drag")
 work = Path(trial.name)
-product = root
-if options.revision:
-    product = work / "product"
-    product.mkdir()
-    archive = subprocess.run(["git", "archive", options.revision, "Shelf"], check=True, stdout=subprocess.PIPE)
-    subprocess.run(["tar", "-x", "-C", product], input=archive.stdout, check=True)
-
-(work / "bin").mkdir()
-binary = work / "bin/DirectDrag"
-build = subprocess.run(["sh", root / "scripts/build-check.sh", binary, source / "run.py", "--comparison", product / "Shelf",
-                        "-O", "-target", os.uname().machine + "-apple-macos26.0", "--", source / "DirectDrag.swift"],
-                       cwd=work)
-if build.returncode:
-    raise SystemExit("ビルドできませんでした")
-
-
-def application(role):
-    """The sender and the receivers must not share a sandbox container."""
-    app = work / (role + ".app")
-    executable = app / "Contents/MacOS/DirectDrag"
-    executable.parent.mkdir(parents=True)
-    info = plistlib.loads((source / "Info.plist").read_bytes())
-    info["CFBundleIdentifier"] = f"dev.keimvm.DirectDrag.{role}.{uuid.uuid4().hex}"
-    (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
-    executable.write_bytes(binary.read_bytes())
-    executable.chmod(0o755)
-    subprocess.run(["codesign", "--sign", "-", "--entitlements", "tests/Local.entitlements", app], check=True)
-    return executable
-
+binary = build("DirectDrag", work, options.revision)
+signing = "--entitlements", "tests/Local.entitlements"
 
 # A missing sender line must not silently remove a scenario from the test.
 names = ("within30", "after45", "kept", "after150", "slow", "reopening", "sequence", "package",
@@ -60,9 +32,10 @@ names = ("within30", "after45", "kept", "after150", "slow", "reopening", "sequen
 
 
 run = "DirectDrag." + uuid.uuid4().hex
-receiver = application("Receiver")
+receiver = application(work, binary, "Receiver", *signing)
 receivers, expected, results = {}, {}, {}
-sender = subprocess.Popen([application("Sender"), "send", run], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+sender = subprocess.Popen([application(work, binary, "Sender", *signing), "send", run],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 try:
     report = read_report(sender.stdout, b"ready\n")
     for line in report.splitlines():

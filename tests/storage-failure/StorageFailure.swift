@@ -175,7 +175,7 @@ private enum StorageFailure {
         runMainLoop()
         expect(outcomes == [.full, .exists, .full, .exists, nil], "The shelf was told \(outcomes)")
         expect(try Data(contentsOf: copy) == result.data, "The retried result differs")
-        expect(transfers.counts == (0, 1) || transfers.counts == (0, 0), "Transfers left \(transfers.counts)")
+        expect(transfers.countsForTermination == (0, 0), "Transfers left \(transfers.countsForTermination)")
         print("ok result")
 
         try fill()

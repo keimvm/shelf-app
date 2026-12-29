@@ -57,9 +57,10 @@ def run(work, name, command, variant, code):
     trace = work / "calls"
     trace.touch()
     env = {"HOME": str(work), "PATH": f"{work}/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-           "trace": str(trace), "probe_exit": str(code), "expected_xcode": XCODE}
+           "trace": str(trace), "probe_exit": str(code), "expected_xcode": XCODE, "xcode_version": "27.3"}
     if name in ("version", "results", "build") and variant:
         env["DEVELOPER_DIR"] = env["expected_xcode"] = "/Other Xcode.app/Contents/Developer"
+        env["xcode_version"] = "26.4"
     if name == "promise" and variant:
         # /usr/bin/python3 launched via Command Line Tools exports this to children.
         env["SDKROOT"] = CLT_SDK
@@ -67,17 +68,17 @@ def run(work, name, command, variant, code):
                             stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
     if result.returncode != code:
         return f"exit {result.returncode} (expected {code}) {result.stderr.strip()[:190]}"
-    return grade(work, name, code, env["expected_xcode"], trace.read_text().splitlines(), result)
+    return grade(work, name, code, env, trace.read_text().splitlines(), result)
 
 
-def grade(work, name, code, xcode, calls, result):
+def grade(work, name, code, env, calls, result):
     out = result.stdout
     if name == "version":
-        if "Xcode 27.3" not in out:
+        if f"Xcode {env['xcode_version']}" not in out:
             return "missing Xcode version"
     elif name == "results":
         for tool in ("xcresulttool", "xccov"):
-            if f"{xcode}/usr/bin/{tool}" not in out:
+            if f"{env['expected_xcode']}/usr/bin/{tool}" not in out:
                 return f"missing {tool}"
     elif name == "build":
         if len(calls) != 1 or "-configuration Release" not in calls[0] or not out.strip().endswith("/Release/Okineko.app"):

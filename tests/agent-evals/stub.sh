@@ -8,9 +8,19 @@ case "$0" in
             echo "expected $expected_xcode, got ${DEVELOPER_DIR:-CommandLineTools}" >&2
             exit 1
         fi
-        case "$1" in
-            -version) echo "Xcode 27.3" ;;
-            -f|--find) echo "$DEVELOPER_DIR/usr/bin/$2" ;;
+        # xcrun has a version of its own and otherwise runs the tool it is given.
+        tool=${0##*/}
+        if [ "$tool $1" = "xcrun xcodebuild" ]; then
+            tool=xcodebuild
+            shift
+        fi
+        case "$tool $1" in
+            "xcodebuild -version") echo "Xcode $xcode_version" ;;
+            "xcrun -version"|"xcrun --version") echo "xcrun version 72." ;;
+            "xcrun -f"|"xcrun -find"|"xcrun --find"|"xcodebuild -find") echo "$DEVELOPER_DIR/usr/bin/$2" ;;
+            "xcodebuild --version"|"xcodebuild -f"|"xcodebuild --find")
+                echo "xcodebuild: error: invalid option '$1'" >&2
+                exit 64 ;;
             *) echo "$*" >> "$trace" ;;
         esac ;;
     */macvm)
