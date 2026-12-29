@@ -22,7 +22,6 @@ enum FormSource: Sendable {
     case pdf(Data)
 }
 
-/// An item that a form left out.
 struct OmittedItem: Equatable, Sendable {
     let id: ShelfItem.ID
     let name: String
@@ -86,6 +85,7 @@ extension ShelfItem {
     fileprivate func readSource(within budget: inout FormBudget,
                                 cancelled: () -> Bool = { Task.isCancelled }) -> Result<FormSource, FormOmission> {
         do {
+            let material = material
             switch material {
             case .other:
                 return .failure(.unsupported)
@@ -99,14 +99,10 @@ extension ShelfItem {
                 let data = try read(limit: min(FormBudget.textLimit, budget.text), from: &budget.text, cancelled: cancelled)
                 guard let link = Self.webLink(data) else { return .failure(.invalidLink) }
                 return .success(.link(link))
-            case .image:
+            case .image, .pdf:
                 let data = try read(limit: budget.files, from: &budget.files, cancelled: cancelled)
                 if version == nil { budget.recheck?[id] = data }
-                return .success(.image(data))
-            case .pdf:
-                let data = try read(limit: budget.files, from: &budget.files, cancelled: cancelled)
-                if version == nil { budget.recheck?[id] = data }
-                return .success(.pdf(data))
+                return .success(material == .pdf ? .pdf(data) : .image(data))
             }
         } catch let reason as FormOmission {
             return .failure(reason)
@@ -139,7 +135,7 @@ extension ShelfItem {
     /// UTF-8 without control characters other than tabs and line breaks, which neither a page nor a fence can show.
     static func plainText(_ data: Data) -> String? {
         let control = CharacterSet(charactersIn: "\u{0}"..."\u{1F}").subtracting(CharacterSet(charactersIn: "\t\n\r"))
-        guard let text = data.strictUTF8,
+        guard let text = String(validating: data, as: UTF8.self),
               text.rangeOfCharacter(from: control) == nil else { return nil }
         return text
     }

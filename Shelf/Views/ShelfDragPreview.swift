@@ -1,6 +1,5 @@
 import AppKit
 
-/// The image under a drag.
 struct ShelfDragPreview {
     enum Scope {
         case single, selection, all

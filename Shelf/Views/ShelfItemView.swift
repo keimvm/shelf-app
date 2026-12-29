@@ -240,7 +240,6 @@ final class ShelfItemView: NSCollectionViewItem {
         status.font = .systemFont(ofSize: 11, weight: .medium)
         status.textColor = .shelfAlert
         status.alignment = .center
-        status.isHidden = true
 
         removeButton.toolTip = "シェルフから外す"
         removeButton.setAccessibilityLabel("シェルフから外す")

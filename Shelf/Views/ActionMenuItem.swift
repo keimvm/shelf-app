@@ -1,6 +1,5 @@
 import AppKit
 
-/// A menu item that runs a closure.
 final class ActionMenuItem: NSMenuItem {
     private let handler: () -> Void
     /// Asked again each time the menu opens.

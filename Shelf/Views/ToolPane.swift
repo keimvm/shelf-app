@@ -76,13 +76,10 @@ final class ToolPane: BackedStack {
         onAction?(action)
     }
 
-    private func bind<Button: NSButton>(_ button: Button, to action: Action) -> Button {
+    private func button(_ title: String, style: ShelfFace.Style = .plate, _ action: Action) -> ShelfButton {
+        let button = ShelfButton(title, style: style, target: self, action: #selector(press(_:)))
         buttonActions[button] = action
         return button
-    }
-
-    private func button(_ title: String, style: ShelfFace.Style = .plate, _ action: Action) -> ShelfButton {
-        bind(ShelfButton(title, style: style, target: self, action: #selector(press(_:))), to: action)
     }
 
     func show(_ selection: ShelfSelection?, hasCards: Bool, layout: ShelfLayout, showsScriptedPDFButton: Bool = false) {
@@ -166,7 +163,8 @@ final class ToolPane: BackedStack {
                 let tile = ShelfButton(tool: form, detail: offer.detail, target: self, action: #selector(press(_:)))
                 tile.isEnabled = offer.isUsable
                 if count > 0 && !offer.isUsable { tile.alphaValue = 0.68 }
-                return bind(tile, to: .tool(form))
+                buttonActions[tile] = .tool(form)
+                return tile
             }
             if layout.toolWidth >= 556 {
                 let row = NSStackView.row(tiles, spacing: 8)
@@ -203,11 +201,9 @@ final class ToolPane: BackedStack {
             case .zip: "\(count)件を ZIP にまとめています…"
             case .text: "\(count)件の文字を読み取っています…"
             }
-            if form == .text {
-                content.addRow(preview(of: "", layout: layout))
-            }
             let row = NSStackView.row([NSView(), button("キャンセル", .cancel)], spacing: 8)
             if form == .text {
+                content.addRow(preview(of: "", layout: layout))
                 let copy = button("コピー", style: .primary, .copyPreview)
                 copy.isEnabled = false
                 row.addArrangedSubview(copy)

@@ -64,11 +64,11 @@ final class CatDropTests: CatsFixture {
         let x = try #require(controller.spots[.cat(cats[2].id)]).x + 34
         let place = CGPoint(x: x, y: try #require(pocket.window).frame.minY + (design == .round ? 49 : 60))
         let location = try #require(last.window).convertPoint(fromScreen: place)
-        #expect(row.cat(at: place) == cats[2].id)
+        #expect(row.view(at: place) === last.face)
         controller.motion.reducesMotion = { false }
         defer { controller.motion.reducesMotion = { true } }
         controller.followDrag(at: place)
-        #expect(row.cat(at: place) == cats[2].id && last.frame.contains(location))
+        #expect(row.view(at: place) === last.face && last.frame.contains(location))
         #expect(!last.frame.intersects(controller.small(of: cats[1]).frame))
         controller.resetDrag()
         controller.motion.reducesMotion = { true }

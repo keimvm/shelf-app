@@ -2,7 +2,6 @@ import AppKit
 import Testing
 @testable import Shelf
 
-/// Showing and hiding the shelf.
 @MainActor
 final class ShelfVisibilityTests: ShelfControllerFixture {
     @Test func toggleShowsAndHides() {

@@ -38,7 +38,7 @@ struct WebPreviewFile: Sendable {
             // A charset in the response overrides the document, and legacy bytes can be valid UTF-8 too.
             // ISO-2022-JP uses only ASCII bytes. Let WebKit see the declaration in that case.
             let text = mimeType.hasPrefix("text/") || mimeType.hasSuffix("+xml")
-            encoding = text && data.contains { $0 >= 128 } && data.strictUTF8 != nil
+            encoding = text && data.contains { $0 >= 128 } && String(validating: data, as: UTF8.self) != nil
                 && !Self.declaresEncoding(data, mimeType) ? "utf-8" : nil
         }
 

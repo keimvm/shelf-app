@@ -187,12 +187,6 @@ final class CatRowView: NSView {
         return residents.lazy.compactMap(\.small).first { NSMouseInRect(local, $0.frame, isFlipped) }
     }
 
-    /// The cat at `point` on the screen.
-    func cat(at point: CGPoint) -> UUID? {
-        guard let hit = view(at: point) else { return nil }
-        return residents.first { $0.small.map(hit.isDescendant) == true || $0.tag.map(hit.isDescendant) == true }?.id
-    }
-
     func view(at point: CGPoint) -> NSView? {
         guard let window, let superview else { return nil }
         return hitTest(superview.convert(window.convertPoint(fromScreen: point), from: nil))
