@@ -143,10 +143,17 @@ final class SettingsWindowTests: AppFixture {
         #expect(panel.level == .floating)
     }
 
-    /// The window cannot be scrolled or made larger.
+    /// The window has a fixed size. Each choice in a scrolling list must fit when brought into view.
     @Test func everyPageFitsAndEveryControlHasAName() throws {
         #expect(settings.window?.title == "Okineko 設定")
         let root = try #require(settings.window?.contentView)
+        func fits(_ view: NSView) -> Bool {
+            if view.enclosingScrollView != nil {
+                view.scrollToVisible(view.bounds)
+                guard view.visibleRect.contains(view.bounds) else { return false }
+            }
+            return root.bounds.contains(view.convert(view.bounds, to: root))
+        }
         func check(_ place: String) throws {
             root.layoutSubtreeIfNeeded()
             let controls = root.descendants(of: NSControl.self).filter { control in
@@ -158,7 +165,7 @@ final class SettingsWindowTests: AppFixture {
             for (index, control) in controls.enumerated() {
                 let name = control.accessibilityLabel() ?? (control as? NSButton)?.title ?? ""
                 #expect(!name.isEmpty, "\(place) \(type(of: control)) \(frames[index])")
-                #expect(root.bounds.contains(frames[index]), "\(place) \(name)")
+                #expect(fits(control), "\(place) \(name)")
                 for other in frames.dropFirst(index + 1) {
                     #expect(!frames[index].insetBy(dx: 0.5, dy: 0.5).intersects(other), "\(place) \(name)")
                 }
@@ -168,7 +175,7 @@ final class SettingsWindowTests: AppFixture {
                     let needed = field.sizeThatFits(NSSize(width: field.frame.width, height: .greatestFiniteMagnitude))
                     #expect(field.frame.height + 0.5 >= needed.height, "\(place) \(field.stringValue)")
                 }
-                #expect(root.bounds.contains(field.convert(field.bounds, to: root)), "\(place) \(field.stringValue)")
+                #expect(fits(field), "\(place) \(field.stringValue)")
             }
         }
         for page in SettingsWindow.Page.allCases {
@@ -195,13 +202,21 @@ final class SettingsWindowTests: AppFixture {
         }
     }
 
-    @Test func theShelfAndMenuBarDesignsChangeIndependentlyAndKeepTheSelection() throws {
+    @Test func oneSeriesChangesBothCatsAndKeepsTheSelection() throws {
         try press("ねこ")
         let root = try #require(settings.window?.contentView)
-        for title in ["シェルフの猫", "メニューバーアイコン"] {
-            #expect(root.button("\(title)、きりり")?.state == .on)
-            #expect(root.button("\(title)、もっちり")?.state == .off)
+        func checkSelection(_ selected: CatDesign) {
+            let choices = settings.content.descendants(of: SettingsButton.self)
+            #expect(choices.count == CatDesign.allCases.count)
+            #expect(choices.allSatisfy { $0.cell?.accessibilityRole() == .radioButton })
+            for design in CatDesign.allCases {
+                #expect(root.button(design.title)?.state == (design == selected ? .on : .off))
+            }
+            #expect(root.button("標準に戻す")?.isEnabled == (selected != .classic))
+            #expect(controller.catDesign == selected)
+            #expect(Preferences(defaults: defaults).catDesign == selected)
         }
+        checkSelection(.classic)
         let button = try #require(session.menu.statusItem.button)
         let asleep = try #require(button.image?.tiffRepresentation)
         let item = ShelfItem.file(FileReference(url: try files.makeFile("資料.txt")))
@@ -211,47 +226,31 @@ final class SettingsWindowTests: AppFixture {
         content.pickOnly(item.id)
         let awake = try #require(button.image?.tiffRepresentation)
         let original = try pixels(pocket.face)
-        #expect(root.button("標準に戻す")?.isEnabled == false)
 
-        try press("シェルフの猫、もっちり")
-        let roundFace = try pixels(pocket.face)
-        #expect(roundFace != original && button.image?.tiffRepresentation == awake)
-        #expect(Preferences(defaults: defaults).catDesign == .round)
-        try press("メニューバーアイコン、もっちり")
+        try press("もっちりシリーズ")
+        checkSelection(.round)
+        #expect(try pixels(pocket.face) != original)
         let round = try #require(button.image)
         #expect(round.isTemplate && round.tiffRepresentation != awake)
         #expect(button.title == "1" && button.accessibilityLabel() == "Okineko（1 項目）")
-        #expect(try pixels(pocket.face) == roundFace)
         #expect(controller.isOpen && content.selectedIDs == [item.id] && shelf.items == [item])
 
         try press("シェルフ")
         try press("ねこ")
-        #expect(root.button("シェルフの猫、もっちり")?.state == .on)
-        #expect(root.button("メニューバーアイコン、もっちり")?.state == .on)
-        try press("シェルフの猫、きりり")
+        checkSelection(.round)
+        try press("きりりシリーズ")
+        checkSelection(.classic)
         #expect(try pixels(pocket.face) == original)
-        #expect(Preferences(defaults: defaults).menuBarCatDesign == .round)
+        #expect(button.image?.tiffRepresentation == awake)
+
+        try press("もっちりシリーズ")
         controller.hand.clear()
         let sleeping = try #require(button.image)
         #expect(sleeping.isTemplate && sleeping.tiffRepresentation != asleep && sleeping.tiffRepresentation != round.tiffRepresentation)
         #expect(button.title.isEmpty)
-        try press("シェルフの猫、もっちり")
         try press("標準に戻す")
+        checkSelection(.classic)
         #expect(button.image?.tiffRepresentation == asleep)
-        #expect(Preferences(defaults: defaults).catDesign == .classic && preferences.menuBarCatDesign == .classic)
-    }
-
-    @Test func anUnknownCatDesignFallsBackOnlyForThatSetting() throws {
-        preferences.menuBarCatDesign = .round
-        defaults.set("unknown", forKey: "catDesign")
-        try press("ねこ")
-        #expect(settings.window?.contentView?.button("シェルフの猫、きりり")?.state == .on)
-        #expect(settings.window?.contentView?.button("メニューバーアイコン、もっちり")?.state == .on)
-        try press("シェルフの猫、もっちり")
-        defaults.set(42, forKey: "menuBarCatDesign")
-        try press("ねこ")
-        #expect(settings.window?.contentView?.button("シェルフの猫、もっちり")?.state == .on)
-        #expect(settings.window?.contentView?.button("メニューバーアイコン、きりり")?.state == .on)
     }
 
     @Test func outputOptionsCanBeChangedAndReset() throws {

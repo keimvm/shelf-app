@@ -24,15 +24,10 @@ final class Preferences {
         set { defaults.set(newValue.rawValue, forKey: Key.catDesign) }
     }
 
-    var menuBarCatDesign: CatDesign {
-        get { defaults.string(forKey: Key.menuBarCatDesign).flatMap(CatDesign.init(rawValue:)) ?? .classic }
-        set { defaults.set(newValue.rawValue, forKey: Key.menuBarCatDesign) }
-    }
-
     private enum Key {
         static let appearance = "appearance"
         static let catDesign = "catDesign"
-        static let menuBarCatDesign = "menuBarCatDesign"
+        static let retiredMenuBarCatDesign = "menuBarCatDesign"
         static let shakeEnabled = "shakeEnabled"
         static let shakeSensitivity = "shakeSensitivity"
         static let shelfColumns = "shelfColumns"
@@ -56,6 +51,12 @@ final class Preferences {
             Key.shelfHotKey: Self.dictionary(for: .shelfDefault),
         ])
         defaults.removeObject(forKey: Key.retiredFinderSelection)
+        // Keep the shelf's choice when the two used to differ, or the menu bar's if it was the only choice.
+        if defaults.string(forKey: Key.catDesign).flatMap(CatDesign.init(rawValue:)) == nil,
+           let design = defaults.string(forKey: Key.retiredMenuBarCatDesign).flatMap(CatDesign.init(rawValue:)) {
+            catDesign = design
+        }
+        defaults.removeObject(forKey: Key.retiredMenuBarCatDesign)
     }
 
     var isShakeEnabled: Bool {
