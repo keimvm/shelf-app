@@ -2,13 +2,12 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-# Respect an explicit choice (including CI's) without changing the system selection.
-if [ -z "${DEVELOPER_DIR:-}" ] && [ "$(xcode-select -p)" = /Library/Developer/CommandLineTools ] &&
-    [ -x /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild ]; then
-    export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+if [ "$#" = 1 ] && [ "$1" = promises ]; then
+    exec scripts/with-xcode.sh .agents/skills/promise-lifetime/scripts/check.sh
 fi
-
-if [ "$#" = 1 ] && [ "$1" = promises ]; then exec .agents/skills/promise-lifetime/scripts/check.sh; fi
+if [ "${1-}" = --plan ]; then
+    exec /usr/bin/python3 -B scripts/test_runner.py "$@"
+fi
 
 # DiagnosticLog accepts no text made at run time (N11).
 if grep -rnE '\b(Logger|OSLog|NSLog|os_log|print|debugPrint|dump)[[:space:]]*\(' Shelf --include='*.swift' | grep -v '^Shelf/Items/DiagnosticLog\.swift:' >&2; then
@@ -16,4 +15,4 @@ if grep -rnE '\b(Logger|OSLog|NSLog|os_log|print|debugPrint|dump)[[:space:]]*\('
     exit 1
 fi
 
-exec /usr/bin/python3 -B scripts/test_runner.py "$@"
+exec scripts/with-xcode.sh /usr/bin/python3 -B scripts/test_runner.py "$@"

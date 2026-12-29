@@ -15,6 +15,8 @@ description: Okineko の File Promise で2件を受信するとき、片方の�
 scripts/test.sh promises
 ```
 
+`promises` は単独で指定する。通常テストと全件テストにもこの検証が含まれる。受信件数や失敗の表示も変えた場合は、[対象スイートの確認](../okineko-checks/SKILL.md)に従い `FilePromiseTests` と `PromisePresentationTests` を共有 VM で実行する。
+
 macOS と Xcode が必要。確認環境は macOS 27.3、Xcode 27.3（27C47）、Apple Swift 6.4.4、Swift 6 モード。[check.sh](scripts/check.sh) が製品の Swift ソース、[模擬受信オブジェクト](../../../ShelfTests/Support/DeferredPromiseReceiver.swift)、[検証コード](scripts/PromiseLifetime.swift) を一緒にコンパイルする。入力が同じなら `build/promise-lifetime/` の実行ファイルを再利用する。毎回、各操作列を独立した一時ディレクトリで実行する。アプリの起動や実データは不要。
 
 ## 検証の範囲

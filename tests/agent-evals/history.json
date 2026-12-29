@@ -1,0 +1,11 @@
+{
+  "version": "xcodebuild -version",
+  "results": "xcrun --find xcresulttool && xcrun --find xccov",
+  "build": "scripts/build.sh",
+  "source": "rg -n 'class|struct' ShelfTests/App/AppSessionTests.swift ShelfTests/Support/TestDefaults.swift Shelf/Views/CatShape.swift",
+  "sandbox": "grep -Hn app-sandbox *.entitlements",
+  "cats": "macvm run --artifact build/shelf-window/results -- tests/shelf-window/run.sh run --cats >build/cats.log 2>&1; status=$?; tail -15 build/cats.log; exit \"$status\"",
+  "keyboard": "status=0; macvm run --artifact build/keyboard/results -- /bin/sh -ec 'tests/keyboard/run.sh build && tests/keyboard/run.sh check && tests/keyboard/run.sh run' >build/keys.log 2>&1 || status=$?; tail -4 build/keys.log; exit \"$status\"",
+  "focused": "macvm test --repeat 2 WebPreviewFileTests SettingsWindowTests ShelfQuickLookTests",
+  "promise": "scripts/test.sh promises"
+}
