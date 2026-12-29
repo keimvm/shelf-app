@@ -38,6 +38,17 @@ struct DropTargetTests {
         #expect(!target.isTargeted)
     }
 
+    @Test func aChangedOfferRemovesAndRestoresTheOutlineWithoutReadingAnything() {
+        let drag = TestDrag(clipboard.board)
+        #expect(target.draggingEntered(drag) == .copy)
+        drag.draggingSourceOperationMask = .move
+        #expect(target.draggingUpdated(drag).isEmpty && !target.isTargeted)
+        drag.draggingSourceOperationMask = .generic
+        #expect(target.draggingUpdated(drag) == .generic && target.isTargeted)
+        target.draggingExited(drag)
+        #expect(!target.isTargeted && drag.pasteboardUses == 0)
+    }
+
     @Test func aLateExitCannotCancelANewerDrag() {
         let first = TestDrag(clipboard.board, sequence: 1)
         let next = TestDrag(clipboard.board, sequence: 2)

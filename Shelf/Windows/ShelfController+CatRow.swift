@@ -176,10 +176,10 @@ extension ShelfController {
         if company != .none, let row = rowPanel?.row {
             let small = row.dropTarget(at: point)
             // The pointer can be on the shadow just below the chin, outside the clickable picture.
-            if small?.isTargeted == true { return small }
+            if small?.isTrackingDrag == true { return small }
             if let hit = row.view(at: point) {
                 if hit is NameTag { return nil }
-                if viewController?.pocket.isTargeted != true { return small }
+                if viewController?.pocket.isTrackingDrag != true { return small }
             }
         }
         return contains(point) ? viewController?.pocket : nil
@@ -272,6 +272,10 @@ extension ShelfController {
     /// Follow the pointer across the gaps, where AppKit has no drop target to notify.
     func followDrag(at point: CGPoint?, fromSource: Bool = false) {
         followsDrag = point != nil
+        if point == nil {
+            externalDrag = nil
+            rowPanel?.row.hintPaper(at: nil)
+        }
         // Our own source reports the end of the session. The monitor sees only mouse-up.
         guard point == nil, !fromSource, let view = rowPanel?.row, view.isMagnifying else {
             return magnifyCats(at: point)
@@ -304,21 +308,52 @@ extension ShelfController {
             }
         }
         rowPanel.row.magnify(weights, beside: pocketPanel.pocket, animated: point == nil)
+        if let externalDrag, externalDrag.hover == nil { rowPanel.row.hintPaper(at: point) }
     }
 
     /// With shaking off, AppKit reports no position in the transparent space between cats.
     /// A slow crossing can take much longer than the interval between two updates.
     private func waitForNextCat() {
         guard rowPanel?.row.isMagnifying == true else { return }
-        endMagnification = clock.after(0.2) { [weak self] in
+        endMagnification = clock.after(1.0 / 15) { [weak self] in
             guard let self else { return }
-            guard pressedMouseButtons() & 1 != 0, let frame = pocketPanel?.frame else { return magnifyCats(at: nil) }
-            let point = pointer()
-            guard point.y > frame.minY, point.y < frame.maxY, row.isBetweenCats(at: point.x - frame.midX) else {
+            guard pressedMouseButtons() & 1 != 0 else {
+                // As with a monitored mouse-up, leave room for a late entry on the paper.
+                if rowPanel?.row.hasPaperHint == true { return followDrag(at: nil) }
                 return magnifyCats(at: nil)
             }
+            guard let frame = pocketPanel?.frame else { return magnifyCats(at: nil) }
+            let point = pointer()
+            guard point.y > frame.minY, point.y < frame.maxY else { return magnifyCats(at: nil) }
             magnifyCats(at: point)
+            guard row.isBetweenCats(at: point.x - frame.midX) || rowPanel?.row.hasPaperHint == true else {
+                return magnifyCats(at: nil)
+            }
             waitForNextCat()
+        }
+    }
+
+    /// The last target can still be told about an older drag after a new one has entered.
+    private func trackExternalDrag(_ sequence: Int, _ phase: DropTargetView.ExternalDragPhase) {
+        switch phase {
+        case .entered:
+            externalDrag = (sequence, DragHover(clock: clock, pressed: pressedMouseButtons))
+            rowPanel?.row.hintPaper(at: nil)
+        case .exited(let target, let previous):
+            guard externalDrag?.sequence == sequence else { return }
+            // Esc can send an exit without moving, or while still over the same paper.
+            // Checking the window alone also counts the transparent edge of a cheek (§80).
+            let point = pointer()
+            let stationary = previous.map { abs($0.x - point.x) < 1 && abs($0.y - point.y) < 1 } ?? false
+            if stationary || rowPanel?.row.paperTarget(at: point) === target {
+                return trackExternalDrag(sequence, .ended)
+            }
+            externalDrag?.hover = nil
+            if followsDrag { rowPanel?.row.hintPaper(at: point) }
+        case .ended:
+            guard externalDrag?.sequence == sequence else { return }
+            externalDrag = nil
+            rowPanel?.row.hintPaper(at: nil)
         }
     }
 
@@ -330,6 +365,7 @@ extension ShelfController {
     /// What can be dropped on a cat: things from other apps, and items of the other cats (F37). Both sizes and the open
     /// shelf take them alike. A small cat needs no shelf for that.
     private func accept(on target: DropTargetView, for cat: Cat) {
+        target.onExternalDrag = { [weak self] sequence, phase in self?.trackExternalDrag(sequence, phase) }
         if let pocket = target as? PocketView {
             pocket.reducesMotion = { [weak self] in self?.motion.reducesMotion() ?? true }
             target.onDragLocation = { [weak self, weak pocket] point in

@@ -169,6 +169,19 @@ final class ShakenShelfTests: AppFixture {
     }
 
     @Test(arguments: [true, false])
+    func aWithdrawnOfferStillEndsTheShakenDrag(exits: Bool) {
+        beginDrag()
+        let drag = drag(over: overShelf)
+        #expect(pocket.draggingEntered(drag) == .copy)
+        drag.draggingSourceOperationMask = .link
+        #expect(pocket.draggingUpdated(drag).isEmpty && !pocket.isTargeted)
+        release(at: overShelf)
+        if exits { pocket.draggingExited(drag) }
+        pocket.draggingEnded(drag)
+        #expect(!controller.isVisible && drag.pasteboardUses == 0)
+    }
+
+    @Test(arguments: [true, false])
     func goesAwayWhenTheDragWasCancelledOverIt(exits: Bool) {
         beginDrag()
         let drag = drag(over: overShelf)

@@ -40,7 +40,10 @@ enum Report {
             line("key", ["characters": $0.characters ?? ""])
             return $0
         }
-        // The app is never active, and would get the commands only then.
+        _ = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { line("active") }
+        }
+        // Also receive commands when the source is active.
         DistributedNotificationCenter.default().addObserver(
             Commands.shared, selector: #selector(Commands.take), name: .init(Bundle.main.bundleIdentifier! + ".command"),
             object: nil, suspensionBehavior: .deliverImmediately)
@@ -60,6 +63,12 @@ enum Report {
             "children": Double(panel.childWindows?.count ?? 0),
             "handScale": view.magnification,
         ]
+        if controller.cats.count > 1 {
+            for (index, cat) in controller.cats.enumerated() {
+                let picture = cat === controller.current ? view : controller.views[cat.id]?.small
+                state["target\(index)"] = picture?.face.isTargeted == true ? 1 : 0
+            }
+        }
         if !panel.isVisible { state = ["visible": 0, "ignoresMouse": state["ignoresMouse"]!, "children": state["children"]!] }
         guard state != last else { return }
         last = state
@@ -98,6 +107,7 @@ enum Report {
         if controller.cats.count > 1, controller.isVisible, let panel = controller.pocketPanel {
             let cats = controller.cats
             let views = cats.compactMap { $0 === controller.current ? panel.pocket : controller.views[$0.id]?.small }
+            state["accessory"] = NSApp.activationPolicy() == .accessory
             state["x"] = cats.compactMap { controller.spots[.cat($0.id)]?.x }
             state["bottom"] = NSScreen.screens[0].frame.maxY - panel.frame.minY
             state["targets"] = views.map { $0.face.isTargeted }

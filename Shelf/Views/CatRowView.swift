@@ -33,6 +33,14 @@ final class CatRowView: NSView {
     private var dropScale: CGFloat? { didSet { if dropScale != oldValue { needsDisplay = true } } }
     var hasDropTarget: Bool { residents.contains { $0.small?.isTargeted == true } }
     var isMagnifying: Bool { dropScale != nil }
+    /// Only a drawing hint. AppKit still decides where to deliver the drag.
+    private weak var paperHint: PocketView? {
+        didSet {
+            guard oldValue !== paperHint else { return }
+            if let oldValue { oldValue.face.isTargeted = oldValue.isTargeted }
+            paperHint?.face.isTargeted = true
+        }
+    }
 
     init() {
         super.init(frame: .zero)
@@ -58,6 +66,7 @@ final class CatRowView: NSView {
 
     /// Puts everything where `row` says. Whatever is not in it goes.
     func arrange(_ row: CatRow, _ residents: [Resident]) {
+        paperHint = nil
         self.row = row
         self.residents = residents
         origin = (Self.margin - row.left).rounded()
@@ -96,6 +105,7 @@ final class CatRowView: NSView {
 
     /// Nil ends the drag over the row. An empty dictionary keeps the ordinary sizes over the cat in use.
     func magnify(_ emphasis: [UUID: CGFloat]?, beside pocket: PocketView, animated: Bool) {
+        if emphasis == nil { paperHint = nil }
         guard emphasis != nil || dropScale != nil else { return }
         // The open shelf leaves less room for papers above the heads.
         let maximum: CGFloat = pocket.isOpen ? 1.18 : PocketView.maximumMagnification
@@ -111,6 +121,21 @@ final class CatRowView: NSView {
             cat.magnify(by: 1 + (maximum - 1) * weight, animated: animated)
         }
     }
+
+    /// A single movement can land on the enlarged part of a paper. Check both the registered
+    /// destination and the window under the pointer, so a gap or the open shelf cannot light a cat.
+    func paperTarget(at point: CGPoint) -> PocketView? {
+        guard isMagnifying, !hasDropTarget, let window,
+              let cat = dropTarget(at: point), cat.magnification > 1, view(at: point) === cat.papers,
+              NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == window.windowNumber else { return nil }
+        return cat
+    }
+
+    func hintPaper(at point: CGPoint?) {
+        paperHint = point.flatMap(paperTarget)
+    }
+
+    var hasPaperHint: Bool { paperHint != nil }
 
     /// At speed a drag can reach the forehead or a paper before the taller picture is on screen. AppKit passes
     /// it through transparent pixels. Back just the extra height during the drag, leaving the gaps clear.

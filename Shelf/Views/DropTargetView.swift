@@ -16,17 +16,18 @@ class DropTargetView: NSView {
     var onOpen: (() -> Void)?
 
     /// A drop is over the view.
-    var isTargeted = false
+    var isTargeted = false {
+        didSet { if oldValue && !isTargeted { onDragLocation?(nil) } }
+    }
     /// Where an accepted drag is on the screen, even when the monitor for shakes is off.
     var onDragLocation: ((CGPoint?) -> Void)?
-    private var target: Int? {
-        didSet {
-            if (target != nil) != isTargeted {
-                isTargeted = target != nil
-                if !isTargeted { onDragLocation?(nil) }
-            }
-        }
-    }
+    /// An external drag can cross a gap without entering its next destination until mouse-up.
+    enum ExternalDragPhase { case entered, exited(DropTargetView, from: CGPoint?), ended }
+    var onExternalDrag: ((Int, ExternalDragPhase) -> Void)?
+    /// Keep tracking cancellation even while a modifier makes the drop unavailable.
+    private var target: Int?
+    var isTrackingDrag: Bool { target != nil }
+    private var lastLocation: CGPoint?
 
     typealias UndoCancellation = () -> Void
     private var onCancel: (() -> UndoCancellation?)?
@@ -40,7 +41,10 @@ class DropTargetView: NSView {
     }
 
     func resetDrag() {
+        if let target { onExternalDrag?(target, .ended) }
         target = nil
+        lastLocation = nil
+        isTargeted = false
         onCancel = nil
         cancelled = nil
     }
@@ -70,31 +74,39 @@ class DropTargetView: NSView {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        let operation = operation(for: sender)
-        guard !operation.isEmpty else {
-            resetDrag()
-            return []
-        }
         if let target, target != sender.draggingSequenceNumber { onCancel = nil }
         target = sender.draggingSequenceNumber
         cancelled = nil
-        onDragLocation?(window?.convertPoint(toScreen: sender.draggingLocation))
-        return operation
+        return updateOffer(sender, entering: true)
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard target == sender.draggingSequenceNumber else { return [] }
+        return updateOffer(sender, entering: false)
+    }
+
+    private func updateOffer(_ sender: NSDraggingInfo, entering: Bool) -> NSDragOperation {
         let operation = operation(for: sender)
-        if target == sender.draggingSequenceNumber {
-            onDragLocation?(operation.isEmpty ? nil : window?.convertPoint(toScreen: sender.draggingLocation))
+        let accepted = !operation.isEmpty
+        if entering || accepted != isTargeted {
+            if sender.draggingSource == nil { onExternalDrag?(sender.draggingSequenceNumber, accepted ? .entered : .ended) }
+            isTargeted = accepted
         }
+        lastLocation = accepted ? window?.convertPoint(toScreen: sender.draggingLocation) : nil
+        if accepted { onDragLocation?(lastLocation) }
         return operation
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
+        let accepted = isTargeted && target == sender?.draggingSequenceNumber
+        let previous = lastLocation
         noteEnd(of: sender)
+        guard accepted, let sender, sender.draggingSource == nil else { return }
+        onExternalDrag?(sender.draggingSequenceNumber, operation(for: sender).isEmpty ? .ended : .exited(self, from: previous))
     }
 
     override func draggingEnded(_ sender: NSDraggingInfo) {
+        onExternalDrag?(sender.draggingSequenceNumber, .ended)
         noteEnd(of: sender)
     }
 
@@ -103,6 +115,8 @@ class DropTargetView: NSView {
         guard let drag else { return resetDrag() }
         guard target == drag.draggingSequenceNumber else { return }
         self.target = nil
+        lastLocation = nil
+        isTargeted = false
         guard bounds.contains(convert(drag.draggingLocation, from: nil)) else { return onCancel = nil }
         cancel(target)
     }
