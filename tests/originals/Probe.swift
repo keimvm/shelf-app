@@ -137,7 +137,7 @@ enum Probe {
             let point = drop.window!.convertPoint(toScreen: drop.convert(NSPoint(x: drop.bounds.midX, y: drop.bounds.midY), to: nil))
             reply["point"] = [point.x, NSScreen.screens[0].frame.height - point.y]
         case "undo":
-            controller.current.undoRemoval()
+            controller.undoRemoval()
         case "contents":
             reply["contents"] = shelf.items.map { (try? String(contentsOf: $0.url, encoding: .utf8)) ?? "" }
         case "state":
@@ -156,7 +156,11 @@ enum Probe {
                                         "folder": item.url.deletingLastPathComponent().lastPathComponent]
             guard let cell = cell("\(index)") else { return known }
             let labels = descendants(cell.view).compactMap { $0 as? NSTextField }.filter { !$0.isHidden }.map(\.stringValue)
-            return known.merging(["labels": labels, "thumbnail": cell.paper.picture != nil,
+            let hasThumbnail = switch cell.paper.cover {
+            case .image, .video, .pdf: true
+            default: false
+            }
+            return known.merging(["labels": labels, "thumbnail": hasThumbnail,
                                   "spoken": cell.view.accessibilityLabel() ?? "", "help": cell.view.accessibilityHelp() ?? ""]) { $1 }
         }
         reply["pane"] = descendants(viewController.view).filter { !$0.isHiddenOrHasHiddenAncestor && !($0.isDescendant(of: grid)) }.compactMap {
@@ -229,14 +233,4 @@ final class MainThreadWatch: @unchecked Sendable {
 
     func longestStall() -> Double { lock.withLock { longest } }
     func reset() { lock.withLock { longest = 0; commands += 1 } }
-}
-
-extension CardPaper {
-    /// What the card shows of an image, a movie or a PDF.
-    var picture: CGImage? {
-        switch cover {
-        case .image(let image), .video(let image), .pdf(let image): image
-        default: nil
-        }
-    }
 }

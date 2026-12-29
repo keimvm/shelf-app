@@ -38,6 +38,17 @@ final class TestFiles {
     }
 }
 
+extension GeneratedFile {
+    func readText() throws -> String {
+        guard let identity else { throw CocoaError(.fileReadNoSuchFile) }
+        return try identity.withVerifiedFile(at: url) { handle, _ in
+            guard let data = try handle.readToEnd() else { throw CocoaError(.fileReadCorruptFile) }
+            guard let text = String(validating: data, as: UTF8.self) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
+            return text
+        }
+    }
+}
+
 /// Writes as an app does that lets the others know.
 func coordinatedWrite(
     to url: URL, options: NSFileCoordinator.WritingOptions = [], write: @escaping @Sendable (URL) throws -> Void

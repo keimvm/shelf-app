@@ -24,6 +24,8 @@ final class Measurement {
     private var window: NSWindow { view.window! }
     private var strip: CardStrip { descendants(CardStrip.self)[0] }
     private var cat: PocketView { viewController.pocket }
+    /// prepare.py rewrites the path for older revisions.
+    private var zipTask: Task<Void, Never>? { viewController.cat.workbench.task }
 
     /// Called by the app once the shelf exists. Timing can cover the usual operations or just the large sets.
     static func start(_ mode: String, _ controller: ShelfController) {
@@ -134,7 +136,7 @@ final class Measurement {
 
         record("add long text", drop("text"))
         toggle(0)
-        record("preview long text", ["ms": time { press("テキストにする"); wait { self.viewController.zipTask == nil }; commit() }])
+        record("preview long text", ["ms": time { press("テキストにする"); wait { self.zipTask == nil }; commit() }])
         let text = descendants(NSTextView.self)[0].string
         precondition(hash(Data(text.utf8)) == samples["text"]![0].sha256)
         press("キャンセル")
@@ -391,7 +393,7 @@ final class Measurement {
         let action = CACurrentMediaTime()
         commit()
         let pressed = CACurrentMediaTime()
-        let stall = wait { self.viewController.zipTask == nil }
+        let stall = wait { self.zipTask == nil }
         let completed = CACurrentMediaTime()
         commit()
         let end = CACurrentMediaTime()
@@ -434,7 +436,7 @@ final class Measurement {
         wait { self.archives.result != nil }
         let stop = (CACurrentMediaTime() - start) * 1000
         guard case .failure(let error)? = archives.result, error is CancellationError else { fatalError("Not cancelled") }
-        precondition(viewController.selectedIDs == ids && shelf.items.count == ids.count && viewController.zipTask == nil)
+        precondition(viewController.selectedIDs == ids && shelf.items.count == ids.count && zipTask == nil)
         precondition(buttons.contains { $0.title == "ZIP にまとめる" } && !buttons.contains { $0.title == "中身" })
         return ["ms": ms, "stop": stop]
     }
@@ -483,7 +485,7 @@ final class Measurement {
             drop("text")
             toggle(shelf.items.count - 1)
             press("テキストにする")
-            wait { self.viewController.zipTask == nil }
+            wait { self.zipTask == nil }
             commit()
             press("キャンセル")
             clear()
@@ -493,7 +495,7 @@ final class Measurement {
             drop("files10")
             press("全選択")
             press("ZIP にまとめる")
-            wait { self.viewController.zipTask == nil }
+            wait { self.zipTask == nil }
             commit()
             press("戻る")
             var source: ShelfDragSource?

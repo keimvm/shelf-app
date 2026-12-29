@@ -15,9 +15,10 @@ import threading
 import time
 import uuid
 
+from programs import application, build
+
 os.chdir(Path(__file__).resolve().parents[2])
 root = Path.cwd()
-source = root / "tests/direct-drag"
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--mail", action="store_true", help="代わりにメールの新規メッセージに落とし、添付を手で戻して照合する。送信はしない")
@@ -29,36 +30,9 @@ options = parser.parse_args()
 Path("build/direct-drag").mkdir(parents=True, exist_ok=True)
 trial = tempfile.TemporaryDirectory(prefix="apps.", dir=root / "build/direct-drag")
 work = Path(trial.name)
-product = root
-if options.revision:
-    product = work / "product"
-    product.mkdir()
-    archive = subprocess.run(["git", "archive", options.revision, "Shelf"], check=True, stdout=subprocess.PIPE)
-    subprocess.run(["tar", "-x", "-C", product], input=archive.stdout, check=True)
-
-(work / "bin").mkdir()
-binary = work / "bin/Drop"
-build = subprocess.run(["sh", root / "scripts/build-check.sh", binary, source / "apps.py", "--comparison", product / "Shelf",
-                        "-O", "-target", os.uname().machine + "-apple-macos26.0", "--", source / "Drop.swift"], cwd=work)
-if build.returncode:
-    raise SystemExit("ビルドできませんでした")
-
-
-def application(role, *signing):
-    app = work / (role + ".app")
-    executable = app / "Contents/MacOS/DirectDrag"
-    executable.parent.mkdir(parents=True)
-    info = plistlib.loads((source / "Info.plist").read_bytes())
-    info["CFBundleIdentifier"] = f"dev.keimvm.DirectDrag.{role}.{uuid.uuid4().hex}"
-    (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
-    executable.write_bytes(binary.read_bytes())
-    executable.chmod(0o755)
-    subprocess.run(["codesign", "--sign", "-", *signing, app], check=True)
-    return executable
-
-
-sender_app = application("Sender", "--entitlements", "tests/Local.entitlements")
-web_app = application("Web")
+binary = build("Drop", work, options.revision)
+sender_app = application(work, binary, "Sender", "--entitlements", "tests/Local.entitlements")
+web_app = application(work, binary, "Web")
 
 
 class Process:

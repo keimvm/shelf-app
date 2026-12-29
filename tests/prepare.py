@@ -64,10 +64,14 @@ return app""")
         replace("App/DeferredPromiseReceiver.swift", "#if canImport(Shelf)\n@testable import Shelf\n#endif\n", "")
         if (shelf / "Cats").is_dir():
             shutil.copy(HERE / "Comparison.swift", shelf / "App")
-            if not (shelf / "Items/ShelfForm.swift").exists():
-                replace("App/Comparison.swift", "cat.workbench.task", "cat.workbench.zipTask")
+    elif name in ("keyboard", "shelf-window"):
+        shutil.copy(HERE / "EventLog.swift", shelf / "App")
     if name == "performance":
         copy("Measurement.swift")
+        if not (shelf / "Cats").is_dir():
+            replace("App/Measurement.swift", "cat.workbench.task", "zipTask")
+        elif not (shelf / "Items/ShelfForm.swift").exists():
+            replace("App/Measurement.swift", "cat.workbench.task", "cat.workbench.zipTask")
         start('if let mode = ProcessInfo.processInfo.environment["OKINEKO_MEASURE"] { Measurement.start(mode, app.shelf) }')
     elif name == "displays":
         copy("Commands.swift", "Remote.swift")
@@ -80,8 +84,8 @@ return app""")
             ("        canTakeKeyboard = false\n", "        if Report.keepsKeyboard { return }\n"))
         add("Views/ShelfKeyboard.swift",
             ("    override func showContextMenuForSelection(_ sender: Any?) {\n",
-             '        Report.line("menuKey", ["route": "showContextMenuForSelection"])\n'),
-            ("        case .menu:\n", '            Report.line("menuKey", ["route": "keyDown"])\n'))
+             '        writeEvent("menuKey", ["route": "showContextMenuForSelection"])\n'),
+            ("        case .menu:\n", '            writeEvent("menuKey", ["route": "keyDown"])\n'))
     elif name == "shelf-window":
         copy("Report.swift")
         start("Report.start(app.shelf, app.dragMonitor)",
@@ -163,10 +167,10 @@ def check():
 
     # The programs driving the probes are separate executables. Building the product never checks them.
     for sources in (["originals/Opener.swift"], ["originals/Peer.swift"],
-                    ["InputDriver.swift", "keyboard/Driver.swift", "keyboard/Safety.swift"], ["keyboard/Field.swift"],
-                    ["InputDriver.swift", "shelf-window/Driver.swift"], ["shelf-window/Peer.swift"], ["clipboard/Driver.swift"],
-                    ["displays/Driver.swift"], ["-import-objc-header", "displays/VirtualDisplay.h",
-                                               "displays/Commands.swift", "displays/Stage.swift"]):
+                    ["InputDriver.swift", "keyboard/Driver.swift", "keyboard/Safety.swift"],
+                    ["EventLog.swift", "keyboard/Field.swift"], ["InputDriver.swift", "shelf-window/Driver.swift"],
+                    ["EventLog.swift", "shelf-window/Peer.swift"], ["clipboard/Driver.swift"], ["displays/Driver.swift"],
+                    ["-import-objc-header", "displays/VirtualDisplay.h", "displays/Commands.swift", "displays/Stage.swift"]):
         subprocess.run([*swift, "-parse-as-library", *sources], cwd=HERE, check=True)
     for source in ("Board.swift", "Attachments.swift"):
         subprocess.run(["xcrun", "swiftc", "-typecheck", HERE / "integration" / source], check=True)

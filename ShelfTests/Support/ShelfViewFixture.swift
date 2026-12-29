@@ -14,7 +14,6 @@ class ShelfViewFixture {
     let window: NSWindow
     var shelf: Shelf { cat.shelf }
     var reader: InboundReader { cat.reader }
-    /// What can be read on the shelf.
     var messages: [String] { controller.view.texts }
     /// The originals that the shelf had the system open.
     private(set) var opened: [URL] = []
@@ -149,7 +148,6 @@ extension ShelfViewController {
         return (provider, end)
     }
 
-    /// The card with this name.
     func card(named name: String) throws -> ShelfDragOriginView {
         try #require(view.descendants(of: ShelfDragOriginView.self).first {
             $0.subviews.contains { ($0 as? NSTextField)?.stringValue == name }

@@ -100,9 +100,7 @@ class Selection(unittest.TestCase):
         self.enabled.append(self.enabled[0])
         with self.assertRaises(ValueError):
             self.select("normal")
-        self.enabled.pop()
-        self.enabled[:] = [t for t in self.enabled if "Panel/" not in t["identifier"]]
-        self.enabled.append({"identifier": "ShelfTests/Shelf/extra()"})
+        self.enabled[:] = [{"identifier": "ShelfTests/" + name} for name in ("Panel/show()", "Panel/extra()", "Shelf/put()")]
         with self.assertRaises(ValueError):
             self.select("normal")
 

@@ -28,8 +28,9 @@ final class WorkspaceController {
         loadWorkspaces()
     }
 
-    private func connect(_ cat: Cat) {
+    private func add(_ cat: Cat) {
         cat.onEdit = { [weak self] in self?.saveLater() }
+        cats.append(cat)
     }
 
     @discardableResult
@@ -129,8 +130,7 @@ final class WorkspaceController {
             hand.failure = ShelfNotice(failedToRegister: WriteFailure(error))
             return nil
         }
-        connect(cat)
-        cats.append(cat)
+        add(cat)
         current = cat
         save()
         return cat
@@ -167,8 +167,7 @@ final class WorkspaceController {
         guard let index = sleeping.firstIndex(where: { $0.id == id }) else { return nil }
         let cat = sleeping.remove(at: index)
         cat.wake()
-        connect(cat)
-        cats.append(cat)
+        add(cat)
         current = cat
         save()
         return cat
@@ -187,8 +186,7 @@ final class WorkspaceController {
                 sleeping.append(cat)
                 continue
             }
-            connect(cat)
-            cats.append(cat)
+            add(cat)
         }
         current = cats.first { $0.id == contents.current } ?? hand
         if store.hasUnreadList { hand.failure = .unreadWorkspaces }

@@ -92,7 +92,7 @@ def build(ref):
     app = source / f"dd/Build/Products/Release/{NAME}.app"
     if plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleIdentifier"] != BUNDLE_ID:
         raise SystemExit("検証専用の Bundle ID になっていません。")
-    return app, "Could not claim" in (source / "Shelf/App/AppDelegate.swift").read_text()
+    return app
 
 
 def hdiutil(action, *arguments):
@@ -123,7 +123,7 @@ def show(log, started, predicate):
         "--predicate", predicate, stdout=log)
 
 
-def use(app, claims, record, revealing, mark):
+def use(app, record, revealing, mark):
     """Run every step once, and keep its log in `record`."""
     disk = record.with_suffix(".dmg")
     volume = Path("/Volumes") / f"{NAME}-{uuid.uuid4().hex[:8]}"
@@ -147,15 +147,13 @@ def use(app, claims, record, revealing, mark):
             reply = process.stdout.readline().strip()
             if reply != "done":
                 raise SystemExit("検証用のアプリが途中で終わりました: " + (reply or f"終了コード {process.wait()}"))
-            if claims:
-                step("同時に起動する", mark)
-                processes.append(launch(app, revealing))
-                processes[-1].wait(timeout=20)
+            step("同時に起動する", mark)
+            processes.append(launch(app, revealing))
+            processes[-1].wait(timeout=20)
             process.communicate("\n", timeout=20)
-            if claims:
-                step("フォルダの代わりにファイルがある", mark)
-                processes.append(launch(app, revealing))
-                processes[-1].wait(timeout=20)
+            step("フォルダの代わりにファイルがある", mark)
+            processes.append(launch(app, revealing))
+            processes[-1].wait(timeout=20)
             time.sleep(3)
         finally:
             for process in reversed(processes):
@@ -246,7 +244,7 @@ def main():
         results = options.read
         details = json.loads((results / "trial.json").read_text())
     else:
-        app, claims = build(options.against)
+        app = build(options.against)
         results = BUILD / "results" / datetime.now().strftime("%Y%m%d-%H%M%S")
         results.mkdir(parents=True)
         details = dict(mark=uuid.uuid4().hex[:12], ref=options.against)
@@ -254,7 +252,7 @@ def main():
         started = datetime.now()
         try:
             for name in ("plain", "revealed"):
-                use(app, claims, results / name, name == "revealed", details["mark"])
+                use(app, results / name, name == "revealed", details["mark"])
                 # macOS keeps the container's own record of itself. The files in it can go.
                 shutil.rmtree(CONTAINER, ignore_errors=True)
         finally:

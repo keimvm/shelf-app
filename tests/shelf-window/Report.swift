@@ -19,14 +19,6 @@ enum Report {
         return shakesNext
     }
 
-    static func line(_ event: String, _ values: [String: Any] = [:]) {
-        var values = values
-        values["event"] = event
-        values["time"] = CACurrentMediaTime()
-        let data = try! JSONSerialization.data(withJSONObject: values, options: .sortedKeys)
-        FileHandle.standardOutput.write(data + Data("\n".utf8))
-    }
-
     static func start(_ shelf: ShelfController, _ dragMonitor: GlobalDragMonitor) {
         controller = shelf
         monitor = dragMonitor
@@ -37,18 +29,18 @@ enum Report {
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
-            line("key", ["characters": $0.characters ?? ""])
+            writeEvent("key", ["characters": $0.characters ?? ""])
             return $0
         }
         _ = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { line("active") }
+            writeEvent("active")
         }
         // Also receive commands when the source is active.
         DistributedNotificationCenter.default().addObserver(
             Commands.shared, selector: #selector(Commands.take), name: .init(Bundle.main.bundleIdentifier! + ".command"),
             object: nil, suspensionBehavior: .deliverImmediately)
-        line("ready", ["reducedBySystem": NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-                       "hz": NSScreen.main?.maximumFramesPerSecond ?? 0])
+        writeEvent("ready", ["reducedBySystem": NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                             "hz": NSScreen.main?.maximumFramesPerSecond ?? 0])
     }
 
     private static func look() {
@@ -72,12 +64,12 @@ enum Report {
         if !panel.isVisible { state = ["visible": 0, "ignoresMouse": state["ignoresMouse"]!, "children": state["children"]!] }
         guard state != last else { return }
         last = state
-        line("frame", state)
+        writeEvent("frame", state)
     }
 
     static func drag(_ callback: String, _ info: NSDraggingInfo?, _ view: NSView) {
         let inside = info.map { view.bounds.contains(view.convert($0.draggingLocation, from: nil)) }
-        line("drag", ["callback": callback, "inside": inside.map(String.init) ?? "nil"])
+        writeEvent("drag", ["callback": callback, "inside": inside.map(String.init) ?? "nil"])
     }
 
     /// Log only the driver's drags. The driver's coordinates start at the top of the main screen.
@@ -86,7 +78,7 @@ enum Report {
         var values: [String: Any] = ["timestamp": timestamp, "x": point.x, "y": NSScreen.screens[0].frame.maxY - point.y,
                                      "armed": shakesNext, "overShelf": controller.contains(point)]
         values["inThisApp"] = inThisApp
-        line(event, values)
+        writeEvent(event, values)
         if event == "release" { tracing = false }
     }
 
@@ -120,7 +112,7 @@ enum Report {
                 state["tagBottom"] = NSScreen.screens[0].frame.maxY - window.convertToScreen(tag.frame).minY
             }
         }
-        line("state", state)
+        writeEvent("state", state)
     }
 
     /// One hand and three workspaces, with either ordinary spacing or the 390 pt area from #171.
@@ -147,7 +139,7 @@ enum Report {
 
     fileprivate static func run(_ command: String) {
         let words = command.split(separator: " ").map(String.init)
-        line("command", ["command": command])
+        writeEvent("command", ["command": command])
         switch words[0] {
         case "at": point = CGPoint(x: Double(words[1])!, y: NSScreen.screens[0].frame.maxY - Double(words[2])!)
         case "trace": tracing = true
@@ -161,7 +153,7 @@ enum Report {
                     // The animation can have moved on in this pass already. That is not what the call does.
                     look()
                     controller.toggle(near: point)
-                    line("toggled", ["visible": controller.isVisible])
+                    writeEvent("toggled", ["visible": controller.isVisible])
                 }
             }
         case "open":

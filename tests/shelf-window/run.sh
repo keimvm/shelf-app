@@ -26,7 +26,7 @@ fi
 . tests/input.sh
 input_fixture shelf-window OkinekoShelfWindow Source Receiver
 build_input_product
-compile_input_tool "$here/Peer.swift" -o "$build/peer"
+compile_input_tool tests/EventLog.swift "$here/Peer.swift" -o "$build/peer"
 for role in $peers; do
     install_input_peer "$role" agent
     actual=$("$build/apps/$role.app/Contents/MacOS/$role" --check-role)

@@ -52,12 +52,9 @@ struct ZIPArchiveTests {
             .file(FileReference(url: hidden)), .file(FileReference(url: unsafe)), .file(stale),
         ]
         for item in invalid {
-            #expect {
-                _ = try ZIPArchive.make([first, item])
-            } throws: { error in
-                guard let failure = error as? ZIPArchive.Failure else { return false }
-                return failure.index == 1 && !failure.reason.isEmpty
-            }
+            let failure = #expect(throws: ZIPArchive.Failure.self) { try ZIPArchive.make([first, item]) }
+            #expect(failure?.index == 1, "\(item.name)")
+            #expect(failure?.reason.isEmpty == false, "\(item.name)")
         }
         #expect(try Data(contentsOf: replaced.url) == Data("replacement".utf8))
         #expect(try Data(contentsOf: original) == Data("x".utf8))
@@ -67,14 +64,10 @@ struct ZIPArchiveTests {
     func entryCountIsCheckedBeforeReadingFiles(count: Int) throws {
         let missing = FileReference(url: files.storage.root.appendingPathComponent("missing"))
         let entries = Array(repeating: ShelfItem.file(missing), count: count)
-        #expect {
-            _ = try ZIPArchive.make(entries)
-        } throws: { error in
-            guard let failure = error as? ZIPArchive.Failure else { return false }
-            // At the limit it reaches the missing first file. The next count is reserved for ZIP64.
-            if count == 65_534 { return failure.index == 0 && failure.reason.contains(ItemProblem.missing.advice) }
-            return failure.index == 65_534 && failure.reason.contains("65,534")
-        }
+        let failure = try #require(throws: ZIPArchive.Failure.self) { try ZIPArchive.make(entries) }
+        // At the limit it reaches the missing first file. The next count is reserved for ZIP64.
+        #expect(failure.index == (count == 65_534 ? 0 : 65_534))
+        #expect(failure.reason.contains(count == 65_534 ? ItemProblem.missing.advice : "65,534"))
     }
 
     @Test func theCombinedSizeLimitIncludesTheLastByte() throws {
@@ -91,12 +84,9 @@ struct ZIPArchiveTests {
 
         try handle.truncate(atOffset: UInt64(limit))
         let items = selection()
-        #expect {
-            _ = try ZIPArchive.make(items)
-        } throws: { error in
-            guard let failure = error as? ZIPArchive.Failure else { return false }
-            return failure.index == 1 && failure.reason.contains("合計が 64 MiB（約 67 MB）を超える")
-        }
+        let failure = try #require(throws: ZIPArchive.Failure.self) { try ZIPArchive.make(items) }
+        #expect(failure.index == 1)
+        #expect(failure.reason.contains("合計が 64 MiB（約 67 MB）を超える"))
     }
 
     @Test func editsAfterSelectionUseTheSizeOfTheOpenFile() throws {
@@ -108,12 +98,9 @@ struct ZIPArchiveTests {
         try handle.truncate(atOffset: UInt64(ZIPArchive.sizeLimit))
         let large = ShelfItem.file(FileReference(url: url))
         #expect(small.identity == large.identity)
-        #expect {
-            _ = try ZIPArchive.make([first, small])
-        } throws: { error in
-            guard let failure = error as? ZIPArchive.Failure else { return false }
-            return failure.index == 1 && failure.reason.contains(ZIPArchive.sizeLimitDescription)
-        }
+        let failure = #expect(throws: ZIPArchive.Failure.self) { try ZIPArchive.make([first, small]) }
+        #expect(failure?.index == 1)
+        #expect(failure?.reason.contains(ZIPArchive.sizeLimitDescription) == true)
 
         try handle.truncate(atOffset: 0)
         let zip = try ZIPArchive.make([first, large])
@@ -124,11 +111,8 @@ struct ZIPArchiveTests {
     @Test func anUnreachableOriginalIsReportedWithItsProblem() throws {
         let missing = try files.storage.directory().appendingPathComponent("未取得.pdf")
         let item = ShelfItem.file(FileReference(url: missing))
-        #expect {
-            _ = try ZIPArchive.make([item])
-        } throws: { error in
-            (error as? ZIPArchive.Failure)?.reason == "見つかりません：" + ItemProblem.missing.advice
-        }
+        let failure = try #require(throws: ZIPArchive.Failure.self) { try ZIPArchive.make([item]) }
+        #expect(failure.reason == "見つかりません：" + ItemProblem.missing.advice)
     }
 
     @Test func cancellationDoesNotProduceAnArchive() async throws {

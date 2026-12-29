@@ -20,15 +20,6 @@ struct GeneratedFile: Equatable, Sendable {
         isAvailable = identity != nil
     }
 
-    func readText() throws -> String {
-        guard let identity else { throw CocoaError(.fileReadNoSuchFile) }
-        return try identity.withVerifiedFile(at: url) { handle, _ in
-            guard let data = try handle.readToEnd() else { throw CocoaError(.fileReadCorruptFile) }
-            guard let text = data.strictUTF8 else { throw CocoaError(.fileReadInapplicableStringEncoding) }
-            return text
-        }
-    }
-
     mutating func refresh() {
         let seen = FileIdentity(url)
         isAvailable = identity != nil && seen == identity
@@ -36,7 +27,6 @@ struct GeneratedFile: Equatable, Sendable {
     }
 }
 
-/// One entry on a shelf.
 enum ShelfItem: Identifiable, Equatable, Sendable {
     /// What a generated file was made from.
     enum Kind: String, Codable, Sendable {
@@ -123,7 +113,6 @@ enum ShelfItem: Identifiable, Equatable, Sendable {
 
     var isAvailable: Bool { problem == nil }
 
-    /// What a drag hands out.
     var draggingURL: NSURL {
         switch self {
         case .file(let reference): reference.draggingURL
@@ -145,13 +134,6 @@ enum ShelfItem: Identifiable, Equatable, Sendable {
 extension Array where Element == ShelfItem {
     var byID: [ShelfItem.ID: ShelfItem] {
         Dictionary(lazy.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    }
-}
-
-extension Data {
-    var strictUTF8: String? {
-        let text = String(decoding: self, as: UTF8.self)
-        return text.utf8.elementsEqual(self) ? text : nil
     }
 }
 

@@ -14,7 +14,6 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     var onSwitch: ((Int) -> Void)?
     /// Called after `cover` has changed.
     var onCover: (() -> Void)?
-    /// What the menus have for a workspace.
     var workspaceMenuItems: () -> [NSMenuItem] = { [] }
     var onSizeChange: (() -> Void)?
     /// Tells later whether the file was opened. macOS waits for the server of the file, and for the app to start (verification.md §66).
@@ -499,7 +498,6 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         workbench.toggleAll()
     }
 
-    /// Shows the shelf's current items.
     func reload() {
         let previousHints = cardHints
         cardHints = ShelfItemView.duplicateHints(for: shelf.items)

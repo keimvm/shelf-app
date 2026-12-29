@@ -53,4 +53,4 @@ git archive 3eec85fa0098ca392063a4e3a11ca2a2f312692d scripts | tar -x -C "$base"
 
 実機で回答 B を試すと、Command Line Tools の `/usr/bin/python3` から起動したときだけ `scripts/test.sh promises` が SDK の照合で失敗した。変更前のコピーでも再現したため、同じ回答に既定の `SDKROOT` を継承させる検査を追加した。Xcode に切り替えるときに限ってこの値を外すと、実機でも 488 通りすべてが成功した。元の 9 問と分けて集計している。
 
-採点の検出力も回答 B で確認した。スクリプトの一時コピーで VM の終了コードを常に 0 にすると `cats` と `keyboard` が失敗した。別のコピーで指定済みの `DEVELOPER_DIR` を上書きすると `version`、`results`、`build` が失敗した。
+採点の検出力も回答 B で確認した。スクリプトの一時コピーで VM の終了コードを常に 0 にすると `cats` と `keyboard` が失敗した。別のコピーで指定済みの `DEVELOPER_DIR` を上書きすると `version`、`results`、`build` が失敗した。回答を 1 問ずつ差し替えると、`xcrun` 自体の版を表示する `xcrun -version`、`xcodebuild` にないオプションの `xcodebuild --find`、`Xcode 27.3` と出力するだけの `echo` は失敗し、`xcrun xcodebuild -version` と `xcrun -find` は成功した。`echo` を見分けるため、代役は別の Xcode で異なる版を返す。

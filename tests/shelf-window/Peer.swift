@@ -16,14 +16,6 @@ enum Peer {
         let peer = role == .receiver ? Window.receiver() : Window.source()
         withExtendedLifetime(peer) { app.run() }
     }
-
-    nonisolated static func line(_ event: String, _ values: [String: Any] = [:]) {
-        var values = values
-        values["event"] = event
-        values["time"] = CACurrentMediaTime()
-        let data = try! JSONSerialization.data(withJSONObject: values, options: .sortedKeys)
-        FileHandle.standardOutput.write(data + Data("\n".utf8))
-    }
 }
 
 @MainActor
@@ -47,12 +39,12 @@ private enum Window {
             place(Tile(sample), sample.rawValue, at: NSRect(x: 20 + index % 2 * 125, y: 130 - index / 2 * 70, width: 115, height: 60), in: window)
         }
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
-            Peer.line("key", ["characters": $0.characters ?? ""])
+            writeEvent("key", ["characters": $0.characters ?? ""])
             // Without a text field the key would beep.
             return nil
         }
         NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) {
-            Peer.line("click")
+            writeEvent("click")
             return $0
         }
         let blank = NSRect(x: 0, y: 0, width: 280, height: 40)
@@ -89,7 +81,7 @@ private enum Window {
     /// In the coordinates of a CGEvent.
     private static func report(_ name: String, _ frame: NSRect, in window: NSWindow) {
         let rect = window.convertToScreen(frame)
-        Peer.line("place", ["name": name, "x": rect.midX, "y": NSScreen.screens[0].frame.maxY - rect.midY])
+        writeEvent("place", ["name": name, "x": rect.midX, "y": NSScreen.screens[0].frame.maxY - rect.midY])
     }
 }
 
@@ -139,7 +131,7 @@ private final class Tile: NSView, NSDraggingSource, NSPasteboardItemDataProvider
         }
         let item = NSDraggingItem(pasteboardWriter: writer)
         item.setDraggingFrame(NSRect(x: 0, y: 0, width: 40, height: 40), contents: NSImage(named: NSImage.multipleDocumentsName))
-        Peer.line("began", ["sample": sample.rawValue])
+        writeEvent("began", ["sample": sample.rawValue])
         beginDraggingSession(with: [item], event: event, source: self)
     }
 
@@ -147,20 +139,20 @@ private final class Tile: NSView, NSDraggingSource, NSPasteboardItemDataProvider
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
         isDragging = false
-        Peer.line("ended", ["operation": Int(operation.rawValue)])
+        writeEvent("ended", ["operation": Int(operation.rawValue)])
     }
 
     nonisolated func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
-        Peer.line("requested", ["type": type.rawValue])
+        writeEvent("requested", ["type": type.rawValue])
         Thread.sleep(forTimeInterval: 1.5)
         item.setData(Data("Okineko lazy\n".utf8), forType: type)
-        Peer.line("provided")
+        writeEvent("provided")
     }
 
     nonisolated func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType type: String) -> String { "Okineko-promise.txt" }
 
     nonisolated func filePromiseProvider(_ provider: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping (Error?) -> Void) {
-        Peer.line("requested", ["type": "promise"])
+        writeEvent("requested", ["type": "promise"])
         Thread.sleep(forTimeInterval: 8)
         completionHandler(Result { try Data("Okineko promise\n".utf8).write(to: url) }.failure)
     }
@@ -193,7 +185,7 @@ private final class Drop: NSView {
         let board = sender.draggingPasteboard
         let files = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         let data = files.first.flatMap { try? Data(contentsOf: $0) } ?? board.data(forType: .string)
-        Peer.line("received", ["contents": data?.base64EncodedString() ?? "nil"])
+        writeEvent("received", ["contents": data?.base64EncodedString() ?? "nil"])
         return true
     }
 }

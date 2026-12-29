@@ -15,7 +15,6 @@ struct Workspace: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-/// Names for a workspace.
 extension Workspace {
     private static let nameLimit = 60
 

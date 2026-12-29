@@ -22,15 +22,15 @@ input_fixture keyboard OkinekoKeyboard Field
 field=$build/apps/Field.app
 
 sources() {
-    find Shelf Shelf.xcodeproj "$here" tests/prepare.py tests/input.sh tests/InputDriver.swift -type f ! -name .DS_Store ! -name README.md \
-        ! -path '*/xcuserdata/*' -print0 | sort -z | xargs -0 shasum | shasum
+    find Shelf Shelf.xcodeproj "$here" tests/prepare.py tests/input.sh tests/EventLog.swift tests/InputDriver.swift \
+        -type f ! -name .DS_Store ! -name README.md ! -path '*/xcuserdata/*' -print0 | sort -z | xargs -0 shasum | shasum
 }
 
 if [ "$mode" = build ]; then
     rm -f "$build/built"
     before=$(sources)
     build_input_product
-    compile_input_tool "$here/Field.swift" -o "$build/peer"
+    compile_input_tool tests/EventLog.swift "$here/Field.swift" -o "$build/peer"
     install_input_peer Field regular
     compile_input_tool tests/InputDriver.swift "$here/Driver.swift" "$here/Safety.swift" -o "$build/driver"
     unregister_input_apps

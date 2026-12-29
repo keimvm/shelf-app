@@ -2,14 +2,12 @@
 """Record drags made by hand, and count how often each shake sensitivity answers them."""
 from datetime import datetime
 from pathlib import Path
-from statistics import median
 import argparse
 import hashlib
 import json
 import math
 import os
 import plistlib
-import shutil
 import subprocess
 import sys
 import tempfile

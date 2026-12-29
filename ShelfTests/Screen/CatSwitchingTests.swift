@@ -42,8 +42,8 @@ final class CatSwitchingTests: CatsFixture {
         #expect(controller.small(of: cats[0]).face.toolTip?.contains(cats[0].name) == true, "名札のない猫は、ポインタを置くと名前が分かる")
         for cat in [hand, cats[0], cats[2]] {
             let x = try #require(controller.spots[.cat(cat.id)]).x + 34
-            let y = try middle(of: controller.small(of: cat).face).y
-            #expect(row.cat(at: CGPoint(x: x, y: y)) == cat.id)
+            let face = controller.small(of: cat).face
+            #expect(row.view(at: CGPoint(x: x, y: try middle(of: face).y)) === face)
         }
         #expect(controller.contains(try middle(of: controller.small(of: cats[2]))))
         // The space beside the head belongs to what is behind.
@@ -70,7 +70,7 @@ final class CatSwitchingTests: CatsFixture {
             try #require(controller.company == .stacked(toRight: toRight))
             let button = pocket.hideButton
             #expect((button.frame.midX < pocket.bounds.midX) == toRight)
-            #expect(row.cat(at: try middle(of: button)) == nil)
+            #expect(row.view(at: try middle(of: button)) == nil)
             // It stays on that side for whichever cat is in front, and while the others are side by side.
             controller.use(hand, opening: false)
             #expect(pocket.hidesOnRight == !toRight)

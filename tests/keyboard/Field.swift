@@ -32,7 +32,7 @@ enum Field {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
             // What the user types is not written down.
             let isSent = $0.cgEvent?.getIntegerValueField(.eventSourceUserData) == 0x4F4B_4944
-            line("key", isSent ? ["code": Int($0.keyCode)] : [:])
+            writeEvent("key", isSent ? ["code": Int($0.keyCode)] : [:])
             return $0
         }
         DistributedNotificationCenter.default().addObserver(
@@ -42,16 +42,8 @@ enum Field {
         window.makeFirstResponder(text)
         app.activate()
         let rect = window.convertToScreen(text.convert(text.bounds, to: nil))
-        line("ready", ["x": rect.midX, "y": NSScreen.screens[0].frame.maxY - rect.midY])
+        writeEvent("ready", ["x": rect.midX, "y": NSScreen.screens[0].frame.maxY - rect.midY])
         withExtendedLifetime(window) { app.run() }
-    }
-
-    nonisolated static func line(_ event: String, _ values: [String: Any] = [:]) {
-        var values = values
-        values["event"] = event
-        values["time"] = CACurrentMediaTime()
-        let data = try! JSONSerialization.data(withJSONObject: values, options: .sortedKeys)
-        FileHandle.standardOutput.write(data + Data("\n".utf8))
     }
 }
 
@@ -76,13 +68,13 @@ private final class Text: NSTextView {
         report()
     }
 
-    @objc func signal(_ sender: Any?) { Field.line("shortcut") }
+    @objc func signal(_ sender: Any?) { writeEvent("shortcut") }
 
     private func report() {
         let marked = markedRange()
         let current = TISCopyCurrentKeyboardInputSource().takeRetainedValue()
         let id = TISGetInputSourceProperty(current, kTISPropertyInputSourceID).map { Unmanaged<CFString>.fromOpaque($0).takeUnretainedValue() as String }
-        Field.line("state", [
+        writeEvent("state", [
             "text": string, "marked": hasMarkedText() ? (string as NSString).substring(with: marked) : "",
             "selected": selectedRange().length, "source": id ?? "", "active": NSApp.isActive,
         ])

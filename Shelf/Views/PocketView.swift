@@ -23,7 +23,6 @@ final class PocketView: DropTargetView {
     /// Where the cat sits, from the lower edge of the view.
     var floor: CGFloat { center.y - CatFaceView.chin * scale }
 
-    /// Called when the cat is clicked.
     var onPress: (() -> Void)?
     var onUndo: (() -> Void)?
     var onHide: (() -> Void)?
@@ -83,7 +82,6 @@ final class PocketView: DropTargetView {
         }
     }
 
-    /// The pointer is over the cat.
     var isHovered = false { didSet { if isHovered != oldValue { updateParts() } } }
 
     /// Other cats look out on the left, where the button would cover them.
@@ -436,7 +434,6 @@ final class CatFaceView: NSView {
     /// Items stay when they are handed over.
     var isPinned = false { didSet { if isPinned != oldValue { needsDisplay = true } } }
     var showsBell = true { didSet { if showsBell != oldValue { needsDisplay = true } } }
-    /// A drag is over the cat.
     var isTargeted = false { didSet { if isTargeted != oldValue { needsDisplay = true } } }
     var isAsleep = false { didSet { if isAsleep != oldValue { needsDisplay = true } } }
     var pose = CatPose.still { didSet { if pose != oldValue { needsDisplay = true } } }

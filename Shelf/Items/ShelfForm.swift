@@ -119,7 +119,6 @@ extension ShelfForm {
     }
 }
 
-/// Why a form leaves an item out.
 enum FormOmission: Error, Equatable, Sendable {
     case unsupported, tooLarge, invalidText, invalidLink
     /// Nothing can be read in the picture or on the scanned pages.

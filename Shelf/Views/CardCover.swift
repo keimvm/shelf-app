@@ -147,7 +147,7 @@ enum CardCover: Sendable {
             while scalarBoundary > 0, scalarBoundary < data.count, data[scalarBoundary] & 0xc0 == 0x80 {
                 scalarBoundary -= 1
             }
-            guard let text = data.prefix(scalarBoundary).strictUTF8,
+            guard let text = String(validating: data.prefix(scalarBoundary), as: UTF8.self),
                   !text.utf8.contains(where: { $0 < 32 && ![9, 10, 13].contains($0) }) else { return nil }
             let trimmed = text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(["\u{feff}"]))
             return trimmed.isEmpty ? nil : String(trimmed.prefix(256))

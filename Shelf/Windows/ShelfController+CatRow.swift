@@ -58,7 +58,6 @@ extension ShelfController {
         return row
     }
 
-    /// Where every cat is now.
     var spots: [CatRow.Member: CatSpot] {
         guard isVisible, let pocketPanel else { return [:] }
         let x = pocketPanel.frame.midX

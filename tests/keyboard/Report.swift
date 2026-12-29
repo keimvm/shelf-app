@@ -14,25 +14,17 @@ enum Report {
     private static var highlighted: String?
     private static var watch: Timer?
 
-    static func line(_ event: String, _ values: [String: Any] = [:]) {
-        var values = values
-        values["event"] = event
-        values["time"] = CACurrentMediaTime()
-        let data = try! JSONSerialization.data(withJSONObject: values, options: .sortedKeys)
-        FileHandle.standardOutput.write(data + Data("\n".utf8))
-    }
-
     static func start(_ shelf: ShelfController, _ hotKeys: [GlobalHotKey]) {
         controller = shelf
         for (index, hotKey) in hotKeys.enumerated() {
             let press = hotKey.onPress
             hotKey.onPress = {
-                line("hotKey", ["index": index])
+                writeEvent("hotKey", ["index": index])
                 press?()
             }
         }
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
-            line("key", isSent($0) ? ["code": Int($0.keyCode)] : [:])
+            writeEvent("key", isSent($0) ? ["code": Int($0.keyCode)] : [:])
             return $0
         }
         let center = NotificationCenter.default
@@ -42,7 +34,7 @@ enum Report {
         DistributedNotificationCenter.default().addObserver(
             Observer.shared, selector: #selector(Observer.take), name: .init(Bundle.main.bundleIdentifier! + ".command"),
             object: nil, suspensionBehavior: .deliverImmediately)
-        line("ready", ["hotKeys": hotKeys.map { $0.hotKey != nil }])
+        writeEvent("ready", ["hotKeys": hotKeys.map { $0.hotKey != nil }])
     }
 
     /// Whether the event is one of the driver's. What the user types is not written down.
@@ -88,19 +80,19 @@ enum Report {
             values["cards"] = cards.map { center($0.view) }
             values["buttons"] = Dictionary(buttons(in: view.view).map { (name($0), center($0)) }) { first, _ in first }
         }
-        line("state", values)
+        writeEvent("state", values)
     }
 
     /// The menu does not tell when another item is highlighted.
     private static func watch(_ menu: NSMenu) {
-        line("menu", ["titles": menu.items.filter { !$0.isSeparatorItem }.map(\.title)])
+        writeEvent("menu", ["titles": menu.items.filter { !$0.isSeparatorItem }.map(\.title)])
         highlighted = nil
         self.menu = menu
         let timer = Timer(timeInterval: 0.03, repeats: true) { _ in
             MainActor.assumeIsolated {
                 guard let title = self.menu?.highlightedItem?.title, title != highlighted else { return }
                 highlighted = title
-                line("highlight", ["title": title])
+                writeEvent("highlight", ["title": title])
             }
         }
         watch = timer
@@ -139,13 +131,13 @@ enum Report {
             let url = controller.current.shelf.items[Int(words[1])!].url
             offered = url
             NSPasteboard.general.clearContents()
-            line("offered", ["written": NSPasteboard.general.writeObjects([url as NSURL]), "path": url.path])
+            writeEvent("offered", ["written": NSPasteboard.general.writeObjects([url as NSURL]), "path": url.path])
         case "settings":
             (NSApp.delegate as? AppDelegate)?.session?.menu.showSettings()
             // Clear of the other windows.
             let window = NSApp.windows.first { $0.isVisible && $0.styleMask.contains(.titled) }
             window?.setFrameTopLeftPoint(NSPoint(x: 40, y: NSScreen.screens[0].frame.maxY - 480))
-            line("settings", ["shown": window != nil])
+            writeEvent("settings", ["shown": window != nil])
         case "closeSettings":
             NSApp.windows.filter { $0.isVisible && $0.styleMask.contains(.titled) }.forEach { $0.close() }
         default: break
@@ -167,7 +159,7 @@ enum Report {
 
         @objc func menuClosed(_ note: Notification) {
             Report.watch?.invalidate()
-            Report.line("menuClosed")
+            writeEvent("menuClosed")
         }
     }
 }
