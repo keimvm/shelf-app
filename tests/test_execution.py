@@ -3,6 +3,7 @@ from contextlib import redirect_stderr
 from io import StringIO
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,8 +12,35 @@ from unittest.mock import patch
 
 from probe import paused_probe, read_report
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from test_runner import options, selection, verify
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+from test_runner import options, plan_command, selection, verify
+
+
+class DeveloperTools(unittest.TestCase):
+    def test_explicit_xcode_and_custom_sdk_are_preserved(self):
+        variables = {"DEVELOPER_DIR": "/Other Xcode.app/Contents/Developer", "SDKROOT": "/Custom SDK"}
+        output = subprocess.check_output(
+            [SCRIPTS / "with-xcode.sh", "/bin/sh", "-c", 'echo "$DEVELOPER_DIR"; echo "$SDKROOT"'],
+            env=variables, text=True)
+        self.assertEqual(output.splitlines(), list(variables.values()))
+
+    def test_vm_log_keeps_input_arguments_and_each_exit_code(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "scripts").mkdir()
+            script = shutil.copy(SCRIPTS / "vm-check.sh", root / "scripts")
+            vm = root / ".local/bin/macvm"
+            vm.parent.mkdir(parents=True)
+            vm.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\ncat >&2\nexit "$code"\n')
+            vm.chmod(0o700)
+            for code in (0, 4, 125):
+                result = subprocess.run([script, "run", "--stdin", "--", "two words"],
+                                        env={"HOME": folder, "PATH": "/usr/bin:/bin", "code": str(code)},
+                                        input=f"input {code}\n", text=True, capture_output=True)
+                self.assertEqual(result.returncode, code)
+            logs = [file.read_text() for file in (root / "build").iterdir()]
+            self.assertCountEqual(logs, [f"run\n--stdin\n--\ntwo words\ninput {c}\n" for c in (0, 4, 125)])
 
 
 class Options(unittest.TestCase):
@@ -45,6 +73,16 @@ class Selection(unittest.TestCase):
 
     def select(self, group, *selectors):
         return selection({"errors": [], "values": [self.plan]}, self.folder, group, selectors)
+
+    def test_plan_checks_suite_names_before_building_and_keeps_the_group_together(self):
+        self.assertEqual(plan_command(self.folder, ["Shelf"]), "scripts/test.sh Shelf")
+        self.assertEqual(plan_command(self.folder, ["--repeat", "2", "Shelf", "Panel"]),
+                         "macvm test --repeat 2 Shelf Panel")
+        with self.assertRaisesRegex(ValueError, "Paanel.*Panel"):
+            plan_command(self.folder, ["Shelf", "Paanel"])
+        for args in ([], ["all"], ["Shelf/put()"]):
+            with self.assertRaises(ValueError):
+                plan_command(self.folder, args)
 
     def test_groups_cover_the_inventory_exactly_once(self):
         self.assertEqual(self.select("normal"), {"Shelf/put()", "Shelf/undo()"})

@@ -43,7 +43,11 @@ Mac Studio では対象の作業ツリーから次のコマンドを実行しま
 
 `macvm` が見つからない場合は `~/.local/bin/macvm` を使います。`macvm test` は VM 内で `scripts/test.sh` を呼び出し、引数をそのまま渡します。引数なしの既定は手元の Mac で通常、共有 VM（`MACVM=1`）と GitHub Actions（`GITHUB_ACTIONS=true`）で全件です。VM で通常の検証だけを行うには `macvm test normal` を使います。共有 VM を使わない開発環境では、画面が使えるセッションで `scripts/test.sh gui` または `scripts/test.sh all` を実行します。
 
-手元で `xcode-select -p` が Command Line Tools を指している場合、`scripts/test.sh` は実行中だけ `/Applications/Xcode.app` を使います。`DEVELOPER_DIR` を指定していればそちらを優先します。
+手元で `xcode-select -p` が Command Line Tools を指している場合、`scripts/build.sh` と `scripts/test.sh` は実行中だけ `/Applications/Xcode.app` を使います。`DEVELOPER_DIR` を指定していればそちらを優先します。単独でツールを使うときも、`scripts/with-xcode.sh xcodebuild -version` や `scripts/with-xcode.sh xcrun --find xcresulttool` で同じ環境を選べます。
+
+VM の出力を保存するには、`macvm test …` や `macvm run …` の先頭の `macvm` を [`scripts/vm-check.sh`](../scripts/vm-check.sh) に置き換えます。標準出力と標準エラーを実行ごとに別の `build/macvm.*` に保存し、末尾 20 行を表示して元の終了コードを返します。実操作用に `cats`（猫の仕分け）、`drag`（通常のドラッグ）、`keyboard`（[キー入力](../tests/keyboard/README.md)）も指定できます。それぞれ 1 回の VM 呼び出しで結果フォルダも回収します。キー入力の終了コード 4 は一部未確認です。
+
+開発手順やエージェント向けの指示を変更したときは、[開発手順の Evals](../tests/agent-evals/README.md) でソースの検索、ツールの選択、VM への引数とログの扱いを再検証できます。
 
 通常の検証（`normal`）には次の項目が含まれます。すべて成功すると終了コードは 0 です。テストのホストはショートカットを登録せず、利用中の一時ファイルも清掃しません。
 
@@ -75,7 +79,7 @@ Swift テスト同士は、Xcode から実行するときも 1 つのプロセ�
 | 原本の移動、差し替え、上書き保存 | `scripts/test.sh FileReferenceTests DocumentSaveTests` |
 | カードのメニュー、開いた原本の追跡 | `macvm test CardMenuTests OpeningOriginalsTests` |
 | PDF の作成、写真やスキャンの文字認識、本文、名前、Markdown の確認とコピー | `scripts/test.sh FormTests TextCopyTests NameCopyTests MarkdownTests` |
-| HTML と ZIP の作成、結果の転送、失敗時の案内 | `macvm test ZIPArchiveTests ZIPSelectionTests ResultTransfersTests ResultFailureTests` |
+| HTML と ZIP の作成、結果の転送、失敗時の案内 | `scripts/test.sh ZIPArchiveTests ZIPSelectionTests ResultTransfersTests ResultFailureTests` |
 | 猫の切り替え、受け取り、移動、箱、次回への保存 | `macvm test CatSwitchingTests CatDropTests CatHandoverTests CatMoveTests CatBoxTests CatRestartTests WorkspaceTests` |
 | 作業場の登録、猫の配置、クリックでの開閉 | `macvm test RegisteringTests CatRowTests PocketTests` |
 | 選択順とページをまたぐ操作 | `macvm test ShelfSelectionTests ShelfPagingTests` |
@@ -91,6 +95,8 @@ Swift テスト同士は、Xcode から実行するときも 1 つのプロセ�
 | 受信と削除の順序だけ | `scripts/test.sh promises` |
 
 スイート名やテスト名は空白で区切ります。名前を指定すると通常・画面の分類にかかわらず、その指定分を実行します。画面を使うものが 1 つでも含まれる場合は `macvm test` を使います。指定した名前が 1 つでも実行されなければ失敗します。`promises` は単独で使います。
+
+スイート名と実行先を先に確かめるには `scripts/test.sh --plan --repeat 2 FileReferenceTests OpeningOriginalsTests` のように指定します。ソースから名前と画面の要否を調べ、実行コマンドを表示します。ビルドや VM の起動は行いません。名前が違えば候補があるときだけ表示して終了コード 2 を返します。個別のメソッド名は対象外です。
 
 同じプロセスで繰り返す場合は、名前や `gui` などの前に `--repeat` と回数を指定します。引数ごとの実行も合計に含みます。アプリ起動直後の動作を毎回調べるには、コマンドを分けます。
 

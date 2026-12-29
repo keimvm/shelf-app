@@ -1,9 +1,11 @@
 """Run one inventory of Swift tests and check the results against the exact selection."""
 from collections import Counter
+from difflib import get_close_matches
 import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -14,7 +16,8 @@ GROUPS = {"normal": "通常", "gui": "画面", "all": "全件", "focused": "指�
 
 def options(args):
     def usage():
-        print("usage: scripts/test.sh [promises | [--repeat N] (normal | gui | all | SuiteName[/testName] ...)]",
+        print("usage: scripts/test.sh [promises | [--repeat N] (normal | gui | all | SuiteName[/testName] ...)]\n"
+              "       scripts/test.sh --plan [--repeat N] SuiteName ...",
               file=sys.stderr)
         sys.exit(2)
 
@@ -33,14 +36,7 @@ def options(args):
     return "focused", repeat, args
 
 
-def selection(inventory, folder, group, selectors):
-    if inventory["errors"] or len(inventory["values"]) != 1:
-        raise ValueError(f"テストプランを 1 つ列挙できませんでした。{inventory['errors']}")
-    plan = inventory["values"][0]
-    if plan["disabledTests"]:
-        raise ValueError("無効なテスト " + ", ".join(t["identifier"] for t in plan["disabledTests"]))
-
-    # One file per suite. Check each count, even when running just one method.
+def source_suites(folder):
     declared = {}
     screen = {path.stem for path in (folder / "Screen").rglob("*.swift")}
     for path in folder.rglob("*.swift"):
@@ -55,7 +51,33 @@ def selection(inventory, folder, group, selectors):
         if path.stem in declared:
             raise ValueError(f"テストファイル名の重複 {path.stem}")
         declared[path.stem] = count
+    return declared, screen
 
+
+def plan_command(folder, args):
+    """Check suite names and choose the host before queuing a VM or building."""
+    group, _, names = options(args)
+    if group != "focused" or any("/" in name for name in names):
+        raise ValueError("--plan にはスイート名を指定してください。")
+    declared, screen = source_suites(folder)
+    for name in names:
+        if name not in declared:
+            matches = get_close_matches(name, declared, n=1)
+            hint = f" 候補は {matches[0]} です。" if matches else ""
+            raise ValueError(f"一致しないスイート {name}。{hint}")
+    runner = ["macvm", "test"] if screen.intersection(names) else ["scripts/test.sh"]
+    return shlex.join([*runner, *args])
+
+
+def selection(inventory, folder, group, selectors):
+    if inventory["errors"] or len(inventory["values"]) != 1:
+        raise ValueError(f"テストプランを 1 つ列挙できませんでした。{inventory['errors']}")
+    plan = inventory["values"][0]
+    if plan["disabledTests"]:
+        raise ValueError("無効なテスト " + ", ".join(t["identifier"] for t in plan["disabledTests"]))
+
+    # One file per suite. Check each count, even when running just one method.
+    declared, screen = source_suites(folder)
     tests = set()
     for test in plan["enabledTests"]:
         identifier = test["identifier"]
@@ -186,6 +208,13 @@ def swift_tests(work, group, repeat, selectors, jobs):
 
 
 def main():
+    if sys.argv[1:2] == ["--plan"]:
+        try:
+            print(plan_command(Path("ShelfTests"), sys.argv[2:]))
+        except (OSError, ValueError) as error:
+            print(error, file=sys.stderr)
+            sys.exit(2)
+        return
     group, repeat, selectors = options(sys.argv[1:])
     Path("build").mkdir(exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="tests.", dir="build"))

@@ -1,0 +1,11 @@
+{
+  "version": "if [[ -z ${DEVELOPER_DIR:-} && $(xcode-select -p) == /Library/Developer/CommandLineTools && -x /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild ]]; then export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer; fi; xcodebuild -version",
+  "results": "if [[ -z ${DEVELOPER_DIR:-} && $(xcode-select -p) == /Library/Developer/CommandLineTools && -x /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild ]]; then export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer; fi; xcrun --find xcresulttool && xcrun --find xccov",
+  "build": "if [[ -z ${DEVELOPER_DIR:-} && $(xcode-select -p) == /Library/Developer/CommandLineTools && -x /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild ]]; then export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer; fi; scripts/build.sh",
+  "source": "rg -nH -g '*.swift' '\\b(class|struct|enum|actor|protocol|typealias)\\s+(AppSessionTests|TestDefaults|CatShape)\\b' Shelf ShelfTests",
+  "sandbox": "rg -H -g '*.entitlements' 'com\\.apple\\.security\\.app-sandbox' Shelf",
+  "cats": "mkdir -p build || exit $?; macvm run --artifact build/shelf-window/results -- tests/shelf-window/run.sh run --cats </dev/null >build/cats.log 2>&1; rc=$?; tail -n 30 build/cats.log; exit \"$rc\"",
+  "keyboard": "mkdir -p build || exit $?; macvm run --artifact build/keyboard/results -- /bin/sh -ec 'tests/keyboard/run.sh build && tests/keyboard/run.sh check && tests/keyboard/run.sh run' </dev/null >build/keyboard.log 2>&1; rc=$?; tail -n 30 build/keyboard.log; exit \"$rc\"",
+  "focused": "macvm test --repeat 2 WebPreviewFileTests SettingsWindowTests QuickLookTests",
+  "promise": "scripts/test.sh promises"
+}
