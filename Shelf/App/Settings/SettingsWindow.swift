@@ -47,7 +47,6 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     var changeKeyboardShortcut: (() -> Void)?
     var toggleShake: (() -> Void)?
     var toggleLogin: (() -> Void)?
-    var onMenuBarDesignChanged: (() -> Void)?
 
     let preferences: Preferences
     let shelf: ShelfController

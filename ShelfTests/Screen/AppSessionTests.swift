@@ -175,9 +175,12 @@ struct AppSessionTests {
             $0.hidesWhenEmpty = false
             $0.toolSettings.htmlFilename = .page
             $0.appearance = .dark
+            $0.catDesign = .round
         }
         #expect(app.controller.layout == layout && !app.controller.hidesWhenEmpty)
         #expect(app.controller.toolSettings.htmlFilename == .page)
+        #expect(app.controller.catDesign == .round)
+        #expect(app.session.menu.statusItem.button?.image?.tiffRepresentation == CatDesign.round.menuBarImage(asleep: true).tiffRepresentation)
         #expect(NSApp.appearance?.name == .darkAqua)
         #expect(app.session.dragMonitor.monitors.isEmpty)
         let shaken = AppFixture { $0.isShakeEnabled = true }

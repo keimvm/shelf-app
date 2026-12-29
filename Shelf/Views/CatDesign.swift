@@ -1,13 +1,13 @@
 import AppKit
 
-/// The shelf and menu bar can each use either design. Each cat keeps its own coat.
+/// One series supplies both the shelf faces and the menu bar icons. Each cat keeps its own coat.
 enum CatDesign: String, CaseIterable {
     case classic, round
 
     var title: String {
         switch self {
-        case .classic: "きりり"
-        case .round: "もっちり"
+        case .classic: "きりりシリーズ"
+        case .round: "もっちりシリーズ"
         }
     }
 

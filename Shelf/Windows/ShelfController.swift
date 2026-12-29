@@ -40,6 +40,7 @@ final class ShelfController {
                 (view.content?.cover as? SleepingCatsView)?.setDesign(catDesign)
             }
             rowPanel?.row.design = catDesign
+            onChange?()
         }
     }
     var layout = ShelfLayout() {
@@ -60,7 +61,7 @@ final class ShelfController {
         }
     }
     var hidesWhenEmpty = true
-    /// Called after the items change or the shelf is shown or hidden.
+    /// Called after the items or cat design change, or the shelf is shown or hidden.
     var onChange: (() -> Void)?
     var announce: (String) -> Void = { text in
         NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
