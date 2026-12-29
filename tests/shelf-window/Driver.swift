@@ -617,7 +617,10 @@ enum Driver {
 }
 
 extension Driver {
-    enum Destination: Equatable { case crowded(Int), outerCheek, cheek, ear, tag, paper, crossing, escape }
+    enum Destination: Equatable {
+        case crowded(Int), outerCheek, cheek, ear, tag, paper, crossing, escape
+        case tip(open: Bool), holdTip(cancel: Bool), escapePaper, hold(cancel: Bool)
+    }
 
     static func sortIntoCats(round: Bool) async {
         await command("design \(round ? "round" : "classic")")
@@ -625,6 +628,15 @@ extension Driver {
             for dx in [17, 24] {
                 await dropOnCat(.crowded(dx), monitor: monitor, filled: false, round: round)
                 await dropOnCat(.crowded(dx), monitor: monitor, filled: true, round: round)
+            }
+            for open in [false, true] {
+                await dropOnCat(.tip(open: open), monitor: monitor, filled: true, round: round)
+            }
+            await dropOnCat(.tip(open: false), monitor: monitor, filled: false, round: round)
+            await dropOnCat(.escapePaper, monitor: monitor, filled: true, round: round)
+            for cancel in [false, true] {
+                await dropOnCat(.holdTip(cancel: cancel), monitor: monitor, filled: true, round: round)
+                await dropOnCat(.hold(cancel: cancel), monitor: monitor, filled: true, round: round)
             }
             for destination in [Destination.outerCheek, .cheek, .ear, .tag, .paper, .crossing, .escape] {
                 await dropOnCat(destination, monitor: monitor, filled: destination == .paper, round: round)
@@ -636,23 +648,37 @@ extension Driver {
     static func dropOnCat(_ destination: Destination, monitor: String, filled: Bool, round: Bool) async {
         await begin("仕分け \(round ? "もっちり" : "きりり") \(destination) シェイク \(monitor) \(filled ? "紙あり" : "空")")
         let narrow = switch destination { case .crowded, .outerCheek, .tag: true; default: false }
-        let state = await command("row \(monitor) \(narrow ? "narrow" : "wide") \(filled ? "filled" : "empty")")
+        let hold = switch destination { case .hold, .holdTip: true; default: false }
+        let fast = switch destination { case .tip, .holdTip: true; default: false }
+        let cancel = switch destination {
+        case .escape, .escapePaper, .hold(true), .holdTip(true): true
+        default: false
+        }
+        let sample = if case .hold = destination { "text" } else { "file" }
+        var state = await command("row \(monitor) \(narrow ? "narrow" : "wide") \(filled ? "filled" : "empty")")
+        if fast || hold { state = await command("add") }
+        if destination == .tip(open: true) { state = await command("open") }
         guard let x = state["x"] as? [Double], x.count == 4, let bottom = state["bottom"] as? Double,
               let tag = state["tagBottom"] as? Double, var expected = state["contents"] as? [[String]],
-              expected.count == 4, let tile = source.place("file") else { stop() }
+              expected.count == 4, let tile = source.place(sample) else { stop() }
         if narrow { expect(x[2] - x[1] == 56, "隣の猫まで 56 pt") }
-        let (to, recipient): (CGPoint, Int?) = switch destination {
+        let (to, target): (CGPoint, Int?) = switch destination {
         case .crowded(let dx): (CGPoint(x: x[1] + Double(dx), y: bottom - 60), 1)
         case .outerCheek: (CGPoint(x: x[3] + 34, y: bottom - (round ? 49 : 60)), 3)
         case .cheek: (CGPoint(x: x[0] + 52, y: bottom - 70), 0)
         case .ear: (CGPoint(x: x[0] + (round ? 40 : 58), y: bottom - 110), 0)
         case .tag: (CGPoint(x: x[1] + 18, y: tag - 3), nil)
-        case .paper: (CGPoint(x: x[1], y: bottom - 142), 1)
+        case .tip(let open): (CGPoint(x: x[3], y: bottom - (open ? 118 : 142)), filled ? 3 : nil)
+        case .holdTip: (CGPoint(x: x[3], y: bottom - 142), 3)
+        case .escapePaper, .paper: (CGPoint(x: x[1], y: bottom - 142), 1)
+        case .hold, .escape: (CGPoint(x: x[1], y: bottom - 60), 1)
         case .crossing: (CGPoint(x: x[2], y: bottom - 60), 2)
-        case .escape: (CGPoint(x: x[1], y: bottom - 60), nil)
         }
-        let startsOnCat = destination == .crossing || destination == .paper
-        let first = startsOnCat ? CGPoint(x: x[1], y: bottom - 60) : CGPoint(x: to.x, y: to.y - 170)
+        let first: CGPoint = switch destination {
+        case .tip, .hold, .holdTip: CGPoint(x: x[0], y: bottom - 78)
+        case .crossing, .paper, .escapePaper: CGPoint(x: x[1], y: bottom - 60)
+        default: CGPoint(x: to.x, y: to.y - 170)
+        }
         let sourceCount = source.events.count
         await Input.move(to: tile)
         await command("trace")
@@ -660,8 +686,8 @@ extension Driver {
         await pause(0.1)
         // Slow down near the intended cat. With uniform steps the very last event can be the only one
         // on the ear, and AppKit can report entry only on mouse-up or the next movement.
-        Input.drag(from: tile, to: first, easeOut: startsOnCat)
-        guard await until("ファイルのドラッグ", { source.last("began", from: sourceCount) != nil }) else { return Input.releaseButton() }
+        Input.drag(from: tile, to: first, easeOut: fast || hold || destination == .crossing || destination == .paper || destination == .escapePaper)
+        guard await until("\(sample) のドラッグ", { source.last("began", from: sourceCount) != nil }) else { return Input.releaseButton() }
         await pause(0.15)
         let slow = destination == .crossing
         if slow {
@@ -670,11 +696,29 @@ extension Driver {
                 && ((start["scales"] as? [Double])?.first ?? 1) < 1, "手元の隣の猫から移り始める")
         }
         let count = product.events.count
-        Input.drag(from: first, to: to, steps: slow ? 96 : 24, over: slow ? 1.6 : 0.35, easeOut: !slow)
-        await pause(0.12)
-        let hover = await command("report")
-        let target = destination == .escape ? 1 : recipient
-        expect(hover["targets"] as? [Bool] == x.indices.map { $0 == target }, "受け取れる猫だけに輪郭が付く")
+        let recipient = cancel ? nil : target
+        if fast {
+            // A report or a late wake-up must not extend the deadline for drawing the outline.
+            let last = Input.drag(from: first, to: to, steps: round ? 6 : 10, over: 0.16)
+            Input.wait(until: last + 0.13)
+            let frame = product.events("frame", from: count).last { ($0["time"] as? Double ?? .infinity) <= last + 0.13 }
+            expect(x.indices.allSatisfy { frame?["target\($0)"] as? Int == ($0 == target ? 1 : 0) },
+                   "離す前の描画で受け取れる猫だけに輪郭が付く")
+            if hold { Input.wait(until: last + 1.2) }
+            else { measure("最後の移動から離すまで", (CACurrentMediaTime() - last) * 1000) }
+        } else {
+            Input.drag(from: first, to: to, steps: slow ? 96 : 24, over: slow ? 1.6 : 0.35, easeOut: !slow)
+            await pause(hold ? 1.2 : 0.12)
+        }
+        let hover = fast && !hold ? [:] : await command("report")
+        if !fast || hold {
+            expect(hover["targets"] as? [Bool] == x.indices.map { $0 == target }, "受け取れる猫だけに輪郭が付く")
+        }
+        if hold {
+            expect(hover["front"] as? String == source.id && product.last("active", from: count) == nil,
+                   "静止中もドラッグ元が前面にある")
+            expect(hover["key"] as? Bool == false, "静止中にシェルフはキーウインドウを持たない")
+        }
         if destination == .cheek || destination == .ear {
             let callbacks = product.events("drag", from: count).compactMap { $0["callback"] as? String }
             expect(callbacks == ["entered"], "手元に入った後は出入りを繰り返さない")
@@ -683,10 +727,12 @@ extension Driver {
             let scales = product.events("frame", from: count).compactMap { $0["handScale"] as? Double }
             expect(!scales.contains(1) && ((hover["scales"] as? [Double])?.first ?? 1) < 1, "猫の間で手元が大きく戻らない")
         }
-        if destination == .escape {
-            guard hover["front"] as? String == source.id else { stop() }
+        if cancel {
+            guard let front = hover["front"] as? String, front == source.id || front == product.id else { stop() }
             Input.key(kVK_Escape)
             await pause(0.3)
+            let cancelled = await command("report")
+            expect(cancelled["targets"] as? [Bool] == [false, false, false, false], "Esc でボタンを離す前に輪郭が消える")
         }
         Input.mouse(.leftMouseUp, at: to)
         guard await until("追加の入力なしでドラッグが終了", seconds: 4, { source.last("ended", from: sourceCount) != nil }) else { stop() }
@@ -694,9 +740,15 @@ extension Driver {
         let after = await command("report")
         let operation = source.last("ended", from: sourceCount)?["operation"] as? Int
         expect(operation == (recipient == nil ? 0 : Int(NSDragOperation.copy.rawValue)), "ドラッグ元にも結果が届く")
-        if let recipient { expected[recipient].append(encoded("file")) }
+        if let recipient { expected[recipient].append(encoded(sample)) }
         expect(after["contents"] as? [[String]] == expected, "全員の件数とファイルの内容が一致する")
-        expect(after["scales"] as? [Double] == [1, 1, 1, 1], "猫の大きさが戻る")
+        expect(after["scales"] as? [Double] == [1, 1, 1, 1] && after["targets"] as? [Bool] == [false, false, false, false],
+               "輪郭が消えて猫の大きさが戻る")
+        if hold {
+            guard let front = after["front"] as? String, front == source.id || front == product.id else { stop() }
+            await checkFocus(after, "終了後、")
+            expect(after["accessory"] as? Bool == true, "通常のメニューバーアプリの状態に戻る")
+        }
     }
 }
 
@@ -747,8 +799,9 @@ enum Input {
         if remaining > 0 { usleep(useconds_t(remaining * 1_000_000)) }
     }
 
+    @discardableResult
     static func drag(from start: CGPoint, to end: CGPoint, steps: Int = 16, over seconds: Double = 0.24, easeOut: Bool = false,
-                     until done: () -> Bool = { false }) {
+                     until done: () -> Bool = { false }) -> Double {
         let began = CACurrentMediaTime()
         var sent: [Double] = []
         for step in 1...steps {
@@ -761,6 +814,7 @@ enum Input {
         }
         Driver.results.append(["trial": Driver.trial, "from": [start.x, start.y], "to": [end.x, end.y],
                                "steps": steps, "seconds": seconds, "easeOut": easeOut, "sent": sent])
+        return sent.last ?? began
     }
 
     static func key(_ code: Int) {

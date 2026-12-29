@@ -42,3 +42,39 @@ class OverlayPanel: NSPanel {
         if !isElsewhere, NSApp.keyWindow != nil { NSApp.deactivate() }
     }
 }
+
+/// A stationary external drag can activate even a nonactivating panel with no key window.
+/// Suppress activation only while hovering. Restore it before processing the drop (§80).
+@MainActor
+final class DragHover {
+    private let clock: MainClock
+    private let pressed: () -> Int
+    private var pending: DispatchWorkItem?
+    private var suppressed = false
+
+    init(clock: MainClock, pressed: @escaping () -> Int) {
+        self.clock = clock
+        self.pressed = pressed
+        // Most crossings end immediately and need no change to the app's policy.
+        pending = clock.after(0.15) { [weak self] in
+            guard let self, self.pressed() & 1 != 0, NSApp.activationPolicy() == .accessory,
+                  NSApp.keyWindow == nil, NSWorkspace.shared.frontmostApplication != .current else { return }
+            suppressed = NSApp.setActivationPolicy(.prohibited)
+            if suppressed { watchRelease() }
+        }
+    }
+
+    /// A missing exit or end must not leave the whole app unable to activate.
+    private func watchRelease() {
+        pending = clock.after(0.2) { [weak self] in
+            guard let self else { return }
+            if pressed() & 1 != 0 { return watchRelease() }
+            suppressed = !NSApp.setActivationPolicy(.accessory)
+        }
+    }
+
+    isolated deinit {
+        pending?.cancel()
+        if suppressed { NSApp.setActivationPolicy(.accessory) }
+    }
+}

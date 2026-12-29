@@ -123,6 +123,22 @@ final class CatDropTests: CatsFixture {
         #expect(controller.cats.count == 5)
     }
 
+    @Test func aWithdrawnOfferOnAnOverlappingCheekCancelsOnTheHand() throws {
+        let cats = try crowdedRow()
+        let window = try #require(pocket.window)
+        let cheek = CGPoint(x: window.frame.midX + 40, y: window.frame.minY + 60)
+        let neighbor = controller.small(of: cats[0])
+        try #require(row.dropTarget(at: cheek) === neighbor && row.view(at: cheek) != nil)
+        let drag = TestDrag(clipboard.board, at: window.convertPoint(fromScreen: cheek))
+        try #require(pocket.draggingEntered(drag) == .copy)
+        drag.draggingSourceOperationMask = .link
+        #expect(pocket.draggingUpdated(drag).isEmpty && !pocket.face.isTargeted)
+        #expect(controller.target(at: cheek) === pocket)
+        controller.dragEnded(at: cheek)
+        pocket.draggingEnded(drag)
+        #expect(!controller.isVisible && drag.pasteboardUses == 0)
+    }
+
     @Test func anEntryAfterReleaseUsesTheDropAreaForCancellation() throws {
         let cats = try crowdedRow()
         let a = controller.small(of: cats[0])
@@ -250,6 +266,107 @@ final class CatDropTests: CatsFixture {
         #expect(small.magnification == 1 && pocket.magnification == 1)
         #expect(try cat.shelf.items.last?.generatedFile?.readText() == "追加")
         #expect(controller.current === hand && hand.shelf.items.isEmpty)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func aFastCrossingOutlinesOnlyThePaperBeforeEntry(open: Bool, monitored: Bool) async throws {
+        let cats = try ["会社案内", "イラスト", "写真"].map(makeCat)
+        controller.use(hand)
+        controller.show(near: point)
+        if open { controller.open() } else { controller.spreadCompany() }
+        controller.motion.reducesMotion = { false }
+        defer { controller.motion.reducesMotion = { true } }
+        controller.pressedMouseButtons = { 1 }
+        let pictures = cats.map(controller.small)
+        let last = pictures[2]
+        let window = try #require(last.window)
+        let bottom = try #require(pocket.window).frame.minY
+        let tip = CGPoint(x: try middle(of: last).x, y: bottom + (open ? 118 : 142))
+        let location = window.convertPoint(fromScreen: tip)
+        let start = try middle(of: pocket)
+        if monitored { controller.followDrag(at: start) }
+        let (_, drag) = try enter("紙の先", on: hand)
+        try await waitUntil { NSWindow.windowNumber(at: tip, belowWindowWithWindowNumber: 0) == window.windowNumber }
+        // An exit on the way to the paper can still be inside the hand's transparent margin.
+        setPointer(CGPoint(x: start.x + 62.4, y: bottom + 90.8))
+        pocket.draggingExited(drag)
+        setPointer(tip)
+        if monitored { controller.followDrag(at: tip) }
+        time.advance(by: 0.12)
+        #expect(!pocket.face.isTargeted && pictures.map { $0.face.isTargeted } == [false, false, true])
+        #expect(!last.isTargeted && !row.hasDropTarget && drag.pasteboardUses == 0)
+        controller.pressedMouseButtons = { 0 }
+        if monitored { controller.followDrag(at: nil) }
+        time.advance(by: 0.1)
+        #expect(last.magnification > 1 && !last.face.isTargeted)
+        let next = TestDrag(clipboard.board, at: location)
+        try #require(last.draggingEntered(next) == .copy)
+        #expect(last.face.isTargeted && next.pasteboardUses == 0)
+        #expect(last.performDragOperation(next))
+        last.draggingEnded(next)
+        pocket.draggingEnded(drag)
+        #expect(!last.face.isTargeted && hand.shelf.items.isEmpty)
+        #expect(cats.map { $0.shelf.items.count } == [1, 1, 2])
+        #expect(try cats[2].shelf.items.last?.generatedFile?.readText() == "紙の先")
+    }
+
+    @Test(arguments: [true, false], [CGFloat(0), 3])
+    func escapeOnThePaperClearsTheOutlineBeforeRelease(monitored: Bool, movement: CGFloat) async throws {
+        let cat = try makeCat("写真")
+        controller.use(hand)
+        controller.showForDrag(near: point)
+        controller.motion.reducesMotion = { false }
+        defer { controller.motion.reducesMotion = { true } }
+        controller.pressedMouseButtons = { 1 }
+        let small = controller.small(of: cat)
+        let window = try #require(small.window)
+        let tip = CGPoint(x: try middle(of: small).x, y: try #require(pocket.window).frame.minY + 142)
+        setPointer(tip)
+        if monitored { controller.followDrag(at: tip) }
+        let drag = TestDrag(clipboard.board, at: window.convertPoint(fromScreen: tip))
+        try #require(small.draggingEntered(drag) == .copy)
+        try await waitUntil { NSWindow.windowNumber(at: tip, belowWindowWithWindowNumber: 0) == window.windowNumber }
+        try #require(small.face.isTargeted && row.view(at: tip) === small.papers)
+        let end = CGPoint(x: tip.x + movement, y: tip.y)
+        setPointer(end)
+        small.draggingExited(drag)
+        if monitored { controller.followDrag(at: end) }
+        time.advance(by: 0.12)
+        #expect(!small.face.isTargeted && !row.hasPaperHint && drag.pasteboardUses == 0)
+        small.draggingEnded(drag)
+    }
+
+    @Test func aPaperHintRequiresAnAcceptedDragAndEndsWithIt() async throws {
+        let cat = try makeCat("写真")
+        controller.use(hand)
+        controller.showForDrag(near: point)
+        controller.motion.reducesMotion = { false }
+        defer { controller.motion.reducesMotion = { true } }
+        let small = controller.small(of: cat)
+        let tip = CGPoint(x: try middle(of: small).x, y: try #require(pocket.window).frame.minY + 142)
+        let window = try #require(small.window)
+        setPointer(tip)
+        controller.followDrag(at: tip)
+        try await waitUntil { NSWindow.windowNumber(at: tip, belowWindowWithWindowNumber: 0) == window.windowNumber }
+        let drag = TestDrag(clipboard.board)
+        drag.draggingSourceOperationMask = .move
+        #expect(pocket.draggingEntered(drag).isEmpty)
+        pocket.draggingExited(drag)
+        controller.followDrag(at: tip)
+        #expect(!small.face.isTargeted)
+
+        drag.draggingSourceOperationMask = .copy
+        #expect(pocket.draggingEntered(drag) == .copy)
+        pocket.draggingExited(drag)
+        controller.followDrag(at: tip)
+        #expect(small.face.isTargeted)
+        controller.followDrag(at: CGPoint(x: tip.x, y: tip.y + 12))
+        #expect(!small.face.isTargeted)
+        controller.followDrag(at: tip)
+        #expect(small.face.isTargeted)
+        pocket.draggingEnded(drag)
+        controller.followDrag(at: tip)
+        #expect(!small.face.isTargeted && drag.pasteboardUses == 0)
     }
 
     @Test(arguments: [false, true])
