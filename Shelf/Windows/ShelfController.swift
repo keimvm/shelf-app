@@ -6,7 +6,7 @@ final class ShelfController {
     /// Space between the cursor and the cat shown beside it, so the item under the cursor stays in view.
     static let gap: CGFloat = 32
 
-    /// How long a shelf emptied of generated files stays up to offer the undo (F7).
+    /// How long a shelf stays up after its last item was moved to another cat, so that it can be seen there (F7).
     static let emptied: TimeInterval = 10
 
     let workspaces: WorkspaceController
@@ -103,7 +103,7 @@ final class ShelfController {
     /// When it was, last.
     var lastNear: TimeInterval = 0
     /// The cat on its way to the box.
-    var carrying: CatDragSource?
+    var carrying: CatDragSource? { didSet { rowPanel?.row.box.awaitsCat = carrying != nil } }
     /// Promised files may still arrive after the hand is emptied.
     private var emptiedWhileReceiving = false
     /// An earlier undo expiring must not cut short the confirmation of a move.
@@ -145,7 +145,7 @@ final class ShelfController {
                 updateCompany()
                 onChange?()
             case .name: view?.tag?.text = cat.name
-            case .keeping: break
+            case .keeping, .withdrawn: break
             case .rewritten: forgetCovers()
             case .reception:
                 updateCompany()
@@ -356,7 +356,8 @@ final class ShelfController {
     }
 
     private func hideLater(forUndo: Bool) {
-        let work = clock.after(Self.emptied) { [weak self] in
+        // Without the button there is nothing left to press.
+        let work = clock.after(forUndo ? Cat.undoOffer : Self.emptied) { [weak self] in
             guard let self else { return }
             // Hidden under someone's hands, the shelf would leave the next click or key to the app behind it (P2).
             if contains(pointer()) || viewController?.focus.isShown == true { return hideLater(forUndo: forUndo) }

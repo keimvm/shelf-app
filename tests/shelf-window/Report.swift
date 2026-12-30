@@ -95,6 +95,7 @@ enum Report {
             "visible": controller.isVisible, "items": shelf.items.map { (try? Data(contentsOf: $0.url))?.base64EncodedString() ?? "" },
             "pending": controller.current.reader.pendingFileCount, "key": NSApp.keyWindow != nil,
             "front": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil",
+            "resting": controller.workspaces.resting.map(\.workspace.name),
         ]
         if controller.cats.count > 1, controller.isVisible, let panel = controller.pocketPanel {
             let cats = controller.cats
@@ -104,12 +105,17 @@ enum Report {
             state["bottom"] = NSScreen.screens[0].frame.maxY - panel.frame.minY
             state["targets"] = views.map { $0.face.isTargeted }
             state["scales"] = views.map(\.magnification)
+            state["names"] = cats.map(\.name)
             state["contents"] = cats.map { cat in
                 cat.shelf.items.map { (try? Data(contentsOf: $0.url))?.base64EncodedString() ?? "" }
             }
             let tag = controller.tag(of: cats[1])
             if let window = tag.window {
                 state["tagBottom"] = NSScreen.screens[0].frame.maxY - window.convertToScreen(tag.frame).minY
+            }
+            if let box = controller.rowPanel?.row.box, let window = box.window {
+                let frame = window.convertToScreen(box.convert(box.bounds, to: nil))
+                state["box"] = [frame.minX, NSScreen.screens[0].frame.maxY - frame.maxY, frame.width, frame.height]
             }
         }
         writeEvent("state", state)
@@ -120,8 +126,9 @@ enum Report {
         monitoring ? monitor.start() : monitor.stop()
         if controller.cats.count == 1 {
             for name in ["会社案内", "イラスト", "写真"] { controller.register()!.rename(name) }
-            controller.use(controller.hand, opening: false)
         }
+        for entry in controller.workspaces.resting { controller.wake(entry.workspace.id) }
+        controller.use(controller.hand, opening: false)
         for cat in controller.cats.dropFirst() {
             cat.clear()
             cat.finishRemoval()

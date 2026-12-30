@@ -113,12 +113,15 @@ final class CatDropTests: CatsFixture {
 
     @Test func theNewcomerInFrontOfACheekTakesTheClick() throws {
         let cats = try crowdedRow()
+        // The smaller outline touches only the round cheeks, where the row cannot get any narrower.
+        controller.catDesign = .round
         controller.open()
-        let x = try #require(controller.spots[.cat(cats[2].id)]).x + 33
-        let place = CGPoint(x: x, y: try #require(pocket.window).frame.minY + 67)
-        let location = try #require(row.window).convertPoint(fromScreen: place)
-        try #require(row.newcomer.hitTest(row.convert(location, from: nil)) === row.newcomer)
-        #expect(row.view(at: place) === row.newcomer)
+        let last = controller.small(of: cats[2])
+        let cheek = NSPoint(x: last.frame.minX + last.chinX + 37, y: last.frame.minY + last.floor + 14)
+        try #require(last.picture(at: last.convert(cheek, from: row)) === last.face)
+        try #require(row.newcomer.hitTest(cheek) === row.newcomer)
+        let location = row.convert(cheek, to: nil)
+        #expect(row.view(at: try #require(row.window).convertPoint(toScreen: location)) === row.newcomer)
         try click(row.newcomer, at: row.newcomer.convert(location, from: nil))
         #expect(controller.cats.count == 5)
     }

@@ -62,6 +62,7 @@ extension ShelfController {
         guard isVisible, let pocketPanel else { return [:] }
         let x = pocketPanel.frame.midX
         var spots = company == .none ? [:] : row.places.mapValues { CatSpot(x: x + $0, scale: PocketView.smallScale) }
+        spots[.newcomer]?.scale = NewcomerView.scale
         spots[.cat(current.id)] = CatSpot(x: x, scale: 1)
         return spots
     }

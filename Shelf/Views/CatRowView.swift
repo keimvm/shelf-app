@@ -45,9 +45,14 @@ final class CatRowView: NSView {
     init() {
         super.init(frame: .zero)
         wantsLayer = true
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(redraw), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// The row has a window of its own, which the shelf does not redraw.
+    @objc private func redraw() { redrawAll() }
 
     static func size(for row: CatRow) -> CGSize {
         CGSize(width: (row.right - row.left + margin * 2).rounded(.up), height: height)
@@ -210,6 +215,10 @@ extension NSView {
 /// The place for a cat that is not there yet. A click makes a workspace (F33).
 final class NewcomerView: NSView {
     fileprivate static let floor: CGFloat = 14
+    /// Smaller than the cats beside it, which are what the row is about.
+    static let scale: CGFloat = 0.46
+    /// How strongly the outline and the box are drawn until they are pointed at or take a cat.
+    static let quiet: CGFloat = 0.8
     var design = CatDesign.classic { didSet { if design != oldValue { needsDisplay = true } } }
     let label = NameTag("作業場にする")
     var onPress: (() -> Void)?
@@ -224,7 +233,7 @@ final class NewcomerView: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(label.text)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
         label.onPress = { [weak self] in self?.press() }
     }
 
@@ -240,7 +249,7 @@ final class NewcomerView: NSView {
     private func press() { if isEnabled { onPress?() } }
 
     private var place: AffineTransform {
-        CatShape.transform(chin: NSPoint(x: bounds.midX, y: Self.floor), scale: PocketView.smallScale)
+        CatShape.transform(chin: NSPoint(x: bounds.midX, y: Self.floor), scale: Self.scale)
     }
 
     private var outline: NSBezierPath { design.head.placed(place) }
@@ -251,7 +260,8 @@ final class NewcomerView: NSView {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseEntered(with event: NSEvent) { isPointed = true }
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseMoved(with event: NSEvent) { isPointed = outline.contains(convert(event.locationInWindow, from: nil)) }
     override func mouseExited(with event: NSEvent) { isPointed = false }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
@@ -269,6 +279,10 @@ final class NewcomerView: NSView {
         let colors = pointed ? (dark ? [0x5b7196, 0x40516f] : [0xe3edfb, 0xc6daf5])
             : (dark ? [0x86776d, 0x685b52] : [0xf3eadf, 0xe9dbca])
         let outline = outline
+        let g = NSGraphicsContext.current!.cgContext
+        g.setAlpha(pointed || increasesContrast ? 1 : Self.quiet)
+        g.beginTransparencyLayer(auxiliaryInfo: nil)
+        defer { g.endTransparencyLayer() }
         outline.shade(colors, angle: -65)
         NSGraphicsContext.saveGraphicsState()
         outline.addClip()
@@ -281,11 +295,11 @@ final class NewcomerView: NSView {
             NSBezierPath(ovalIn: spot).placed(place).fill(i.isMultiple(of: 2) ? 0xffffff : 0x583824, alpha: 0.13)
         }
         NSGraphicsContext.restoreGraphicsState()
-        outline.setLineDash([5.3, 4], count: 2, phase: 0)
+        outline.setLineDash([4.2, 3.2], count: 2, phase: 0)
         let plus = CatShape.plus.placed(place)
         for path in [outline, plus] {
-            let weight: CGFloat = path === plus ? 2.6 : increasesContrast ? 2.2 : 1.5
-            path.placed(AffineTransform(translationByX: 0.4, byY: -0.65))
+            let weight: CGFloat = path === plus ? 2 : increasesContrast ? 2 : 1.2
+            path.placed(AffineTransform(translationByX: 0.3, byY: -0.5))
                 .stroke(dark ? 0x140c08 : 0xffffff, width: weight, alpha: 0.8)
             path.stroke(line, width: weight)
         }

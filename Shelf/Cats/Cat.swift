@@ -11,6 +11,9 @@ final class Cat {
     var storage: TemporaryStorage { reader.storage }
     /// How long the last removal can be undone. Its generated files stay until then (F14).
     static let undoInterval: TimeInterval = 30
+    /// How long the shelf and the cat show the button for it. After that only the menu bar can undo, which is about what
+    /// is at hand, so in a workspace the removal is final by then.
+    static let undoOffer: TimeInterval = 5
     let clock: MainClock
     private let log = DiagnosticLog("shelf")
 
@@ -32,7 +35,7 @@ final class Cat {
         case notices(announcing: ShelfNotice?, isLate: Bool = false)
         /// Whoever draws the cat anew finds what still counts in `status`. Only a new result is announced.
         case result(announcing: CatResult?)
-        case removed, expired, restored, handedOut
+        case removed, withdrawn, expired, restored, handedOut
     }
     var onChange: ((Change) -> Void)?
 
@@ -100,8 +103,8 @@ final class Cat {
             if !notices.contains(notice) { notices.append(notice) }
         }
         return CatStatus(name: name, isWorkspace: isWorkspace, items: shelf.items, keepsItems: keepsItems,
-                         pending: reception.pending, failed: reception.failed, notices: notices, undoCount: undoCount,
-                         result: result)
+                         pending: reception.pending, failed: reception.failed, notices: notices,
+                         undoCount: offersUndo ? undoCount : 0, result: result)
     }
 
     /// What is told about the last operation ends where the next one starts. Arriving files are not one.
@@ -166,6 +169,7 @@ final class Cat {
     // MARK: Taking out and removing (F6, F9, F14)
 
     private var removal: Shelf.Removal?
+    private var offersUndo = false
     var undoCount: Int { removal?.items.count ?? 0 }
     /// Everything that is here or can still come back.
     var heldItems: [ShelfItem] { shelf.items + (removal?.items ?? []) }
@@ -182,8 +186,12 @@ final class Cat {
         guard let next = shelf.removeForUndo(ids) else { return }
         discardRemoval()
         removal = next
+        offersUndo = true
         beginOperation()
         onChange?(.removed)
+        clock.after(Self.undoOffer) { [weak self, weak next] in
+            if let next, self?.removal === next { self?.withdrawUndo() }
+        }
         clock.after(Self.undoInterval) { [weak self, weak next] in
             if let next, self?.removal === next { self?.finishRemoval() }
         }
@@ -198,6 +206,12 @@ final class Cat {
         beginOperation()
         onChange?(.restored)
         confirm(.restored(removal.items.count, from: shelf.items.dropFirst(index).first?.id))
+    }
+
+    private func withdrawUndo() {
+        if isWorkspace { return finishRemoval() }
+        offersUndo = false
+        onChange?(.withdrawn)
     }
 
     private func discardRemoval() {

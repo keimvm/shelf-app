@@ -203,7 +203,7 @@ final class ShelfKeyboardTests: ShelfKeyboardFixture {
                 return focusedTitle
             }
         }
-        let forward = ["選択解除", "PDF にする", "ZIP にまとめる", "テキストにする", "隠す", "ペースト", "渡しても残す", "1件を元に戻す", "全選択", nil]
+        let forward = ["選択解除", "テキストにする", "PDF にする", "ZIP にまとめる", "隠す", "ペースト", "渡しても残す", "1件を元に戻す", "全選択", nil]
         let stopped = try stops([])
         #expect(stopped == forward)
         #expect(marked == [ids[0]] && view.selectedIDs == [ids[0]])

@@ -33,6 +33,11 @@ final class CatBoxTests: CatsFixture {
         clipboard.board.clearContents()
         let drag = TestDrag(clipboard.board)
         #expect(row.box.draggingEntered(drag) == [])
+        // AppKit passes the drag through what is clear, so the corners are not while a cat is on its way.
+        func corner() throws -> CGFloat? { try bitmap(row.box).colorAt(x: 1, y: 1)?.alphaComponent }
+        #expect(try corner() == 0)
+        controller.carrying = source
+        #expect(try #require(try corner()) > 0)
         let idle = try pixels(row.box)
         drag.draggingSource = source
         #expect(row.box.draggingEntered(drag) == .move)
@@ -45,6 +50,8 @@ final class CatBoxTests: CatsFixture {
         #expect(row.box.draggingEntered(drag) == .move && row.box.performDragOperation(drag))
         // The drop highlight clears before the cat is put to sleep on the next turn.
         #expect(try pixels(row.box) == idle)
+        controller.carrying = nil
+        #expect(try corner() == 0)
         await drainMainQueue()
         #expect(seats == ["手元", "見積", "+", "箱"] && controller.workspaces.resting.map(\.workspace.name) == ["会社案内"])
         #expect(row.box.label.text == "箱 1" && controller.isOpen)
@@ -142,9 +149,34 @@ final class CatBoxTests: CatsFixture {
         #expect(FileManager.default.fileExists(atPath: url.path))
         controller.current.clear()
         controller.rest(cat)
-        cat.finishRemoval()
+        time.advance(by: 4.9)
         controller.wake(cat.id)
+        #expect(!content.footer.undoButton.isHidden && FileManager.default.fileExists(atPath: url.path))
+        controller.rest(cat)
+        time.advance(by: 0.1)
+        controller.wake(cat.id)
+        #expect(content.footer.undoButton.isHidden)
         #expect(controller.current.undoCount == 0 && !FileManager.default.fileExists(atPath: url.path))
+    }
+
+    /// The menu bar is about what is at hand, so nothing could bring it back after the button. A file on its way does not
+    /// take the place of the button.
+    @Test(arguments: [false, true])
+    func aRemovalFromAWorkspaceIsFinalOnceTheButtonGoes(folded: Bool) async throws {
+        let cat = try makeCat("会社案内")
+        folded ? controller.show(near: point) : controller.unfold(near: point)
+        let url = try #require(cat.shelf.items.first?.url)
+        let pending = try cat.reader.receive(["late.txt"], into: cat.shelf)
+        cat.clear()
+        let button = folded ? pocket.undoButton : content.footer.undoButton
+        time.advance(by: 4.9)
+        #expect(!button.isHiddenOrHasHiddenAncestor && FileManager.default.fileExists(atPath: url.path))
+        time.advance(by: 0.1)
+        #expect(button.isHidden && cat.undoCount == 0 && !FileManager.default.fileExists(atPath: url.path))
+        #expect(!folded || pocket.texts == ["受信待ち 1件"])
+        _ = try pending.writeNextFile()
+        await pending.deliver(to: cat.reader)
+        #expect(cat.shelf.items.count == 1)
     }
 
     @Test func restingClearsTheCardsBeforeTheOldShelfLaysOutAgain() throws {

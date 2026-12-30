@@ -3,6 +3,8 @@ import AppKit
 /// The box in which the cats of finished work sleep. Two of them look over the edge (F36).
 final class CatBoxView: NSView {
     private static let floor: CGFloat = 14
+    /// In the same proportion to the cats as the outline of the newcomer.
+    private static let scale = NewcomerView.scale / PocketView.smallScale
     var design = CatDesign.classic { didSet { if design != oldValue { needsDisplay = true } } }
     let label = NameTag("箱")
     var onPress: (() -> Void)?
@@ -25,6 +27,8 @@ final class CatBoxView: NSView {
             if isOpen != oldValue { needsDisplay = true }
         }
     }
+    /// While a cat is on its way.
+    var awaitsCat = false { didSet { if awaitsCat != oldValue { needsDisplay = true } } }
     private var isTargeted = false { didSet { if isTargeted != oldValue { needsDisplay = true } } }
 
     init() {
@@ -43,8 +47,13 @@ final class CatBoxView: NSView {
     // MARK: Mouse
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard !isHidden, let superview, NSRect(x: 4, y: 6, width: 80, height: 62).contains(convert(point, from: superview)) else { return nil }
+        guard !isHidden, let superview, picture.contains(convert(point, from: superview)) else { return nil }
         return self
+    }
+
+    /// Around the box and the cats in it, for clicks.
+    private var picture: NSRect {
+        NSRect(x: bounds.midX - 40 * Self.scale, y: Self.floor - 8 * Self.scale, width: 80 * Self.scale, height: 62 * Self.scale)
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -84,6 +93,19 @@ final class CatBoxView: NSView {
     // MARK: Drawing
 
     override func draw(_ dirtyRect: NSRect) {
+        if awaitsCat {
+            // AppKit passes a drag through transparent pixels. Back the whole view, so that a cat can be dropped
+            // beside the picture (verification.md §84).
+            NSColor.gray.withAlphaComponent(0.02).setFill()
+            bounds.fill()
+        }
+        let g = NSGraphicsContext.current!.cgContext
+        g.translateBy(x: bounds.midX, y: Self.floor)
+        g.scaleBy(x: Self.scale, y: Self.scale)
+        g.translateBy(x: -bounds.midX, y: -Self.floor)
+        g.setAlpha(isOpen || isTargeted || increasesContrast ? 1 : NewcomerView.quiet)
+        g.beginTransparencyLayer(auxiliaryInfo: nil)
+        defer { g.endTransparencyLayer() }
         let lifted = isOpen || isTargeted || !sleepers.isEmpty
         var place = AffineTransform(translationByX: bounds.midX, byY: Self.floor)
         place.scale(x: 1, y: -1)

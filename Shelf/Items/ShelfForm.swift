@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 /// One of the three forms that the selection can be handed out in (F39). They are always there, in this order.
 enum ShelfForm: String, CaseIterable, Sendable {
-    case pdf, zip, text
+    case text, pdf, zip
 
     var title: String {
         switch self {

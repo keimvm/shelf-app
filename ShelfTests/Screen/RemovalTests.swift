@@ -85,7 +85,7 @@ final class RemovalTests: ShelfControllerFixture {
 
         _ = try putText("note")
         controller.current.clear()
-        time.advance(by: 9.9)
+        time.advance(by: 4.9)
         #expect(controller.isVisible)
         time.advance(by: 0.1)
         #expect(!controller.isVisible && controller.current.undoCount == 1)
@@ -97,7 +97,7 @@ final class RemovalTests: ShelfControllerFixture {
         time.advance(by: 15)
         #expect(controller.isVisible)
         setPointer(point)
-        time.advance(by: 10)
+        time.advance(by: 5)
         #expect(!controller.isVisible && controller.current.undoCount == 1)
 
         // Called again by hand, it is there to stay.
@@ -132,6 +132,33 @@ final class RemovalTests: ShelfControllerFixture {
         time.advance(by: 60)
         #expect(exists(note) && controller.isVisible)
         #expect(!content.view.texts.contains("2件を戻しました"))
+    }
+
+    /// The menu bar goes on until the 30 seconds are over (F1).
+    @Test func theButtonIsShownForFiveSecondsFromTheLastRemoval() throws {
+        controller.hidesWhenEmpty = false
+        let items = try ["first", "second"].map(putText)
+        var isShown: Bool { !(controller.isOpen ? content.footer.undoButton : pocket.undoButton).isHidden }
+        controller.current.remove([items[0].id])
+        time.advance(by: 4)
+        controller.current.remove([items[1].id])
+        // The time of the earlier one does not end this one.
+        time.advance(by: 4.9)
+        #expect(isShown)
+        controller.fold()
+        #expect(isShown && !pocket.face.showsBell)
+        time.advance(by: 0.1)
+        #expect(!isShown && pocket.face.showsBell)
+        controller.open()
+        #expect(!isShown)
+
+        time.advance(by: 24.9)
+        #expect(controller.current.undoCount == 1 && exists(items[1]))
+        controller.current.undoRemoval()
+        #expect(shelf.items == [items[1]] && content.view.texts.contains("1件を戻しました"))
+        // One that was undone leaves no button behind.
+        time.advance(by: MainClock.confirmation)
+        #expect(!isShown)
     }
 
     @Test func onlyTheLastRemovalCanBeUndone() throws {

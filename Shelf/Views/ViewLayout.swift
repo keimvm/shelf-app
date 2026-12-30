@@ -54,4 +54,9 @@ extension NSView {
             child.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -vertical),
         ])
     }
+
+    func redrawAll() {
+        needsDisplay = true
+        subviews.forEach { $0.redrawAll() }
+    }
 }
