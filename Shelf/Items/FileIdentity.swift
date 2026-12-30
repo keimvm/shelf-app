@@ -10,8 +10,8 @@ extension timespec {
 
 struct FileIdentity: Equatable, Sendable {
     let isDirectory: Bool
-    /// A hint for allocating buffers. Editing a file can change its size without changing its identity.
-    let sizeHint: Int
+    /// When it was looked at. Editing a file can change its size without changing its identity.
+    let size: Int
     let device: dev_t
     private let number: ino_t
     private let created: timespec
@@ -49,7 +49,7 @@ struct FileIdentity: Equatable, Sendable {
         let type = info.st_mode & S_IFMT
         guard type == S_IFREG || type == S_IFDIR else { return nil }
         isDirectory = type == S_IFDIR
-        sizeHint = Int(info.st_size)
+        size = Int(info.st_size)
         device = info.st_dev
         number = info.st_ino
         created = info.st_birthtimespec
@@ -71,7 +71,7 @@ struct FileIdentity: Equatable, Sendable {
     /// Only for `isSameAfterRemount` and `wasCreated`, as the device is not known.
     init(_ record: Record) {
         isDirectory = record.isDirectory
-        sizeHint = 0
+        size = 0
         device = 0
         number = record.number
         created = timespec(tv_sec: record.created, tv_nsec: record.createdNanoseconds)

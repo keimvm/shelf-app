@@ -133,13 +133,13 @@ private final class PageWriter {
 
     func finish() throws -> Data {
         context.closePDF()
-        guard data.length <= ZIPArchive.sizeLimit else { throw FormFailure(reason: "PDF が大きすぎます。選ぶ項目を減らしてください") }
+        guard data.length <= FormBudget.fileLimit else { throw FormFailure(reason: "PDF が大きすぎます。選ぶ項目を減らしてください") }
         return data as Data
     }
 
     private func page(_ rect: CGRect, draw: () -> Void) throws {
         try Task.checkCancellation()
-        guard count < PDFProduct.pageLimit, data.length <= ZIPArchive.sizeLimit else {
+        guard count < PDFProduct.pageLimit, data.length <= FormBudget.fileLimit else {
             throw FormFailure(reason: "PDF の上限は \(PDFProduct.pageLimit) ページ、64 MiB です。選ぶ項目を減らしてください")
         }
         var box = rect

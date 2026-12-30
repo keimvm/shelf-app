@@ -1,14 +1,15 @@
 import Foundation
 import os
 
-/// How much the forms read. What they make stays in memory until it is handed out (N5).
+/// How much the PDF and the text read. What is made of it stays in memory until it is handed out (N5).
 struct FormBudget: Sendable {
     /// One piece of text.
     static let textLimit = 1024 * 1024
+    /// Pictures, PDFs and web documents together, and what they are made into.
+    static let fileLimit = 64 * 1024 * 1024
     /// All text together.
     var text = 4 * 1024 * 1024
-    /// Pictures, PDFs and web documents together, as much as the files of a ZIP.
-    var files = ZIPArchive.sizeLimit
+    var files = fileLimit
     var singleNote = false
     /// On disks without reliable change times the copy button compares the bytes instead.
     var recheck: [ShelfItem.ID: Data]?

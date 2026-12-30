@@ -1,4 +1,5 @@
 import AppKit
+import os
 import Testing
 import UniformTypeIdentifiers
 @testable import Shelf
@@ -126,6 +127,40 @@ final class ResultTransfersTests {
         #expect(transfers.counts == (waiting: 0, writing: 0))
         #expect(throws: CocoaError(.userCancelled)) { try accepted.provider.write(to: url) }
         #expect(!manager.fileExists(atPath: url.path))
+    }
+
+    enum Ending: CaseIterable { case dragCancelled, allCancelled, written, failed }
+
+    /// The pasteboard keeps the provider until the next drag. A ZIP would take up gigabytes of the disk until then.
+    @Test(arguments: Ending.allCases)
+    func aFinishedTransferLetsGoOfItsResultWhileThePasteboardKeepsTheProvider(_ ending: Ending) throws {
+        let isReleased = OSAllocatedUnfairLock(initialState: false)
+        func offer() -> ResultTransfers.Offer {
+            let bytes = UnsafeMutableRawPointer.allocate(byteCount: 100_000, alignment: 1)
+            bytes.initializeMemory(as: UInt8.self, repeating: 0x78, count: 100_000)
+            let data = Data(bytesNoCopy: bytes, count: 100_000, deallocator: .custom { bytes, _ in
+                bytes.deallocate()
+                isReleased.withLock { $0 = true }
+            })
+            return transfers.offer(FileResult(name: "Okineko.zip", type: .zip, data: data))
+        }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let transfer = offer()
+        board.clearContents()
+        #expect(board.writeObjects([transfer.provider]))
+        #expect(!isReleased.withLock { $0 })
+        let url = try files.storage.directory().appendingPathComponent("Okineko.zip")
+        if ending != .dragCancelled { transfer.end(.copy) }
+        switch ending {
+        case .dragCancelled: transfer.end([])
+        case .allCancelled: transfers.cancelWaiting()
+        case .written: try transfer.provider.write(to: url)
+        case .failed:
+            try Data().write(to: url)
+            #expect(throws: POSIXError(.EEXIST)) { try transfer.provider.write(to: url) }
+        }
+        #expect(isReleased.withLock { $0 })
     }
 
     @Test func cancellationAndDuplicatesCannotEndAWriteInsideItsCompletion() throws {

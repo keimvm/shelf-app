@@ -20,7 +20,7 @@ final class HTMLPDF: NSObject, WKNavigationDelegate {
     private var missingResources = false
     private var scriptFailed = false
     private var strips: [Data] = []
-    private var remaining = ZIPArchive.sizeLimit
+    private var remaining = FormBudget.fileLimit
 
     init(page: WebPreviewFile, folders: [PreviewFolder], limit: Int, runsScripts: Bool = false) {
         self.page = page

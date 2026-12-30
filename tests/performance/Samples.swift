@@ -82,7 +82,7 @@ enum Samples {
         let line = "調べた資料から引用した文章。The quick brown fox 0123456789\n"
         let long = String(repeating: line, count: 1_008_000 / line.utf8.count)
         try Data(long.utf8).write(to: folder.appending(path: "long.txt"))
-        // 60 MiB, close to the 64 MiB limit of a ZIP.
+        // 60 MiB together, for the ZIP of large files.
         var random = SeededGenerator(state: 1)
         for index in 0..<10 {
             var data = Data(count: 6 * 1024 * 1024)

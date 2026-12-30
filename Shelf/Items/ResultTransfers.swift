@@ -14,6 +14,8 @@ struct FileResult: Sendable {
     let name: String
     let type: UTType
     let data: Data
+    /// macOS refuses to write 2 GiB or more at once (verification.md §85).
+    private static let pieceSize = 64 * 1024 * 1024
 
     static func html(_ text: String, filename: HTMLFilename = .index) -> Self {
         Self(name: filename.rawValue, type: .html, data: Data(text.utf8))
@@ -33,7 +35,9 @@ struct FileResult: Sendable {
         var info = stat()
         let identity = fstat(fd, &info) == 0 ? FileIdentity(info) : nil
         do {
-            try file.write(contentsOf: data)
+            for start in stride(from: 0, to: data.count, by: Self.pieceSize) {
+                try file.write(contentsOf: data.dropFirst(start).prefix(Self.pieceSize))
+            }
             try file.close()
         } catch {
             // A cut-off page or archive looks complete in Finder, and blocks the next try at the same name.
@@ -57,7 +61,14 @@ final class ResultTransfers: Sendable {
         let reason: WriteFailure
     }
 
-    private enum Phase { case waiting, writing, reportingFailure }
+    /// Only a transfer that waits holds its result. The pasteboard can keep the provider, and with it the promise, long
+    /// after the drag, while a ZIP takes up gigabytes of the disk.
+    private enum Phase {
+        case waiting(FileResult), writing, reportingFailure
+
+        var isWaiting: Bool { if case .waiting = self { true } else { false } }
+        var isWriting: Bool { if case .writing = self { true } else { false } }
+    }
     private let phases = OSAllocatedUnfairLock(initialState: [UUID: Phase]())
     private let onChange: @MainActor @Sendable (Failure?) -> Void
 
@@ -68,7 +79,7 @@ final class ResultTransfers: Sendable {
 
     var counts: (waiting: Int, writing: Int) {
         phases.withLock { phases in
-            (phases.values.count { $0 == .waiting }, phases.values.count { $0 == .writing })
+            (phases.values.count(where: \.isWaiting), phases.values.count(where: \.isWriting))
         }
     }
 
@@ -76,42 +87,42 @@ final class ResultTransfers: Sendable {
     /// outstanding for quit until the main thread delivers that failure.
     var countsForTermination: (waiting: Int, writing: Int) {
         phases.withLock { phases in
-            let waiting = phases.values.count { $0 == .waiting }
+            let waiting = phases.values.count(where: \.isWaiting)
             return (waiting, phases.count - waiting)
         }
     }
 
     /// `onWrite` runs on the main thread after each write that was started, with its failure or nil.
     @MainActor func offer(_ result: FileResult, onWrite: @escaping @MainActor @Sendable (Failure?) -> Void = { _ in }) -> Offer {
-        let promise = Promise(result: result, transfers: self, onWrite: onWrite)
+        let promise = Promise(name: result.name, transfers: self, onWrite: onWrite)
         let provider = NSFilePromiseProvider(fileType: result.type.identifier, delegate: promise)
         provider.userInfo = promise // AppKit holds the delegate weakly.
-        phases.withLock { $0[promise.id] = .waiting }
+        phases.withLock { $0[promise.id] = .waiting(result) }
         notify()
         return Offer(provider: provider) { [self, id = promise.id] operation in
             // A successful drag can end before the receiver asks for the file.
-            if !operation.contains(.copy) { transition(id, from: .waiting, to: nil) }
+            if !operation.contains(.copy) { _ = endWaiting(id, next: nil) }
         }
     }
 
     func cancelWaiting() {
         let cancelled = phases.withLock { phases in
-            let count = phases.count
-            phases = phases.filter { $0.value != .waiting }
-            return phases.count != count
+            let waiting = phases.filter(\.value.isWaiting)
+            for id in waiting.keys { phases[id] = nil }
+            return waiting
         }
-        if cancelled { notify() }
+        if !cancelled.isEmpty { notify() }
     }
 
-    @discardableResult
-    private func transition(_ id: UUID, from: Phase, to: Phase?) -> Bool {
-        let changed = phases.withLock { phases in
-            guard phases[id] == from else { return false }
-            phases[id] = to
-            return true
+    /// The result, unless the transfer has already been started or cancelled.
+    private func endWaiting(_ id: UUID, next: Phase?) -> FileResult? {
+        let result: FileResult? = phases.withLock { phases in
+            guard case .waiting(let result) = phases[id] else { return nil }
+            phases[id] = next
+            return result
         }
-        if changed { notify() }
-        return changed
+        if result != nil { notify() }
+        return result
     }
 
     private func finishWriting(_ promise: Promise, _ failure: Failure?) {
@@ -137,18 +148,18 @@ final class ResultTransfers: Sendable {
         private static let writes = OperationQueue()
         private static let log = DiagnosticLog("transfers")
         let id = UUID()
-        let result: FileResult
+        let name: String
         let transfers: ResultTransfers
         let onWrite: @MainActor @Sendable (Failure?) -> Void
 
-        init(result: FileResult, transfers: ResultTransfers, onWrite: @escaping @MainActor @Sendable (Failure?) -> Void) {
-            self.result = result
+        init(name: String, transfers: ResultTransfers, onWrite: @escaping @MainActor @Sendable (Failure?) -> Void) {
+            self.name = name
             self.transfers = transfers
             self.onWrite = onWrite
         }
 
         nonisolated func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType type: String) -> String {
-            result.name
+            name
         }
 
         // AppKit may request the queue from an XPC thread.
@@ -159,7 +170,7 @@ final class ResultTransfers: Sendable {
         nonisolated func filePromiseProvider(
             _ provider: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping (Error?) -> Void
         ) {
-            guard transfers.transition(id, from: .waiting, to: .writing) else {
+            guard let result = transfers.endWaiting(id, next: .writing) else {
                 return completionHandler(CocoaError(.userCancelled))
             }
             var failure: Failure?
