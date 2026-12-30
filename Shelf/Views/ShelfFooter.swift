@@ -51,7 +51,7 @@ final class ShelfFooter: NSView {
         super.init(frame: .zero)
         hideButton.setAccessibilityLabel("隠す")
         hideButton.toolTip = "隠す（項目は残ります）"
-        pasteButton.toolTip = "テキストか Web リンクを1件追加（⌘V）"
+        pasteButton.toolTip = "テキスト、画像、Web リンクを1件追加（⌘V）"
         keepButton.isSwitch = true
         keepButton.setAccessibilityLabel(Self.keepTitle)
 

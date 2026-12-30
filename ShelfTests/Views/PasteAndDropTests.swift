@@ -184,7 +184,7 @@ final class PasteAndDropTests: ShelfViewFixture {
         let kept = try addText(named: "kept.txt")
         try select(0)
         let receiver = try reader.receive(["late.txt"], into: shelf)
-        let refusal = "この形式は追加できません。テキストか Web リンクをコピーしてください"
+        let refusal = "この形式は追加できません。テキスト、画像、Web リンクのどれかをコピーしてください"
         try paste("x", as: .init("dev.keimvm.unsupported"))
         #expect(messages.contains(refusal))
         _ = try receiver.writeNextFile()

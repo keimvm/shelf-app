@@ -76,7 +76,7 @@ final class ShelfItemView: NSCollectionViewItem {
             switch item {
             case .file: originals[item.name.singleLineFilename, default: []].append(item)
             case .generated(_, .promise): received[item.name.singleLineFilename, default: []].append(item.id)
-            case .generated(_, .text), .generated(_, .webURL): break
+            case .generated(_, .text), .generated(_, .webURL), .generated(_, .image): break
             }
         }
         var hints: [ShelfItem.ID: String] = [:]
@@ -136,6 +136,7 @@ final class ShelfItemView: NSCollectionViewItem {
         case .generated(_, .promise): hint.map { "受信 \($0)・一時" } ?? "受信・一時"
         case .generated(_, .text): "一時テキスト"
         case .generated(_, .webURL): "一時リンク"
+        case .generated(_, .image): "一時画像"
         }
         source.lineBreakMode = hint?.contains("/") == true ? .byTruncatingTail : .byTruncatingMiddle
         // An original has nothing to add, unless its name is there twice.

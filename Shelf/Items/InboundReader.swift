@@ -1,5 +1,7 @@
 import AppKit
+import ImageIO
 import os
+import UniformTypeIdentifiers
 
 @MainActor
 protocol ShelfClipboard {
@@ -28,6 +30,10 @@ final class InboundReader {
 
     /// Password managers mark confidential text with this type (https://nspasteboard.org).
     private static let concealedTypeName = "org.nspasteboard.ConcealedType".lowercased()
+
+    /// Kept as they are. A screenshot is a PNG, while Safari copies an image as TIFF only (verification.md §83).
+    private static let imageFormats: [UTType] = [.png, .jpeg, .heic]
+    private static let imageTypes = (imageFormats + [.tiff]).map { NSPasteboard.PasteboardType($0.identifier) }
 
     enum PasteError: Error, Equatable {
         case empty, multiple, file, link, unsupported, concealed, unavailable
@@ -71,18 +77,21 @@ final class InboundReader {
                 return .failure(value.lowercased().hasPrefix("file:") ? .file : .link)
             }
             return writeWebloc(url, name: nil).mapError(PasteError.saveFailed)
-        } else {
-            guard types.contains(.string) else { return .failure(.unsupported) }
+        }
+        // Copied text can come with a picture of itself, so an image counts only without any text.
+        let imageType = Self.imageTypes.first(where: types.contains)
+        if types.contains(.string) {
             guard let text = item.string(forType: .string) else { return .failure(.unavailable) }
-            guard !text.isEmpty else { return .failure(.empty) }
             let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard body.prefix(5).lowercased() != "file:" else { return .failure(.file) }
             // A rich text editor describes a copied image alone as one placeholder character.
-            guard body.isEmpty || !body.allSatisfy({ $0 == "\u{FFFC}" || $0.isWhitespace }) else {
-                return .failure(.unsupported)
-            }
-            return writeText(text).mapError(PasteError.saveFailed)
+            let isPlaceholder = !body.isEmpty && body.allSatisfy { $0 == "\u{FFFC}" || $0.isWhitespace }
+            if !text.isEmpty, !isPlaceholder { return writeText(text).mapError(PasteError.saveFailed) }
+            guard imageType != nil else { return .failure(text.isEmpty ? .empty : .unsupported) }
         }
+        guard let imageType else { return .failure(.unsupported) }
+        guard let data = item.data(forType: imageType), let image = Self.imageFile(data) else { return .failure(.unavailable) }
+        return writeImage(image.data, as: image.format).mapError(PasteError.saveFailed)
     }
 
     /// Reads `pasteboard` and reports the items through `completion` on the main actor.
@@ -251,6 +260,35 @@ final class InboundReader {
             return .success(.generated(file, .text))
         } catch {
             Self.log.error("Could not write text", error)
+            return .failure(WriteFailure(error))
+        }
+    }
+
+    /// The contents of a file for an image from the clipboard, or nil when there is none in `data`. Few apps and sites take a TIFF.
+    private static func imageFile(_ data: Data) -> (data: Data, format: UTType)? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceCreateImageAtIndex(source, 0, nil) != nil,
+              let format = CGImageSourceGetType(source).flatMap({ UTType($0 as String) }) else { return nil }
+        if imageFormats.contains(format) { return (data, format) }
+        let png = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImageFromSource(destination, source, 0, nil)
+        return CGImageDestinationFinalize(destination) ? (png as Data, .png) : nil
+    }
+
+    private func writeImage(_ data: Data, as format: UTType) -> Result<ShelfItem, WriteFailure> {
+        // The clipboard has no name for it. With the time, several can go to the same folder one after the other.
+        let time = Date.now.formatted(Date.VerbatimFormatStyle(
+            format: """
+                \(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \
+                \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)).\(minute: .twoDigits).\(second: .twoDigits)
+                """,
+            timeZone: .current, calendar: Calendar(identifier: .gregorian)))
+        do {
+            let file = try storage.write(data, named: "画像 \(time).\(format.preferredFilenameExtension ?? "png")")
+            return .success(.generated(file, .image))
+        } catch {
+            Self.log.error("Could not write image", error)
             return .failure(WriteFailure(error))
         }
     }

@@ -21,7 +21,7 @@ final class WebPreviewFileTests {
         #expect(result.data == Data("本文".utf8))
     }
 
-    @Test func foldersOtherFilesAndGeneratedTextStayOutOfWebKit() throws {
+    @Test func foldersOtherFilesAndPastedTextStayOutOfWebKit() throws {
         for name in ["page.webarchive", "page.svgz", "page.rtf", "photo.png", "text"] {
             let url = try files.makeFile(name)
             #expect(WebPreviewFile(.file(FileReference(url: url))) == nil)
@@ -29,8 +29,11 @@ final class WebPreviewFileTests {
         let folder = files.storage.root.appendingPathComponent("folder.html", isDirectory: true)
         try manager.createDirectory(at: folder, withIntermediateDirectories: false)
         #expect(WebPreviewFile(.file(FileReference(url: folder))) == nil)
+        // Pasted code is shown as it is.
+        let clipboard = TestClipboard()
+        clipboard.board.setString("<h1>見出し</h1>", forType: .string)
+        #expect(WebPreviewFile(try InboundReader(storage: files.storage).readPaste(clipboard).get()) == nil)
         let generated = try files.storage.write(Data("text".utf8), named: "text.html")
-        #expect(WebPreviewFile(.generated(generated, .text)) == nil)
         #expect(WebPreviewFile(.generated(generated, .promise)) != nil)
     }
 

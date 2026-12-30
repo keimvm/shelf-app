@@ -44,7 +44,7 @@ final class CardMenuTests: ShelfViewFixture {
         #expect(controller.selectedIDs.isEmpty)
         cell.prepareForReuse()
         #expect(origin.onQuickLook == nil)
-        cell.show(.generated(try files.storage.write(Data(), named: "other.txt"), .text))
+        cell.show(.generated(try files.storage.write(Data(), named: "other.webloc"), .webURL))
         #expect(origin.onQuickLook == nil)
         #expect(!origin.subviews.contains { $0.toolTip == "クイックルック" })
     }
@@ -83,7 +83,7 @@ final class CardMenuTests: ShelfViewFixture {
         try addText(named: "first.txt")
         try addText(named: "second.txt")
         let menu = try #require(try controller.card(named: "first.txt").onMenu?())
-        #expect(menu.items.map(\.title) == ["Finder に表示", "シェルフから外す", "", "渡しても残す", "シェルフを空にする"])
+        #expect(menu.items.map(\.title) == ["クイックルック", "Finder に表示", "シェルフから外す", "", "渡しても残す", "シェルフを空にする"])
         let clear = try #require(menu.items.last)
         #expect(clear.isEnabled)
         menu.performActionForItem(at: menu.index(of: clear))

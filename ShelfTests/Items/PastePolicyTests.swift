@@ -1,5 +1,6 @@
 import AppKit
 import Testing
+import UniformTypeIdentifiers
 @testable import Shelf
 
 @MainActor
@@ -72,7 +73,7 @@ final class PastePolicyTests {
     @Test(arguments: ["http://example.org", "HTTPS://example.org/a%20b?x=1#abc"])
     func pasteRequestsOnlyTheURLAndWritesTheLink(value: String) throws {
         provider.values = [.URL: value, .string: "label", InboundReader.urlNameType: "name"]
-        try #require(pasteboard.writeObjects([provider.item(.URL, .string, InboundReader.urlNameType)]))
+        try #require(pasteboard.writeObjects([provider.item(.URL, .string, InboundReader.urlNameType, .tiff)]))
         let item = try reader.readPaste(pasteboard).get()
         #expect(provider.requests == [.URL])
         #expect(item.name == "example.org.webloc")
@@ -104,9 +105,52 @@ final class PastePolicyTests {
         pasteboard.setString(" \n FiLe:///tmp/secret", forType: .string)
         #expect(reader.readPaste(pasteboard) == .failure(.file))
         pasteboard.clearContents()
-        try #require(pasteboard.writeObjects([provider.item(.png)]))
+        try #require(pasteboard.writeObjects([provider.item(.pdf)]))
         #expect(reader.readPaste(pasteboard) == .failure(.unsupported))
         #expect(provider.requests == [.string])
+    }
+
+    // A screenshot, a photo from an iPhone and an image from Safari (verification.md §83).
+    @Test(arguments: [(UTType.png, "png"), (.jpeg, "jpeg"), (.heic, "heic"), (.tiff, "png")])
+    func pasteKeepsAnImageAndOnlyTurnsATIFFIntoAPNG(type: UTType, ext: String) throws {
+        let flavor = NSPasteboard.PasteboardType(type.identifier)
+        let data = try imageData(type)
+        provider.images = [flavor: data]
+        try #require(pasteboard.writeObjects([provider.item(flavor, .html, .init("com.apple.webarchive"))]))
+        let item = try reader.readPaste(pasteboard).get()
+        #expect(provider.requests == [flavor])
+        guard case .generated(_, .image) = item else { return #expect(Bool(false), "\(item)") }
+        #expect(item.name.wholeMatch(of: /画像 \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.(\w+)/)?.1 == ext[...])
+        let saved = try Data(contentsOf: item.url)
+        #expect((saved == data) == (type != .tiff))
+        let image = try #require(NSBitmapImageRep(data: saved))
+        #expect(image.pixelsWide == 4 && image.pixelsHigh == 3)
+    }
+
+    @Test func pasteTakesTheFirstFormatThatNeedsNoConversion() throws {
+        provider.images = [.png: try imageData(.png), .tiff: try imageData(.tiff)]
+        try #require(pasteboard.writeObjects([provider.item(.tiff, .png)]))
+        #expect(try Data(contentsOf: reader.readPaste(pasteboard).get().url) == provider.images[.png])
+        #expect(provider.requests == [.png])
+    }
+
+    @Test(arguments: ["", "\u{FFFC}\n"])
+    func pasteTakesTheImageBesideTextThatSaysNothing(text: String) throws {
+        provider.values = [.string: text]
+        provider.images = [.png: try imageData(.png)]
+        try #require(pasteboard.writeObjects([provider.item(.string, .png)]))
+        #expect(try reader.readPaste(pasteboard).get().url.pathExtension == "png")
+        #expect(provider.requests == [.string, .png])
+    }
+
+    @Test func pasteRefusesWhatOnlyClaimsToBeAnImage() throws {
+        for data in [nil, Data(), Data("not an image".utf8), try imageData(.png).prefix(20)] {
+            provider.images[.png] = data
+            pasteboard.clearContents()
+            try #require(pasteboard.writeObjects([provider.item(.png)]))
+            #expect(reader.readPaste(pasteboard) == .failure(.unavailable))
+        }
+        #expect(!FileManager.default.fileExists(atPath: files.storage.root.path))
     }
 
     // The types WebKit, Chromium and NSTextView write next to the plain text (verification.md §42).
@@ -143,7 +187,7 @@ final class PastePolicyTests {
     func pasteRefusesConfidentialTextWithoutRequestingIt(marker: String) throws {
         let concealed = NSPasteboard.PasteboardType(marker)
         provider.values = [.string: "secret", .URL: "https://example.org"]
-        try #require(pasteboard.writeObjects([provider.item(.string, .URL, concealed)]))
+        try #require(pasteboard.writeObjects([provider.item(.string, .URL, .png, concealed)]))
         clipboard.reportedTypes = [.string]
         #expect(reader.readPaste(clipboard) == .failure(.concealed))
         pasteboard.clearContents()

@@ -114,6 +114,23 @@ final class WorkspaceTests {
         #expect(exists(received) && !exists(leftover.url))
     }
 
+    /// v0.4.0 puts the whole list aside when there is a kind in it that it does not know.
+    @Test func aPastedImageComesBackAndOlderVersionsCanStillReadTheList() throws {
+        let store = WorkspaceStore(folder: folder)
+        let cat = cat("会社案内", in: store)
+        cat.shelf.append([.generated(try cat.storage.write(try imageData(.png), named: "画像.png"), .image),
+                          .generated(try cat.storage.write(Data("本文".utf8), named: "本文.txt"), .text)])
+        try save([cat], in: store)
+        let written = try String(contentsOf: list, encoding: .utf8)
+        #expect(written.contains(#""kind":"promise""#) && written.contains(#""kind":"text""#))
+        #expect(written.components(separatedBy: "isImage").count == 2)
+
+        let (next, contents) = restart()
+        let back = Cat(try #require(contents.entries.first), storage: next.storage(for: cat.id))
+        #expect(back.shelf.items == cat.shelf.items && back.shelf.items.allSatisfy(\.isAvailable))
+        #expect(back.entry == contents.entries.first)
+    }
+
     /// Someone else's file at the place of ours is neither shown nor deleted.
     @Test func aFileThatIsNotOursIsNotTakenForOurs() throws {
         let store = WorkspaceStore(folder: folder)

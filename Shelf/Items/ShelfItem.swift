@@ -30,7 +30,7 @@ struct GeneratedFile: Equatable, Sendable {
 enum ShelfItem: Identifiable, Equatable, Sendable {
     /// What a generated file was made from.
     enum Kind: String, Codable, Sendable {
-        case promise, text, webURL
+        case promise, text, webURL, image
     }
 
     /// A file dropped by reference.
@@ -55,10 +55,8 @@ enum ShelfItem: Identifiable, Equatable, Sendable {
     var name: String { url.lastPathComponent }
 
     var supportsQuickLook: Bool {
-        switch self {
-        case .file, .generated(_, .promise): true
-        case .generated(_, .text), .generated(_, .webURL): false
-        }
+        // The system would show the page of a link, for which it goes to the network.
+        if case .generated(_, .webURL) = self { false } else { true }
     }
 
     var canQuickLook: Bool { supportsQuickLook && isAvailable && identity != nil }
@@ -127,6 +125,7 @@ enum ShelfItem: Identifiable, Equatable, Sendable {
         case .generated(_, .promise): "promise"
         case .generated(_, .text): "text"
         case .generated(_, .webURL): "webURL"
+        case .generated(_, .image): "image"
         }
     }
 }

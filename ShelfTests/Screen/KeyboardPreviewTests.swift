@@ -6,7 +6,7 @@ import Testing
 @MainActor
 final class KeyboardPreviewTests: ShelfKeyboardFixture {
     @Test func spaceLooksAtTheMarkedCard() throws {
-        let ids = try add("1.txt", "note.text", "2.txt")
+        let ids = try add("1.txt", "link.webloc", "2.txt")
         view.select(ids[2], command: true)
         view.startKeyboard()
         try press(kVK_Space)
@@ -15,14 +15,14 @@ final class KeyboardPreviewTests: ShelfKeyboardFixture {
         try press(kVK_Space)
         #expect(view.quickLookPanel == nil && marked == [ids[0]])
         #expect(view.selectedIDs == [ids[2]])
-        // There is nothing to look at in a text.
+        // To show the page of a link, the system would go to the network.
         try press(kVK_RightArrow)
         try press(kVK_Space)
         #expect(view.quickLookPanel == nil && marked == [ids[1]])
     }
 
     @Test func theArrowsTakeThePreviewAlong() throws {
-        let ids = try add("1.txt", "note.text", "2.txt", "3.txt", "4.txt", "5.txt")
+        let ids = try add("1.txt", "link.webloc", "2.text", "3.txt", "4.txt", "5.txt")
         view.select(ids[3], command: true)
         view.select(ids[0], command: true)
         view.startKeyboard()
@@ -30,7 +30,7 @@ final class KeyboardPreviewTests: ShelfKeyboardFixture {
         let preview = try #require(view.quickLookPanel)
         try press(kVK_LeftArrow)
         #expect(preview.item.id == ids[0] && marked == [ids[0]])
-        // The text has no preview.
+        // The link has no preview, but a text that was pasted has.
         try press(kVK_RightArrow)
         #expect(view.quickLookPanel === preview && preview.item.id == ids[2] && marked == [ids[2]])
         try press(kVK_LeftArrow)

@@ -65,7 +65,24 @@ extension GeneratedFile {
         let path: String
         /// A later text or link can have the same file name.
         let identity: FileIdentity.Record?
-        let kind: ShelfItem.Kind
+        private let savedKind: ShelfItem.Kind
+        private let isImage: Bool?
         let cardPreview: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case id, path, identity, savedKind = "kind", isImage, cardPreview
+        }
+
+        var kind: ShelfItem.Kind { isImage == true ? .image : savedKind }
+
+        /// v0.4.0 would put the whole list aside for a kind that it does not know. To it an image is a received file.
+        init(id: UUID, path: String, identity: FileIdentity.Record?, kind: ShelfItem.Kind, cardPreview: String?) {
+            self.id = id
+            self.path = path
+            self.identity = identity
+            savedKind = kind == .image ? .promise : kind
+            isImage = kind == .image ? true : nil
+            self.cardPreview = cardPreview
+        }
     }
 }

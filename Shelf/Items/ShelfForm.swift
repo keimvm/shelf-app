@@ -46,7 +46,7 @@ extension ShelfItem {
         switch self {
         case .generated(_, .text): return .text
         case .generated(_, .webURL): return .link
-        case .file, .generated(_, .promise):
+        case .file, .generated(_, .promise), .generated(_, .image):
             guard !url.hasDirectoryPath, identity?.isDirectory == false,
                   let type = UTType(filenameExtension: url.pathExtension) else { return .other }
             if type.conforms(to: .pdf) { return .pdf }
