@@ -15,6 +15,10 @@ func checkPaste(_ sample: Sample, on board: NSPasteboard) throws -> Bool {
         guard case .success(.generated(let file, .webURL)) = result else { return false }
         let link = try PropertyListSerialization.propertyList(from: Data(contentsOf: file.url), format: nil)
         return link as? [String: String] == ["URL": Sample.link]
+    case .image:
+        guard case .success(.generated(let file, .image)) = result, file.url.pathExtension == "png" else { return false }
+        let image = NSBitmapImageRep(data: try Data(contentsOf: file.url))
+        return image?.pixelsWide == Int(Sample.imageSize.width) && image?.pixelsHigh == Int(Sample.imageSize.height)
     case .empty: error = .empty
     case .unsupported: error = .unsupported
     case .noValue: error = .unavailable

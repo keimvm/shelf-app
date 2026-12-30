@@ -216,6 +216,10 @@ final class CardTests: ShelfViewFixture {
         try paste("https://example.invalid/one", as: .URL)
         #expect(messages.contains("一時テキスト"))
         #expect(messages.contains("一時リンク"))
+        clipboard.board.clearContents()
+        try #require(clipboard.board.setData(try imageData(.png), forType: .png))
+        try controller.press("ペースト")
+        #expect(messages.contains("一時画像"))
         #expect(opened.isEmpty)
     }
 

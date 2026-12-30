@@ -27,7 +27,7 @@ extension ShelfNotice {
         case .multiple: "複数の項目は追加できません。1件ずつコピーしてください"
         case .file: "ファイルはペーストできません。シェルフにドラッグしてください"
         case .link: "Web リンクではありません。http か https のリンクをコピーしてください"
-        case .unsupported: "この形式は追加できません。テキストか Web リンクをコピーしてください"
+        case .unsupported: "この形式は追加できません。テキスト、画像、Web リンクのどれかをコピーしてください"
         case .concealed: "コピー元が保護した内容は追加できません。使う場所に直接ペーストしてください"
         case .unavailable: "クリップボードを読み取れませんでした。コピーし直してからペーストしてください"
         case .saveFailed(.full): "Mac の空き容量が足りず、追加できませんでした。空きを作り、もう一度ペーストしてください"

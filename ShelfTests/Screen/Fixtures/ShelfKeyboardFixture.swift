@@ -34,10 +34,12 @@ class ShelfKeyboardFixture {
 
     @discardableResult
     func add(_ names: String...) throws -> [ShelfItem.ID] {
-        let items = try names.map { name in
-            name.hasSuffix(".text")
-                ? ShelfItem.generated(try files.storage.write(Data("本文".utf8), named: name), .text)
-                : .file(FileReference(url: try files.makeFile(name)))
+        let items = try names.map { name -> ShelfItem in
+            switch (name as NSString).pathExtension {
+            case "text": .generated(try files.storage.write(Data("本文".utf8), named: name), .text)
+            case "webloc": .generated(try files.storage.write(Data(), named: name), .webURL)
+            default: .file(FileReference(url: try files.makeFile(name)))
+            }
         }
         shelf.append(items)
         return items.map(\.id)

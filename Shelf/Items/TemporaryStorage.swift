@@ -76,11 +76,13 @@ final class TemporaryStorage {
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         var info = stat()
         guard fstat(fd, &info) == 0, let identity = FileIdentity(info) else { throw CocoaError(.fileWriteUnknown) }
-        let file = GeneratedFile(url: url, identity: identity)
+        var file = GeneratedFile(url: url, identity: identity)
         try record(file)
         do {
             try handle.write(contentsOf: data)
             try handle.close()
+            // Otherwise the next look would take the contents for a later change.
+            file.refresh()
             return file
         } catch {
             discard(file)

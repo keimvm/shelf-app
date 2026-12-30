@@ -67,19 +67,35 @@ final class ShelfButton: NSButton, PointedView {
         }
     }
 
-    convenience init(tool: ShelfForm, detail: String, target: AnyObject, action: Selector) {
-        self.init(tool.title, radius: 17, target: target, action: action)
+    /// The tile of a form, `width` wide. What the form does with the selection is only in the help, not in the tile.
+    convenience init(tool: ShelfForm, help: String, width: CGFloat, target: AnyObject, action: Selector) {
+        self.init(tool.title, radius: 15, target: target, action: action)
         drawsContent = true
-        let name = settingsLabel(tool.title, weight: .semibold)
-        let hint = settingsLabel(detail, size: 11, color: .shelfSecondary)
-        hint.toolTip = detail
-        hint.lineBreakMode = .byTruncatingTail
-        hint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        setAccessibilityHelp(detail)
-        let badge = tool.badge()
+        toolTip = help
+        setAccessibilityHelp(help)
+        let badge = tool.badge(size: 28)
         badge.contentView?.unregisterDraggedTypes()
-        embed(NSStackView.row([badge, NSStackView.column([name, hint], spacing: 2), NSView()], spacing: 8), horizontal: 12)
-        heightAnchor.constraint(equalToConstant: 57).isActive = true
+        let name = settingsLabel(tool.title, size: width < 100 ? 12 : 13, weight: .semibold)
+        // Too narrow for the longest name beside the badge, or for the name in one line below it.
+        let isUpright = width < 142
+        let isNarrow = width < 90
+        if isNarrow {
+            name.alignment = .center
+            name.maximumNumberOfLines = 2
+            name.lineBreakMode = .byWordWrapping
+            // Breaks between words. Every name takes two lines, which keeps the badges in line.
+            name.lineBreakStrategy = .pushOut
+            name.preferredMaxLayoutWidth = 60
+        }
+        let content = isUpright ? NSStackView.column([badge, name], spacing: 5, alignment: .centerX)
+            : NSStackView.row([badge, name], spacing: 7)
+        content.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(content)
+        NSLayoutConstraint.activate([
+            content.centerXAnchor.constraint(equalTo: centerXAnchor),
+            content.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(equalToConstant: isNarrow ? 82 : isUpright ? 66 : 44),
+        ])
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -88,7 +104,7 @@ final class ShelfButton: NSButton, PointedView {
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
 
     override var intrinsicContentSize: NSSize {
-        if drawsContent { return NSSize(width: NSView.noIntrinsicMetric, height: 57) }
+        if drawsContent { return NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric) }
         if title.isEmpty { return NSSize(width: 28, height: 26) }
         return NSSize(width: super.intrinsicContentSize.width + (style == .quiet ? 10 : 20), height: style == .quiet ? 28 : 32)
     }

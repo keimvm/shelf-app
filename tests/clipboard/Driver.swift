@@ -43,6 +43,7 @@ enum Driver {
             await sample("text")
             await click(card: 0)
             await paste(nil, inShelf: true, byKey: true, expects: "added=txt", adds: 1)
+            await screenshotAndQuickLook()
         }
         expect(readsOutsidePastes() == 0, "ペーストの操作以外の読み取り 0 回")
         await settingsPane()
@@ -257,6 +258,42 @@ enum Driver {
         expect(source.lines.count { $0.contains("source keys=") } == keys, "カードのクリック後は、クリックし直すまで Source にキーが届かない")
     }
 
+    /// Pastes an image as Safari copies it and a part of the screen taken with ⌃⇧⌘4. Then looks at that and at the text before it.
+    static func screenshotAndQuickLook() async {
+        await paste("image", expects: "added=png", adds: 1)
+        await paste("text", expects: "added=txt", adds: 1)
+        let board = NSPasteboard.general
+        let count = board.changeCount
+        Input.key(kVK_ANSI_4, flags: [.maskCommand, .maskShift, .maskControl])
+        await pause(1)
+        await drag(from: CGPoint(x: 60, y: 120), to: CGPoint(x: 300, y: 280))
+        await until("the screenshot on the pasteboard") { board.changeCount != count }
+        await pause(0.5)
+        print("screenshot types=\(board.pasteboardItems?.map { $0.types.map(\.rawValue) } ?? [])")
+        guard let png = board.data(forType: .png) else { return expect(false, "スクリーンショットの PNG がない") }
+        await paste(nil, called: "スクリーンショット", expects: "added=png contents=\(png.base64EncodedString())", adds: 1)
+
+        // The space bar needs a single card. The strip has scrolled to the new one.
+        await press("選択解除")
+        await click(card: 3)
+        Input.key(kVK_Space)
+        await look("画像 ", "スペースキーで画像を見る")
+        Input.key(kVK_LeftArrow)
+        await look("Shelf #9", "← でテキストを見る")
+        Input.key(kVK_Escape)
+        await pause(0.5)
+        expect(shelf.windowTitles.allSatisfy { !$0.hasPrefix("Shelf #9") }, "Esc でプレビューだけを閉じる")
+        expect(shelf.element("ペースト") != nil, "シェルフは開いたまま")
+    }
+
+    private static func look(_ title: String, _ step: String) async {
+        await until(step) { shelf.windowTitles.contains { $0.hasPrefix(title) } }
+        await pause(1.5)
+        expect(shelf.windowTitles.contains { $0.hasPrefix(title) }, "\(step) \(shelf.windowTitles)")
+        expect(NSWorkspace.shared.frontmostApplication?.bundleIdentifier == source.id, "\(step)：Source が前面のまま")
+        screenshot("look-\(title.trimmingCharacters(in: .whitespaces))")
+    }
+
     /// Lists what the system offers for this permission. Nothing is changed here.
     static func settingsPane() async {
         let running = await openSettings()
@@ -290,12 +327,12 @@ enum Driver {
     /// Pastes `name`, or what is already on the pasteboard, and checks the count, the selection and where a key goes.
     /// Without an expected outcome, whatever was added or refused has to match the count.
     /// With `inShelf`, a click beside the cards gives the shelf the keyboard first. `byKey` presses ⌘V, not the button.
-    static func paste(_ name: String?, inShelf: Bool = false, byKey: Bool = false, expects outcome: String?, adds: Int? = nil, answer: Prompt.Answer? = nil) async {
+    static func paste(_ name: String?, called: String? = nil, inShelf: Bool = false, byKey: Bool = false, expects outcome: String?, adds: Int? = nil, answer: Prompt.Answer? = nil) async {
         if let name {
             await sample(name)
             if inShelf { await click(card: nil) }
         }
-        let title = (name ?? (asks ? "同じ内容" : "コピーした Markdown")) + (byKey ? "（⌘V）" : inShelf ? "（シェルフの操作中）" : "")
+        let title = (name ?? called ?? (asks ? "同じ内容" : "コピーした Markdown")) + (byKey ? "（⌘V）" : inShelf ? "（シェルフの操作中）" : "")
         let start = shelf.lines.count
         if byKey { Input.key(kVK_ANSI_V, command: true) } else { await click(shelf.element("ペースト"), "ペースト") }
         let clicked = ContinuousClock.now
@@ -318,7 +355,7 @@ enum Driver {
             }
         }
         let lines = shelf.lines.dropFirst(start)
-        for line in lines { print("     \(line)") }
+        for line in lines { print("     \(line.prefix(400))") }
         guard let begin = lines.first(where: { $0.contains("paste begin") }), let end = lines.first(where: { $0.contains("paste end") }),
               let after = lines.first(where: { $0.contains("paste after") }) else { return expect(false, "\(title)：結果が出ない") }
         print("     prompt=\(asked)" + (asked ? " answer=\(answer ?? .cancel)" : ""))
@@ -360,7 +397,8 @@ enum Driver {
     static func click(card index: Int?, command: Bool = false) async {
         guard let frame = shelf.element("カード一覧")?.frame else { return expect(false, "カード一覧がない") }
         // This fixture uses four tiny cards, 108 pt wide and 4 pt apart. The tools above them change height.
-        let offset = index.map { 16 + CGFloat($0) * 112 + 54 } ?? 8
+        // The eye for Quick Look covers the lower right of a narrow card, so press left of the middle.
+        let offset = index.map { 16 + CGFloat($0) * 112 + 40 } ?? 8
         await click(CGPoint(x: frame.minX + offset, y: frame.midY), command: command)
     }
 
@@ -423,10 +461,12 @@ enum Input {
         event?.post(tap: .cghidEventTap)
     }
 
-    static func key(_ code: Int, command: Bool = false) {
+    static func key(_ code: Int, command: Bool = false) { key(code, flags: command ? .maskCommand : []) }
+
+    static func key(_ code: Int, flags: CGEventFlags) {
         for down in [true, false] {
             let event = CGEvent(keyboardEventSource: origin, virtualKey: CGKeyCode(code), keyDown: down)
-            event?.flags = command ? .maskCommand : []
+            event?.flags = flags
             event?.post(tap: .cghidEventTap)
         }
     }
@@ -448,6 +488,9 @@ final class App {
     var running: NSRunningApplication? { NSRunningApplication.runningApplications(withBundleIdentifier: id).first }
     var lines: [String] { ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
     var texts: [String] { running.map { Element($0.processIdentifier).texts } ?? [] }
+    var windowTitles: [String] {
+        running.map { Element($0.processIdentifier).children.filter { $0.role == kAXWindowRole }.compactMap(\.title) } ?? []
+    }
 
     func launch(_ arguments: [String]) throws {
         FileManager.default.createFile(atPath: log.path, contents: nil)

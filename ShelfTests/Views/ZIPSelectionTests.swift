@@ -21,20 +21,35 @@ final class ZIPSelectionTests: ShelfViewFixture {
         return try #require(controller.cat.workbench.task)
     }
 
-    @Test func theThreeFormsStayInPlaceAsTheSelectionChanges() throws {
+    @Test(arguments: ShelfLayout.CardSize.allCases, ShelfLayout.columnRange)
+    func theThreeFormsStaySideBySideAsTheSelectionChanges(cardSize: ShelfLayout.CardSize, columns: Int) throws {
+        // Nothing but a ZIP can be made of it.
+        try addFile("動画.mp4")
+        controller.shelfLayout = ShelfLayout(columns: columns, cardSize: cardSize)
         let titles = ["PDF にする", "ZIP にまとめる", "テキストにする"]
         var positions: [NSRect] = []
-        for index in [nil, 0, 1, 2] as [Int?] {
-            if let index { try select(index) }
+        for index in [nil, 0, 1, 2, 3] as [Int?] {
+            if let index { controller.pickOnly(shelf.items[index].id) }
             controller.view.layoutSubtreeIfNeeded()
             let frames = try titles.map { title in
                 let button = try #require(controller.button(title))
-                #expect(button.isEnabled == (index != nil))
+                #expect(button.isEnabled == (index != nil && (index != 3 || title == titles[1])))
                 #expect(button.acceptsFirstMouse(for: nil))
                 #expect(!button.needsPanelToBecomeKey)
+                // The name is all that the button shows.
+                #expect(button.texts == [title])
+                #expect(button.toolTip?.isEmpty == false && button.toolTip == button.accessibilityHelp())
+                let name = try #require(button.descendants(of: NSTextField.self).first)
+                let shown = name.convert(name.bounds, to: button)
+                #expect(button.bounds.insetBy(dx: 2, dy: 2).contains(shown))
+                // Its own limit would hide a line that is cut off.
+                name.maximumNumberOfLines = 0
+                let needed = name.sizeThatFits(NSSize(width: shown.width, height: .greatestFiniteMagnitude))
+                #expect(needed.width <= shown.width + 0.5 && needed.height <= shown.height + 0.5)
                 return button.convert(button.bounds, to: controller.view)
             }
             #expect(frames[0].maxX < frames[1].minX && frames[1].maxX < frames[2].minX)
+            #expect(Set(frames.map(\.minY)).count == 1 && Set(frames.map(\.height)).count == 1)
             if positions.isEmpty { positions = frames }
             #expect(positions == frames)
         }

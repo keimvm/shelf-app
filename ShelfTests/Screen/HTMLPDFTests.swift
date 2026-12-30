@@ -107,7 +107,7 @@ final class HTMLPDFTests: ShelfControllerFixture {
             """)
         controller.unfold(near: point)
         content.pickOnly(file.id)
-        #expect(content.view.texts.contains("ページの見た目を保存"))
+        #expect(content.button("PDF にする")?.accessibilityHelp() == "ページの見た目を保存")
         try content.press("PDF にする")
         await controller.current.workbench.task?.value
         content.view.layoutSubtreeIfNeeded()

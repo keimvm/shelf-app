@@ -46,7 +46,7 @@ private final class MissingTextProvider: NSObject, NSPasteboardItemDataProvider 
 }
 
 enum Sample: String, CaseIterable {
-    case text, web, empty, unsupported, mixed, promise, missing, sibling, missingWeb, separate, noValue
+    case text, web, empty, unsupported, mixed, promise, missing, sibling, missingWeb, separate, noValue, image
 
     static let body = "Shelf #9\n<p>検証用</p>"
     static let link = "https://example.invalid/shelf-9"
@@ -68,7 +68,21 @@ enum Sample: String, CaseIterable {
         case .separate: Self.text.items + [item([.fileURL: Self.file])]
         case .promise: [item([TypeID(NSFilePromiseReceiver.readableDraggedTypes[0]): "x", .string: Self.body])]
         case .noValue: [Self.unavailableText()]
+        case .image: [Self.copiedImage()]
         }
+    }
+
+    static let imageSize = NSSize(width: 4, height: 3)
+
+    /// As from Safari, which offers no PNG and no text.
+    @MainActor
+    private static func copiedImage() -> NSPasteboardItem {
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(imageSize.width), pixelsHigh: Int(imageSize.height),
+                                      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        let item = item([.html: "<img src=\"https://example.invalid/a.png\">"])
+        precondition(item.setData(bitmap.tiffRepresentation!, forType: .tiff))
+        return item
     }
 
     @MainActor

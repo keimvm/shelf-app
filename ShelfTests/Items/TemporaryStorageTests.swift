@@ -62,6 +62,14 @@ struct TemporaryStorageTests {
         #expect(exists(original.url))
     }
 
+    @Test func aWrittenFileDoesNotCountAsChangedAtTheNextLook() throws {
+        let file = try storage.write(Data("note".utf8), named: "Note.txt")
+        let version = try #require(file.identity?.version)
+        #expect(FileIdentity(file.url)?.version == version)
+        try Data("changed".utf8).write(to: file.url)
+        #expect(FileIdentity(file.url)?.version != version)
+    }
+
     @Test func removeAllDeletesLeftovers() throws {
         _ = try write(try storage.makeFolder().appendingPathComponent("a.txt"))
         storage.removeAll()
