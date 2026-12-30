@@ -51,11 +51,6 @@ final class Preferences {
             Key.shelfHotKey: Self.dictionary(for: .shelfDefault),
         ])
         defaults.removeObject(forKey: Key.retiredFinderSelection)
-        // Keep the shelf's choice when the two used to differ, or the menu bar's if it was the only choice.
-        if defaults.string(forKey: Key.catDesign).flatMap(CatDesign.init(rawValue:)) == nil,
-           let design = defaults.string(forKey: Key.retiredMenuBarCatDesign).flatMap(CatDesign.init(rawValue:)) {
-            catDesign = design
-        }
         defaults.removeObject(forKey: Key.retiredMenuBarCatDesign)
     }
 

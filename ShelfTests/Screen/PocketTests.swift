@@ -57,9 +57,10 @@ final class PocketTests: ShelfControllerFixture {
         #expect(pocket.hitTest(NSPoint(x: 26, y: 46)) == nil)
     }
 
-    @Test func theRoundCheeksAndEarsLeaveThePaperAndBackgroundClickable() throws {
+    @Test(arguments: [CatDesign.wool, .crayon])
+    func theWideCheeksAndEarsLeaveThePaperAndBackgroundClickable(design: CatDesign) throws {
         _ = try add("1.txt")
-        controller.catDesign = .round
+        controller.catDesign = design
         controller.show(near: point)
         #expect(pocket.hitTest(NSPoint(x: 26, y: 46)) === pocket.face)
         #expect(pocket.hitTest(NSPoint(x: 18, y: 122)) == nil)
@@ -364,8 +365,10 @@ extension PocketTests {
         let frame = pocket.frame
         let drag = TestDrag(clipboard.board, at: CGPoint(x: 116, y: 78))
         try #require(pocket.draggingEntered(drag) == .copy)
-        pocket.advanceMotion(by: 0.2)
-        #expect(!pocket.isMoving && pocket.face.isTargeted)
+        pocket.advanceMotion(by: 1)
+        // The lines of a drawing keep changing while something is held over it.
+        #expect(pocket.isMoving == (design.isRedrawn && !reduced) && pocket.face.isTargeted)
+        #expect(pocket.face.act.attention == (design == .classic || reduced ? 0 : 1))
         #expect((pocket.face.pose.tilt > 0) == !reduced)
         #expect(drag.pasteboardUses == 0 && pocket.frame == frame)
         try #require(pocket.performDragOperation(drag))
@@ -374,12 +377,63 @@ extension PocketTests {
         let item = try #require(shelf.items.last)
         let sheet = try #require(pocket.sheet(for: item.id))
         #expect(sheet.alphaValue == (reduced ? 1 : 0))
-        pocket.advanceMotion(by: 0.28)
+        pocket.advanceMotion(by: 0.3)
         #expect(sheet.alphaValue == 1 && pocket.face.flight == nil && pocket.isMoving == !reduced)
         #expect(pocket.papers.layer?.affineTransform().isIdentity == reduced)
+        #expect((pocket.face.act.landed != nil) == (design != .classic && !reduced))
         pocket.advanceMotion(by: 0.55)
-        #expect(!pocket.isMoving && pocket.face.pose == .still && pocket.frame == frame)
+        #expect(pocket.face.pose == .still && pocket.isMoving == (design != .classic && !reduced))
+        pocket.advanceMotion(by: 0.3 + design.settling)
+        #expect(!pocket.isMoving && pocket.face.pose == .still && pocket.face.act == .rest && pocket.frame == frame)
         #expect(pocket.papers.layer?.affineTransform().isIdentity == true)
+    }
+
+    /// Wool and crayon are busy with a paper for longer than it takes to come back with the next one.
+    @Test(arguments: [CatDesign.wool, .crayon])
+    func anotherDragOrDesignDuringTheReceptionLeavesNothingInTheAir(design: CatDesign) throws {
+        controller.catDesign = design
+        controller.show(near: point)
+        controller.motion.reducesMotion = { false }
+        defer { controller.motion.reducesMotion = { true } }
+        clipboard.board.clearContents()
+        clipboard.board.setString("メモ", forType: .string)
+        let drag = TestDrag(clipboard.board, at: nose)
+        try #require(pocket.draggingEntered(drag) == .copy && pocket.performDragOperation(drag))
+        let item = try #require(shelf.items.last)
+        let sheet = try #require(pocket.sheet(for: item.id))
+        pocket.advanceMotion(by: 0.1)
+        #expect(pocket.face.flight != nil && pocket.face.act.isReceiving && sheet.alphaValue == 0)
+        let place = sheet.frame.origin
+
+        try #require(pocket.draggingEntered(TestDrag(clipboard.board, at: nose, sequence: 2)) == .copy)
+        pocket.advanceMotion(by: 0.05)
+        #expect(pocket.face.flight == nil && !pocket.face.act.isReceiving && sheet.alphaValue == 1)
+        #expect(pocket.face.act.landed != nil && pocket.face.act.attention > 0)
+        pocket.draggingExited(nil)
+        pocket.advanceMotion(by: 0.05)
+        #expect(pocket.isMoving)
+
+        controller.catDesign = .classic
+        #expect(!pocket.isMoving && pocket.face.act == .rest && pocket.face.pose == .still)
+        #expect(sheet.frame.origin == place && sheet.alphaValue == 1)
+    }
+
+    /// Files of one drag can arrive one after the other.
+    @Test(arguments: [CatDesign.wool, .crayon])
+    func aLaterPaperOnlyRocksACatThatIsBusy(design: CatDesign) throws {
+        controller.catDesign = design
+        controller.show(near: point)
+        controller.motion.reducesMotion = { false }
+        defer { controller.motion.reducesMotion = { true } }
+        _ = try add("1.txt")
+        pocket.advanceMotion(by: 0.5)
+        let landed = try #require(pocket.face.act.landed)
+        _ = try add("2.txt")
+        #expect(abs(try #require(pocket.face.act.landed) - landed) < 0.001)
+        pocket.advanceMotion(by: 0.12)
+        #expect(abs(try #require(pocket.face.act.landed) - landed - 0.12) < 0.001 && pocket.face.pose != .still)
+        pocket.advanceMotion(by: design.settling)
+        #expect(!pocket.isMoving && pocket.face.act == .rest && pocket.face.pose == .still)
     }
 
     @Test func leavingOrFoldingMidTurnResetsThePicture() throws {

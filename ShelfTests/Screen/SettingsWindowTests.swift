@@ -228,15 +228,16 @@ final class SettingsWindowTests: AppFixture {
         }
     }
 
-    @Test func oneSeriesChangesBothCatsAndKeepsTheSelection() throws {
+    @Test(arguments: [CatDesign.wool, .crayon])
+    func oneSeriesChangesBothCatsAndKeepsTheSelection(design: CatDesign) throws {
         try press("ねこ")
         let root = try #require(settings.window?.contentView)
         func checkSelection(_ selected: CatDesign) {
             let choices = settings.content.descendants(of: SettingsButton.self)
             #expect(choices.count == CatDesign.allCases.count)
             #expect(choices.allSatisfy { $0.cell?.accessibilityRole() == .radioButton })
-            for design in CatDesign.allCases {
-                #expect(root.button(design.title)?.state == (design == selected ? .on : .off))
+            for option in CatDesign.allCases {
+                #expect(root.button(option.title)?.state == (option == selected ? .on : .off))
             }
             #expect(root.button("標準に戻す")?.isEnabled == (selected != .classic))
             #expect(controller.catDesign == selected)
@@ -253,26 +254,26 @@ final class SettingsWindowTests: AppFixture {
         let awake = try #require(button.image?.tiffRepresentation)
         let original = try pixels(pocket.face)
 
-        try press("もっちりシリーズ")
-        checkSelection(.round)
+        try press(design.title)
+        checkSelection(design)
         #expect(try pixels(pocket.face) != original)
-        let round = try #require(button.image)
-        #expect(round.isTemplate && round.tiffRepresentation != awake)
+        let other = try #require(button.image)
+        #expect(other.isTemplate && other.tiffRepresentation != awake)
         #expect(button.title == "1" && button.accessibilityLabel() == "Okineko（1 項目）")
         #expect(controller.isOpen && content.selectedIDs == [item.id] && shelf.items == [item])
 
         try press("シェルフ")
         try press("ねこ")
-        checkSelection(.round)
+        checkSelection(design)
         try press("きりりシリーズ")
         checkSelection(.classic)
         #expect(try pixels(pocket.face) == original)
         #expect(button.image?.tiffRepresentation == awake)
 
-        try press("もっちりシリーズ")
+        try press(design.title)
         controller.hand.clear()
         let sleeping = try #require(button.image)
-        #expect(sleeping.isTemplate && sleeping.tiffRepresentation != asleep && sleeping.tiffRepresentation != round.tiffRepresentation)
+        #expect(sleeping.isTemplate && sleeping.tiffRepresentation != asleep && sleeping.tiffRepresentation != other.tiffRepresentation)
         #expect(button.title.isEmpty)
         try press("標準に戻す")
         checkSelection(.classic)

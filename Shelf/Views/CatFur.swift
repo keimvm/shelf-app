@@ -154,6 +154,9 @@ extension NSBezierPath {
             case "Q":
                 let control = point()
                 path.curve(to: point(), controlPoint: control)
+            case "C":
+                let first = point(), second = point()
+                path.curve(to: point(), controlPoint1: first, controlPoint2: second)
             case "Z": path.close()
             default: preconditionFailure("Unknown letter in an outline")
             }

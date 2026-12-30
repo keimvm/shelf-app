@@ -41,12 +41,45 @@ extension CatPose {
                     turn: 0.62 * x, nod: -0.1 - 0.9 * y, alert: 0.85, gaze: CGPoint(x: x, y: y))
     }
 
+    /// Looking down, a cat of wool or crayon turns its head less than one of clay. The bell must not cover its mouth.
+    var roundNod: CGFloat { nod < 0 ? -0.34 * (1 - exp(nod / 0.34)) : nod }
+
     func toward(_ other: Self, by amount: CGFloat) -> Self {
         func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * amount }
         return Self(tilt: mix(tilt, other.tilt), drop: mix(drop, other.drop),
                     turn: mix(turn, other.turn), nod: mix(nod, other.nod), alert: mix(alert, other.alert),
                     gaze: CGPoint(x: mix(gaze.x, other.gaze.x), y: mix(gaze.y, other.gaze.y)), bell: mix(bell, other.bell))
     }
+}
+
+/// What a cat of wool or crayon does besides turning its head. At rest there is nothing of it.
+struct CatAct: Hashable {
+    enum Gift { case page, photo, folder }
+
+    /// From 0 to 1, how much the cat is waiting for what is held over it.
+    var attention: CGFloat = 0
+    /// A paper is on its way into the pocket.
+    var isReceiving = false
+    /// Seconds since a paper landed. Nil once the cat has settled.
+    var landed: Double?
+    /// What landed, and from which side.
+    var gift = Gift.page
+    var isFromLeft = false
+    /// Which of the 4 versions of its lines a drawing shows.
+    var version = 0
+
+    static let rest = CatAct()
+
+    /// Seconds until 1/e of the way to the goal is left.
+    static let calming = 0.11
+
+    static func attention(from start: CGFloat, to goal: CGFloat, after time: Double) -> CGFloat {
+        let value = goal + (start - goal) * exp(-max(0, time) / calming)
+        return abs(value - goal) < 0.004 ? goal : value
+    }
+
+    /// Eight drawings a second, as in a flip book.
+    static func version(at time: Double) -> Int { Int(time * 8) % 4 }
 }
 
 /// One drop. Release the lean, then let the paper's weight rock the head about its pivot.

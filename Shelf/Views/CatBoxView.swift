@@ -133,13 +133,27 @@ final class CatBoxView: NSView {
             shape("M-31 -41H31V-30H-31Z").shade([0xe3c59a, 0x84603a], angle: -90)
             shape("M-31 -37L-26 -41L-13 -36L-5 -39L14 -36L23 -42L31 -37V-28H-31Z").fill(0xe6e2ed)
             let shown = sleepers.suffix(2)
-            // The round cheeks are wider and the eyes sit lower, just above the rim.
-            let separation: CGFloat = design == .round ? 11 : 14
-            let height: CGFloat = (isOpen ? 22 : 19.5) + (design == .round ? 5 : 0)
-            for (index, coat) in shown.enumerated() {
-                let x: CGFloat = shown.count == 1 ? 0 : index == 0 ? -separation : separation
-                let chin = place.transform(NSPoint(x: x, y: -height))
-                CatHead(coat: coat, design: design, isAsleep: true).draw(at: chin, scale: design == .round ? 0.32 : 0.36)
+            // The cheeks of wool and paper are wider and the eyes sit lower, just above the rim.
+            let isWide = design != .classic
+            let separation: CGFloat = isWide ? 11 : 14
+            let height: CGFloat = (isOpen ? 22 : 19.5) + (isWide ? 7 : 0)
+            let scale: CGFloat = isWide ? 0.32 : 0.36
+            func sleeper(_ index: Int) {
+                let x = shown.count == 1 ? 0 : index == 0 ? -separation : separation
+                CatHead(coat: shown[index], design: design, isAsleep: true)
+                    .draw(at: place.transform(NSPoint(x: x, y: -height)), scale: scale)
+            }
+            if shown.count == 2, design == .wool {
+                // Clay has edges and a drawing has an outline. Wool needs the shadow of the next cat, and only on the wool.
+                g.beginTransparencyLayer(auxiliaryInfo: nil)
+                sleeper(0)
+                g.setBlendMode(.sourceAtop)
+                g.setShadow(offset: .zero, blur: 6, color: NSColor(rgb: 0x2a1c14, alpha: 0.7).cgColor)
+                sleeper(1)
+                g.endTransparencyLayer()
+                sleeper(1)
+            } else {
+                shown.indices.forEach(sleeper)
             }
             shape("M-31 -34L-22 -37L-13 -34L-2 -36L6 -34L18 -37L31 -34V-30H-31Z").fill(0xffffff)
         }

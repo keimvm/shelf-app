@@ -5,7 +5,8 @@ extension CatDesign {
     func menuBarImage(asleep: Bool) -> NSImage {
         switch self {
         case .classic: NSImage(resource: asleep ? .statusCatSleeping : .statusCatAwake)
-        case .round: NSImage(resource: asleep ? .statusRoundCatSleeping : .statusRoundCatAwake)
+        case .wool: NSImage(resource: asleep ? .statusWoolCatSleeping : .statusWoolCatAwake)
+        case .crayon: NSImage(resource: asleep ? .statusCrayonCatSleeping : .statusCrayonCatAwake)
         }
     }
 }

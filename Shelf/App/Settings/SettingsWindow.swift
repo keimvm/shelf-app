@@ -118,6 +118,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
     override func showWindow(_ sender: Any?) {
         guard let window else { return }
+        // All series are shown side by side on the page of the cats.
+        CatDesign.allCases.forEach { $0.prepare() }
         moveWithinReach(window)
         if window.isMiniaturized { window.deminiaturize(sender) }
         window.level = .floating

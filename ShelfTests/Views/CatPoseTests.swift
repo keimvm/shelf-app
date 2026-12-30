@@ -2,6 +2,7 @@ import AppKit
 import Testing
 @testable import Shelf
 
+@MainActor
 struct CatPoseTests {
     @Test(arguments: [CGFloat(-54), 0, 54])
     func landingStartsAtTheDragAndSettlesInThePocket(x: CGFloat) throws {
@@ -29,5 +30,35 @@ struct CatPoseTests {
         #expect(arrival.paper(at: 0, pose: .still) == nil)
         #expect(arrival.pose(at: 0.13).drop > 2)
         #expect(arrival.pose(at: 0.54) == .still)
+    }
+
+    @Test func theAttentionGetsThereAndStops() {
+        #expect(CatAct.attention(from: 0, to: 1, after: 0) == 0)
+        let halfway = CatAct.attention(from: 0, to: 1, after: 0.1)
+        #expect(halfway > 0.4 && halfway < 0.8)
+        #expect(CatAct.attention(from: halfway, to: 0, after: 0) == halfway)
+        #expect(CatAct.attention(from: 0, to: 1, after: 1) == 1 && CatAct.attention(from: 1, to: 0, after: 1) == 0)
+        #expect(Set((0..<8).map { CatAct.version(at: Double($0) / 8 + 0.01) }) == [0, 1, 2, 3])
+    }
+
+    @Test func onlyWoolPushesThePaperAndPutsItBack() {
+        let times = stride(from: 0, through: CatDesign.wool.settling, by: 0.02)
+        let wool = times.map(CatDesign.wool.lift)
+        #expect(wool.max()! > 1 && wool.last! < 0.5)
+        for design in [CatDesign.classic, .crayon] {
+            #expect(times.allSatisfy { design.lift(after: $0) == 0 })
+        }
+    }
+
+    /// With the shelf open there is no paper above the head.
+    @Test func thePawsOfWoolPullInOnlyWhatIsThere() {
+        func holds(isUnderShelf: Bool) -> [Float] {
+            stride(from: 0, to: WoolStory.end, by: 0.02).map {
+                WoolStory(CatAct(landed: $0), isAsleep: false, isUnderShelf: isUnderShelf).hold
+            }
+        }
+        #expect(holds(isUnderShelf: false).max()! > 0.9 && holds(isUnderShelf: true).max()! == 0)
+        let next = WoolStory(CatAct(attention: 1, landed: 0.7), isAsleep: false, isUnderShelf: false)
+        #expect(next.reach > 0.99 && next.pat < 0.01, "The paws go to the next file.")
     }
 }
