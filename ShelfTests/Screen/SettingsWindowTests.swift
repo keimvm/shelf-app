@@ -184,18 +184,44 @@ final class SettingsWindowTests: AppFixture {
         }
     }
 
-    @Test func generalSettingsTakeEffectAtOnce() throws {
-        func segments(_ label: String) throws -> NSSegmentedControl {
-            try #require(views.compactMap { $0 as? NSSegmentedControl }.first { $0.accessibilityLabel() == label })
+    @Test func shakeSensitivityTakesEffectAtOnceAndIsDisabledWithShake() throws {
+        func sensitivity() throws -> NSSegmentedControl {
+            try #require(views.compactMap { $0 as? NSSegmentedControl }.first { $0.accessibilityLabel() == "シェイクの感度" })
         }
-        #expect(try !segments("シェイクの感度").isEnabled)
+        // Three turns are enough at the highest sensitivity only.
+        func shakeBriefly() {
+            session.dragMonitor.handle(.down, at: point, time: 0, inThisApp: false)
+            clipboard.board.clearContents()
+            for (step, x) in [20, 40, 60, 40, 20, 0, 20, 40, 20].enumerated() {
+                let place = CGPoint(x: point.x + CGFloat(x), y: point.y)
+                session.dragMonitor.handle(.dragged, at: place, time: Double(step) * 0.02, inThisApp: false)
+            }
+        }
+        #expect(try !sensitivity().isEnabled)
+        let shake = try #require(views.compactMap { $0 as? NSSwitch }.first { $0.accessibilityLabel() == "シェイクで開く" })
+        #expect(shake.accessibilityHelp()?.contains("ドラッグ中") == true)
         try toggle("シェイクで開く")
+        #expect(shake.window === settings.window && shake.state == .on)
         #expect(preferences.isShakeEnabled && !session.dragMonitor.monitors.isEmpty)
-        #expect(try segments("シェイクの感度").isEnabled)
+        #expect(try sensitivity().isEnabled)
+        #expect(try sensitivity().label(forSegment: sensitivity().selectedSegment) == ShakeSensitivity.standard.title)
+        shakeBriefly()
+        #expect(!controller.isVisible)
         try choose("シェイクの感度", ShakeSensitivity.highest.title)
         #expect(preferences.shakeSensitivity == .highest)
+        shakeBriefly()
+        #expect(controller.isVisible)
         try toggle("シェイクで開く")
         #expect(!preferences.isShakeEnabled && session.dragMonitor.monitors.isEmpty)
+        #expect(try !sensitivity().isEnabled)
+        #expect(try sensitivity().label(forSegment: sensitivity().selectedSegment) == ShakeSensitivity.highest.title)
+    }
+
+    @Test func generalSettingsShowTheAppOptions() throws {
+        let automatic = try #require(views.compactMap { $0 as? NSSwitch }.first { $0.accessibilityLabel() == "毎日アップデートを確認" })
+        #expect(automatic.state == (session.updater.checksAutomatically ? .on : .off))
+        #expect(automatic.isEnabled && automatic.action != nil && automatic.target === settings)
+        #expect(views.contains { $0 is NSControl && $0.accessibilityLabel() == "ログイン時に開く" })
         for (name, look) in [("ダーク", NSAppearance.Name.darkAqua), ("ライト", .aqua), ("システム", nil)] as [(String, NSAppearance.Name?)] {
             try choose("表示モード", name)
             #expect(NSApp.appearance?.name == look && preferences.appearance.value?.name == look)

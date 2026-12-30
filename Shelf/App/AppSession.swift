@@ -36,10 +36,11 @@ struct AppSession {
         dragMonitor.isOverShelf = { point in shelf.contains(point) }
         if preferences.isShakeEnabled { dragMonitor.start() }
 
-        let menu = StatusItemController(
-            preferences: preferences, shelfHotKey: shelfHotKey, keyboardHotKey: keyboardHotKey, shelf: shelf, updater: updater)
-        menu.onShakeChanged = { enabled in
-            enabled ? dragMonitor.start() : dragMonitor.stop()
+        let menu = StatusItemController(shelf: shelf, shelfHotKey: shelfHotKey, updater: updater) {
+            SettingsWindow(preferences: preferences, shelf: shelf, shelfHotKey: shelfHotKey,
+                           keyboardHotKey: keyboardHotKey, updater: updater) { enabled in
+                enabled ? dragMonitor.start() : dragMonitor.stop()
+            }
         }
         let escape = EscapeShortcut(shelf: shelf, shortcut: makeHotKey(3))
         shelf.onChange = { [weak menu, weak escape] in
