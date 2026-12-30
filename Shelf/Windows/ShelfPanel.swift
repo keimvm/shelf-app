@@ -9,6 +9,8 @@ final class ShelfPanel: OverlayPanel, FoldingPanel {
         super.init(contentRect: contentRect)
         hasShadow = true
         canTakeKeyboard = true
+        // Another app is usually active, and only the tooltip says why a form cannot be made (verification.md §82).
+        allowsToolTipsWhenApplicationIsInactive = true
     }
 
     /// Under the cat, whose ears reach over the edge.

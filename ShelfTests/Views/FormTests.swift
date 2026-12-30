@@ -32,8 +32,8 @@ final class FormTests: ShelfViewFixture {
         #expect(messages.contains("渡す形"))
         #expect(messages.contains("カードを選ぶと使えます"))
         try select(1)
-        #expect(messages.contains("写真を1ページに"))
-        #expect(messages.contains("写真の文字を読み取る"))
+        #expect(controller.button("PDF にする")?.accessibilityHelp() == "写真を1ページに")
+        #expect(controller.button("テキストにする")?.accessibilityHelp() == "写真の文字を読み取る")
         try select(0, 2)
         let order = [picture.id, note.id, link.id]
         try controller.press("PDF にする")

@@ -158,23 +158,19 @@ final class ToolPane: BackedStack {
                 let notice = ShelfNotice(source: "選択した項目", message: problem.advice)
                 content.addArrangedSubview(ShelfNoticeRow(notice, width: layout.toolWidth, size: 12))
             }
+            let spacing: CGFloat = 6
+            let width = (layout.toolWidth - spacing * 2) / 3
             let tiles = ShelfForm.allCases.map { form in
                 let offer = form.offer(for: items)
-                let tile = ShelfButton(tool: form, detail: offer.detail, target: self, action: #selector(press(_:)))
+                let tile = ShelfButton(tool: form, help: offer.detail, width: width, target: self, action: #selector(press(_:)))
                 tile.isEnabled = offer.isUsable
                 if count > 0 && !offer.isUsable { tile.alphaValue = 0.68 }
                 buttonActions[tile] = .tool(form)
                 return tile
             }
-            if layout.toolWidth >= 556 {
-                let row = NSStackView.row(tiles, spacing: 8)
-                row.distribution = .fillEqually
-                content.addRow(row)
-            } else {
-                let column = NSStackView.column([], spacing: 6)
-                for tile in tiles { column.addRow(tile) }
-                content.addRow(column)
-            }
+            let row = NSStackView.row(tiles, spacing: spacing)
+            row.distribution = .fillEqually
+            content.addRow(row)
             let pages = showsScriptedPDFButton ? items.count { $0.isAvailable && $0.material == .html } : 0
             if pages > 0 {
                 let run = button(Self.scriptedPDFTitle, .scriptedPDF)

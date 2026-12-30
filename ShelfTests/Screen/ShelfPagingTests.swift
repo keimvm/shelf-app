@@ -15,7 +15,7 @@ final class ShelfPagingTests: ShelfControllerFixture {
         let cell = try view.cell(0)
         let grid = try #require(cell.view.enclosingScrollView)
         let original = grid.frame.size
-        #expect(panel.becomesKeyOnlyIfNeeded)
+        #expect(panel.becomesKeyOnlyIfNeeded && panel.allowsToolTipsWhenApplicationIsInactive)
         cell.onSelect?(item.id, true)
         view.view.layoutSubtreeIfNeeded()
         #expect(grid.frame.size == original)
