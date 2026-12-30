@@ -198,7 +198,7 @@ macOS 27 と Xcode 27.3 のランナー（`xcode-27`）を使います。Xcode �
 
 ランナーの空きがないと、ジョブは約 15 分後に **cancelled** になり、`The job was not acquired by Runner` と表示されます。検査は実行されていないので、成功とは扱わずに **Re-run failed jobs** で実行し直します。
 
-ランナーの画面は 1024 × 768 pt で、シェルフの位置やカードの大きさは手元の画面と変わることがあります。これらを比べるテストでは、`useRoomyScreen()` などで画面の広さを固定します。処理が遅れることもあるため、製品の待ち時間は実際には待たず、`TestClock` で進めます。
+ランナーの画面は 1024 × 768 pt で、シェルフの位置やカードの大きさは手元の画面と変わることがあります。これらを比べるテストでは、`useRoomyScreen()` などで画面の広さを固定します。シェルフはポインタの下にある間は隠れないので、隠れるまでを調べるテストでは `moveToRoomyScreen()` でポインタも移します。処理が遅れることもあるため、製品の待ち時間は実際には待たず、`TestClock` で進めます。
 
 ランナーにはログイン中の画面があり、ウインドウの表示、フォーカス、開閉を含む `ShelfTests` の全件を実行できます。次の項目は CI の成功に含まれません。配布前に別に確認してください。
 
@@ -207,6 +207,8 @@ macOS 27 と Xcode 27.3 のランナー（`xcode-27`）を使います。Xcode �
 | 開閉のアニメーション。ランナーでは「視差効果を減らす」が有効なため、動きを省いた経路だけを通ります | `macvm run -- scripts/test.sh gui` と [性能の計測](../tests/performance/README.md) |
 | 他のアプリとの実ドラッグ、一般クリップボードの許可画面 | [macOS や他のアプリとの動作を確かめる](#macos-や他のアプリとの動作を確かめる)の各手順 |
 | Developer ID の署名と公証、ダウンロードしたアプリの初回起動 | [#90](https://github.com/keimvm/shelf-app/issues/90) |
+| 写真やスキャンの文字認識。ランナーは高精度の認識モデルを読み込めないため、[FormTests](../ShelfTests/Views/FormTests.swift) の該当のテストは何も調べずに成功します | `macvm run -- scripts/test.sh FormTests` |
+| GPU で描く canvas の PDF 化。ランナーでは白くなるため、[テスト](../ShelfTests/Screen/HTMLPDFTests.swift)はソフトウェアで描きます | 共有 VM か実機で canvas を使う HTML を **JavaScript を実行して PDF にする** |
 | macOS 26 での起動と操作。ランナーは macOS 27 だけです | [検証記録 §61](verification.md#61-対応環境を絞る882026-12-25) の未確認の項目 |
 | 応答時間とメモリ。仮想マシンの値は実機と比べられません | [性能の計測](../tests/performance/README.md) |
 

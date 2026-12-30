@@ -2,6 +2,7 @@ import AppKit
 import PDFKit
 import Testing
 import UniformTypeIdentifiers
+import Vision
 @testable import Shelf
 
 @MainActor
@@ -150,6 +151,9 @@ final class FormTests: ShelfViewFixture {
 
     @Test func readsPrintedTextInAPhotoAndItsScannedPDF() async throws {
         let picture = try photo()
+        // The virtual machine of CI cannot load the model for this. A request of its own asks, so
+        // that a fault in the app's request still fails everywhere else.
+        guard (try? VNImageRequestHandler(url: picture.url).perform([VNRecognizeTextRequest()])) != nil else { return }
         let text = try await Task.detached {
             let recognized = try TextProduct.make([picture])
             let scanned = try await PDFProduct.make([picture])

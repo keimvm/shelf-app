@@ -77,6 +77,7 @@ final class RemovalTests: ShelfControllerFixture {
     }
 
     @Test func anEmptiedShelfOffersTheUndoAndHidesOnceThePointerLeaves() throws {
+        moveToRoomyScreen()
         // An original is still where it was, so there is no hurry to offer it.
         controller.show(near: point)
         try addFile("original.txt")

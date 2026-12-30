@@ -70,6 +70,7 @@ final class CatMoveTests: CatsFixture {
     }
 
     @Test func aShelfEmptiedByAMoveStaysToShowIt() throws {
+        moveToRoomyScreen()
         let cat = try makeCat("会社案内")
         controller.use(hand)
         controller.unfold(near: point)

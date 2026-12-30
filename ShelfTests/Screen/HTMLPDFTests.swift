@@ -6,6 +6,7 @@ import Testing
 @MainActor
 final class HTMLPDFTests: ShelfControllerFixture {
     @Test func scriptsRunOnlyForTheExplicitConversionIncludingDelayedTextAndCanvas() async throws {
+        // The canvas is drawn in software. The virtual GPU of CI leaves an accelerated one blank in a PDF.
         let html = """
             <!doctype html><html lang="ja"><meta charset="utf-8">
             <h1>Static</h1><canvas id="graph" width="660" height="740"></canvas>
@@ -13,7 +14,7 @@ final class HTMLPDFTests: ShelfControllerFixture {
             document.querySelector("h1").textContent = "Loading";
             window.addEventListener("load", () => setTimeout(() => {
                 requestAnimationFrame(() => {
-                    const context = document.getElementById("graph").getContext("2d");
+                    const context = document.getElementById("graph").getContext("2d", { willReadFrequently: true });
                     context.fillStyle = "#00ff00";
                     context.fillRect(0, 0, 660, 740);
                     document.querySelector("h1").textContent = titleForPDF();

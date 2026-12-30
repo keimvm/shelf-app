@@ -5,7 +5,7 @@ import Testing
 /// Steps the animation by hand, so that the results do not depend on the speed of the Mac or its settings.
 @MainActor
 final class ShelfMotionTests: ShelfControllerFixture {
-    private let area = testScreen
+    private var area = testScreen
     private static let frame = 1.0 / 120
     private var motion: PanelMotion { controller.motion }
     private var cat: NSWindow { pocket.window! }
@@ -257,6 +257,8 @@ final class ShelfMotionTests: ShelfControllerFixture {
     }
 
     @Test func newItemsAndSizesDoNotShowTheShelfInFullDuringTheAnimation() throws {
+        // A screen too short for the taller shelf would move the cat down.
+        area = controller.useRoomyScreen()
         controller.show(near: spot(0.3))
         advance(1)
         controller.open()

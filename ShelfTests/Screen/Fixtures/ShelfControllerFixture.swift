@@ -11,7 +11,7 @@ class ShelfControllerFixture {
     let transfers = ResultTransfers()
     var controller: ShelfController
     /// Where the pointer calls for the shelf, with room for it on the right.
-    let point: CGPoint
+    private(set) var point: CGPoint
     var shelf: Shelf { controller.current.shelf }
     var content: ShelfViewController { controller.viewController! }
     var pocket: PocketView { content.pocket }
@@ -30,6 +30,14 @@ class ShelfControllerFixture {
 
     func setPointer(_ position: CGPoint) {
         controller.pointer = { position }
+    }
+
+    /// Calls from a screen with room beside the pointer. A small one would move the shelf under it,
+    /// where it stays instead of hiding.
+    func moveToRoomyScreen() {
+        let bounds = controller.useRoomyScreen()
+        point = CGPoint(x: bounds.minX + bounds.width * 0.2, y: bounds.midY)
+        setPointer(point)
     }
 
     /// A point just inside the shelf shown beside `cursor`.
