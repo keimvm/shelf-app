@@ -6,7 +6,8 @@ import Testing
 /// Cats at rest in the box, and those done away with (F36).
 @MainActor
 final class CatBoxTests: CatsFixture {
-    @Test func changingDesignRepaintsTheWholeRowAndTheOpenBox() throws {
+    @Test(arguments: [CatDesign.wool, .crayon])
+    func changingDesignRepaintsTheWholeRowAndTheOpenBox(design: CatDesign) throws {
         let resting = try makeCat("見積")
         try makeCat("印刷")
         controller.unfold(near: point)
@@ -15,13 +16,13 @@ final class CatBoxTests: CatsFixture {
         let sleeper = try #require(content.cover?.descendants(of: CatFaceView.self).first)
         let pictures: [NSView] = [pocket.face, controller.small(of: hand).face, row.newcomer, row.box, sleeper]
         let before = try pictures.map(pixels)
-        controller.catDesign = .round
+        controller.catDesign = design
         for (view, original) in zip(pictures, before) {
             #expect(try pixels(view) != original)
         }
         #expect(row.box.isOpen && sleeper.window != nil)
         controller.wake(resting.id)
-        #expect(pocket.face.design == .round && controller.current === resting)
+        #expect(pocket.face.design == design && controller.current === resting)
         #expect(try shelf.items.first?.generatedFile?.readText() == "見積")
     }
 

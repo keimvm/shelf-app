@@ -34,6 +34,7 @@ final class ShelfController {
     var catDesign = CatDesign.classic {
         didSet {
             guard catDesign != oldValue else { return }
+            catDesign.prepare()
             for view in views.values {
                 view.content?.pocket.design = catDesign
                 view.small?.design = catDesign

@@ -67,9 +67,9 @@ enum Driver {
         }
         await command("at \(Int(shakePoint.x)) \(Int(shakePoint.y))")
         if sorts {
-            for round in [false, true] { await sortIntoCats(round: round) }
+            for series in Series.allCases { await sortIntoCats(series) }
         } else if rests {
-            for round in [false, true] { await carryToBox(round: round) }
+            for series in Series.allCases { await carryToBox(series) }
         } else {
             await checkShelf()
         }
@@ -620,36 +620,49 @@ enum Driver {
 }
 
 extension Driver {
+    /// As in the defaults of the product (`CatDesign`).
+    enum Series: String, CaseIterable {
+        case classic, wool, crayon
+
+        var title: String {
+            switch self {
+            case .classic: "きりり"
+            case .wool: "もこもこ"
+            case .crayon: "らくがき"
+            }
+        }
+    }
+
     enum Destination: Equatable {
         case crowded(Int), outerCheek, cheek, ear, tag, paper, crossing, escape
         case tip(open: Bool), holdTip(cancel: Bool), escapePaper, hold(cancel: Bool)
     }
 
-    static func sortIntoCats(round: Bool) async {
-        await command("design \(round ? "round" : "classic")")
+    static func sortIntoCats(_ series: Series) async {
+        await command("design \(series.rawValue)")
         for monitor in ["on", "off"] {
             for dx in [17, 24] {
-                await dropOnCat(.crowded(dx), monitor: monitor, filled: false, round: round)
-                await dropOnCat(.crowded(dx), monitor: monitor, filled: true, round: round)
+                await dropOnCat(.crowded(dx), monitor: monitor, filled: false, series: series)
+                await dropOnCat(.crowded(dx), monitor: monitor, filled: true, series: series)
             }
             for open in [false, true] {
-                await dropOnCat(.tip(open: open), monitor: monitor, filled: true, round: round)
+                await dropOnCat(.tip(open: open), monitor: monitor, filled: true, series: series)
             }
-            await dropOnCat(.tip(open: false), monitor: monitor, filled: false, round: round)
-            await dropOnCat(.escapePaper, monitor: monitor, filled: true, round: round)
+            await dropOnCat(.tip(open: false), monitor: monitor, filled: false, series: series)
+            await dropOnCat(.escapePaper, monitor: monitor, filled: true, series: series)
             for cancel in [false, true] {
-                await dropOnCat(.holdTip(cancel: cancel), monitor: monitor, filled: true, round: round)
-                await dropOnCat(.hold(cancel: cancel), monitor: monitor, filled: true, round: round)
+                await dropOnCat(.holdTip(cancel: cancel), monitor: monitor, filled: true, series: series)
+                await dropOnCat(.hold(cancel: cancel), monitor: monitor, filled: true, series: series)
             }
             for destination in [Destination.outerCheek, .cheek, .ear, .tag, .paper, .crossing, .escape] {
-                await dropOnCat(destination, monitor: monitor, filled: destination == .paper, round: round)
+                await dropOnCat(destination, monitor: monitor, filled: destination == .paper, series: series)
             }
         }
         await command("reset")
     }
 
-    static func dropOnCat(_ destination: Destination, monitor: String, filled: Bool, round: Bool) async {
-        await begin("仕分け \(round ? "もっちり" : "きりり") \(destination) シェイク \(monitor) \(filled ? "紙あり" : "空")")
+    static func dropOnCat(_ destination: Destination, monitor: String, filled: Bool, series: Series) async {
+        await begin("仕分け \(series.title) \(destination) シェイク \(monitor) \(filled ? "紙あり" : "空")")
         let narrow = switch destination { case .crowded, .outerCheek, .tag: true; default: false }
         let hold = switch destination { case .hold, .holdTip: true; default: false }
         let fast = switch destination { case .tip, .holdTip: true; default: false }
@@ -667,9 +680,9 @@ extension Driver {
         if narrow { expect(x[2] - x[1] == 56, "隣の猫まで 56 pt") }
         let (to, target): (CGPoint, Int?) = switch destination {
         case .crowded(let dx): (CGPoint(x: x[1] + Double(dx), y: bottom - 60), 1)
-        case .outerCheek: (CGPoint(x: x[3] + 34, y: bottom - (round ? 49 : 60)), 3)
+        case .outerCheek: (CGPoint(x: x[3] + 34, y: bottom - 60), 3)
         case .cheek: (CGPoint(x: x[0] + 52, y: bottom - 70), 0)
-        case .ear: (CGPoint(x: x[0] + (round ? 40 : 58), y: bottom - 110), 0)
+        case .ear: (CGPoint(x: x[0] + (series == .classic ? 58 : 40), y: bottom - 110), 0)
         case .tag: (CGPoint(x: x[1] + 18, y: tag - 3), nil)
         case .tip(let open): (CGPoint(x: x[3], y: bottom - (open ? 118 : 142)), filled ? 3 : nil)
         case .holdTip: (CGPoint(x: x[3], y: bottom - 142), 3)
@@ -702,7 +715,7 @@ extension Driver {
         let recipient = cancel ? nil : target
         if fast {
             // A report or a late wake-up must not extend the deadline for drawing the outline.
-            let last = Input.drag(from: first, to: to, steps: round ? 6 : 10, over: 0.16)
+            let last = Input.drag(from: first, to: to, steps: series == .classic ? 10 : 6, over: 0.16)
             Input.wait(until: last + 0.13)
             let frame = product.events("frame", from: count).last { ($0["time"] as? Double ?? .infinity) <= last + 0.13 }
             expect(x.indices.allSatisfy { frame?["target\($0)"] as? Int == ($0 == target ? 1 : 0) },
@@ -758,10 +771,10 @@ extension Driver {
 extension Driver {
     /// Carries the cat next to the hand to places in the frame of the box and above it. The offsets start at the middle
     /// of the floor. The picture of the closed box covers only the first one.
-    static func carryToBox(round: Bool) async {
-        await command("design \(round ? "round" : "classic")")
+    static func carryToBox(_ series: Series) async {
+        await command("design \(series.rawValue)")
         for (dx, up) in [(0, 15), (30, 15), (-41, 5), (36, 70), (0, 82), (0, 120)] {
-            await begin("箱へ運ぶ \(round ? "もっちり" : "きりり") 横 \(dx) pt 高さ \(up) pt")
+            await begin("箱へ運ぶ \(series.title) 横 \(dx) pt 高さ \(up) pt")
             await command("row off wide empty")
             let state = await command("open")
             guard let x = state["x"] as? [Double], x.count == 4, let bottom = state["bottom"] as? Double,

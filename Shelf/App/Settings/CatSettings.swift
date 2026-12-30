@@ -1,17 +1,16 @@
 import AppKit
 
 private final class CatSeriesList: NSStackView {
-    override var isFlipped: Bool { true }
     private var choices: [CatDesign: (button: NSButton, mark: NSImageView)] = [:]
 
-    func addSeries(_ design: CatDesign, previews: NSView, choose: @escaping () -> Void) {
+    func addSeries(_ design: CatDesign, shelf: NSView, menuBar: NSView, choose: @escaping () -> Void) {
         let label = settingsLabel(design.title, size: 16, weight: .semibold)
         let mark = settingsIcon("circle", size: 17)
-        let column = NSStackView.column([], spacing: 8)
+        let column = NSStackView.column([], spacing: 20)
         column.addRow(NSStackView.row([label, NSView(), mark]))
-        column.addRow(previews)
-        let button = SettingsButton(design.title, content: column, fill: .settingsCard,
-                                    radius: 16, padding: 18) { [weak self] in
+        column.addRow(menuBar)
+        let button = SettingsButton(design.title, content: NSStackView.row([shelf, column], spacing: 24), fill: .settingsCard,
+                                    radius: 16, padding: 14) { [weak self] in
             self?.select(design)
             choose()
         }
@@ -20,11 +19,6 @@ private final class CatSeriesList: NSStackView {
         addRow(button)
     }
 
-    func reveal(_ design: CatDesign) {
-        if let button = choices[design]?.button { button.scrollToVisible(button.bounds) }
-    }
-
-    /// Keep the list under the pointer when the choice changes.
     func select(_ design: CatDesign) {
         for (option, choice) in choices {
             let selected = option == design
@@ -45,32 +39,17 @@ extension SettingsWindow {
 
         let list = CatSeriesList()
         list.orientation = .vertical
-        list.spacing = 12
+        list.spacing = 10
         for design in CatDesign.allCases {
-            list.addSeries(design, previews: previews(for: design)) { [unowned self] in
+            list.addSeries(design, shelf: shelfCats(design), menuBar: menuBarCats(design)) { [unowned self] in
                 updateShelf { $0.catDesign = design }
                 reset.isEnabled = design != .classic
             }
         }
         list.select(selected)
 
-        let scroll = NSScrollView()
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        list.translatesAutoresizingMaskIntoConstraints = false
-        scroll.documentView = list
-        NSLayoutConstraint.activate([
-            list.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-            list.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
-            list.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-            scroll.heightAnchor.constraint(equalToConstant: min(list.fittingSize.height, 408)),
-        ])
-        content.addRow(scroll)
+        content.addRow(list)
         note("手元が空のとき、メニューバーの猫は眠っています。項目を置くと目を開けて件数を表示します。")
-
-        window?.contentView?.layoutSubtreeIfNeeded()
-        list.reveal(selected)
     }
 
     @objc private func resetCats() {
@@ -78,30 +57,14 @@ extension SettingsWindow {
         render()
     }
 
-    private func previews(for design: CatDesign) -> NSView {
-        let shelf = shelfCats(design)
-        let menu = menuBarCats(design)
-        let previews = NSStackView.row([shelf, divider(height: 88), menu])
-        previews.distribution = .fill
-        shelf.widthAnchor.constraint(equalTo: menu.widthAnchor).isActive = true
-        return previews
-    }
-
-    private func divider(height: CGFloat) -> NSView {
-        let line = NSBox()
-        line.boxType = .separator
-        line.widthAnchor.constraint(equalToConstant: 1).isActive = true
-        line.heightAnchor.constraint(equalToConstant: height).isActive = true
-        return line
-    }
-
     private func shelfCats(_ design: CatDesign) -> NSView {
-        let image = NSImage(size: NSSize(width: 224, height: 122), flipped: false) { bounds in
+        let image = NSImage(size: NSSize(width: 212, height: 98), flipped: false) { bounds in
             MainActor.assumeIsolated {
-                for (coat, x) in [(Coat.chatora, 30.0), (.mike, 194.0)] {
-                    CatHead(coat: coat, design: design).draw(at: NSPoint(x: x, y: 13), scale: 0.44)
+                // The cheeks of wool and paper are wider.
+                CatHead(coat: .kuro, design: design).draw(at: NSPoint(x: bounds.midX, y: 4), scale: design == .classic ? 0.82 : 0.72)
+                for (coat, x) in [(Coat.chatora, 29.0), (.mike, 183.0)] {
+                    CatHead(coat: coat, design: design).draw(at: NSPoint(x: x, y: 8), scale: 0.39)
                 }
-                CatHead(coat: .kuro, design: design).draw(at: NSPoint(x: bounds.midX, y: 8), scale: 0.92)
             }
             return true
         }
@@ -117,9 +80,13 @@ extension SettingsWindow {
             view.heightAnchor.constraint(equalToConstant: 34).isActive = true
             return view
         }
+        let divider = NSBox()
+        divider.boxType = .separator
+        divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
+        divider.heightAnchor.constraint(equalToConstant: 24).isActive = true
         let left = NSView(), right = NSView()
         let awake = icon(asleep: false)
-        let row = NSStackView.row([left, icon(asleep: true), divider(height: 24), awake,
+        let row = NSStackView.row([left, icon(asleep: true), divider, awake,
                                    settingsLabel("3", size: 21), right], spacing: 20)
         row.distribution = .fill
         row.setCustomSpacing(3, after: awake)

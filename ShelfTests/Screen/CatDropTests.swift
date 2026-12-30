@@ -62,7 +62,7 @@ final class CatDropTests: CatsFixture {
         let cats = try crowdedRow()
         let last = controller.small(of: cats[2])
         let x = try #require(controller.spots[.cat(cats[2].id)]).x + 34
-        let place = CGPoint(x: x, y: try #require(pocket.window).frame.minY + (design == .round ? 49 : 60))
+        let place = CGPoint(x: x, y: try #require(pocket.window).frame.minY + 60)
         let location = try #require(last.window).convertPoint(fromScreen: place)
         #expect(row.view(at: place) === last.face)
         controller.motion.reducesMotion = { false }
@@ -111,10 +111,11 @@ final class CatDropTests: CatsFixture {
         #expect(controller.current === cats[1] && controller.isOpen)
     }
 
-    @Test func theNewcomerInFrontOfACheekTakesTheClick() throws {
+    @Test(arguments: [CatDesign.wool, .crayon])
+    func theNewcomerInFrontOfACheekTakesTheClick(design: CatDesign) throws {
         let cats = try crowdedRow()
-        // The smaller outline touches only the round cheeks, where the row cannot get any narrower.
-        controller.catDesign = .round
+        // The smaller outline touches only the wide cheeks, where the row cannot get any narrower.
+        controller.catDesign = design
         controller.open()
         let last = controller.small(of: cats[2])
         let cheek = NSPoint(x: last.frame.minX + last.chinX + 37, y: last.frame.minY + last.floor + 14)
@@ -205,7 +206,8 @@ final class CatDropTests: CatsFixture {
     }
 
     @Test(arguments: [(CatDesign.classic, CGPoint(x: 52, y: 70)), (.classic, CGPoint(x: 58, y: 110)),
-                      (.round, CGPoint(x: 52, y: 70)), (.round, CGPoint(x: 40, y: 110))], [false, true])
+                      (.wool, CGPoint(x: 52, y: 70)), (.wool, CGPoint(x: 40, y: 110)),
+                      (.crayon, CGPoint(x: 52, y: 70)), (.crayon, CGPoint(x: 40, y: 110))], [false, true])
     func theEdgeOfTheFaceAndTheEarStayUnderThePointer(sample: (CatDesign, CGPoint), monitored: Bool) throws {
         let (design, offset) = sample
         controller.catDesign = design

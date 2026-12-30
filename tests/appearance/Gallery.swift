@@ -86,8 +86,10 @@ final class Gallery: NSObject, NSApplicationDelegate {
             }
         }
         for isDark in [false, true] {
-            for company in [Company.spread, .asleep] {
-                try await save(Shot(state: .single, isDark: isDark, isFolded: company.isFolded, company: company, design: .round))
+            for design in [CatDesign.wool, .crayon] {
+                for company in [Company.spread, .asleep] {
+                    try await save(Shot(state: .single, isDark: isDark, isFolded: company.isFolded, company: company, design: design))
+                }
             }
             for background in Background.allCases {
                 for state in [ShelfState.empty, .single, .cards, .keeping, .receiving, .failedTransfer, .added, .undo] {

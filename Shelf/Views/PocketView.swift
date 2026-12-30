@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 /// The cat that holds the items while the shelf is folded (F31).
 ///
@@ -31,6 +32,8 @@ final class PocketView: DropTargetView {
     var design: CatDesign {
         get { face.design }
         set {
+            guard newValue != design else { return }
+            stopMotion()
             face.design = newValue
             if !isSmall { placeHideButton() }
         }
@@ -176,12 +179,10 @@ final class PocketView: DropTargetView {
                 papers.addSubview(sheet)
             }
             let sheet = sheets[index]
-            let place = places[index]
-            sheet.tilt = place.tilt
-            sheet.setFrameOrigin(NSPoint(x: center.x + (place.x - 50) * scale,
-                                         y: center.y + (place.y - 50) * scale - papers.frame.minY))
+            sheet.tilt = places[index].tilt
             if sheet.item?.looksLike(item) != true { sheet.show(item, icon: item.icon) }
         }
+        placeSheets()
         updateParts()
         updateLabel()
         if grew { land() }
@@ -195,6 +196,16 @@ final class PocketView: DropTargetView {
         [(-21, 46, -11), (21, 43, 13), (-1, 39, -3)],
         [(-21, 46, -11), (23, 42, 14), (12, 51, 8), (-7, 38, -4)],
     ]
+
+    /// Wool pushes the newest paper up a little until the paws have pulled it in.
+    private func placeSheets() {
+        let lift = face.act.landed.map(design.lift) ?? 0
+        for (sheet, place) in zip(sheets, Self.places[sheets.count]) {
+            let up = sheet === sheets.last ? lift : 0, angle = place.tilt * .pi / 180
+            sheet.setFrameOrigin(NSPoint(x: center.x + (place.x + sin(angle) * up - 50) * scale,
+                                         y: center.y + (place.y + cos(angle) * up - 50) * scale - papers.frame.minY))
+        }
+    }
 
     func sheet(for id: ShelfItem.ID) -> ShelfCardPreview? { sheets.first { $0.item?.id == id } }
 
@@ -222,10 +233,10 @@ final class PocketView: DropTargetView {
         face.showsBell = message.isHidden && undoButton.isHidden && (!isBehind || face.hasProblem)
     }
 
-    /// Keep clear of the message and undo button below the face, and the whiskers on the round cheeks.
+    /// Keep clear of the message and undo button below the face. Clay has room below the cheeks, the others beside the ears.
     private func placeHideButton() {
         let size = Self.hideButtonSize
-        let height = design == .round ? center.y : 50
+        let height = design == .classic ? 50 : center.y + 33
         hideButton.frame = NSRect(x: center.x + (hidesOnRight ? 61 : -61) - size / 2,
                                   y: height - size / 2, width: size, height: size)
     }
@@ -322,6 +333,10 @@ final class PocketView: DropTargetView {
     private var initial = CatPose.still
     private var goal = CatPose.still
     private var landing: CatLanding?
+    /// When the last paper reaches the pocket, on the same clock as `start`.
+    private var impact: CFTimeInterval?
+    private var attention: (start: CGFloat, goal: CGFloat) = (0, 0)
+    private var gift = (kind: CatAct.Gift.page, isFromLeft: false)
 
     private func offset(at point: CGPoint) -> CGPoint {
         CGPoint(x: (point.x - center.x) / scale, y: (point.y - center.y) / scale)
@@ -333,6 +348,7 @@ final class PocketView: DropTargetView {
         let next = point.map { CatPose.watching(offset(at: convert(window.convertPoint(fromScreen: $0), from: nil))) } ?? .still
         guard next != goal else { return }
         goal = next
+        attention.goal = point == nil ? 0 : 1
         beginMotion()
     }
 
@@ -346,14 +362,23 @@ final class PocketView: DropTargetView {
         guard window?.isVisible == true, !isBehind, !reducesMotion(), !isTargeted,
               let place = Self.places[sheets.count].last else { return }
         goal = .still
-        let arrival = CatLanding(initial: face.pose, from: isOpen ? nil : dropPoint,
-                                 to: CGPoint(x: place.x, y: place.y), tilt: place.tilt)
-        beginMotion(arrival)
+        attention.goal = 0
+        let from = isOpen ? nil : dropPoint
+        beginMotion(CatLanding(initial: face.pose, from: from, to: CGPoint(x: place.x, y: place.y), tilt: place.tilt))
     }
 
     private func beginMotion(_ arrival: CatLanding? = nil) {
         initial = face.pose
+        attention.start = face.act.attention
         start = CACurrentMediaTime()
+        if let arrival, arrival.from != nil || face.act.landed == nil {
+            impact = start + arrival.impact
+            gift = (sheets.last?.item?.gift ?? .page, (arrival.from?.x ?? 0) < 0)
+        } else if let last = impact {
+            // Files of one drag can arrive one after the other. The cat goes on with the first and only rocks again.
+            // When another drag comes, a paper that was still on its way is in its place at once.
+            impact = min(last, start - (face.act.landed ?? 0))
+        }
         landing = arrival
         if link == nil {
             link = displayLink(target: self, selector: #selector(tick))
@@ -369,20 +394,43 @@ final class PocketView: DropTargetView {
 
     func advanceMotion(by elapsed: Double) {
         guard isMoving else { return }
+        let pose: CatPose, isTurning: Bool
         if let landing {
-            guard elapsed < CatLanding.duration else { return stopMotion() }
-            let pose = landing.pose(at: elapsed)
-            draw(pose, flight: landing.paper(at: elapsed, pose: pose))
+            isTurning = elapsed < CatLanding.duration
+            pose = landing.pose(at: elapsed)
         } else {
             let duration = initial == .still || goal == .still ? 0.15 : 0.085
             let t = min(1, elapsed / duration)
-            draw(initial.toward(goal, by: 1 - pow(1 - t, 3)))
-            if t == 1 { endMotion() }
+            isTurning = t < 1
+            pose = initial.toward(goal, by: 1 - pow(1 - t, 3))
         }
+        let flight = landing?.paper(at: elapsed, pose: pose)
+        let act = act(after: elapsed, isReceiving: flight != nil)
+        draw(pose, act, flight: flight)
+        guard !isTurning, act.landed == nil, act.attention == (design.settling > 0 ? attention.goal : 0),
+              !design.isRedrawn || act == .rest else { return }
+        if goal == .still { stopMotion() } else { endMotion() }
     }
 
-    private func draw(_ pose: CatPose, flight: CatLanding.Paper? = nil) {
+    private func act(after elapsed: Double, isReceiving: Bool) -> CatAct {
+        guard design.settling > 0 else { return .rest }
+        var act = CatAct.rest
+        // The cat goes on waiting until the paper is there.
+        act.attention = CatAct.attention(from: attention.start, to: attention.goal, after: elapsed - max(0, (impact ?? start) - start))
+        act.isReceiving = isReceiving
+        if let landed = impact.map({ start + elapsed - $0 }), landed >= 0, landed < design.settling {
+            act.landed = landed
+            (act.gift, act.isFromLeft) = gift
+        }
+        if design.isRedrawn, act != .rest { act.version = CatAct.version(at: start + elapsed) }
+        return act
+    }
+
+    private func draw(_ pose: CatPose, _ act: CatAct, flight: CatLanding.Paper? = nil) {
         face.pose = pose
+        let wasLanded = face.act.landed != nil
+        face.act = act
+        if wasLanded || act.landed != nil { placeSheets() }
         if let flight, let sheet = sheets.last {
             face.flight = (sheet, flight)
         } else {
@@ -405,12 +453,22 @@ final class PocketView: DropTargetView {
         endMotion()
         initial = .still
         goal = .still
-        draw(.still)
+        impact = nil
+        attention = (0, 0)
+        draw(.still, .rest)
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window == nil { stopMotion() }
+    }
+}
+
+private extension ShelfItem {
+    /// What the crayon cat draws when this lands. The name and the kind of entry are enough to tell.
+    var gift: CatAct.Gift {
+        if identity?.isDirectory == true { return .folder }
+        return UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true ? .photo : .page
     }
 }
 
@@ -437,6 +495,7 @@ final class CatFaceView: NSView {
     var isTargeted = false { didSet { if isTargeted != oldValue { needsDisplay = true } } }
     var isAsleep = false { didSet { if isAsleep != oldValue { needsDisplay = true } } }
     var pose = CatPose.still { didSet { if pose != oldValue { needsDisplay = true } } }
+    var act = CatAct.rest { didSet { if act != oldValue { needsDisplay = true } } }
     var flight: (sheet: ShelfCardPreview, paper: CatLanding.Paper)? {
         didSet {
             if oldValue?.sheet !== flight?.sheet {
@@ -534,12 +593,14 @@ final class CatFaceView: NSView {
         defer { g.restoreGState() }
         let pivot = CGPoint(x: center.x, y: chinPoint.y + CatPose.pivotHeight * scale)
         // When the shelf is open the window ends just above the ear tips.
-        if bounds.height == PocketView.openHeight {
+        let isUnderShelf = bounds.height == PocketView.openHeight
+        if isUnderShelf {
             g.translateBy(x: 0, y: -abs(pose.tilt) - 3 * pose.alert)
         }
         g.concatenate(pose.transform(around: pivot, scale: scale))
         if let flight, !flight.paper.inFront { drawFlight(flight.sheet, at: flight.paper, in: g) }
-        CatHead(coat: coat, design: design, isTargeted: isTargeted, isAsleep: isAsleep, pose: pose)
+        CatHead(coat: coat, design: design, isTargeted: isTargeted, isAsleep: isAsleep, pose: pose, act: act,
+                isUnderShelf: isUnderShelf)
             .draw(at: chinPoint, scale: scale, contrast: increasesContrast)
         if let flight, flight.paper.inFront { drawFlight(flight.sheet, at: flight.paper, in: g) }
 
