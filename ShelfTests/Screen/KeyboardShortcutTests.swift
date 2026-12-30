@@ -104,6 +104,7 @@ final class KeyboardShortcutTests: ShelfControllerFixture {
     /// Otherwise the Return meant for the undo button would go to the app behind the shelf.
     @Test(arguments: [true, false])
     func anEmptiedShelfStaysWhileTheKeysAreAtWork(startsBefore: Bool) throws {
+        moveToRoomyScreen()
         let item = ShelfItem.generated(try files.storage.write(Data("本文".utf8), named: "note.txt"), .text)
         shelf.append([item])
         startsBefore ? controller.toggleKeyboard(near: point) : controller.show(near: point)

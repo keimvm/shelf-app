@@ -28,6 +28,7 @@ Okineko（旧名 Shelf）の設計で判断が分かれた箇所を、実験と�
 | JavaScript の描画結果を PDF にできるか | [JavaScript と Canvas §77](#77-javascript-で描いたページの-pdf-化2026-12-28) | [保存した文字と画素の照合](../ShelfTests/Screen/HTMLPDFTests.swift)・[外部への読み込み](../tests/web-preview/README.md) |
 | HTML の見た目を PDF にできるか | [HTML の PDF 化 §76](#76-html-の-pdf-化2026-12-28) | [生成した PDF の照合](../ShelfTests/Screen/HTMLPDFTests.swift)・[Finder からのドラッグ](../tests/web-preview/README.md) |
 | 同じ選択を PDF、ZIP、テキストで渡せるか | [渡す形と文字認識 §75](#75-渡す形と文字認識2026-12-28) | [変換と転送のテスト](../ShelfTests/Views/FormTests.swift)・[キー操作](../tests/keyboard/README.md) |
+| CI の仮想マシンでは何を検査できないか | [CI の画面、文字認識、canvas §86](#86-ci-の仮想マシンでの画面の広さ文字認識canvas2026-12-30) | [文字認識](../ShelfTests/Views/FormTests.swift)・[canvas の PDF 化](../ShelfTests/Screen/HTMLPDFTests.swift) |
 | ほかのアプリが前面にあるとき、渡す形のボタンを押せない理由が分かるか | [ボタンのツールチップ §82](#82-渡す形のボタンのツールチップ2026-12-30)。既定の設定では出ず、パネルの設定を変えると出た | [設定のテスト](../ShelfTests/Screen/ShelfPagingTests.swift)・[ボタンの名前とツールチップ](../ShelfTests/Views/ZIPSelectionTests.swift) |
 | どの資料をいつ読むか | [本文とファイルの照合 §16](#16-指定した資料で-markdown-を組み立てる152026-12-19)、[選択順とコピー §18](#18-複数選択と-markdown-のコピー162026-12-19)。選択や並べ替えだけでは本文を読まなかった | [Markdown のテスト](../ShelfTests/Items/MarkdownTests.swift)・[読み取りの実測](../tests/markdown/README.md) |
 | ペーストでどんな情報が届くか | [実際のブラウザと書式付きテキスト §42](#42-書式付きテキストのペーストと-v2026-12-22)、[一般クリップボードの試作 §13](#13-明示的なペースト92026-12-19) と [製品の専用ボード試験 §20](#20-シェルフのペースト122026-12-20)、[製品の一般クリップボード試験 §47.4](#474-製品で一般クリップボードから追加する87)。コピー元と受信側で見える型が異なる場合がある | [混在試料と許可表示](../tests/paste/README.md)・[専用の Mac での通し操作](../tests/clipboard/README.md) |
@@ -3472,3 +3473,12 @@ ZIP を `Data` に組み立ててメモリに保持していたため、入力�
 
 - 画面を使う [`timing`](../tests/performance/README.md) での前後の比較。利用中の Mac の画面を占有するため実行していない。
 - Finder への実ドラッグと、中止した実ドラッグの後の空き容量、アーカイブユーティリティと Windows での展開、USB メモリやサーバーなど遅い保存先への 4 GB の書き込み。
+
+## 86. CI の仮想マシンでの画面の広さ、文字認識、canvas（2026-12-30）
+
+[0.4.1 の公開前の CI](https://github.com/keimvm/shelf-app/actions/runs/52724384324) で、共有 VM では通る 6 テストが失敗した。ランナーは macOS 27.0.1、Xcode 27.3、画面 1024 × 768 pt の仮想マシンで、GPU は Apple の準仮想化デバイス。
+
+- **画面の広さ（4 テスト）**　シェルフがポインタの下に寄って隠れないか、猫が下に動いていた。共有 VM で 1024 × 700 の画面を模擬すると同じ行が失敗した。テストの画面を広く固定すると、同じ模擬のままで通った。
+- **文字認識**　システムログには Neural Engine 向けモデルのコンパイル失敗（`No available backends ... for compute units ane`）が残っていた。単独のプログラムでも、ランナーでは `.accurate` が CPU を指定しても `unknownError` になり、英語の `.fast` は読めた。同じプログラムは実機（M5 Max、macOS 27.3.1）と共有 VM（27.3）では `.accurate` で読めた。
+- **canvas**　同じく単独のプログラムで、ランナーでは既定の 2D canvas に描いた緑が PDF で白になり、`willReadFrequently: true` を指定すると緑で残った。実機では両方が緑で残った。
+- **未確認**　OS の版と仮想化のどちらが原因かは切り分けていない。macOS 26 と 27.0 の実機では文字認識と canvas の PDF 化を調べていない。
