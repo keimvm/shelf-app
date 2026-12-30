@@ -157,7 +157,7 @@ def check():
         subprocess.run([ROOT / "scripts/build-check.sh", "--typecheck", group, product,
                         "-target", os.uname().machine + "-apple-macos26.0", "--", *files], check=True)
 
-    check_group("--items")
+    check_group("--items", HERE / "large-zip/LargeZIP.swift")
     check_group("--drag")
     check_group("--cats", HERE / "workspaces/Workspaces.swift")
     check_group("--cats", ROOT / "ShelfTests/Support/DeferredPromiseReceiver.swift", HERE / "storage-failure/StorageFailure.swift")

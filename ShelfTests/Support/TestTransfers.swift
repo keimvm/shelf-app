@@ -21,12 +21,12 @@ extension NSFilePromiseProvider {
 extension TemporaryStorage {
     func checkZIP(at archive: URL, contents expected: [String: Data]) throws {
         let output = try makeFolder()
-        let ditto = Process()
-        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        ditto.arguments = ["-xk", archive.path, output.path]
-        try ditto.run()
-        ditto.waitUntilExit()
-        try #require(ditto.terminationStatus == 0)
+        // ditto extracts files whose checksums are wrong.
+        for command in [["/usr/bin/unzip", "-tqq", archive.path], ["/usr/bin/ditto", "-xk", archive.path, output.path]] {
+            let process = try Process.run(URL(fileURLWithPath: command[0]), arguments: Array(command.dropFirst()))
+            process.waitUntilExit()
+            try #require(process.terminationStatus == 0, "\(command[0])")
+        }
         #expect(try Set(FileManager.default.contentsOfDirectory(atPath: output.path)) == Set(expected.keys))
         for (name, bytes) in expected {
             #expect(try Data(contentsOf: output.appendingPathComponent(name)) == bytes)

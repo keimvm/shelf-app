@@ -70,23 +70,54 @@ struct ZIPArchiveTests {
         #expect(failure.reason.contains(count == 65_534 ? ItemProblem.missing.advice : "65,534"))
     }
 
-    @Test func theCombinedSizeLimitIncludesTheLastByte() throws {
-        let first = try files.makeFile("1.txt")
+    @Test func theCombinedSizeLimitIncludesTheLastByteAndIsCheckedBeforeReadingFiles() throws {
+        // Reading this one fails, so nothing is copied even when the sizes fit.
+        let replaced = try files.storage.write(Data(), named: "1.txt")
+        try Data("x".utf8).write(to: replaced.url, options: .atomic)
         let large = try files.makeFile("2.bin")
         let handle = try FileHandle(forWritingTo: large)
         defer { try? handle.close() }
-        let limit = 64 * 1024 * 1024
-        try handle.truncate(atOffset: UInt64(limit - 1))
-        func selection() -> [ShelfItem] { [.file(FileReference(url: first)), .file(FileReference(url: large))] }
-        let archive = try ZIPArchive.make(selection())
-        #expect(archive.names == ["1.txt", "2.bin"])
-        #expect(archive.data.count > limit)
+        let items: [ShelfItem] = [.generated(replaced, .text), .file(FileReference(url: large))]
+        try handle.truncate(atOffset: 3_999_999_999)
+        var failure = try #require(throws: ZIPArchive.Failure.self) { try ZIPArchive.make(items) }
+        #expect(failure.index == 0)
+        #expect(!failure.reason.contains("4 GB"))
 
-        try handle.truncate(atOffset: UInt64(limit))
-        let items = selection()
-        let failure = try #require(throws: ZIPArchive.Failure.self) { try ZIPArchive.make(items) }
+        try handle.truncate(atOffset: 4_000_000_000)
+        failure = try #require(throws: ZIPArchive.Failure.self) { try ZIPArchive.make(items) }
         #expect(failure.index == 1)
-        #expect(failure.reason.contains("合計が 64 MiB（約 67 MB）を超える"))
+        #expect(failure.reason.contains("合計が 4 GB を超える"))
+    }
+
+    @Test func aLargeArchiveStaysOutOfMemoryAndLeavesNoFile() throws {
+        let large = try files.makeFile("動画.mov")
+        let size = 100_000_000
+        let handle = try FileHandle(forWritingTo: large)
+        try handle.truncate(atOffset: UInt64(size))
+        try handle.seek(toOffset: UInt64(size - 4))
+        try handle.write(contentsOf: Data("last".utf8))
+        try handle.close()
+        let items = [large, try files.makeFile("後.txt")].map { ShelfItem.file(FileReference(url: $0)) }
+        let folder = try files.storage.makeFolder()
+        let memory = try footprint()
+        let zip = try ZIPArchive.make(items, in: folder)
+        #expect(try footprint() - memory < size / 4)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+        #expect(zip.data.count > size)
+        let archive = try files.storage.write(zip.data, named: "Okineko.zip")
+        try files.storage.checkZIP(at: archive.url, contents: ["動画.mov": try Data(contentsOf: large, options: .alwaysMapped), "後.txt": Data("x".utf8)])
+    }
+
+    private func footprint() throws -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        try #require(result == KERN_SUCCESS)
+        return Int(info.phys_footprint)
     }
 
     @Test func editsAfterSelectionUseTheSizeOfTheOpenFile() throws {
@@ -95,6 +126,7 @@ struct ZIPArchiveTests {
         let small = ShelfItem.file(FileReference(url: url))
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }
+        // Together with the first file, one byte more than fits.
         try handle.truncate(atOffset: UInt64(ZIPArchive.sizeLimit))
         let large = ShelfItem.file(FileReference(url: url))
         #expect(small.identity == large.identity)

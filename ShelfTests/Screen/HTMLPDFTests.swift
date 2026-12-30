@@ -169,7 +169,7 @@ final class HTMLPDFTests: ShelfControllerFixture {
         let file = try addFile("report.html", contents: "<h1>Report</h1>")
         let page = try #require(WebPreviewFile(.file(file)))
         for cancel in [true, false] {
-            let renderer = HTMLPDF(page: page, folders: [], limit: ZIPArchive.sizeLimit)
+            let renderer = HTMLPDF(page: page, folders: [], limit: FormBudget.fileLimit)
             let (started, signal) = AsyncStream.makeStream(of: Void.self)
             let clock = MainClock(schedule: { delay, work in
                 self.time.clock.schedule(delay, work)

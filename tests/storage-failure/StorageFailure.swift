@@ -178,6 +178,22 @@ private enum StorageFailure {
         expect(transfers.countsForTermination == (0, 0), "Transfers left \(transfers.countsForTermination)")
         print("ok result")
 
+        // An archive that does not fit on the Mac's own disk. It is written there before it is handed over.
+        let contents = try storage.write(movie, named: "movie.bin")
+        let kept = names(volume)
+        for room in [0, 300_000] {
+            try fill(leaving: room)
+            var reason: String?
+            do { _ = try ZIPArchive.make([.generated(contents, .promise)], in: volume) } catch { reason = (error as? FormFailure)?.reason }
+            expect(reason?.contains("空き容量が足りず") == true, "The cut-off archive gives \(reason ?? "no reason")")
+            try free()
+            expect(names(volume) == kept, "The cut-off archive left \(names(volume))")
+        }
+        let archive = try ZIPArchive.make([.generated(contents, .promise)], in: volume)
+        expect(archive.data.count > movie.count && names(volume) == kept, "The retried archive is wrong")
+        storage.discard(contents)
+        print("ok archive")
+
         try fill()
         cat.clear()
         cat.finishRemoval()
