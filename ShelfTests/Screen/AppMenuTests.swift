@@ -23,16 +23,18 @@ final class AppMenuTests: AppFixture {
 
     private var button: NSStatusBarButton { session.menu.statusItem.button! }
 
-    @Test func everythingInTheMenuDoesSomething() throws {
+    @Test func anEmptyShelfShowsFiveMenuItems() throws {
         let menu = try #require(try item("Okineko を終了").menu)
-        #expect(menu.items.map(\.title) == [
-            "シェルフを表示", "シェルフを空にする", "外した項目を元に戻す", "", "呼び出しと起動", "設定…", "",
-            "アップデートを確認…", "毎日アップデートを確認", "", "Okineko について", "使い方", "不具合を報告…", "", "Okineko を終了",
+        let visible = menu.items.filter { !$0.isHidden }
+        #expect(visible.map(\.title) == [
+            "シェルフを表示", "", "設定…", "アップデートを確認…", "ヘルプ", "", "Okineko を終了",
         ])
-        let triggers = menu.items.compactMap(\.submenu).flatMap(\.items)
-        #expect(triggers.map(\.title) == ["表示のショートカット…", "ログイン時に開く", "", "シェイクで開く", "シェイクの感度"]
-            + ShakeSensitivity.allCases.map(\.title))
-        for item in menu.items + triggers where !item.isSeparatorItem && !item.isSectionHeader && !item.hasSubmenu {
+        #expect(try item("設定…").keyEquivalent == ",")
+        #expect(try item("Okineko を終了").keyEquivalent == "q")
+        #expect(try item("アップデートを確認…").target === session.updater.controller)
+        let help = try #require(try item("ヘルプ").submenu)
+        #expect(help.items.map(\.title) == ["使い方", "不具合を報告…", "", "Okineko について"])
+        for item in menu.items + help.items where !item.isSeparatorItem && !item.hasSubmenu {
             #expect(item.action.map { NSApp.target(forAction: $0, to: item.target, from: item) != nil } == true, "\(item.title)")
         }
     }
@@ -49,68 +51,48 @@ final class AppMenuTests: AppFixture {
         #expect(!controller.isVisible)
     }
 
-    /// What is hidden is not forgotten. The items of the workspaces stay there and are not counted.
+    /// What is hidden is not forgotten.
     @Test func theCatInTheMenuBarCountsWhatIsAtHandAndTheMenuEmptiesIt() throws {
         #expect(button.title.isEmpty && button.accessibilityLabel() == "Okineko")
         let asleep = button.image?.tiffRepresentation
-        #expect(try !item("シェルフを空にする").isEnabled && item("外した項目を元に戻す").isHidden)
+        #expect(try item("シェルフを空にする").isHidden && item("外した項目を元に戻す").isHidden)
         for name in ["a.txt", "b.txt"] { shelf.append([.file(FileReference(url: try files.makeFile(name)))]) }
         #expect(button.title == "2" && button.accessibilityLabel() == "Okineko（2 項目）" && button.image?.tiffRepresentation != asleep)
         #expect(try item("シェルフを空にする").badge?.stringValue == "2件")
         try choose("シェルフを空にする")
         #expect(shelf.items.isEmpty && button.title.isEmpty && button.image?.tiffRepresentation == asleep)
+        #expect(try item("シェルフを空にする").isHidden)
         // It outlasts the button on the shelf, which was not even in view here.
         time.advance(by: 29)
         #expect(try item("外した項目を元に戻す").badge?.stringValue == "2件")
         try choose("外した項目を元に戻す")
         #expect(shelf.items.count == 2 && button.title == "2")
+        #expect(try item("外した項目を元に戻す").isHidden)
+    }
 
+    @Test func theMenuOnlyClearsAndRestoresItemsAtHandBesideAWorkspace() throws {
+        let kept = ShelfItem.file(FileReference(url: try files.makeFile("kept.txt")))
+        shelf.append([kept])
+        #expect(button.title == "1")
         controller.show(near: point)
         let cat = try #require(controller.register())
-        #expect(cat.shelf.items.count == 2 && button.title.isEmpty)
-        #expect(try !item("手元を空にする").isEnabled && item("手元から外した項目を元に戻す").isHidden)
-    }
-
-    /// The settings can be open beside the menu.
-    @Test func theOpenSettingsFollowTheMenu() throws {
-        session.menu.showSettings()
-        let root = try #require(session.menu.settings?.window?.contentView)
-        func sensitivity() throws -> NSSegmentedControl {
-            try #require(root.descendants(of: NSSegmentedControl.self).first { $0.accessibilityLabel() == "シェイクの感度" })
-        }
-        #expect(try !sensitivity().isEnabled)
-        try choose("シェイクで開く")
-        let shake = root.descendants(of: NSSwitch.self).first { $0.accessibilityLabel() == "シェイクで開く" }
-        #expect(try shake?.state == .on && sensitivity().isEnabled)
-        try choose(ShakeSensitivity.highest.title)
-        #expect(try sensitivity().label(forSegment: sensitivity().selectedSegment) == ShakeSensitivity.highest.title)
-    }
-
-    @Test func theShakeIsTurnedOnAndItsSensitivityChosenFromTheMenu() throws {
-        #expect(session.dragMonitor.monitors.isEmpty)
-        #expect(try item("シェイクで開く").state == .off && !item(ShakeSensitivity.highest.title).isEnabled)
-        try choose("シェイクで開く")
-        #expect(preferences.isShakeEnabled && !session.dragMonitor.monitors.isEmpty)
-        #expect(try item("シェイクで開く").state == .on && item(ShakeSensitivity.standard.title).state == .on)
-
-        // Three turns are enough at the highest sensitivity only.
-        func shakeBriefly() {
-            session.dragMonitor.handle(.down, at: point, time: 0, inThisApp: false)
-            clipboard.board.clearContents()
-            for (step, x) in [20, 40, 60, 40, 20, 0, 20, 40, 20].enumerated() {
-                let place = CGPoint(x: point.x + CGFloat(x), y: point.y)
-                session.dragMonitor.handle(.dragged, at: place, time: Double(step) * 0.02, inThisApp: false)
-            }
-        }
-        shakeBriefly()
-        #expect(!controller.isVisible)
-        try choose(ShakeSensitivity.highest.title)
-        #expect(try item(ShakeSensitivity.highest.title).state == .on && item(ShakeSensitivity.standard.title).state == .off)
-        shakeBriefly()
-        #expect(controller.isVisible)
-
-        try choose("シェイクで開く")
-        #expect(!preferences.isShakeEnabled && session.dragMonitor.monitors.isEmpty)
+        #expect(cat.shelf.items.map(\.id) == [kept.id] && button.title.isEmpty)
+        #expect(try item("手元を空にする").isHidden && item("外した項目を手元に戻す").isHidden)
+        let hand = controller.hand.shelf
+        let first = ShelfItem.file(FileReference(url: try files.makeFile("first.txt")))
+        let later = ShelfItem.file(FileReference(url: try files.makeFile("later.txt")))
+        hand.append([first])
+        try choose("手元を空にする")
+        #expect(hand.items.isEmpty && cat.shelf.items.map(\.id) == [kept.id])
+        hand.append([later])
+        #expect(try !item("手元を空にする").isHidden)
+        #expect(try item("外した項目を手元に戻す").badge?.stringValue == "1件")
+        try choose("外した項目を手元に戻す")
+        #expect(hand.items.map(\.id) == [first.id, later.id] && cat.shelf.items.map(\.id) == [kept.id])
+        try choose("手元を空にする")
+        #expect(try item("外した項目を手元に戻す").badge?.stringValue == "2件")
+        time.advance(by: 30)
+        #expect(try item("外した項目を手元に戻す").isHidden)
     }
 
     @Test func bothShortcutsRestWhileOneIsRecordedAndCannotBeTheSame() throws {
@@ -124,8 +106,9 @@ final class AppMenuTests: AppFixture {
         session.menu.showSettings()
         let settings = session.menu.settings?.window
         let (display, keyboard) = ("シェルフを表示するショートカット", "キーボード操作のショートカット")
+        let keyboardButton = "キーボード操作の開始と終了"
 
-        try press(keyboard, in: settings)
+        try press(keyboardButton, in: settings)
         #expect(window(keyboard) != nil && window(display) == nil)
         #expect(shortcuts.taken.isEmpty)
         try record(.shelfDefault)
@@ -140,8 +123,8 @@ final class AppMenuTests: AppFixture {
         #expect(shortcuts.taken == [.shelfDefault, chosen])
 
         // The recorder of the other shortcut takes over, and closing it brings both back.
-        try press(keyboard, in: settings)
-        try press("表示のショートカット", in: settings)
+        try press(keyboardButton, in: settings)
+        try press("シェルフの呼び出し", in: settings)
         #expect(window(keyboard) == nil && window(display) != nil)
         #expect(shortcuts.taken.isEmpty)
         try record(chosen)
@@ -150,7 +133,7 @@ final class AppMenuTests: AppFixture {
         try press("キャンセル", in: window(display))
         #expect(window(display) == nil && shortcuts.taken == [.shelfDefault, chosen])
 
-        try press(keyboard, in: settings)
+        try press(keyboardButton, in: settings)
         try press("なしにする", in: window(keyboard))
         #expect(preferences.keyboardHotKey == nil && shortcuts.taken == [.shelfDefault])
     }

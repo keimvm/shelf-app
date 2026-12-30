@@ -1,5 +1,4 @@
 import AppKit
-import ServiceManagement
 
 private final class SettingsPanel: NSPanel {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -43,24 +42,26 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
     }
 
-    var changeShortcut: (() -> Void)?
-    var changeKeyboardShortcut: (() -> Void)?
-    var toggleShake: (() -> Void)?
-    var toggleLogin: (() -> Void)?
-
     let preferences: Preferences
     let shelf: ShelfController
-    private let registeredShortcut: () -> HotKey?
-    private let registeredKeyboardShortcut: () -> HotKey?
+    let shelfHotKey: GlobalHotKey
+    let keyboardHotKey: GlobalHotKey
+    let updater: AppUpdater
+    let onShakeChanged: (Bool) -> Void
+    var shortcutRecorder: HotKeyRecorder?
+    weak var sensitivityControl: NSSegmentedControl?
     private let sidebar = NSStackView.column([], spacing: 4)
     let content = NSStackView.column([], spacing: 16)
     private(set) var page = Page.general
-    init(preferences: Preferences, shelf: ShelfController, registeredShortcut: @escaping () -> HotKey?,
-         registeredKeyboardShortcut: @escaping () -> HotKey?) {
+
+    init(preferences: Preferences, shelf: ShelfController, shelfHotKey: GlobalHotKey, keyboardHotKey: GlobalHotKey,
+         updater: AppUpdater, onShakeChanged: @escaping (Bool) -> Void) {
         self.preferences = preferences
         self.shelf = shelf
-        self.registeredShortcut = registeredShortcut
-        self.registeredKeyboardShortcut = registeredKeyboardShortcut
+        self.shelfHotKey = shelfHotKey
+        self.keyboardHotKey = keyboardHotKey
+        self.updater = updater
+        self.onShakeChanged = onShakeChanged
         let panel = SettingsPanel(
             contentRect: NSRect(x: 0, y: 0, width: 768, height: 600),
             styleMask: [.nonactivatingPanel, .titled, .closable, .miniaturizable, .fullSizeContentView],
@@ -168,6 +169,13 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         sidebar.addArrangedSubview(brand)
         sidebar.setCustomSpacing(18, after: brand)
         for item in Page.allCases {
+            if item == .about, let previous = sidebar.arrangedSubviews.last {
+                let divider = NSBox()
+                divider.boxType = .separator
+                sidebar.setCustomSpacing(10, after: previous)
+                sidebar.addRow(divider)
+                sidebar.setCustomSpacing(10, after: divider)
+            }
             let selected = page == item
             let row = NSStackView.row([
                 settingsIcon(item.icon.0, color: selected ? .white : item.icon.1),
@@ -244,9 +252,14 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         content.addRow(label)
     }
 
-    func option(_ label: String, icon: String, control: NSControl) -> NSStackView {
+    func option(_ label: String, icon: String, control: NSControl, hint: String? = nil) -> NSStackView {
         control.setAccessibilityLabel(label)
-        return .row([settingsIcon(icon), settingsLabel(label), NSView(), control])
+        var views: [NSView] = [settingsIcon(icon), settingsLabel(label)]
+        if let hint {
+            control.setAccessibilityHelp(hint)
+            views.append(settingsLabel(hint, size: 12, color: .secondaryLabelColor))
+        }
+        return .row(views + [NSView(), control])
     }
 
     func toggle(isOn: Bool, action: Selector) -> NSSwitch {
@@ -255,68 +268,5 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         control.target = self
         control.action = action
         return control
-    }
-
-    private func showGeneral() {
-        // This page has the most rows, and the window cannot be scrolled or made taller.
-        let rowHeight: CGFloat = 48
-        heading(page.title)
-        section("シェルフの呼び出し")
-        func shortcut(_ saved: HotKey?, registered: HotKey?, action: Selector) -> NSButton {
-            let title = (saved?.displayName ?? "なし") + (saved == registered ? "" : "（未登録）")
-            let button = NSButton(title: title, target: self, action: action)
-            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 96).isActive = true
-            return button
-        }
-        let key = shortcut(preferences.shelfHotKey, registered: registeredShortcut(), action: #selector(record))
-        let keyboard = shortcut(preferences.keyboardHotKey, registered: registeredKeyboardShortcut(),
-                                action: #selector(recordKeyboard))
-        keyboard.toolTip = "矢印キーと Return で操作します。Esc でシェルフをたたんで入力先を戻し、もう一度押すと猫も隠れます"
-        let shake = toggle(isOn: preferences.isShakeEnabled, action: #selector(shakeChanged))
-        let levels = ShakeSensitivity.allCases
-        let sensitivity = NSSegmentedControl(labels: levels.map(\.title), trackingMode: .selectOne,
-                                             target: self, action: #selector(changeSensitivity))
-        sensitivity.selectedSegment = levels.firstIndex(of: preferences.shakeSensitivity)!
-        sensitivity.isEnabled = preferences.isShakeEnabled
-        group([
-            option("表示のショートカット", icon: "keyboard", control: key),
-            option("キーボード操作のショートカット", icon: "arrowkeys", control: keyboard),
-            option("シェイクで開く", icon: "cursorarrow.motionlines", control: shake),
-            option("シェイクの感度", icon: "waveform.path", control: sensitivity),
-        ], rowHeight: rowHeight)
-        note("ドラッグ中にポインタを振ると、手元にシェルフが現れます。")
-        section("動作")
-        let hide = toggle(isOn: preferences.hidesWhenEmpty, action: #selector(changeHiding))
-        let login = SMAppService.mainApp.status
-        let loginControl: NSControl = login == .requiresApproval
-            ? NSButton(title: "システム設定で許可…", target: self, action: #selector(loginChanged))
-            : toggle(isOn: login == .enabled, action: #selector(loginChanged))
-        group([
-            option("空になったら隠す", icon: "tray", control: hide),
-            option("ログイン時に開く", icon: "power", control: loginControl),
-        ], rowHeight: rowHeight)
-        section("外観")
-        let appearance = NSSegmentedControl(labels: ["システム", "ライト", "ダーク"], trackingMode: .selectOne,
-                                            target: self, action: #selector(changeAppearance))
-        appearance.selectedSegment = Preferences.Appearance.allCases.firstIndex(of: preferences.appearance)!
-        group([option("表示モード", icon: "circle.lefthalf.filled", control: appearance)], rowHeight: rowHeight)
-    }
-
-    @objc private func record() { changeShortcut?() }
-    @objc private func recordKeyboard() { changeKeyboardShortcut?() }
-    @objc private func shakeChanged() { toggleShake?() }
-    @objc private func loginChanged() { toggleLogin?() }
-
-    @objc private func changeSensitivity(_ sender: NSSegmentedControl) {
-        preferences.shakeSensitivity = ShakeSensitivity.allCases[sender.selectedSegment]
-    }
-
-    @objc private func changeHiding(_ sender: NSSwitch) {
-        updateShelf { $0.hidesWhenEmpty = sender.state == .on }
-    }
-
-    @objc private func changeAppearance(_ sender: NSSegmentedControl) {
-        preferences.appearance = Preferences.Appearance.allCases[sender.selectedSegment]
-        NSApp.appearance = preferences.appearance.value
     }
 }

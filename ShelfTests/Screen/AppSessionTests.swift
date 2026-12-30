@@ -75,7 +75,7 @@ struct AppSessionTests {
         let settings = try #require(app.session.menu.settings?.window)
         try #require(settings.isKeyWindow)
         #expect(!app.shortcuts.taken.contains(Self.escape))
-        try #require(settings.contentView?.button("キーボード操作のショートカット")).performClick(nil)
+        try #require(settings.contentView?.button("キーボード操作の開始と終了")).performClick(nil)
         let recorder = try #require(NSApp.keyWindow)
         try #require(recorder !== settings && app.shortcuts.taken.isEmpty)
         try press(kVK_Escape)
@@ -164,8 +164,12 @@ struct AppSessionTests {
         #expect(app.session.shelfHotKey.hotKey == nil && app.session.keyboardHotKey.hotKey == Self.keyboard)
         app.session.menu.showSettings()
         let settings = try #require(app.session.menu.settings?.window?.contentView)
-        #expect(settings.button("表示のショートカット")?.title == HotKey.shelfDefault.displayName + "（未登録）")
-        #expect(settings.button("キーボード操作のショートカット")?.title == Self.keyboard.displayName)
+        let show = try #require(settings.button("シェルフの呼び出し"))
+        let keyboard = try #require(settings.button("キーボード操作の開始と終了"))
+        #expect(show.title == HotKey.shelfDefault.displayName + "（未登録）")
+        #expect(keyboard.title == Self.keyboard.displayName)
+        #expect(show.accessibilityValue() as? String == show.title)
+        #expect(keyboard.accessibilityValue() as? String == keyboard.title)
     }
 
     @Test func theSettingsApplyFromTheStart() {
