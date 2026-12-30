@@ -374,12 +374,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
 
     /// The colors depend on the display options in System Settings, which can change without a new appearance.
     @objc private func redraw() {
-        func redraw(_ view: NSView) {
-            view.needsDisplay = true
-            view.subviews.forEach(redraw)
-        }
-        redraw(view)
-        redraw(pocket)
+        view.redrawAll()
+        pocket.redrawAll()
     }
 
     /// Closing can reverse before AppKit orders the window out. End the interaction as soon as the shelf folds.
@@ -450,7 +446,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
             updateVisibleCards(previousHints: cardHints)
             pocket.show(cat.status)
         case .reception, .name, .notices: updateNotices()
-        case .keeping, .expired:
+        case .keeping, .withdrawn, .expired:
             pocket.show(cat.status)
             updateFooter()
         case .result(let result):

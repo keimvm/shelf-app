@@ -119,7 +119,8 @@ extension ShelfViewController {
             guard let markedCard else { return false }
             select(markedCard, command: true)
         case .look:
-            if !press() { look() }
+            // A key meant for a button that has just gone is not about the selected card.
+            if !press(), focus.button == nil { look() }
         case .menu:
             return showCardMenu()
         case .close: escape()

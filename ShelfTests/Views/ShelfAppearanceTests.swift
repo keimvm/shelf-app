@@ -345,6 +345,47 @@ final class ShelfAppearanceTests: ShelfAppearanceFixture {
         #expect(hourglass.isHidden)
     }
 
+    /// The outline and the box stay behind the cats until they are pointed at or opened (F33, F36).
+    @Test func theOutlineAndTheBoxAreQuietUnlessTheContrastIsIncreased() throws {
+        final class Spy: NSView {
+            var isRedrawn = false
+            override var needsDisplay: Bool { didSet { isRedrawn = true } }
+        }
+        func strength(_ view: NSView) throws -> CGFloat {
+            let image = try bitmap(view)
+            return (0..<image.pixelsHigh).lazy.compactMap { image.colorAt(x: image.pixelsWide / 2, y: $0)?.alphaComponent }.max() ?? 0
+        }
+        defer { DisplayOption.simulate(nil) }
+        DisplayOption.simulate([])
+        let row = CatRowView()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = row
+        let spy = Spy()
+        row.newcomer.addSubview(spy)
+        for view in [row.newcomer, row.box] {
+            row.addSubview(view)
+            // At the size of the small cats, both would take the second click as well.
+            #expect(view.hitTest(NSPoint(x: view.bounds.midX, y: 30)) === view)
+            #expect(view.hitTest(NSPoint(x: 11, y: 57)) == nil)
+        }
+        #expect(try abs(strength(row.newcomer) - NewcomerView.quiet) < 0.02)
+        #expect(try abs(strength(row.box) - NewcomerView.quiet) < 0.02)
+        row.newcomer.mouseEntered(with: try event(.mouseMoved, in: row.newcomer, x: row.newcomer.bounds.midX, y: 30))
+        #expect(try strength(row.newcomer) == 1)
+        row.newcomer.mouseMoved(with: try event(.mouseMoved, in: row.newcomer, x: 11, y: 57))
+        #expect(try strength(row.newcomer) < 1)
+        row.box.isOpen = true
+        #expect(try strength(row.box) == 1)
+        row.box.isOpen = false
+
+        spy.isRedrawn = false
+        DisplayOption.simulate([.contrast])
+        #expect(spy.isRedrawn)
+        #expect(try strength(row.newcomer) == 1)
+        #expect(try strength(row.box) == 1)
+    }
+
     // MARK: Legibility
 
     /// Whatever the glass lets through, every text keeps a contrast of 4.5:1 (WCAG 2.2 AA).

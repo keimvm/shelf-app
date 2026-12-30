@@ -15,6 +15,7 @@ enum Driver {
     /// Shakes the pointer, instead of telling the test build to take the next movement for a shake.
     static let shakes = arguments.contains("--real-shake")
     static let sorts = arguments.contains("--cats")
+    static let rests = arguments.contains("--box")
     static var results: [[String: Any]] = []
     static var failures = 0
     static var trial = ""
@@ -67,6 +68,8 @@ enum Driver {
         await command("at \(Int(shakePoint.x)) \(Int(shakePoint.y))")
         if sorts {
             for round in [false, true] { await sortIntoCats(round: round) }
+        } else if rests {
+            for round in [false, true] { await carryToBox(round: round) }
         } else {
             await checkShelf()
         }
@@ -96,7 +99,7 @@ enum Driver {
         let result: [String: Any] = [
             "macOS": ProcessInfo.processInfo.operatingSystemVersionString, "screen": "\(NSScreen.screens[0].frame.size)",
             "hz": ready["hz"] ?? 0, "reducedBySystem": ready["reducedBySystem"] ?? false,
-            "shake": !usesInput ? "none" : sorts ? "on/off" : shakes ? "real" : "signal", "failures": failures, "trials": results,
+            "shake": !usesInput || rests ? "none" : sorts ? "on/off" : shakes ? "real" : "signal", "failures": failures, "trials": results,
         ].merging(more) { $1 }
         try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
             .write(to: record.appendingPathComponent("result.json"))
@@ -749,6 +752,41 @@ extension Driver {
             await checkFocus(after, "終了後、")
             expect(after["accessory"] as? Bool == true, "通常のメニューバーアプリの状態に戻る")
         }
+    }
+}
+
+extension Driver {
+    /// Carries the cat next to the hand to places in the frame of the box and above it. The offsets start at the middle
+    /// of the floor. The picture of the closed box covers only the first one.
+    static func carryToBox(round: Bool) async {
+        await command("design \(round ? "round" : "classic")")
+        for (dx, up) in [(0, 15), (30, 15), (-41, 5), (36, 70), (0, 82), (0, 120)] {
+            await begin("箱へ運ぶ \(round ? "もっちり" : "きりり") 横 \(dx) pt 高さ \(up) pt")
+            await command("row off wide empty")
+            let state = await command("open")
+            guard let x = state["x"] as? [Double], x.count == 4, let bottom = state["bottom"] as? Double,
+                  let names = state["names"] as? [String], let box = state["box"] as? [Double], box.count == 4 else { stop() }
+            expect((state["resting"] as? [String])?.isEmpty == true, "箱が空")
+            let cat = CGPoint(x: x[1], y: bottom - 60)
+            let to = CGPoint(x: box[0] + box[2] / 2 + Double(dx), y: box[1] + box[3] - 14 - Double(up))
+            let isInside = CGRect(x: box[0], y: box[1], width: box[2], height: box[3]).contains(to)
+            await Input.move(to: cat)
+            Input.mouse(.leftMouseDown, at: cat)
+            await pause(0.1)
+            // From above, so that the pointer does not cross the picture on its way.
+            let first = CGPoint(x: to.x, y: to.y - 60)
+            Input.drag(from: cat, to: first)
+            await pause(0.15)
+            Input.drag(from: first, to: to, steps: 24, over: 0.35, easeOut: true)
+            await pause(0.15)
+            Input.mouse(.leftMouseUp, at: to)
+            await pause(0.8)
+            let after = await command("report")
+            expect(after["resting"] as? [String] == (isInside ? [names[1]] : []),
+                   isInside ? "箱の枠の中で離すと、運んだ猫だけが休む" : "枠の上で離すと、猫は列に戻る")
+            expect(after["front"] as? String == source.id, "ドラッグ元が前面にある")
+        }
+        await command("reset")
     }
 }
 

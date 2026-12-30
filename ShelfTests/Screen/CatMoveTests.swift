@@ -77,6 +77,10 @@ final class CatMoveTests: CatsFixture {
         content.cat.keepsItems = true
         #expect(controller.move(hand.shelf.items, to: cat))
         #expect(hand.shelf.items.isEmpty && cat.shelf.items.count == 2 && controller.isOpen)
+        time.advance(by: 9.9)
+        #expect(controller.isVisible)
+        time.advance(by: 0.1)
+        #expect(!controller.isVisible)
     }
 
     /// The other cat gets a copy, so nothing leads to the old file any more.

@@ -59,6 +59,8 @@ final class AppMenuTests: AppFixture {
         #expect(try item("シェルフを空にする").badge?.stringValue == "2件")
         try choose("シェルフを空にする")
         #expect(shelf.items.isEmpty && button.title.isEmpty && button.image?.tiffRepresentation == asleep)
+        // It outlasts the button on the shelf, which was not even in view here.
+        time.advance(by: 29)
         #expect(try item("外した項目を元に戻す").badge?.stringValue == "2件")
         try choose("外した項目を元に戻す")
         #expect(shelf.items.count == 2 && button.title == "2")

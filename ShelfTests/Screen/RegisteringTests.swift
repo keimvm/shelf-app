@@ -100,10 +100,13 @@ final class RegisteringTests: CatsFixture {
     @Test(arguments: [false, true])
     func filesOnTheirWayComeFirst(alreadyHasItems: Bool) async throws {
         func checkHover(_ button: NewcomerView, enabled: Bool) throws {
-            let move = try event(.mouseMoved, in: button)
+            // Only the outline takes a click.
+            button.mouseEntered(with: try event(.mouseMoved, in: button, x: 4, y: 60))
+            #expect(!button.label.isPointed)
+            let move = try event(.mouseMoved, in: button, x: button.bounds.midX, y: 30)
             button.mouseExited(with: move)
             let idle = try pixels(button)
-            button.mouseEntered(with: move)
+            button.mouseMoved(with: move)
             #expect((try pixels(button) != idle) == enabled)
             #expect(button.label.isPointed == enabled)
             button.mouseExited(with: move)

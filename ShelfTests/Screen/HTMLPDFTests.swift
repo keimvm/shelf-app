@@ -29,7 +29,7 @@ final class HTMLPDFTests: ShelfControllerFixture {
         controller.unfold(near: point)
         content.pickOnly(file.id)
         let action = "JavaScript を実行して PDF にする"
-        #expect(content.tools.buttons.map(\.title) == ["選択解除", "PDF にする", "ZIP にまとめる", "テキストにする", action])
+        #expect(content.tools.buttons.map(\.title) == ["選択解除", "テキストにする", "PDF にする", "ZIP にまとめる", action])
         for (button, heading) in [(action, "Report 42"), ("PDF にする", "Static")] {
             try content.press(button)
             await controller.current.workbench.task?.value

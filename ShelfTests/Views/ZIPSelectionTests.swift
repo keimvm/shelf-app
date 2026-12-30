@@ -26,14 +26,14 @@ final class ZIPSelectionTests: ShelfViewFixture {
         // Nothing but a ZIP can be made of it.
         try addFile("動画.mp4")
         controller.shelfLayout = ShelfLayout(columns: columns, cardSize: cardSize)
-        let titles = ["PDF にする", "ZIP にまとめる", "テキストにする"]
+        let titles = ["テキストにする", "PDF にする", "ZIP にまとめる"]
         var positions: [NSRect] = []
         for index in [nil, 0, 1, 2, 3] as [Int?] {
             if let index { controller.pickOnly(shelf.items[index].id) }
             controller.view.layoutSubtreeIfNeeded()
             let frames = try titles.map { title in
                 let button = try #require(controller.button(title))
-                #expect(button.isEnabled == (index != nil && (index != 3 || title == titles[1])))
+                #expect(button.isEnabled == (index != nil && (index != 3 || title == titles[2])))
                 #expect(button.acceptsFirstMouse(for: nil))
                 #expect(!button.needsPanelToBecomeKey)
                 // The name is all that the button shows.

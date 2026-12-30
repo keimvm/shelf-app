@@ -7,6 +7,7 @@ struct CatStatus {
     let pending: Int
     let failed: Int
     let notices: [ShelfNotice]
+    /// What the button for it is about, while it is shown.
     let undoCount: Int
     let result: CatResult?
 

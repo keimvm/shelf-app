@@ -109,16 +109,44 @@ final class KeyboardShortcutTests: ShelfControllerFixture {
         startsBefore ? controller.toggleKeyboard(near: point) : controller.show(near: point)
         controller.current.clear()
         if !startsBefore { controller.toggleKeyboard(near: point) }
-        time.advance(by: 25)
-        #expect(controller.isVisible)
-        for _ in 1...5 where content.focusedButton !== content.footer.undoButton { try press(kVK_Tab) }
+        time.advance(by: 4)
+        func focusUndo() throws {
+            for _ in 1...5 where content.focusedButton !== content.footer.undoButton { try press(kVK_Tab) }
+            try #require(content.focusedButton === content.footer.undoButton)
+        }
+        try focusUndo()
         try press(kVK_Return)
         #expect(shelf.items == [item])
 
+        // The button goes from under the mark. The shelf still takes the key that was meant for it.
         controller.current.clear()
+        try focusUndo()
+        time.advance(by: 22)
+        #expect(controller.isVisible && content.footer.undoButton.isHidden)
+        try press(kVK_Return)
+        #expect(shelf.items.isEmpty && controller.current.undoCount == 1 && controller.panel?.isKeyWindow == true)
+
         content.focus.hide()
-        time.advance(by: 10)
-        #expect(!controller.isVisible)
+        time.advance(by: 3)
+        #expect(!controller.isVisible && controller.current.undoCount == 1)
+    }
+
+    /// The next key marks a card again.
+    @Test(arguments: [kVK_Space, kVK_Return])
+    func aKeyMeantForTheUndoButtonDoesNotGoToTheSelectedCard(key: Int) throws {
+        let items = try ["first", "second"].map {
+            ShelfItem.generated(try files.storage.write(Data($0.utf8), named: "\($0).txt"), .text)
+        }
+        shelf.append(items)
+        controller.toggleKeyboard(near: point)
+        content.select(items[0].id, command: true)
+        controller.current.remove([items[1].id])
+        content.focus.mark(content.footer.undoButton)
+        time.advance(by: 5)
+        try #require(content.footer.undoButton.isHidden)
+        try press(key)
+        #expect(content.quickLookPanel == nil && content.selectedIDs == [items[0].id] && shelf.items == [items[0]])
+        #expect(content.markedCard == items[0].id)
     }
 
     @Test func theHideButtonAndAnEmptiedShelfGiveTheKeyboardBack() throws {

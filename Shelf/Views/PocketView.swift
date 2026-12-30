@@ -210,8 +210,8 @@ final class PocketView: DropTargetView {
 
     private func updateParts() {
         papers.isHidden = isOpen || sheets.isEmpty || isBehind
-        // The open shelf tells both itself.
-        let text = success.isEmpty ? reception : success
+        // The open shelf tells both itself. The undo is offered for a short time only, so a reception waits for it.
+        let text = success.isEmpty && undoCount == 0 ? reception : success
         message.isHidden = isOpen || text.isEmpty || isBehind
         label.stringValue = text
         symbol.isHidden = success.isEmpty
