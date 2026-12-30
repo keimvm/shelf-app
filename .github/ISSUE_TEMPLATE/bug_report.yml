@@ -13,7 +13,7 @@ body:
     attributes:
       label: Okineko の版
       description: メニューバーの猫の「Okineko について」に出ます。この項目がない版では、Finder で Okineko を選んで ⌘I を押し、「バージョン」を見てください。
-      placeholder: 0.4.0（ビルド 4）
+      placeholder: 0.4.1（ビルド 5）
     validations:
       required: true
   - type: input
