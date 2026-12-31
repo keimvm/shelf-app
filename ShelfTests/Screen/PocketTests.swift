@@ -258,8 +258,11 @@ final class PocketTests: ShelfControllerFixture {
         let before = place()
         let height = panel.frame.height
         content.select(items[0].id, command: true)
-        #expect(panel.frame.height == height && place() == before)
+        let selectedHeight = panel.frame.height
+        #expect(selectedHeight > height)
+        #expect(place() == before)
         content.select(items[1].id, command: true)
+        #expect(panel.frame.height == selectedHeight)
         #expect(place() == before)
         try content.press("ZIP にまとめる")
         await content.cat.workbench.task?.value

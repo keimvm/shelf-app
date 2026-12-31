@@ -770,10 +770,10 @@ extension Driver {
 
 extension Driver {
     /// Carries the cat next to the hand to places in the frame of the box and above it. The offsets start at the middle
-    /// of the floor. The picture of the closed box covers only the first one.
+    /// of the floor. Only the first is on the closed box. The last is on the outline above it.
     static func carryToBox(_ series: Series) async {
         await command("design \(series.rawValue)")
-        for (dx, up) in [(0, 15), (30, 15), (-41, 5), (36, 70), (0, 82), (0, 120)] {
+        for (dx, up) in [(0, 15), (30, 15), (-41, 5), (36, 45), (0, 49), (0, 82)] {
             await begin("箱へ運ぶ \(series.title) 横 \(dx) pt 高さ \(up) pt")
             await command("row off wide empty")
             let state = await command("open")

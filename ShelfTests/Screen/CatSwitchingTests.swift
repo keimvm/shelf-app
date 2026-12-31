@@ -13,7 +13,8 @@ final class CatSwitchingTests: CatsFixture {
         #expect(seats == ["手元"] && controller.rowPanel == nil && controller.watch == nil)
         controller.open()
         #expect(seats == ["手元", "+"])
-        #expect(row.newcomer.label.text == "新しい作業場" && controller.tag(of: hand).superview == nil)
+        #expect(row.newcomer.accessibilityLabel() == "新しい作業場" && row.box.superview == nil)
+        #expect(row.subviews.allSatisfy { !($0 is NameTag) })
         #expect(content.view.window?.frame.midX == pocket.window?.frame.midX)
         controller.fold()
         #expect(seats == ["手元"] && controller.rowPanel?.isVisible == false)
@@ -139,6 +140,21 @@ final class CatSwitchingTests: CatsFixture {
         #expect(seats == ["手元", "会社案内", "+", "箱"])
     }
 
+    @Test(arguments: [false, true])
+    func theOutlineAndBoxShareOneColumnWithoutNameTags(onLeft: Bool) throws {
+        let cat = try makeCat("会社案内")
+        let area = controller.useRoomyScreen()
+        controller.unfold(near: CGPoint(x: onLeft ? area.maxX - 20 : area.midX, y: area.midY))
+        let outline = row.newcomer.frame, box = row.box.frame
+        #expect(outline.midX == box.midX && outline.minY >= box.maxY)
+        #expect(outline.maxY <= CatRowView.below + PocketView.shelfLine && box.minY >= 0)
+        #expect((box.midX < controller.small(of: hand).frame.midX) == onLeft)
+        #expect(Set(row.subviews.compactMap { $0 as? NameTag }) == [controller.tag(of: hand), controller.tag(of: cat)])
+        #expect(row.box.accessibilityLabel() == "箱、空")
+        #expect(row.view(at: try middle(of: row.newcomer)) === row.newcomer)
+        #expect(row.view(at: try middle(of: row.box)) === row.box)
+    }
+
     @Test func everythingInTheRowTakesAClickWithoutTakingTheKeyboard() throws {
         let cat = try makeCat("会社案内")
         controller.show(near: point)
@@ -148,7 +164,7 @@ final class CatSwitchingTests: CatsFixture {
         #expect(controller.current === cat && !controller.tag(of: cat).isEditing)
         try click(row.box)
         #expect(content.cover != nil)
-        try click(row.box.label)
+        try click(row.box)
         #expect(content.cover == nil && NSApp.keyWindow == nil)
         try click(controller.tag(of: cat))
         #expect(controller.tag(of: cat).isEditing && controller.rowPanel?.isKeyWindow == true)

@@ -82,6 +82,22 @@ final class ToolPane: BackedStack {
         return button
     }
 
+    private func formButtons(for items: [ShelfItem], layout: ShelfLayout) -> NSStackView {
+        let spacing: CGFloat = 6
+        let width = (layout.toolWidth - spacing * 2) / 3
+        let tiles = ShelfForm.allCases.map { form in
+            let offer = form.offer(for: items)
+            let tile = ShelfButton(tool: form, help: offer.detail, width: width, target: self, action: #selector(press(_:)))
+            tile.isEnabled = offer.isUsable
+            if !items.isEmpty && !offer.isUsable { tile.alphaValue = 0.68 }
+            buttonActions[tile] = .tool(form)
+            return tile
+        }
+        let row = NSStackView.row(tiles, spacing: spacing)
+        row.distribution = .fillEqually
+        return row
+    }
+
     func show(_ selection: ShelfSelection?, hasCards: Bool, layout: ShelfLayout, showsScriptedPDFButton: Bool = false) {
         arrangedSubviews.forEach { $0.removeFromSuperview() }
         buttonActions = [:]
@@ -91,21 +107,26 @@ final class ToolPane: BackedStack {
         resultOrigin = nil
         guard hasCards else { return }
 
-        let items = selection?.items ?? []
-        let count = items.count
-        let body = selection?.body ?? .idle
         let content = NSStackView.column([], spacing: 12)
         content.edgeInsets = NSEdgeInsets(top: 15, left: 18, bottom: 0, right: 18)
         addRow(content)
-        let summary = settingsLabel(count == 0 ? "渡す形" : "\(count)件選択中",
-                                    size: layout.narrowTools ? 12 : 14, weight: .semibold)
-        let title = NSStackView.row([summary], spacing: 8)
-        let header = NSStackView.row([title, NSView()], spacing: 4)
-        if count == 0 {
-            title.addArrangedSubview(settingsLabel("カードを選ぶと使えます", size: 12, color: .shelfSecondary))
-        } else {
-            header.addArrangedSubview(button("選択解除", style: .quiet, .clearSelection))
+        let separator = NSBox()
+        separator.boxType = .custom
+        separator.borderWidth = 0
+        separator.fillColor = .shelfLine
+        separator.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        addRow(separator)
+
+        guard let selection else {
+            content.addRow(formButtons(for: [], layout: layout))
+            return
         }
+        let items = selection.items
+        let count = items.count
+        let body = selection.body
+        let summary = settingsLabel("\(count)件選択中", size: layout.narrowTools ? 12 : 14, weight: .semibold)
+        let title = NSStackView.row([summary], spacing: 8)
+        let header = NSStackView.row([title, NSView(), button("選択解除", style: .quiet, .clearSelection)], spacing: 4)
         header.heightAnchor.constraint(equalToConstant: 28).isActive = true
         content.addRow(header)
 
@@ -158,19 +179,7 @@ final class ToolPane: BackedStack {
                 let notice = ShelfNotice(source: "選択した項目", message: problem.advice)
                 content.addArrangedSubview(ShelfNoticeRow(notice, width: layout.toolWidth, size: 12))
             }
-            let spacing: CGFloat = 6
-            let width = (layout.toolWidth - spacing * 2) / 3
-            let tiles = ShelfForm.allCases.map { form in
-                let offer = form.offer(for: items)
-                let tile = ShelfButton(tool: form, help: offer.detail, width: width, target: self, action: #selector(press(_:)))
-                tile.isEnabled = offer.isUsable
-                if count > 0 && !offer.isUsable { tile.alphaValue = 0.68 }
-                buttonActions[tile] = .tool(form)
-                return tile
-            }
-            let row = NSStackView.row(tiles, spacing: spacing)
-            row.distribution = .fillEqually
-            content.addRow(row)
+            content.addRow(formButtons(for: items, layout: layout))
             let pages = showsScriptedPDFButton ? items.count { $0.isAvailable && $0.material == .html } : 0
             if pages > 0 {
                 let run = button(Self.scriptedPDFTitle, .scriptedPDF)
@@ -267,12 +276,6 @@ final class ToolPane: BackedStack {
             content.insertArrangedSubview(title, at: 0)
             content.setCustomSpacing(0, after: title)
         }
-        let separator = NSBox()
-        separator.boxType = .custom
-        separator.borderWidth = 0
-        separator.fillColor = .shelfLine
-        separator.heightAnchor.constraint(equalToConstant: 1).isActive = true
-        addRow(separator)
     }
 
     private func fileDragOrigin(for result: FileResult, count: Int, layout: ShelfLayout) -> ShelfDragOriginView {

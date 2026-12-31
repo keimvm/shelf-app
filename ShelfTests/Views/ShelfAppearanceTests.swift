@@ -365,15 +365,15 @@ final class ShelfAppearanceTests: ShelfAppearanceFixture {
         row.newcomer.addSubview(spy)
         for view in [row.newcomer, row.box] {
             row.addSubview(view)
-            // At the size of the small cats, both would take the second click as well.
-            #expect(view.hitTest(NSPoint(x: view.bounds.midX, y: 30)) === view)
-            #expect(view.hitTest(NSPoint(x: 11, y: 57)) == nil)
+            // The pictures occupy only the middle of the column.
+            #expect(view.hitTest(NSPoint(x: view.bounds.midX, y: view.bounds.midY)) === view)
+            #expect(view.hitTest(NSPoint(x: 11, y: view.bounds.midY)) == nil)
         }
         #expect(try abs(strength(row.newcomer) - NewcomerView.quiet) < 0.02)
         #expect(try abs(strength(row.box) - NewcomerView.quiet) < 0.02)
         row.newcomer.mouseEntered(with: try event(.mouseMoved, in: row.newcomer, x: row.newcomer.bounds.midX, y: 30))
         #expect(try strength(row.newcomer) == 1)
-        row.newcomer.mouseMoved(with: try event(.mouseMoved, in: row.newcomer, x: 11, y: 57))
+        row.newcomer.mouseMoved(with: try event(.mouseMoved, in: row.newcomer, x: 11, y: 30))
         #expect(try strength(row.newcomer) < 1)
         row.box.isOpen = true
         #expect(try strength(row.box) == 1)

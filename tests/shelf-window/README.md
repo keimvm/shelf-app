@@ -21,7 +21,7 @@ macvm run --artifact build/shelf-window/results -- tests/shelf-window/run.sh run
 | `run.sh run` | 上記に加え、実ドラッグと入力先を調べる |
 | `run.sh run --real-shake` | 合図の代わりにポインタを本当に振る。Okineko か Shelf が起動していれば始めない |
 | `run.sh run --cats` | 手元と作業場 3 つに別アプリからファイルやテキストをドラッグし、青い輪郭、受け取り先と次のキーの行き先を調べる（[#168](https://github.com/keimvm/shelf-app/issues/168)・[#169](https://github.com/keimvm/shelf-app/issues/169)・[#171](https://github.com/keimvm/shelf-app/issues/171)） |
-| `run.sh run --box` | 小さい猫を箱の絵の上、絵の外側の枠の中、枠の上まで実際に運び、枠の中で離したときだけ、その猫が休むことを調べる（[§84](../../docs/verification.md#84-箱への実ドラッグ2026-12-30)） |
+| `run.sh run --box` | 小さい猫を箱の絵、周りの余白、上にある破線の猫まで実際に運び、箱の枠の中で離したときだけ、その猫が休むことを調べる（[§84](../../docs/verification.md#84-箱への実ドラッグ2026-12-30)） |
 
 ### 猫の仕分けだけを確かめる
 

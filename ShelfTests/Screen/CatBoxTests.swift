@@ -55,7 +55,7 @@ final class CatBoxTests: CatsFixture {
         #expect(try corner() == 0)
         await drainMainQueue()
         #expect(seats == ["手元", "見積", "+", "箱"] && controller.workspaces.resting.map(\.workspace.name) == ["会社案内"])
-        #expect(row.box.label.text == "箱 1" && controller.isOpen)
+        #expect(row.box.accessibilityLabel() == "箱、1匹" && controller.isOpen)
 
         // The one in use can go, too. The cat before it follows.
         controller.rest(cats[1])

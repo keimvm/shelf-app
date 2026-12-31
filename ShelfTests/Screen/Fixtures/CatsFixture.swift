@@ -50,9 +50,9 @@ class CatsFixture: ShelfControllerFixture {
         return cat
     }
 
-    /// The names of the cats from left to right, with the outline and the box.
+    /// The cats from left to right, with the outline and box from top to bottom.
     var seats: [String] {
-        controller.spots.sorted { $0.value.x < $1.value.x }.map { member, _ in
+        controller.spots.sorted { ($0.value.x, -$0.value.elevation) < ($1.value.x, -$1.value.elevation) }.map { member, _ in
             switch member {
             case .cat(let id): controller.cats.first { $0.id == id }?.name ?? "?"
             case .newcomer: "+"
