@@ -63,7 +63,9 @@ final class CatSwitchingTests: CatsFixture {
     }
 
     /// A click that is meant for a cat behind the one in use must not hide them all.
-    @Test func theButtonThatHidesThemStaysOffTheCatsBehind() throws {
+    @Test(arguments: CatDesign.allCases)
+    func theButtonThatHidesThemStaysOffTheCatsBehind(design: CatDesign) throws {
+        controller.catDesign = design
         let cats = try ["会社案内", "見積"].map(makeCat)
         let bounds = controller.useRoomyScreen()
         for toRight in [true, false, true] {

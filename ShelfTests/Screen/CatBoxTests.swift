@@ -6,7 +6,7 @@ import Testing
 /// Cats at rest in the box, and those done away with (F36).
 @MainActor
 final class CatBoxTests: CatsFixture {
-    @Test(arguments: [CatDesign.wool, .crayon])
+    @Test(arguments: CatDesign.allCases.filter { $0 != .classic })
     func changingDesignRepaintsTheWholeRowAndTheOpenBox(design: CatDesign) throws {
         let resting = try makeCat("見積")
         try makeCat("印刷")

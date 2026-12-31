@@ -228,14 +228,17 @@ final class SettingsWindowTests: AppFixture {
         }
     }
 
-    @Test(arguments: [CatDesign.wool, .crayon])
+    @Test(arguments: CatDesign.allCases.filter { $0 != .classic })
     func oneSeriesChangesBothCatsAndKeepsTheSelection(design: CatDesign) throws {
         try press("ねこ")
         let root = try #require(settings.window?.contentView)
         func checkSelection(_ selected: CatDesign) {
+            root.layoutSubtreeIfNeeded()
             let choices = settings.content.descendants(of: SettingsButton.self)
             #expect(choices.count == CatDesign.allCases.count)
             #expect(choices.allSatisfy { $0.cell?.accessibilityRole() == .radioButton })
+            #expect(choices.allSatisfy { !$0.bounds.isEmpty && $0.visibleRect.contains($0.bounds) })
+            #expect(choices.allSatisfy { $0.bounds.size == choices.first?.bounds.size })
             for option in CatDesign.allCases {
                 #expect(root.button(option.title)?.state == (option == selected ? .on : .off))
             }
@@ -278,6 +281,28 @@ final class SettingsWindowTests: AppFixture {
         try press("標準に戻す")
         checkSelection(.classic)
         #expect(button.image?.tiffRepresentation == asleep)
+    }
+
+    @Test func arrowKeysFollowTheRowsAndColumnsOfTheCatPreviews() throws {
+        try press("ねこ")
+        let window = try #require(settings.window)
+        let root = try #require(window.contentView)
+        let first = try #require(root.button("きりりシリーズ"))
+        if NSApp.isFullKeyboardAccessEnabled {
+            #expect(first.nextValidKeyView === root.button("もこもこシリーズ"))
+        }
+        try #require(window.makeFirstResponder(first))
+        try ShelfTests.press(kVK_RightArrow)
+        #expect(preferences.catDesign == .wool)
+        try ShelfTests.press(kVK_DownArrow, characters: "\u{F701}", [.function, .numericPad])
+        #expect(preferences.catDesign == .matte)
+        #expect(window.firstResponder === root.button("さらりシリーズ"))
+        try ShelfTests.press(kVK_RightArrow)
+        #expect(preferences.catDesign == .matte)
+        try ShelfTests.press(kVK_LeftArrow)
+        #expect(preferences.catDesign == .crayon)
+        try ShelfTests.press(kVK_UpArrow, characters: "\u{F700}", [.function, .numericPad])
+        #expect(preferences.catDesign == .classic && window.firstResponder === first)
     }
 
     @Test func outputOptionsCanBeChangedAndReset() throws {

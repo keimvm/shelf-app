@@ -6,6 +6,7 @@ struct PreferencesTests {
     @Test(arguments: [
         ("wool", "classic", CatDesign.wool),
         ("crayon", "round", .crayon),
+        ("matte", "round", .matte),
         ("round", "round", .classic),
         ("unknown", "classic", .classic),
         (nil, "round", .classic),

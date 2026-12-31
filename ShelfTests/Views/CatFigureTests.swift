@@ -7,6 +7,7 @@ import Testing
 struct CatFigureTests {
     /// The space of the head in whole pixels, `density` for one unit, with 40 units above it.
     private func draw(_ cat: CatHead, density: CGFloat = 1, contrast: Bool = false) throws -> NSBitmapImageRep {
+        if cat.design == .wool || cat.design == .crayon { try #require(cat.design.figure != nil) }
         let width = Int(144 * density), height = Int(180 * density)
         let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
                                                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
@@ -27,9 +28,8 @@ struct CatFigureTests {
         try #require(bitmap.colorAt(x: x, y: y + 40))
     }
 
-    @Test(arguments: [CatDesign.wool, .crayon])
+    @Test(arguments: CatDesign.allCases)
     func aClickLandsOnWhatIsDrawn(design: CatDesign) throws {
-        try #require(design.figure != nil)
         let head = design.head
         let middle = NSPoint(x: 72, y: 68)
         for coat in Coat.allCases {
@@ -51,7 +51,7 @@ struct CatFigureTests {
         }
     }
 
-    @Test(arguments: [CatDesign.wool, .crayon])
+    @Test(arguments: CatDesign.allCases)
     func everyCatIsDifferentAwakeAndAsleep(design: CatDesign) throws {
         var pictures: Set<Data> = []
         for coat in Coat.allCases {
@@ -65,7 +65,6 @@ struct CatFigureTests {
     /// It sets a pale cat off from a bright page.
     @Test(arguments: CatDesign.allCases)
     func everyCatCastsTheSameShadow(design: CatDesign) throws {
-        try #require(design == .classic || design.figure != nil)
         let rows = (0..<120).filter { design.head.contains(NSPoint(x: 72, y: $0)) }
         let top = try #require(rows.first), bottom = try #require(rows.last)
         for coat in Coat.allCases {
@@ -77,7 +76,7 @@ struct CatFigureTests {
     }
 
     /// The blue line of a drop target and the line of the higher contrast go around the head.
-    @Test(arguments: [CatDesign.wool, .crayon])
+    @Test(arguments: CatDesign.allCases)
     func theRingGoesAroundTheHead(design: CatDesign) throws {
         let cat = CatHead(coat: .chatora, design: design)
         let plain = try draw(cat, density: 2)
@@ -97,6 +96,30 @@ struct CatFigureTests {
         // The label on the cheek of the wool lies over a little of it.
         #expect(edge(blue, isBlue) > 105 && edge(plain, isBlue) == 0)
         #expect(try bytes(strong) != bytes(plain))
+    }
+
+    @Test func theMatteCatLooksTowardTheFileAndLowersItsEarsAgain() throws {
+        var cat = CatHead(coat: .kuro, design: .matte)
+        let still = try draw(cat)
+        // Follow the bright reflection in the upper half of the left eye.
+        func reflection(_ image: NSBitmapImageRep) throws -> Int {
+            for x in 30..<58 {
+                for y in 46..<60 where try color(image, x, y).blueComponent > 0.8 { return x }
+            }
+            Issue.record("Missing reflection")
+            return -1
+        }
+        cat.pose = .watching(CGPoint(x: -60, y: 0))
+        let left = try draw(cat)
+        cat.pose = .watching(CGPoint(x: 60, y: 0))
+        let right = try draw(cat)
+        let middle = try reflection(still)
+        #expect(try reflection(left) < middle)
+        #expect(try reflection(right) > middle)
+        #expect(try color(left, 26, 5).alphaComponent > 0.8)
+        #expect(try color(still, 26, 5).alphaComponent < 0.2)
+        cat.pose = .still
+        #expect(try bytes(draw(cat)) == bytes(still))
     }
 
     /// The bell and the row ask for the same picture again and again.

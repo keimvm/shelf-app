@@ -233,11 +233,16 @@ final class PocketView: DropTargetView {
         face.showsBell = message.isHidden && undoButton.isHidden && (!isBehind || face.hasProblem)
     }
 
-    /// Keep clear of the message and undo button below the face. Clay has room below the cheeks, the others beside the ears.
+    /// Keep clear of the message and undo button. The round ears of the matte cat reach further out at the sides.
     private func placeHideButton() {
         let size = Self.hideButtonSize
-        let height = design == .classic ? 50 : center.y + 33
-        hideButton.frame = NSRect(x: center.x + (hidesOnRight ? 61 : -61) - size / 2,
+        let (side, height): (CGFloat, CGFloat) = switch design {
+        case .classic: (61, 50)
+        case .wool, .crayon: (61, center.y + 33)
+        // The pointer at the button's center must stay inside the shorter panel during an open and fold.
+        case .matte: (62, Self.openHeight - 1)
+        }
+        hideButton.frame = NSRect(x: center.x + (hidesOnRight ? side : -side) - size / 2,
                                   y: height - size / 2, width: size, height: size)
     }
 

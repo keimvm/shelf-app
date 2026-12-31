@@ -41,7 +41,7 @@ extension CatPose {
                     turn: 0.62 * x, nod: -0.1 - 0.9 * y, alert: 0.85, gaze: CGPoint(x: x, y: y))
     }
 
-    /// Looking down, a cat of wool or crayon turns its head less than one of clay. The bell must not cover its mouth.
+    /// Round faces nod less when looking down so the bell stays clear of the mouth.
     var roundNod: CGFloat { nod < 0 ? -0.34 * (1 - exp(nod / 0.34)) : nod }
 
     func toward(_ other: Self, by amount: CGFloat) -> Self {

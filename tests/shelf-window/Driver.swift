@@ -622,13 +622,14 @@ enum Driver {
 extension Driver {
     /// As in the defaults of the product (`CatDesign`).
     enum Series: String, CaseIterable {
-        case classic, wool, crayon
+        case classic, wool, crayon, matte
 
         var title: String {
             switch self {
             case .classic: "きりり"
             case .wool: "もこもこ"
             case .crayon: "らくがき"
+            case .matte: "さらり"
             }
         }
     }

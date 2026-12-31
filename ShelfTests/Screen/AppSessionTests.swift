@@ -172,19 +172,20 @@ struct AppSessionTests {
         #expect(keyboard.accessibilityValue() as? String == keyboard.title)
     }
 
-    @Test func theSettingsApplyFromTheStart() {
+    @Test(arguments: CatDesign.allCases)
+    func theSettingsApplyFromTheStart(design: CatDesign) {
         let layout = ShelfLayout(columns: 2, cardSize: .small)
         let app = AppFixture {
             $0.shelfLayout = layout
             $0.hidesWhenEmpty = false
             $0.toolSettings.htmlFilename = .page
             $0.appearance = .dark
-            $0.catDesign = .wool
+            $0.catDesign = design
         }
         #expect(app.controller.layout == layout && !app.controller.hidesWhenEmpty)
         #expect(app.controller.toolSettings.htmlFilename == .page)
-        #expect(app.controller.catDesign == .wool)
-        #expect(app.session.menu.statusItem.button?.image?.tiffRepresentation == CatDesign.wool.menuBarImage(asleep: true).tiffRepresentation)
+        #expect(app.controller.catDesign == design)
+        #expect(app.session.menu.statusItem.button?.image?.tiffRepresentation == design.menuBarImage(asleep: true).tiffRepresentation)
         #expect(NSApp.appearance?.name == .darkAqua)
         #expect(app.session.dragMonitor.monitors.isEmpty)
         let shaken = AppFixture { $0.isShakeEnabled = true }
