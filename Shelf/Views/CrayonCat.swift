@@ -45,13 +45,11 @@ final class CrayonCat: CatFigure {
                 encoder.setVertexBuffer(sketch.pens, offset: 0, index: 1)
                 encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: ribs.count - 1)
             }
-            set(.zero)
-            draw(fur.buffers, fur.shadows)
             if let ring {
                 set(SIMD4(CrayonSketch.Pen(ring.rgb).color, Float(ring.width)))
                 draw(fur.buffers, fur.papers)
-                set(.zero)
             }
+            set(.zero)
             draw(fur.buffers, fur.papers)
             draw(fur.buffers, fur.head)
             draw(live, under)
@@ -356,9 +354,6 @@ private extension CrayonFace {
         }.filter { !$0.line.points.isEmpty }
         func pen(_ color: Int, _ kind: UInt32) -> Pen { Pen(color, kind, seed: seed, on: Pen.desk) }
         let width = size.squareRoot(), hasColors = doodle[0].color != nil
-        for (_, line) in marks {
-            sketch.stroke(line.placed { $0 + SIMD2(0.8, 1.6) }, pen(0x1a122e, Pen.paint), width: 8.4 * width, pressure: 0.1)
-        }
         for (_, line) in marks { sketch.stroke(line, pen(CrayonDrawing.white, Pen.paint), width: 7.4 * width, pressure: 1.5) }
         if hasColors, let edge = marks.first { sketch.fill(edge.line, pen(CrayonDrawing.white, Pen.sheet)) }
         for (color, line) in marks { sketch.stroke(line, pen(color, Pen.crayon), width: (hasColors ? 2.5 : 3.1) * width, pressure: 1.2) }

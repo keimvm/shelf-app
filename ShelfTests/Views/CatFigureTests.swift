@@ -2,7 +2,7 @@ import AppKit
 import Testing
 @testable import Shelf
 
-/// The pictures of the cats that the GPU draws.
+/// The pictures of the cats, most of all of those that the GPU draws.
 @MainActor
 struct CatFigureTests {
     /// The space of the head in whole pixels, `density` for one unit, with 40 units above it.
@@ -60,6 +60,20 @@ struct CatFigureTests {
             }
         }
         #expect(pictures.count == Coat.allCases.count * 2)
+    }
+
+    /// It sets a pale cat off from a bright page.
+    @Test(arguments: CatDesign.allCases)
+    func everyCatCastsTheSameShadow(design: CatDesign) throws {
+        try #require(design == .classic || design.figure != nil)
+        let rows = (0..<120).filter { design.head.contains(NSPoint(x: 72, y: $0)) }
+        let top = try #require(rows.first), bottom = try #require(rows.last)
+        for coat in Coat.allCases {
+            let bitmap = try draw(CatHead(coat: coat, design: design))
+            let above = try color(bitmap, 72, top - 3).alphaComponent, below = try color(bitmap, 72, bottom + 3).alphaComponent
+            #expect(below > 0.12 && below < 0.5, "\(coat) \(below)")
+            #expect(above < 0.1, "\(coat) \(above)")
+        }
     }
 
     /// The blue line of a drop target and the line of the higher contrast go around the head.

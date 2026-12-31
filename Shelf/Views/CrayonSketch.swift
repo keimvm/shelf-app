@@ -138,7 +138,7 @@ struct CrayonSketch {
     /// There is one for each mark, so the GPU can tell where a mark ends.
     struct Pen {
         // As in the shaders.
-        static let crayon: UInt32 = 0, paint: UInt32 = 1, sheet: UInt32 = 2, rim: UInt32 = 3, shadow: UInt32 = 4
+        static let crayon: UInt32 = 0, paint: UInt32 = 1, sheet: UInt32 = 2, rim: UInt32 = 3
         /// Where a mark is. The parts between these two are the left and the right paw.
         static let head: UInt32 = 0, desk: UInt32 = 3
 
@@ -222,16 +222,6 @@ struct CrayonSketch {
         for i in Array(normals.indices) + [0] {
             let shade = min(1, max(0, normals[i].x * 0.5 + normals[i].y * 0.85))
             ribs.append(Rib(at: shape.points[i].at, out: SIMD2(normals[i]), pressure: Float16(shade), pen: index))
-        }
-    }
-
-    /// The soft shadow around cut paper.
-    mutating func shadow(of shape: CrayonLine, on part: UInt32 = Pen.head, height: Float = 0) {
-        let index = take(Pen(0x1a122e, Pen.shadow, shake: 0, on: part, height: height))
-        for i in Array(shape.points.indices) + [0] {
-            let normal = shape.normal(at: i)
-            ribs.append(Rib(at: shape.points[i].at + 0.8 * normal + SIMD2(0.8, 1.8),
-                            out: SIMD2(3.8 * normal + SIMD2(0.1, 0.2)), pen: index))
         }
     }
 
