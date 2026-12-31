@@ -16,6 +16,7 @@ enum Driver {
     static let shakes = arguments.contains("--real-shake")
     static let sorts = arguments.contains("--cats")
     static let rests = arguments.contains("--box")
+    static let transfers = arguments.contains("--transfer")
     static var results: [[String: Any]] = []
     static var failures = 0
     static var trial = ""
@@ -70,6 +71,8 @@ enum Driver {
             for series in Series.allCases { await sortIntoCats(series) }
         } else if rests {
             for series in Series.allCases { await carryToBox(series) }
+        } else if transfers {
+            await transferBetweenCats()
         } else {
             await checkShelf()
         }
@@ -99,7 +102,7 @@ enum Driver {
         let result: [String: Any] = [
             "macOS": ProcessInfo.processInfo.operatingSystemVersionString, "screen": "\(NSScreen.screens[0].frame.size)",
             "hz": ready["hz"] ?? 0, "reducedBySystem": ready["reducedBySystem"] ?? false,
-            "shake": !usesInput || rests ? "none" : sorts ? "on/off" : shakes ? "real" : "signal", "failures": failures, "trials": results,
+            "shake": !usesInput || rests || transfers ? "none" : sorts ? "on/off" : shakes ? "real" : "signal", "failures": failures, "trials": results,
         ].merging(more) { $1 }
         try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
             .write(to: record.appendingPathComponent("result.json"))
@@ -770,6 +773,119 @@ extension Driver {
 }
 
 extension Driver {
+    private enum Transfer: String, CaseIterable {
+        case move = "カードを移す"
+        case copy = "ドラッグの途中から Option を押して両方に置く"
+        case stationary = "猫の上で止めてから Option を押して両方に置く"
+        case held = "最初から Option を押し、ドロップ直後に離す"
+        case released = "猫の上で Option を離して移す"
+        case pdf = "作った PDF を置く"
+    }
+
+    /// Use AppKit's real drag loop, including changes to Option after the drag has started.
+    static func transferBetweenCats() async {
+        for transfer in Transfer.allCases {
+            let pdf = transfer == .pdf
+            let option = transfer == .copy || transfer == .stationary || transfer == .held
+            await begin(transfer.rawValue)
+            let row = await command("row off wide empty")
+            let text: String
+            if transfer == .copy {
+                // Start with a real file URL received from another app. The other trials use a temporary text.
+                guard let tile = source.place("file"), let x = row["x"] as? [Double], let hand = x.first,
+                      let bottom = row["bottom"] as? Double else { stop() }
+                let target = CGPoint(x: hand, y: bottom - 60)
+                let before = source.events.count
+                await Input.move(to: tile)
+                Input.mouse(.leftMouseDown, at: tile)
+                await pause(0.1)
+                Input.drag(from: tile, to: target, easeOut: true)
+                await pause(0.2)
+                Input.mouse(.leftMouseUp, at: target)
+                guard await until("手元に原本を置く", { source.last("ended", from: before) != nil }) else { stop() }
+                text = encoded("file")
+            } else {
+                await command("add")
+                text = Data("Kept".utf8).base64EncodedString()
+            }
+            await command("open")
+            if pdf || option { await command("pdf") }
+            await pause(0.3)
+            let state = await command("report")
+            guard let start = state[pdf ? "result" : "card"] as? [Double], start.count == 2,
+                  let x = state["x"] as? [Double], x.count == 4,
+                  let bottom = state["bottom"] as? Double else { stop() }
+            let data = state["data"] as? String ?? ""
+            if pdf || option { expect(!data.isEmpty, "PDF ができた") }
+            // A button can cover the middle of a tiny text card on hover.
+            let from = CGPoint(x: start[0] - (pdf ? 0 : 24), y: start[1])
+            let to = CGPoint(x: x[1], y: bottom - 60)
+            await Input.move(to: from)
+            if transfer == .held || transfer == .released { Input.option(true) }
+            Input.mouse(.leftMouseDown, at: from)
+            await pause(0.1)
+            let midway = CGPoint(x: from.x, y: (from.y + to.y) / 2)
+            Input.drag(from: from, to: midway)
+            if transfer == .copy { Input.option(true) }
+            Input.drag(from: midway, to: to, easeOut: true)
+            await pause(0.2)
+            if transfer == .stationary {
+                expect(product.last("frame")?["move1"] as? Int == 1, "押す前は移動と表示")
+                Input.option(true)
+                await pause(0.2)
+            } else if transfer == .released {
+                expect(product.last("frame")?["copy1"] as? Int == 1, "離す前は両方に置くと表示")
+                Input.option(false)
+                await pause(0.2)
+            }
+            let frame = product.last("frame")
+            expect((0..<4).filter { frame?["target\($0)"] as? Int == 1 } == [1], "置く先だけが反応する")
+            let label = pdf ? "pdf1" : option ? "copy1" : "move1"
+            expect(frame?[label] as? Int == 1, "離す前に猫が操作名を表示")
+            Input.mouse(.leftMouseUp, at: to)
+            if transfer == .copy || transfer == .stationary { await pause(0.2) }
+            if option { Input.option(false) }
+            await pause(0.4)
+            let after = await command("report")
+            let expected = [pdf || option ? [text] : [], [pdf ? data : text], [], []]
+            expect(after["contents"] as? [[String]] == expected, "すべての猫で保存先の中身が一致")
+            if transfer == .copy { expect(after["sameOriginal"] as? Bool == true, "2 枚のカードが同じ原本を参照する") }
+            if pdf || option { expect(after["data"] as? String == data, "作成結果をそのまま使える") }
+            await checkFocus(after, "操作後も")
+        }
+        for onHead in [true, false] { await returnPapers(onHead: onHead) }
+        await command("reset")
+    }
+
+    private static func returnPapers(onHead: Bool) async {
+        await begin(onHead ? "小さい猫の紙を開いた猫の頭へ" : "小さい猫の紙を開いたシェルフへ")
+        await command("row off wide filled")
+        let state = await command("open")
+        guard let x = state["x"] as? [Double], x.count == 4, let bottom = state["bottom"] as? Double,
+              var expected = state["contents"] as? [[String]], expected.count == 4,
+              expected[0].isEmpty, expected[1].count == 1 else { stop() }
+        let from = CGPoint(x: x[1], y: bottom - 98)
+        let to = onHead ? CGPoint(x: x[0], y: bottom - 60) : CGPoint(x: x[1], y: bottom - 220)
+        await Input.move(to: from)
+        Input.mouse(.leftMouseDown, at: from)
+        await pause(0.1)
+        Input.drag(from: from, to: to, easeOut: true)
+        await pause(0.2)
+        let frame = product.last("frame")
+        expect(frame?[onHead ? "target0" : "shelf0"] as? Int == 1, "狙った場所が反応する")
+        expect(frame?["move0"] as? Int == 1, "大きい猫に移動と表示")
+        Input.option(true)
+        await pause(0.2)
+        expect(product.last("frame")?["copy0"] as? Int == 1, "大きい猫に両方に置くと表示")
+        Input.mouse(.leftMouseUp, at: to)
+        Input.option(false)
+        await pause(0.4)
+        let after = await command("report")
+        expected[0] = expected[1]
+        expect(after["contents"] as? [[String]] == expected, "手元と元の猫の両方に同じ内容が残る")
+        await checkFocus(after, "操作後も")
+    }
+
     /// Carries the cat next to the hand to places in the frame of the box and above it. The offsets start at the middle
     /// of the floor. Only the first is on the closed box. The last is on the outline above it.
     static func carryToBox(_ series: Series) async {
@@ -809,6 +925,8 @@ enum Input {
     private static let origin = CGEventSource(stateID: .hidSystemState)
     // The shell can finish an interrupted press even if the driver crashed. Each run has its own folder.
     private static let press = Driver.record.appendingPathComponent("left-button-down")
+    private static let held = Driver.record.appendingPathComponent("held")
+    private static var optionDown = false
     private(set) static var position = CGPoint.zero
 
     static func mouse(_ type: CGEventType, at point: CGPoint) {
@@ -823,6 +941,7 @@ enum Input {
             markPressed(true)
         }
         position = point
+        if optionDown { event.flags.insert(.maskAlternate) }
         event.post(tap: .cghidEventTap)
         if type == .leftMouseUp { markPressed(false) }
     }
@@ -877,7 +996,23 @@ enum Input {
         }
     }
 
+    static func option(_ down: Bool) {
+        if down {
+            guard !CGEventSource.flagsState(.combinedSessionState).contains(.maskAlternate),
+                  (try? Data().write(to: held, options: .withoutOverwriting)) != nil else {
+                print("FAIL Option キーを押せません")
+                Driver.stop()
+            }
+        }
+        let event = CGEvent(keyboardEventSource: origin, virtualKey: CGKeyCode(kVK_Option), keyDown: down)
+        event?.flags = down ? .maskAlternate : []
+        event?.post(tap: .cghidEventTap)
+        optionDown = down
+        if !down { try? FileManager.default.removeItem(at: held) }
+    }
+
     static func releaseButton() {
+        if FileManager.default.fileExists(atPath: held.path) { option(false) }
         guard FileManager.default.fileExists(atPath: press.path) else { return }
         guard CGEventSource.buttonState(.combinedSessionState, button: .left) else {
             return markPressed(false)

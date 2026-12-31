@@ -1,5 +1,6 @@
 import AppKit
 import Testing
+import UniformTypeIdentifiers
 @testable import Shelf
 
 /// One shelf in a window of its own, without the cat below it. The suites about what is done on the shelf inherit this.
@@ -83,6 +84,15 @@ class ShelfViewFixture {
     }
 }
 
+extension ShelfDragSource {
+    var ids: [ShelfItem.ID] {
+        switch local?.transfer {
+        case .move(let items), .copy(let items): items.map(\.id)
+        case .pdf, nil: []
+        }
+    }
+}
+
 extension ShelfViewController {
     func makeTestWindow(height: CGFloat = ShelfLayout.defaultSize.height) -> NSWindow {
         let size = NSSize(width: ShelfLayout.defaultSize.width, height: height)
@@ -129,8 +139,9 @@ extension ShelfViewController {
         origin.mouseDragged(with: try event(.leftMouseDragged, in: origin, x: center.x + 4, y: center.y, count: count))
         let (items, source) = try #require(started)
         #expect(source.operationMask(for: .outsideApplication) == .copy)
-        // Only another cat takes items inside the app, and nothing takes the result of a tool.
-        #expect(source.operationMask(for: .withinApplication) == (source.ids.isEmpty ? [] : .private))
+        // The only result another cat can take directly is a PDF.
+        let isPDF = (items.first?.item as? NSFilePromiseProvider)?.fileType == UTType.pdf.identifier
+        #expect(source.operationMask(for: .withinApplication) == (source.ids.isEmpty && !isPDF ? [] : .private))
         let image = try #require(items.first?.imageComponents?.first?.contents as? NSImage)
         #expect(items.dropFirst().flatMap { $0.imageComponents ?? [] }.allSatisfy { $0.contents == nil })
         #expect(image.accessibilityDescription == source.announcement)

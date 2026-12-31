@@ -151,6 +151,13 @@ final class PocketView: DropTargetView {
             if isTargeted, !oldValue { onTargeted?() }
         }
     }
+    override var catDrop: CatDrop? {
+        didSet { if oldValue != catDrop { updateParts() } }
+    }
+    /// The open shelf and the head share a label, but each accepts only its own drop.
+    var shelfDrop: CatDrop? {
+        didSet { if oldValue != shelfDrop { updateParts() } }
+    }
     override var menu: NSMenu? { didSet { face.menu = menu } }
 
     // MARK: What it holds
@@ -221,12 +228,13 @@ final class PocketView: DropTargetView {
 
     private func updateParts() {
         papers.isHidden = isOpen || sheets.isEmpty || isBehind
-        // The open shelf tells both itself. The undo is offered for a short time only, so a reception waits for it.
-        let text = success.isEmpty && undoCount == 0 ? reception : success
-        message.isHidden = isOpen || text.isEmpty || isBehind
+        // The open shelf shows results and undo. The cat still tells what releasing the mouse will do.
+        let drop = catDrop ?? (isOpen ? shelfDrop : nil)
+        let text = drop?.rawValue ?? (success.isEmpty && undoCount == 0 ? reception : success)
+        message.isHidden = (isOpen && drop == nil) || text.isEmpty || isBehind
         label.stringValue = text
-        symbol.isHidden = success.isEmpty
-        progress.isHidden = !success.isEmpty
+        symbol.isHidden = drop != nil || success.isEmpty
+        progress.isHidden = drop != nil || !success.isEmpty
         undoButton.isHidden = isOpen || undoCount == 0 || !message.isHidden
         // The open shelf has a button of its own.
         if !isSmall { hideButton.isHidden = isOpen || !isHovered }

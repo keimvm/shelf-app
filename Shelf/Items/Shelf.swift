@@ -63,34 +63,57 @@ import Foundation
         var firstDuplicateID: ShelfItem.ID?
     }
 
+    /// The source keeps its cards and their access. Each generated file has already been copied into this cat's storage.
+    func appendCopies(_ items: [ShelfItem], from source: Shelf) -> AppendResult {
+        var opened: Set<ShelfItem.ID> = []
+        let copies = items.map { item -> ShelfItem in
+            switch item {
+            case .file(let original):
+                let copy = original.forAnotherCat()
+                if source.openedDocuments[original.id]?.presentedItemURL == original.url { opened.insert(copy.id) }
+                return .file(copy)
+            case .generated(let file, let kind):
+                return .generated(GeneratedFile(id: UUID(), url: file.url, identity: file.identity, cardPreview: file.cardPreview), kind)
+            }
+        }
+        return add(copies, copying: true, observing: opened)
+    }
+
     /// When moving between cats, take over access and save observation on the card that stays here.
     @discardableResult
     func append(_ newItems: [ShelfItem], takingOver removal: Removal? = nil) -> AppendResult {
+        add(newItems, takingOver: removal, observing: removal?.opened ?? [])
+    }
+
+    private func add(_ newItems: [ShelfItem], takingOver removal: Removal? = nil, copying: Bool = false,
+                     observing openedIDs: Set<ShelfItem.ID>) -> AppendResult {
         var result = AppendResult()
         guard !newItems.isEmpty else { return result }
         for case .file(let original) in newItems where access[original.id] == nil {
-            // AppKit started access to the files of a drop when it read their URLs.
-            access[original.id] = removal?.access.removeValue(forKey: original.id) ?? OriginalAccess(dropped: original.url)
+            // Only the URLs of an external drop come with access already started by AppKit.
+            access[original.id] = removal?.access.removeValue(forKey: original.id) ?? OriginalAccess(dropped: copying ? nil : original.url)
         }
         let checkOriginals = removal != nil || items.count + newItems.count > 1
         lazy var addingOriginals = newItems.contains { $0.original != nil }
         lazy var incomingURLs = Set(newItems.map(\.url))
         var originals: [FileReference.Location: ShelfItem.ID] = [:]
         let affected = items.filter { ($0.original != nil && addingOriginals) || incomingURLs.contains($0.url) }
-        let looked = glanced(at: affected + newItems.filter { $0.original?.isChecked == false }).byID
+        let unchecked = newItems.filter { $0.original.map { copying || !$0.isChecked } == true }
+        let looked = glanced(at: affected + unchecked).byID
         let current = items.map { looked[$0.id] ?? $0 }
         let itemsChanged = current != items
         let rewritten = Self.rewritten(from: items, to: current)
         items = current
         for case .file(let original) in current { originals[original.location] = original.id }
-        var opened: Set<ShelfItem.ID> = []
+        var opened = openedIDs
         for item in newItems.map({ looked[$0.id] ?? $0 }) {
             if checkOriginals, let original = item.original {
                 let location = original.location
-                let duplicate = originals[location]
-                if removal?.opened.contains(item.id) == true { opened.insert(duplicate ?? item.id) }
-                if let duplicate {
-                    mergeAccess(of: item.id, into: duplicate)
+                if let duplicate = originals[location] {
+                    if opened.remove(item.id) != nil { opened.insert(duplicate) }
+                    // A second internal copy needs no new scope on the card that stays here.
+                    if copying { access.removeValue(forKey: item.id)?.end() }
+                    else { mergeAccess(of: item.id, into: duplicate) }
                     result.firstDuplicateID = result.firstDuplicateID ?? duplicate
                     continue
                 }

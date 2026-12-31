@@ -4,10 +4,18 @@ import AppKit
 class DropTargetView: NSView {
     /// Handles a drop. Returns whether anything was accepted.
     var onDrop: ((NSPasteboard) -> Bool)?
-    /// Whether items of another shelf of this app can come here (F37).
-    var acceptsItems: ([ShelfItem.ID]) -> Bool = { _ in false }
-    /// Takes them. Returns whether any came.
-    var onItems: (([ShelfItem]) -> Bool)?
+    /// Only the identity of the cat is needed before the drop.
+    var acceptsFromCat: (Cat) -> Bool = { _ in false }
+    var onCatDrop: ((CatTransfer, Cat) -> Bool)?
+    /// The last draggingUpdated can arrive after both mouse-up and Option-up. Use the event being handled (§90).
+    var optionIsDown: () -> Bool = { (NSApp?.currentEvent?.modifierFlags ?? NSEvent.modifierFlags).contains(.option) }
+    /// A local drag can change from a move to a copy while the pointer stays over the same cat.
+    enum CatDrop: String {
+        case move = "移動"
+        case copy = "両方に置く"
+        case pdf = "PDFを追加"
+    }
+    var catDrop: CatDrop?
     /// Called once for each ⌘V, which arrives only while the shelf is the key window.
     var onPaste: (() -> Void)?
     /// The same for ⌘A.
@@ -17,7 +25,10 @@ class DropTargetView: NSView {
 
     /// A drop is over the view.
     var isTargeted = false {
-        didSet { if oldValue && !isTargeted { onDragLocation?(nil) } }
+        didSet {
+            if !isTargeted { catDrop = nil }
+            if oldValue && !isTargeted { onDragLocation?(nil) }
+        }
     }
     /// Where an accepted drag is on the screen, even when the monitor for shakes is off.
     var onDragLocation: ((CGPoint?) -> Void)?
@@ -88,6 +99,15 @@ class DropTargetView: NSView {
     private func updateOffer(_ sender: NSDraggingInfo, entering: Bool) -> NSDragOperation {
         let operation = operation(for: sender)
         let accepted = !operation.isEmpty
+        if accepted, let local = (sender.draggingSource as? ShelfDragSource)?.local {
+            catDrop = switch local.transfer {
+            case .move: optionIsDown() ? .copy : .move
+            case .copy: .copy
+            case .pdf: .pdf
+            }
+        } else {
+            catDrop = nil
+        }
         if entering || accepted != isTargeted {
             if sender.draggingSource == nil { onExternalDrag?(sender.draggingSequenceNumber, accepted ? .entered : .ended) }
             isTargeted = accepted
@@ -130,20 +150,30 @@ class DropTargetView: NSView {
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         let undo = cancelled?.sequence == sender.draggingSequenceNumber ? cancelled?.undo : nil
+        // The user can let go of Option after mouse-up and before this callback (verification.md §90).
+        let offered = target == sender.draggingSequenceNumber ? catDrop : nil
         resetDrag()
-        guard let source = sender.draggingSource as? ShelfDragSource else {
+        guard let localSource = sender.draggingSource else {
             undo?()
             return onDrop?(sender.draggingPasteboard) ?? false
         }
-        source.wentToCat = onItems?(source.items) ?? false
+        guard let offered, let source = localSource as? ShelfDragSource, let local = source.local,
+              acceptsFromCat(local.source) else { return false }
+        let transfer: CatTransfer
+        if case .move(let items) = local.transfer, offered == .copy {
+            transfer = .copy(items)
+        } else {
+            transfer = local.transfer
+        }
+        source.wentToCat = onCatDrop?(transfer, local.source) ?? false
         return source.wentToCat
     }
 
     /// `.copy` when offered, else `.generic` (Finder offers only that; verification.md K4). Of the drags that start in this
-    /// app (verification.md K3), only items of another cat are taken.
+    /// app (verification.md K3), only cards and finished PDFs from another cat are taken.
     private func operation(for info: NSDraggingInfo) -> NSDragOperation {
         guard info.draggingSource == nil else {
-            guard let ids = (info.draggingSource as? ShelfDragSource)?.ids, !ids.isEmpty, acceptsItems(ids) else { return [] }
+            guard let cat = (info.draggingSource as? ShelfDragSource)?.local?.source, acceptsFromCat(cat) else { return [] }
             return .private
         }
         let mask = info.draggingSourceOperationMask

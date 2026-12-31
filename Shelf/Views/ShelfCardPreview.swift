@@ -56,7 +56,7 @@ final class ShelfCardPreview: NSView {
             setAccessibilityLabel(preview.title)
         case .generated(let file, .webURL):
             paper = CardPaper(cover: .web(file.cardPreview ?? item.url.deletingPathExtension().lastPathComponent), icon: icon)
-        case .file, .generated(_, .promise), .generated(_, .image):
+        case .file, .generated(_, .promise), .generated(_, .image), .generated(_, .pdf):
             let covers = CardCover.Store.shared
             if let cover = covers.cover(of: item) {
                 paper = CardPaper(cover: cover, icon: icon)

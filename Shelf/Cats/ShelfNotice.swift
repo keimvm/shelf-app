@@ -57,6 +57,12 @@ extension ShelfNotice {
             : "一時ファイルを移せず、項目はそのまま残っています。もう一度試してください")
     }
 
+    init(failedToCopy reason: WriteFailure) {
+        self.init(source: "別の猫に追加した結果", message: reason == .full
+            ? "Mac の空き容量が足りず、追加できませんでした。空きを作り、もう一度試してください"
+            : "ファイルを保存できず、追加できませんでした。もう一度試してください")
+    }
+
     /// The app will try again before quitting.
     init(failedToSaveWorkspaces reason: WriteFailure) {
         self.init(source: "作業場の保存の結果", message: reason == .full

@@ -115,15 +115,17 @@ final class WorkspaceTests {
     }
 
     /// v0.4.0 puts the whole list aside when there is a kind in it that it does not know.
-    @Test func aPastedImageComesBackAndOlderVersionsCanStillReadTheList() throws {
+    @Test func imagesAndPDFsComeBackAndOlderVersionsCanStillReadTheList() throws {
         let store = WorkspaceStore(folder: folder)
         let cat = cat("会社案内", in: store)
         cat.shelf.append([.generated(try cat.storage.write(try imageData(.png), named: "画像.png"), .image),
+                          .generated(try cat.storage.write(Data("%PDF".utf8), named: "報告.pdf"), .pdf),
                           .generated(try cat.storage.write(Data("本文".utf8), named: "本文.txt"), .text)])
         try save([cat], in: store)
         let written = try String(contentsOf: list, encoding: .utf8)
-        #expect(written.contains(#""kind":"promise""#) && written.contains(#""kind":"text""#))
+        #expect(written.components(separatedBy: #""kind":"promise""#).count == 3 && written.contains(#""kind":"text""#))
         #expect(written.components(separatedBy: "isImage").count == 2)
+        #expect(written.components(separatedBy: "isPDF").count == 2)
 
         let (next, contents) = restart()
         let back = Cat(try #require(contents.entries.first), storage: next.storage(for: cat.id))

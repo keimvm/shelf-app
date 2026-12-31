@@ -24,7 +24,14 @@ enum Workspaces {
             let folder = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
             let draft = folder.appendingPathComponent(url.lastPathComponent)
             try Data(arguments[2].utf8).write(to: draft)
-            _ = try FileManager.default.replaceItemAt(url, withItemAt: draft)
+            var error: NSError?
+            var saved: Result<URL?, Error>?
+            NSFileCoordinator().coordinate(writingItemAt: url, options: [], error: &error) { target in
+                saved = Result { try FileManager.default.replaceItemAt(target, withItemAt: draft) }
+            }
+            if let error { throw error }
+            guard let saved else { fatalError("保存を開始できません") }
+            _ = try saved.get()
             try FileManager.default.removeItem(at: folder)
         default:
             try await run(arguments)
@@ -101,13 +108,41 @@ enum Workspaces {
         case "relieve":
             try await settle(controller)
             controller.rest(controller.cats[1])
+        case "copy-opened":
+            let source = controller.cats[1]
+            let hand = controller.hand
+            guard let item = source.shelf.items.first(where: { $0.name == arguments[1] }),
+                  let opened = source.shelf.refreshedItem(id: item.id)?.original else { fatalError("原本がありません") }
+            source.shelf.observeSaves(of: opened)
+            guard controller.transfer(.copy([.file(opened)]), from: source, to: hand) else { fatalError("手元に追加できません") }
+            // Let another process save, keeping the main actor free to answer the file coordinator.
+            FileHandle.standardOutput.write(Data("ready\n".utf8))
+            for _ in 0..<100 {
+                if hand.shelf.items.first?.identity != opened.identity,
+                   source.shelf.items.first(where: { $0.id == opened.id })?.identity != opened.identity { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+        case "copy":
+            let source = controller.current
+            let items = source.shelf.refreshedItems(source.shelf.items.map(\.id))
+            guard let target = controller.register(),
+                  controller.transfer(.copy(items), from: source, to: target),
+                  controller.transfer(.copy(items.filter { $0.original != nil }), from: source, to: target),
+                  controller.rest(source) else { fatalError("別の猫にも置けません") }
+            target.rename(arguments[1])
+        case "finish-copy":
+            let target = controller.current
+            guard let source = controller.wake(controller.resting[0].workspace.id) else { fatalError("元の猫がいません") }
+            try await settle(controller)
+            target.clear()
+            guard controller.delete(target), controller.current === source else { fatalError("追加先を片付けられません") }
         case "move":
             // By way of the hand, where nothing is written down.
             let source = controller.current
             for (from, to) in [(source, controller.hand), (controller.hand, controller.cats[1])] {
                 let items = from.shelf.refreshedItems(from.shelf.items.map(\.id))
                 let left = items.filter { !$0.isAvailable }.map(\.id)
-                guard controller.move(items.filter(\.isAvailable), to: to) != nil, from.shelf.items.map(\.id) == left
+                guard controller.transfer(.move(items.filter(\.isAvailable)), from: from, to: to), from.shelf.items.map(\.id) == left
                 else { fatalError("\(from.name) から \(to.name) へ移せません") }
             }
         case "forget":

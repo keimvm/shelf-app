@@ -4,6 +4,10 @@ import AppKit
 final class ShelfDropView: DropTargetView {
     var showsHint = false { didSet { needsDisplay = true } }
     override var isTargeted: Bool { didSet { needsDisplay = true } }
+    var onCatDropChanged: ((CatDrop?) -> Void)?
+    override var catDrop: CatDrop? {
+        didSet { if catDrop != oldValue { onCatDropChanged?(catDrop) } }
+    }
 
     /// The colors over the glass. So little shows through that text can be put on them. With reduced transparency or
     /// increased contrast nothing does.

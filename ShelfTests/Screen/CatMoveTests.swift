@@ -23,6 +23,182 @@ final class CatMoveTests: CatsFixture {
         try #require(content.menu(for: id)?.items.first { $0.title.hasSuffix("別の作業場に移す") })
     }
 
+    @Test func theFinishedPDFCanGoToAnotherCatWithoutStartingThePromise() async throws {
+        let target = try makeCat("精算書")
+        let note = try original("領収書.txt")
+        hand.shelf.append([note])
+        controller.use(hand)
+        controller.unfold(near: point)
+        content.pickOnly(note.id)
+        try content.press("PDF にする")
+        await hand.workbench.task?.value
+        content.view.layoutSubtreeIfNeeded()
+        let pdf = try #require(hand.workbench.selection?.body.result)
+        let origin = try #require(content.resultOrigin(named: pdf.name))
+        let back = try content.drag(origin)
+        #expect(!drop(back.source, on: pocket))
+        #expect(hand.shelf.items == [note] && transfers.counts == (waiting: 0, writing: 0))
+        let drag = try content.drag(origin)
+        let provider = try #require(drag.writers.first as? NSFilePromiseProvider)
+        #expect(transfers.counts == (waiting: 1, writing: 0))
+        let picture = controller.small(of: target)
+        let info = TestDrag(clipboard.board)
+        info.draggingSource = drag.source
+        #expect(picture.draggingEntered(info) == .private && picture.isTargeted)
+        #expect(picture.texts.contains("PDFを追加"))
+        #expect(picture.performDragOperation(info))
+        picture.draggingEnded(info)
+        drag.end(.private)
+        #expect(info.pasteboardUses == 0 && !picture.isTargeted)
+        #expect(transfers.counts == (waiting: 0, writing: 0))
+        let cancelled = files.storage.root.appendingPathComponent("cancelled.pdf")
+        #expect(throws: CocoaError(.userCancelled)) { try provider.write(to: cancelled) }
+        #expect(!FileManager.default.fileExists(atPath: cancelled.path))
+        #expect(controller.current === hand && controller.isOpen && hand.shelf.items == [note])
+        #expect(content.selectedIDs == [note.id] && hand.workbench.selection?.body.result?.id == pdf.id)
+        #expect(picture.texts.contains("1件追加"))
+        let saved = try #require(target.shelf.items.last)
+        #expect(saved.name == pdf.name && saved.generatedFile != nil)
+        #expect(try Data(contentsOf: saved.url) == pdf.data)
+        let outside = try content.dragResult(named: pdf.name)
+        outside.end(.copy)
+        try outside.provider.write(to: cancelled)
+        #expect(try Data(contentsOf: cancelled) == pdf.data)
+        controller.use(target)
+        #expect(try content.cell(1).view.accessibilityLabel()?.contains("一時PDF") == true)
+    }
+
+    @Test func thePDFOnlySuggestsAnotherCatWhileOneIsAvailable() async throws {
+        let target = try makeCat("資料")
+        controller.use(hand)
+        let note = try original("報告.txt")
+        hand.shelf.append([note])
+        controller.unfold(near: point)
+        content.pickOnly(note.id)
+        try content.press("PDF にする")
+        await hand.workbench.task?.value
+        let pdf = try #require(hand.workbench.selection?.body.result)
+
+        func check(available: Bool) throws {
+            let origin = try #require(content.resultOrigin(named: pdf.name))
+            #expect((origin.onMenu?() != nil) == available)
+            #expect((origin.toolTip?.contains("別の猫") == true) == available)
+            #expect((origin.accessibilityHelp()?.contains("別の猫") == true) == available)
+        }
+        try check(available: true)
+        controller.rest(target)
+        try check(available: false)
+        controller.wake(target.id)
+        controller.use(hand)
+        try check(available: true)
+    }
+
+    @Test func thePDFMenuAddsSnapshotsToTheHandWithoutOverwritingOrChangingTheWorkspace() async throws {
+        let cat = try makeCat("資料")
+        controller.unfold(near: point)
+        let note = try #require(cat.shelf.items.first)
+        content.pickOnly(note.id)
+        try content.press("PDF にする")
+        await cat.workbench.task?.value
+        let pdf = try #require(cat.workbench.selection?.body.result)
+        let origin = try #require(content.resultOrigin(named: pdf.name))
+        let menu = try #require(origin.onMenu?()?.items.first?.submenu)
+        #expect(menu.items.map(\.title) == ["手元"])
+        let other = try files.makeFile(pdf.name, contents: "そのまま")
+        menu.performActionForItem(at: 0)
+        let saved = try #require(hand.shelf.items.first)
+        #expect(saved.name == "資料 2.pdf" && controller.current === cat)
+        #expect(try String(contentsOf: other, encoding: .utf8) == "そのまま")
+        #expect(try Data(contentsOf: saved.url) == pdf.data)
+        #expect(cat.shelf.items == [note] && cat.workbench.selection?.body.result?.id == pdf.id)
+        restart()
+        #expect(hand.shelf.items.isEmpty && !FileManager.default.fileExists(atPath: saved.url.path))
+        #expect(try String(contentsOf: other, encoding: .utf8) == "そのまま")
+    }
+
+    @Test func optionKeepsTheCardsTheirSelectionAndTheirResult() async throws {
+        let other = try makeCat("別の猫")
+        controller.use(hand)
+        let a = try original("a.txt"), b = try original("b.txt")
+        hand.shelf.append([a, b])
+        controller.unfold(near: point)
+        hand.workbench.select([b.id, a.id])
+        try content.press("PDF にする")
+        await hand.workbench.task?.value
+        let pdf = try #require(hand.workbench.selection?.body.result)
+        let card = try content.drag(#require(try content.cell(0).view as? ShelfDragOriginView))
+        let target = controller.small(of: other)
+        target.optionIsDown = { true }
+        #expect(drop(card.source, on: target))
+        #expect(hand.shelf.items == [a, b] && content.selectedIDs == [b.id, a.id])
+        #expect(hand.workbench.selection?.body.result?.id == pdf.id && controller.isOpen)
+        #expect(other.shelf.items.dropFirst().map(\.url) == [b.url, a.url])
+        #expect(target.texts.contains("2件追加"))
+        let added = other.shelf.items
+        let menu = try #require(content.menu(for: a.id)?.items.first { $0.title == "選択分2件を別の作業場にも置く" }?.submenu)
+        menu.performActionForItem(at: 0)
+        #expect(target.texts.contains("追加済み"))
+        #expect(hand.shelf.items == [a, b] && other.shelf.items == added)
+        #expect(hand.workbench.selection?.body.result?.id == pdf.id)
+    }
+
+    @Test func optionCanChangeWhileHoldingThePapersOverAnotherCat() throws {
+        let cat = try makeCat("共通")
+        cat.shelf.append([try original("ロゴ.png")])
+        controller.show(near: point)
+        let papers = try content.drag(pocket.papers)
+        let target = controller.small(of: hand)
+        let info = TestDrag(clipboard.board)
+        info.draggingSource = papers.source
+        target.optionIsDown = { false }
+        #expect(target.draggingEntered(info) == .private && target.texts.contains("移動"))
+        target.optionIsDown = { true }
+        #expect(target.draggingUpdated(info) == .private && target.texts.contains("両方に置く"))
+        #expect(hand.shelf.items.isEmpty && info.pasteboardUses == 0)
+        target.draggingExited(info)
+        #expect(target.catDrop == nil && hand.shelf.items.isEmpty)
+        #expect(target.draggingEntered(info) == .private && target.texts.contains("両方に置く"))
+        // Option comes up after the mouse button but before the drop is delivered.
+        target.optionIsDown = { false }
+        #expect(target.performDragOperation(info))
+        target.draggingEnded(info)
+        papers.end(.private)
+        #expect(target.catDrop == nil && target.texts.contains("2件追加"))
+        #expect(hand.shelf.items.count == 2 && cat.shelf.items.count == 2)
+        #expect(hand.shelf.items.last?.url == cat.shelf.items.last?.url)
+        #expect(hand.shelf.items.first?.url != cat.shelf.items.first?.url)
+        #expect(try hand.shelf.items.first?.generatedFile?.readText() == "共通")
+    }
+
+    @Test(arguments: [false, true])
+    func theOpenCatShowsWhatWillHappenToTheSmallCatsPapers(onHead: Bool) throws {
+        let cat = try makeCat("共通")
+        controller.use(hand)
+        controller.unfold(near: point)
+        let papers = try content.drag(controller.small(of: cat).papers)
+        let background = try #require(content.dropTargets.first { $0 is ShelfDropView })
+        let target = onHead ? pocket : background
+        let info = TestDrag(clipboard.board)
+        info.draggingSource = papers.source
+        target.optionIsDown = { false }
+        #expect(target.draggingEntered(info) == .private)
+        #expect(pocket.texts.contains("移動"))
+        target.optionIsDown = { true }
+        #expect(target.draggingUpdated(info) == .private)
+        #expect(pocket.texts.contains("両方に置く"))
+        target.draggingExited(info)
+        #expect(!pocket.texts.contains("両方に置く") && hand.shelf.items.isEmpty)
+        #expect(target.draggingEntered(info) == .private)
+        #expect(pocket.texts.contains("両方に置く"))
+        #expect(target.performDragOperation(info))
+        target.draggingEnded(info)
+        papers.end(.private)
+        #expect(!pocket.texts.contains("両方に置く") && info.pasteboardUses == 0)
+        #expect(controller.isOpen && controller.current === hand)
+        #expect(cat.shelf.items.count == 1 && hand.shelf.items.count == 1)
+        #expect(try hand.shelf.items.first?.generatedFile?.readText() == "共通")
+    }
+
     @Test func aCardMovesToTheCatThatItIsDroppedOn() throws {
         let cats = try ["会社案内", "見積"].map(makeCat)
         let page = try original("a.txt")
@@ -53,6 +229,24 @@ final class CatMoveTests: CatsFixture {
         #expect(try moved.items[1].generatedFile?.readText() == "会社案内")
     }
 
+    @Test func aLocalDragDoesNotHandOutTheOriginalWhenTheOtherCatGoesAway() throws {
+        let other = try makeCat("見積")
+        let page = try original("明細.txt")
+        hand.shelf.append([page])
+        controller.use(hand)
+        controller.show(near: point)
+        let papers = try content.drag(pocket.papers)
+        let target = controller.small(of: other)
+        let info = TestDrag(clipboard.board)
+        info.draggingSource = papers.source
+        #expect(target.draggingEntered(info) == .private)
+        controller.rest(other)
+        #expect(!target.performDragOperation(info) && info.pasteboardUses == 0)
+        papers.end(.private)
+        #expect(hand.shelf.items == [page])
+        #expect(FileManager.default.fileExists(atPath: page.url.path))
+    }
+
     /// Everything moves from the folded cat to one that has just come out from behind it, and the other way round.
     @Test func thePapersMoveBetweenFoldedCats() throws {
         let cat = try makeCat("会社案内")
@@ -76,7 +270,7 @@ final class CatMoveTests: CatsFixture {
         controller.unfold(near: point)
         hand.shelf.append([try original("a.txt")])
         content.cat.keepsItems = true
-        #expect(controller.move(hand.shelf.items, to: cat))
+        #expect(controller.transfer(.move(hand.shelf.items), from: hand, to: cat))
         #expect(hand.shelf.items.isEmpty && cat.shelf.items.count == 2 && controller.isOpen)
         time.advance(by: 9.9)
         #expect(controller.isVisible)
@@ -98,7 +292,7 @@ final class CatMoveTests: CatsFixture {
         if registering {
             try #require(controller.register() != nil)
         } else {
-            #expect(controller.move([received], to: cat))
+            #expect(controller.transfer(.move([received]), from: hand, to: cat))
         }
         try #require(hand.shelf.items.isEmpty)
         #expect(covers.cover(of: received) == nil)
@@ -159,7 +353,8 @@ final class CatMoveTests: CatsFixture {
         #expect(hand.shelf.items.isEmpty && cats[0].shelf.items.last?.id == id)
     }
 
-    @Test func aReplacementDuringTheDragStaysOnTheSourceShelf() throws {
+    @Test(arguments: [false, true])
+    func aReplacementDuringTheDragStaysOnTheSourceShelf(copying: Bool) throws {
         let cat = try makeCat("test")
         controller.use(hand)
         let note = try original("during.txt")
@@ -169,7 +364,9 @@ final class CatMoveTests: CatsFixture {
         let card = try content.drag(#require(try content.cell(0).view as? ShelfDragOriginView))
         try FileManager.default.removeItem(at: note.url)
         try Data("new".utf8).write(to: note.url)
-        let took = drop(card.source, on: controller.small(of: cat))
+        let target = controller.small(of: cat)
+        target.optionIsDown = { copying }
+        let took = drop(card.source, on: target)
         #expect(!took)
         #expect(hand.shelf.items.map(\.id) == [note.id])
         #expect(content.selectedIDs == [note.id])
@@ -200,7 +397,7 @@ final class CatMoveTests: CatsFixture {
         let pointer = try middle(of: controller.small(of: cat).face)
         setPointer(pointer)
         controller.current.remove([second.id])
-        try #require(controller.move([first], to: cat))
+        try #require(controller.transfer(.move([first]), from: hand, to: cat))
         try #require(controller.isVisible)
         try #require(controller.contains(pointer))
         try #require(controller.current.undoCount == 1)
@@ -217,7 +414,7 @@ final class CatMoveTests: CatsFixture {
         controller.unfold(near: point)
         let there = cats[1].shelf.items.map(\.id)
         recordAnnouncements()
-        #expect(controller.move([cats[0].shelf.items[1]], to: cats[1]))
+        #expect(controller.transfer(.move([cats[0].shelf.items[1]]), from: cats[0], to: cats[1]))
         #expect(cats[0].shelf.items.count == 1 && cats[1].shelf.items.map(\.id) == there)
         #expect(controller.small(of: cats[1]).texts.contains("追加済み"))
         #expect(announcements == ["追加済み"])
@@ -232,7 +429,7 @@ final class CatMoveTests: CatsFixture {
         let root = cats[1].storage.root
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path) }
-        #expect(!controller.move(items, to: cats[1]))
+        #expect(!controller.transfer(.move(items), from: cats[0], to: cats[1]))
         #expect(cats[0].shelf.items == items && cats[1].shelf.items == there)
         #expect(try items[0].generatedFile?.readText() == "会社案内")
         #expect(content.view.texts.contains { $0.contains("移せず") })
@@ -249,7 +446,7 @@ final class CatMoveTests: CatsFixture {
         let url = try #require((drag.writers.first as? NSURL) as URL?)
         drag.end(.copy)
         controller.current.remove([page.id])
-        #expect(controller.move(cats[0].shelf.items, to: cats[1]))
+        #expect(controller.transfer(.move(cats[0].shelf.items), from: cats[0], to: cats[1]))
         #expect(try String(contentsOf: url, encoding: .utf8) == "会社案内")
         #expect(controller.current.undoCount == 1)
         controller.current.undoRemoval()

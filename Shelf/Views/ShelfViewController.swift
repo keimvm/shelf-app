@@ -9,7 +9,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
     /// Esc on the open shelf leaves the cat in place.
     var onFold: (() -> Void)?
     /// The cats that items can go to, by their names.
-    var otherCats: () -> [(name: String, take: ([ShelfItem]) -> Void)] = { [] }
+    typealias OtherCat = (name: String, take: (CatTransfer) -> Void)
+    var otherCats: () -> [OtherCat] = { [] }
     /// Called with the next (1) or the previous (-1) cat to use (F33).
     var onSwitch: ((Int) -> Void)?
     /// Called after `cover` has changed.
@@ -216,6 +217,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
         pocket.menu = makePocketMenu()
 
+        dropView.onCatDropChanged = { [weak pocket] in pocket?.shelfDrop = $0 }
         dropView.onPaste = { [weak self] in self?.paste() }
         dropView.onSelectAll = { [weak self] in self?.toggleAll() }
         dropView.onOpen = { [weak self] in self?.openWithKeys() }
@@ -229,12 +231,14 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         let pager = strip.pager
 
         tools.onAction = { [weak self] in self?.perform($0) }
+        tools.pdfMenu = { [weak self] in self?.pdfMenu(for: $0) }
         tools.onDragResult = { [weak self] result, preview, event in
             guard let self else { return }
             beginOperation()
             let offer = cat.offer(result, via: transfers)
             let item = NSDraggingItem(pasteboardWriter: offer.provider)
-            dragSession.begin([item], preview: preview, from: view, event: event, onEnd: offer.end)
+            let local: ShelfDragSource.LocalDrop? = result.type == .pdf ? (cat, .pdf(result)) : nil
+            dragSession.begin([item], carrying: local, preview: preview, from: view, event: event, onEnd: offer.end)
         }
 
         footer.onHide = { [weak self] in self?.onHide?() }
@@ -598,11 +602,21 @@ final class ShelfViewController: NSViewController, NSCollectionViewDataSource {
         }
     }
 
+    /// A result can stay on screen while the last other cat goes to sleep.
+    func updatePDFHelp() {
+        guard case .pdf = selection?.body, let origin = tools.resultOrigin else { return }
+        let help = otherCats().isEmpty ? nil : "別の猫にドラッグすると、PDF をその猫に追加できます"
+        guard origin.toolTip != help else { return }
+        origin.toolTip = help
+        origin.setAccessibilityHelp(help)
+    }
+
     private func renderTools() {
         let focused = focus.button.flatMap(tools.action)
         pendingExpansion = nil
         tools.show(selection, hasCards: !shelf.items.isEmpty, layout: shelfLayout,
                    showsScriptedPDFButton: toolSettings.showsScriptedPDFButton)
+        updatePDFHelp()
         toolHeight.constant = tools.fittingSize.height
         if let focused, let button = tools.button(after: focused) { focus.mark(button) }
     }

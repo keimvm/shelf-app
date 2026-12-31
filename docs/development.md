@@ -39,13 +39,14 @@ Mac Studio では対象の作業ツリーから次のコマンドを実行しま
 | 画面を使う Swift テストだけ。シェルフの開閉、キー入力、設定画面など | `macvm run -- scripts/test.sh gui` |
 | 上の両方を一度に実行 | `macvm test` または `macvm test all` |
 | [アプリ間の実ドラッグとキー入力](../tests/shelf-window/README.md) | `macvm run --artifact build/shelf-window/results -- tests/shelf-window/run.sh run` |
+| [猫の間の移動・追加と作成した PDF の追加](../tests/shelf-window/README.md#猫の間のドラッグだけを確かめる) | `macvm run --artifact build/shelf-window/results -- tests/shelf-window/run.sh run --transfer` |
 | [猫の仕分けとドロップ先](../tests/shelf-window/README.md#猫の仕分けだけを確かめる) | `macvm run --artifact build/shelf-window/results -- tests/shelf-window/run.sh run --cats` |
 
 `macvm` が見つからない場合は `~/.local/bin/macvm` を使います。`macvm test` は VM 内で `scripts/test.sh` を呼び出し、引数をそのまま渡します。引数なしの既定は手元の Mac で通常、共有 VM（`MACVM=1`）と GitHub Actions（`GITHUB_ACTIONS=true`）で全件です。VM で通常の検証だけを行うには `macvm test normal` を使います。共有 VM を使わない開発環境では、画面が使えるセッションで `scripts/test.sh gui` または `scripts/test.sh all` を実行します。
 
 手元で `xcode-select -p` が Command Line Tools を指している場合、`scripts/build.sh` と `scripts/test.sh` は実行中だけ `/Applications/Xcode.app` を使います。`DEVELOPER_DIR` を指定していればそちらを優先します。単独でツールを使うときも、`scripts/with-xcode.sh xcodebuild -version` や `scripts/with-xcode.sh xcrun --find xcresulttool` で同じ環境を選べます。
 
-VM の出力を保存するには、`macvm test …` や `macvm run …` の先頭の `macvm` を [`scripts/vm-check.sh`](../scripts/vm-check.sh) に置き換えます。標準出力と標準エラーを実行ごとに別の `build/macvm.*` に保存し、末尾 20 行を表示して元の終了コードを返します。実操作用に `cats`（猫の仕分け）、`drag`（通常のドラッグ）、`keyboard`（[キー入力](../tests/keyboard/README.md)）も指定できます。それぞれ 1 回の VM 呼び出しで結果フォルダも回収します。キー入力の終了コード 4 は一部未確認です。
+VM の出力を保存するには、`macvm test …` や `macvm run …` の先頭の `macvm` を [`scripts/vm-check.sh`](../scripts/vm-check.sh) に置き換えます。標準出力と標準エラーを実行ごとに別の `build/macvm.*` に保存し、末尾 20 行を表示して元の終了コードを返します。実操作用に `cats`（猫の仕分け）、`transfer`（猫の間のドラッグ）、`drag`（通常のドラッグ）、`keyboard`（[キー入力](../tests/keyboard/README.md)）も指定できます。それぞれ 1 回の VM 呼び出しで結果フォルダも回収します。キー入力の終了コード 4 は一部未確認です。
 
 開発手順やエージェント向けの指示を変更したときは、[開発手順の Evals](../tests/agent-evals/README.md) でソースの検索、ツールの選択、VM への引数とログの扱いを再検証できます。
 

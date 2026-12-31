@@ -165,6 +165,7 @@ extension ShelfController {
 
     /// What the outline and the box say follows what the cats have.
     func updateCompany() {
+        viewController?.updatePDFHelp()
         guard let view = rowPanel?.row else { return }
         let takesOver = workspaces.takesOver
         let canRegister = workspaces.canRegister
@@ -387,8 +388,14 @@ extension ShelfController {
             }
         }
         target.onDrop = { [weak self, weak cat] board in cat.map { self?.receive(board, on: $0) == true } ?? false }
-        target.acceptsItems = { [weak self, weak cat] ids in cat.map { self?.workspaces.canMove(ids, to: $0) == true } ?? false }
-        target.onItems = { [weak self, weak cat] items in cat.map { self?.move(items, to: $0) == true } ?? false }
+        target.acceptsFromCat = { [weak self, weak cat] source in
+            guard let self, let cat else { return false }
+            return workspaces.canTransfer(from: source, to: cat)
+        }
+        target.onCatDrop = { [weak self, weak cat] transfer, source in
+            guard let self, let cat else { return false }
+            return self.transfer(transfer, from: source, to: cat)
+        }
     }
 
     private func receive(_ board: NSPasteboard, on cat: Cat) -> Bool {
@@ -432,12 +439,13 @@ extension ShelfController {
     // MARK: From one cat to another (F37)
 
     @discardableResult
-    func move(_ offered: [ShelfItem], to cat: Cat) -> Bool {
-        guard let source = workspaces.move(offered, to: cat) else { return false }
-        // The other cat got copies of the files that Okineko made.
-        forgetCovers()
+    func transfer(_ transfer: CatTransfer, from source: Cat, to cat: Cat) -> Bool {
+        guard workspaces.transfer(transfer, from: source, to: cat) else { return false }
         views[cat.id]?.content?.cover = nil
-        hideLaterIfEmpty(source, forUndo: false)
+        if case .move = transfer {
+            forgetCovers()
+            hideLaterIfEmpty(source, forUndo: false)
+        }
         didReceive(on: cat)
         return true
     }
@@ -594,7 +602,9 @@ extension ShelfController {
             return cats.enumerated().compactMap { index, other in
                 guard other !== cat else { return nil }
                 let name = numberWorkspaces && other.isWorkspace ? "作業場\(index)「\(other.name)」" : other.name
-                return (name, { [weak self, weak other] items in if let other { self?.move(items, to: other) } })
+                return (name, { [weak self, weak cat, weak other] transfer in
+                    if let cat, let other { self?.transfer(transfer, from: cat, to: other) }
+                })
             }
         }
         content.pocket.onTargeted = { [weak self] in self?.spreadLater() }
