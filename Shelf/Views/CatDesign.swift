@@ -2,19 +2,21 @@ import AppKit
 
 /// One series supplies both the shelf faces and the menu bar icons. Each cat keeps its own coat.
 enum CatDesign: String, CaseIterable {
-    case classic, wool, crayon
+    case classic, wool, crayon, matte
 
     var title: String {
         switch self {
         case .classic: "きりりシリーズ"
         case .wool: "もこもこシリーズ"
         case .crayon: "らくがきシリーズ"
+        case .matte: "さらりシリーズ"
         }
     }
 
     /// Hit testing follows the chosen silhouette at rest, even while the cat turns.
     @MainActor private static let heads: [CatDesign: NSBezierPath] = [
         .classic: CatShape().outline,
+        .matte: MatteCat.outline(.still),
         .wool: .outline("""
             M72 23.3C64 23 54 23.2 47.5 24.4C43.5 20.5 40 15.5 36.5 12C33 8.6 26.5 8 23.5 10.5C20.8 13 20.6 19 19.6 25\
             C18.6 31 18 35 14.5 40C8.5 48.5 4.3 62 4.2 78C4.2 92 11 101.5 22 107C27 109.5 29 113 36 113.4\
@@ -32,10 +34,10 @@ enum CatDesign: String, CaseIterable {
     ]
     @MainActor var head: NSBezierPath { Self.heads[self]! }
 
-    /// Clay is drawn with Core Graphics. Nil too when there is no GPU for the others, which are clay then.
+    /// The two smooth finishes draw directly with Core Graphics.
     @MainActor var figure: (any CatFigure)? {
         switch self {
-        case .classic: nil
+        case .classic, .matte: nil
         case .wool: WoolCat.shared
         case .crayon: CrayonCat.shared
         }
@@ -43,17 +45,17 @@ enum CatDesign: String, CaseIterable {
 
     /// Makes what the first picture needs, away from the main thread.
     func prepare() {
-        guard self != .classic else { return }
+        guard self == .wool || self == .crayon else { return }
         Task.detached(priority: .userInitiated) {
             CatStudio.prepare()
             if self == .wool { _ = WoolShaders.shared } else { _ = CrayonShaders.shared }
         }
     }
 
-    /// How long the cat is busy with a paper after it has landed, in seconds. Clay only rocks (`CatLanding`).
+    /// How long the cat is busy with a paper after it has landed, in seconds. The others only rock (`CatLanding`).
     var settling: Double {
         switch self {
-        case .classic: 0
+        case .classic, .matte: 0
         case .wool: WoolCat.settling
         case .crayon: CrayonCat.settling
         }

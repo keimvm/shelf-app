@@ -86,7 +86,7 @@ final class Gallery: NSObject, NSApplicationDelegate {
             }
         }
         for isDark in [false, true] {
-            for design in [CatDesign.wool, .crayon] {
+            for design in CatDesign.allCases where design != .classic {
                 for company in [Company.spread, .asleep] {
                     try await save(Shot(state: .single, isDark: isDark, isFolded: company.isFolded, company: company, design: design))
                 }

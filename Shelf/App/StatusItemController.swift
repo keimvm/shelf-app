@@ -7,6 +7,7 @@ extension CatDesign {
         case .classic: NSImage(resource: asleep ? .statusCatSleeping : .statusCatAwake)
         case .wool: NSImage(resource: asleep ? .statusWoolCatSleeping : .statusWoolCatAwake)
         case .crayon: NSImage(resource: asleep ? .statusCrayonCatSleeping : .statusCrayonCatAwake)
+        case .matte: NSImage(resource: asleep ? .statusMatteCatSleeping : .statusMatteCatAwake)
         }
     }
 }

@@ -45,7 +45,7 @@ struct CatPoseTests {
         let times = stride(from: 0, through: CatDesign.wool.settling, by: 0.02)
         let wool = times.map(CatDesign.wool.lift)
         #expect(wool.max()! > 1 && wool.last! < 0.5)
-        for design in [CatDesign.classic, .crayon] {
+        for design in CatDesign.allCases where design != .wool {
             #expect(times.allSatisfy { design.lift(after: $0) == 0 })
         }
     }

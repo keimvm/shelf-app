@@ -57,7 +57,7 @@ final class PocketTests: ShelfControllerFixture {
         #expect(pocket.hitTest(NSPoint(x: 26, y: 46)) == nil)
     }
 
-    @Test(arguments: [CatDesign.wool, .crayon])
+    @Test(arguments: CatDesign.allCases.filter { $0 != .classic })
     func theWideCheeksAndEarsLeaveThePaperAndBackgroundClickable(design: CatDesign) throws {
         _ = try add("1.txt")
         controller.catDesign = design
@@ -68,6 +68,24 @@ final class PocketTests: ShelfControllerFixture {
         #expect(pocket.hitTest(NSPoint(x: 74, y: 122)) === pocket.papers)
         try click(pocket.face, at: NSPoint(x: 26, y: 46))
         #expect(controller.isOpen)
+    }
+
+    @Test(arguments: [false, true])
+    func theHideButtonClearsTheRoundEar(onRight: Bool) throws {
+        controller.catDesign = .matte
+        _ = try add("1.txt")
+        controller.show(near: point)
+        pocket.hidesOnRight = onRight
+        pocket.isHovered = true
+        let button = pocket.hideButton.frame
+        for step in 0..<32 {
+            let angle = CGFloat(step) * .pi / 16
+            let edge = CGPoint(x: button.midX + cos(angle) * button.width / 2,
+                               y: button.midY + sin(angle) * button.height / 2)
+            #expect(pocket.picture(at: edge) == nil)
+        }
+        #expect(pocket.hitTest(NSPoint(x: onRight ? 114 : 34, y: 122)) === pocket.face)
+        #expect(pocket.hitTest(NSPoint(x: 74, y: 142)) === pocket.papers)
     }
 
     @Test func aDragFromThePapersTakesEverythingLeftWhateverIsSelected() throws {
@@ -371,7 +389,8 @@ extension PocketTests {
         pocket.advanceMotion(by: 1)
         // The lines of a drawing keep changing while something is held over it.
         #expect(pocket.isMoving == (design.isRedrawn && !reduced) && pocket.face.isTargeted)
-        #expect(pocket.face.act.attention == (design == .classic || reduced ? 0 : 1))
+        let longerReception = !reduced && (design == .wool || design == .crayon)
+        #expect(pocket.face.act.attention == (longerReception ? 1 : 0))
         #expect((pocket.face.pose.tilt > 0) == !reduced)
         #expect(drag.pasteboardUses == 0 && pocket.frame == frame)
         try #require(pocket.performDragOperation(drag))
@@ -383,9 +402,9 @@ extension PocketTests {
         pocket.advanceMotion(by: 0.3)
         #expect(sheet.alphaValue == 1 && pocket.face.flight == nil && pocket.isMoving == !reduced)
         #expect(pocket.papers.layer?.affineTransform().isIdentity == reduced)
-        #expect((pocket.face.act.landed != nil) == (design != .classic && !reduced))
+        #expect((pocket.face.act.landed != nil) == longerReception)
         pocket.advanceMotion(by: 0.55)
-        #expect(pocket.face.pose == .still && pocket.isMoving == (design != .classic && !reduced))
+        #expect(pocket.face.pose == .still && pocket.isMoving == longerReception)
         pocket.advanceMotion(by: 0.3 + design.settling)
         #expect(!pocket.isMoving && pocket.face.pose == .still && pocket.face.act == .rest && pocket.frame == frame)
         #expect(pocket.papers.layer?.affineTransform().isIdentity == true)

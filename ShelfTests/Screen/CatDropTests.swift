@@ -111,7 +111,7 @@ final class CatDropTests: CatsFixture {
         #expect(controller.current === cats[1] && controller.isOpen)
     }
 
-    @Test(arguments: [CatDesign.wool, .crayon])
+    @Test(arguments: CatDesign.allCases.filter { $0 != .classic })
     func theOutlineAndBoxLeaveTheLastCheekClickable(design: CatDesign) throws {
         let cats = try crowdedRow()
         // The wider cheeks reach into the column beside them at the narrowest spacing.
@@ -120,7 +120,8 @@ final class CatDropTests: CatsFixture {
         let area = try #require(controller.area)
         #expect(controller.row.width <= area.width)
         let last = controller.small(of: cats[2])
-        let cheek = NSPoint(x: last.frame.minX + last.chinX + 37, y: last.frame.minY + last.floor + 14)
+        let rise: CGFloat = design == .matte ? 24 : 14
+        let cheek = NSPoint(x: last.frame.minX + last.chinX + 37, y: last.frame.minY + last.floor + rise)
         try #require(last.picture(at: last.convert(cheek, from: row)) === last.face)
         try #require(row.box.frame.contains(cheek))
         let location = row.convert(cheek, to: nil)
@@ -211,7 +212,8 @@ final class CatDropTests: CatsFixture {
 
     @Test(arguments: [(CatDesign.classic, CGPoint(x: 52, y: 70)), (.classic, CGPoint(x: 58, y: 110)),
                       (.wool, CGPoint(x: 52, y: 70)), (.wool, CGPoint(x: 40, y: 110)),
-                      (.crayon, CGPoint(x: 52, y: 70)), (.crayon, CGPoint(x: 40, y: 110))], [false, true])
+                      (.crayon, CGPoint(x: 52, y: 70)), (.crayon, CGPoint(x: 40, y: 110)),
+                      (.matte, CGPoint(x: 52, y: 70)), (.matte, CGPoint(x: 40, y: 110))], [false, true])
     func theEdgeOfTheFaceAndTheEarStayUnderThePointer(sample: (CatDesign, CGPoint), monitored: Bool) throws {
         let (design, offset) = sample
         controller.catDesign = design

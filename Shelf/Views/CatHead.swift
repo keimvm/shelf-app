@@ -37,7 +37,7 @@ struct CatShape {
     }
 }
 
-/// Glazed clay. The painting stays under the glaze while reflections slide over the facets.
+/// Draws every series at the same chin point. Glazed clay also serves as the fallback for the GPU.
 @MainActor
 struct CatHead {
     let coat: Coat
@@ -56,7 +56,7 @@ struct CatHead {
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         let g = NSGraphicsContext.current!.cgContext
-        // The same for every series. It sets pale paper, wool and clay off from a bright page.
+        // The same shadow sets every pale coat off from a bright page.
         g.setShadow(offset: CGSize(width: 0.8 * scale, height: -1.8 * scale), blur: 4 * scale,
                     color: NSColor(rgb: 0x1a122e, alpha: 0.6).cgColor)
         g.beginTransparencyLayer(auxiliaryInfo: nil)
@@ -65,10 +65,14 @@ struct CatHead {
         g.translateBy(x: chin.x, y: chin.y)
         g.scaleBy(x: scale, y: -scale)
         g.translateBy(x: -72, y: -112)
-        paint(in: g, fine: scale > 0.9, contrast: contrast)
+        if design == .matte {
+            MatteCat(cat: self, g: g).draw(scale: scale, contrast: contrast)
+        } else {
+            paint(in: g, fine: scale > 0.9, contrast: contrast)
+        }
     }
 
-    /// Also used for the app icon, in the same top-down coordinates.
+    /// Glazed clay, also used for the app icon in the same top-down coordinates.
     func paint(in g: CGContext, fine: Bool, tiny: Int? = nil, contrast: Bool = false) {
         let outline = shape.outline
         let fur = CatFur.forCoat(coat)

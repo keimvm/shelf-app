@@ -131,7 +131,7 @@ final class CatBoxView: NSView {
             shape("M-31 -41H31V-30H-31Z").shade([0xe3c59a, 0x84603a], angle: -90)
             shape("M-31 -37L-26 -41L-13 -36L-5 -39L14 -36L23 -42L31 -37V-28H-31Z").fill(0xe6e2ed)
             let shown = sleepers.suffix(2)
-            // The cheeks of wool and paper are wider and the eyes sit lower, just above the rim.
+            // Raise the round faces so the closed eyes show above the rim.
             let isWide = design != .classic
             let separation: CGFloat = isWide ? 11 : 14
             let height: CGFloat = (isOpen ? 22 : 19.5) + (isWide ? 7 : 0)
