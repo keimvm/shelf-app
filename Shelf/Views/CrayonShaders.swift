@@ -21,7 +21,7 @@ struct CrayonShaders: Sendable {
 
     struct Fur: Sendable {
         let buffers: Buffers
-        let shadows, papers, head, paws: Range<Int>
+        let papers, head, paws: Range<Int>
     }
 
     let device: any MTLDevice
@@ -50,7 +50,7 @@ struct CrayonShaders: Sendable {
         for coat in Coat.allCases {
             let drawing = CrayonDrawing(coat)
             guard let buffers = Buffers(drawing.sketch, on: device) else { return nil }
-            furs[coat] = Fur(buffers: buffers, shadows: drawing.shadows, papers: drawing.papers, head: drawing.head, paws: drawing.paws)
+            furs[coat] = Fur(buffers: buffers, papers: drawing.papers, head: drawing.head, paws: drawing.paws)
         }
         self.furs = furs
     }
@@ -135,7 +135,7 @@ struct CrayonShaders: Sendable {
 
         struct Rib { float2 at; half2 out; half end, pressure; float along; uint pen; };
         struct Pen { float3 color; float seed, shake, height; uint kind, part; };
-        enum { crayon, paint, sheet, rim, shadow };
+        enum { crayon, paint, sheet, rim };
         enum { head, leftPaw, rightPaw, desk };
         struct Frame { float4 box, paws[2], ears, form, ring; float density, turn, nod, shake, version; };
 
@@ -221,10 +221,6 @@ struct CrayonShaders: Sendable {
 
         fragment float4 crayonWax(Wax wax [[stage_in]], texture2d<float> relief [[texture(0)]], constant Frame& frame [[buffer(2)]]) {
             constexpr sampler tiles(coord::normalized, address::repeat, filter::linear, mip_filter::linear);
-            if (wax.kind == shadow) {
-                float fade = (1 - wax.stroke.x) / 2;
-                return float4(wax.color, 1) * .34 * fade * fade;
-            }
             // The paper gets coarser in small pictures, or nothing would be left of it.
             float2 paper = relief.sample(tiles, wax.paper * min(1.0 / 96, 1.6 / 512 * frame.density)).rg;
             if (wax.kind == sheet || wax.kind == rim) {

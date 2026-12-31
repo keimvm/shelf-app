@@ -61,7 +61,7 @@ extension SettingsWindow {
         let image = NSImage(size: NSSize(width: 212, height: 98), flipped: false) { bounds in
             MainActor.assumeIsolated {
                 // The cheeks of wool and paper are wider.
-                CatHead(coat: .kuro, design: design).draw(at: NSPoint(x: bounds.midX, y: 4), scale: design == .classic ? 0.82 : 0.72)
+                CatHead(coat: .kuro, design: design).draw(at: NSPoint(x: bounds.midX, y: 6.5), scale: design == .classic ? 0.82 : 0.72)
                 for (coat, x) in [(Coat.chatora, 29.0), (.mike, 183.0)] {
                     CatHead(coat: coat, design: design).draw(at: NSPoint(x: x, y: 8), scale: 0.39)
                 }

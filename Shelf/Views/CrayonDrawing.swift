@@ -4,7 +4,7 @@ import simd
 struct CrayonDrawing {
     private(set) var sketch = CrayonSketch()
     /// Ranges of the ribs, from the back to the front.
-    let shadows, papers, head, paws: Range<Int>
+    let papers, head, paws: Range<Int>
 
     /// The colors of everything but the fur. A paw without one is left white.
     struct Look {
@@ -32,12 +32,9 @@ struct CrayonDrawing {
 
     init(_ coat: Coat) {
         let look = Look.of(coat)
-        sketch.shadow(of: Self.sheet)
-        for (i, paw) in Self.pawSheets.enumerated() { sketch.shadow(of: paw, on: UInt32(i + 1), height: 4) }
-        shadows = 0..<sketch.ribs.count
         for (i, paw) in Self.pawSheets.enumerated() { sketch.paper(paw, Pen(Self.white, on: UInt32(i + 1), height: 4)) }
         sketch.paper(Self.sheet, Pen(Self.white))
-        papers = shadows.upperBound..<sketch.ribs.count
+        papers = 0..<sketch.ribs.count
         sketch.colorIn(coat)
         sketch.drawEars(look.ear)
         sketch.drawOutline(look.line)

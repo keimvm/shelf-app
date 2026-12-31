@@ -53,10 +53,15 @@ struct CatHead {
     var shape: CatShape { CatShape(pose: pose) }
 
     func draw(at chin: NSPoint, scale: CGFloat, contrast: Bool = false) {
-        if let figure = design.figure, CatStudio.draw(self, by: figure, at: chin, scale: scale, contrast: contrast) { return }
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         let g = NSGraphicsContext.current!.cgContext
+        // The same for every series. It sets pale paper, wool and clay off from a bright page.
+        g.setShadow(offset: CGSize(width: 0.8 * scale, height: -1.8 * scale), blur: 4 * scale,
+                    color: NSColor(rgb: 0x1a122e, alpha: 0.6).cgColor)
+        g.beginTransparencyLayer(auxiliaryInfo: nil)
+        defer { g.endTransparencyLayer() }
+        if let figure = design.figure, CatStudio.draw(self, by: figure, at: chin, scale: scale, contrast: contrast) { return }
         g.translateBy(x: chin.x, y: chin.y)
         g.scaleBy(x: scale, y: -scale)
         g.translateBy(x: -72, y: -112)
@@ -213,8 +218,9 @@ struct CatHead {
     }
 
     func image(scale: CGFloat) -> NSImage {
-        NSImage(size: NSSize(width: 144 * scale, height: 120 * scale), flipped: false) { bounds in
-            MainActor.assumeIsolated { draw(at: NSPoint(x: bounds.midX, y: 7 * scale), scale: scale) }
+        // With room for the shadow on every side.
+        NSImage(size: NSSize(width: 152 * scale, height: 128 * scale), flipped: false) { bounds in
+            MainActor.assumeIsolated { draw(at: NSPoint(x: bounds.midX, y: 11 * scale), scale: scale) }
             return true
         }
     }

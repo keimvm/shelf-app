@@ -144,12 +144,15 @@ final class CatBoxView: NSView {
                     .draw(at: place.transform(NSPoint(x: x, y: -height)), scale: scale)
             }
             if shown.count == 2, design == .wool {
-                // Clay has edges and a drawing has an outline. Wool needs the shadow of the next cat, and only on the wool.
+                // Clay has edges and a drawing has an outline. Wool needs more shadow of the next cat, and only on the wool.
                 g.beginTransparencyLayer(auxiliaryInfo: nil)
                 sleeper(0)
                 g.setBlendMode(.sourceAtop)
                 g.setShadow(offset: .zero, blur: 6, color: NSColor(rgb: 0x2a1c14, alpha: 0.7).cgColor)
+                // The cat sets a shadow of its own. Around the layer this one stays.
+                g.beginTransparencyLayer(auxiliaryInfo: nil)
                 sleeper(1)
+                g.endTransparencyLayer()
                 g.endTransparencyLayer()
                 sleeper(1)
             } else {
