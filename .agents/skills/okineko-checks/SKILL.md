@@ -37,6 +37,7 @@ scripts/with-xcode.sh xcrun --find xcresulttool
 |---|---|
 | Swift 全件 | `scripts/vm-check.sh test` |
 | [猫の仕分け](../../../tests/shelf-window/README.md#猫の仕分けだけを確かめる) | `scripts/vm-check.sh cats` |
+| [猫の間の移動・追加と PDF の追加](../../../tests/shelf-window/README.md#猫の間のドラッグだけを確かめる) | `scripts/vm-check.sh transfer` |
 | [通常のドラッグと開閉](../../../tests/shelf-window/README.md) | `scripts/vm-check.sh drag` |
 | [実キー入力](../../../tests/keyboard/README.md)のビルド・事前確認・実操作 | `scripts/vm-check.sh keyboard` |
 

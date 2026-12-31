@@ -28,6 +28,43 @@ final class DocumentSaveTests: ShelfFixture {
         #expect(try String(contentsOf: saved.url, encoding: .utf8) == "after")
     }
 
+    @Test(arguments: [false, true])
+    func copyingAnOpenedOriginalFollowsSavesOnBothCards(alreadyPresent: Bool) async throws {
+        let store = WorkspaceStore(folder: files.storage.root.appendingPathComponent("workspaces"))
+        let manager = WorkspaceController(storage: files.storage, store: store)
+        let source = try #require(manager.register())
+        let hand = manager.hand.shelf
+        let url = try files.makeFile("report.txt", contents: "before")
+        let opened = FileReference(url: url)
+        let existing = FileReference(url: url)
+        source.shelf.append([.file(opened)])
+        source.shelf.observeSaves(of: opened)
+        if alreadyPresent { hand.append([.file(existing)]) }
+        try #require(manager.transfer(.copy(source.shelf.items), from: source, to: manager.hand))
+        let id = try #require(hand.items.first?.id)
+        #expect(id != opened.id && hand.items.count == 1)
+        if alreadyPresent { #expect(id == existing.id) }
+        try #require(presenterCount(at: url) == 2)
+
+        for contents in ["first", "second"] {
+            let draft = try files.makeFile("draft.txt", contents: contents)
+            try await coordinatedWrite(to: url) { _ = try FileManager.default.replaceItemAt($0, withItemAt: draft) }
+            try await waitUntil { hand.items.first?.identity == FileIdentity(url) }
+            let saved = try #require(hand.refreshedItem(id: id))
+            #expect(saved.isAvailable && saved.identity != opened.identity)
+            #expect(try String(contentsOf: saved.url, encoding: .utf8) == contents)
+            if contents == "first" {
+                try await waitUntil { source.shelf.items.first?.identity == saved.identity }
+                #expect(source.shelf.refreshedItem(id: opened.id)?.isAvailable == true)
+                try #require(manager.rest(source))
+                #expect(presenterCount(at: url) == 1)
+            }
+        }
+        let other = try files.makeFile("other.txt")
+        _ = try FileManager.default.replaceItemAt(url, withItemAt: other)
+        #expect(hand.refreshedItem(id: id)?.isAvailable == false)
+    }
+
     @Test func consecutiveSavesKeepTheOpenedCardAndRefreshItsContents() async throws {
         let original = FileReference(url: try files.makeFile("report.html"))
         shelf.append([.file(original)])

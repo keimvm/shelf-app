@@ -13,6 +13,7 @@ final class ToolPane: BackedStack {
 
     var onAction: ((Action) -> Void)?
     var onDragResult: ((FileResult, ShelfDragPreview, NSEvent) -> Void)?
+    var pdfMenu: ((FileResult) -> NSMenu?)?
     private(set) weak var resultOrigin: ShelfDragOriginView?
     private(set) weak var pageStrip: PageStrip?
     private weak var selectionList: SelectionList?
@@ -313,6 +314,9 @@ final class ToolPane: BackedStack {
         origin.setAccessibilityRole(.group)
         origin.setAccessibilityLabel("\(result.name) をドラッグしてコピー")
         origin.setAccessibilityValue("\(format) 1件\(entries)")
+        if result.type == .pdf {
+            origin.onMenu = { [weak self] in self?.pdfMenu?(result) }
+        }
         origin.onDragOut = { [weak self, weak origin] event in
             guard let self, let origin, origin.isDescendant(of: self) else { return }
             onDragResult?(result, ShelfDragPreview(title: "\(format) 1件をコピー", detail: result.name + entries, papers: [CardPaper(icon: image)]), event)

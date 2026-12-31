@@ -5,12 +5,12 @@ set -eu
 cd "$(dirname "$0")/../.."
 
 usage() {
-    echo "usage: $0 build | check | run [--real-shake | --cats | --box]" >&2
+    echo "usage: $0 build | check | run [--real-shake | --cats | --box | --transfer]" >&2
     exit 2
 }
 case "$#:${1-}" in
     1:build | 1:check | 1:run) ;;
-    2:run) [ "$2" = --real-shake ] || [ "$2" = --cats ] || [ "$2" = --box ] || usage ;;
+    2:run) [ "$2" = --real-shake ] || [ "$2" = --cats ] || [ "$2" = --box ] || [ "$2" = --transfer ] || usage ;;
     *) usage ;;
 esac
 if [ "${2-}" = --real-shake ]; then

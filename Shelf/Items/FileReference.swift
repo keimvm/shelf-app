@@ -4,7 +4,7 @@ import Foundation
 ///
 /// The file reference follows the original. A security-scoped bookmark can grant access after a move (F10).
 struct FileReference: Equatable, Sendable {
-    let id: UUID
+    private(set) var id: UUID
     private(set) var identity: FileIdentity?
     private(set) var url: URL
     private(set) var bookmark: Data?
@@ -99,6 +99,14 @@ struct FileReference: Equatable, Sendable {
     var version: FileIdentity.Version? { volume?.isAPFS == true ? identity?.version : nil }
 
     var isAtKnownLocation: Bool { atKnownLocation != nil }
+
+    /// A separate card for the same live file. It must acquire access from the bookmark even while the
+    /// other card still makes the file readable. Keep the file reference, not just the path at the drop.
+    func forAnotherCat() -> FileReference {
+        var copy = with(.unanswered)
+        copy.id = UUID()
+        return copy
+    }
 
     /// The same file with the version that it has now. Nil if it has to be looked for.
     var atKnownLocation: FileReference? {

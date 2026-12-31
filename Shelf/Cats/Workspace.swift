@@ -67,21 +67,26 @@ extension GeneratedFile {
         let identity: FileIdentity.Record?
         private let savedKind: ShelfItem.Kind
         private let isImage: Bool?
+        private let isPDF: Bool?
         let cardPreview: String?
 
         private enum CodingKeys: String, CodingKey {
-            case id, path, identity, savedKind = "kind", isImage, cardPreview
+            case id, path, identity, savedKind = "kind", isImage, isPDF, cardPreview
         }
 
-        var kind: ShelfItem.Kind { isImage == true ? .image : savedKind }
+        var kind: ShelfItem.Kind {
+            if isPDF == true { return .pdf }
+            return isImage == true ? .image : savedKind
+        }
 
-        /// v0.4.0 would put the whole list aside for a kind that it does not know. To it an image is a received file.
+        /// Older versions put the whole list aside for a kind they do not know. They can use these as received files.
         init(id: UUID, path: String, identity: FileIdentity.Record?, kind: ShelfItem.Kind, cardPreview: String?) {
             self.id = id
             self.path = path
             self.identity = identity
-            savedKind = kind == .image ? .promise : kind
+            savedKind = kind == .image || kind == .pdf ? .promise : kind
             isImage = kind == .image ? true : nil
+            isPDF = kind == .pdf ? true : nil
             self.cardPreview = cardPreview
         }
     }

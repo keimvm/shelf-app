@@ -30,7 +30,7 @@ struct GeneratedFile: Equatable, Sendable {
 enum ShelfItem: Identifiable, Equatable, Sendable {
     /// What a generated file was made from.
     enum Kind: String, Codable, Sendable {
-        case promise, text, webURL, image
+        case promise, text, webURL, image, pdf
     }
 
     /// A file dropped by reference.
@@ -126,6 +126,7 @@ enum ShelfItem: Identifiable, Equatable, Sendable {
         case .generated(_, .text): "text"
         case .generated(_, .webURL): "webURL"
         case .generated(_, .image): "image"
+        case .generated(_, .pdf): "pdf"
         }
     }
 }

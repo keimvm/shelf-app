@@ -5,7 +5,7 @@ import AppKit
 final class ShelfDragSession {
     private let log = DiagnosticLog("shelf")
     private var dragSource: ShelfDragSource?
-    /// Called when a drag of items has begun. The result of a tool is of no use to the other cats.
+    /// Spread the other cats only for a drag they can take.
     var onTakeOut: (() -> Void)?
     var onDragLocation: ((CGPoint?) -> Void)?
     var startDragging: (NSView, [NSDraggingItem], NSEvent, ShelfDragSource) -> Void = { view, items, event, source in
@@ -22,14 +22,13 @@ final class ShelfDragSession {
         let papers = available.prefix(3).map { paper($0) ?? CardPaper(icon: $0.icon) }
         let preview = ShelfDragPreview(title: scope.title(count: available.count), detail: available[0].name.singleLineFilename, papers: papers)
         let items = available.map { NSDraggingItem(pasteboardWriter: $0.draggingURL) }
-        begin(items, carrying: available, preview: preview, from: source, event: event) { operation in
+        begin(items, carrying: (cat, .move(available)), preview: preview, from: source, event: event) { operation in
             handover.finish(accepted: !operation.isEmpty)
         }
         log.info("Drag out began", available.map(\.logName))
-        onTakeOut?()
     }
 
-    func begin(_ items: [NSDraggingItem], carrying: [ShelfItem] = [], preview: ShelfDragPreview,
+    func begin(_ items: [NSDraggingItem], carrying: ShelfDragSource.LocalDrop? = nil, preview: ShelfDragPreview,
                from sourceView: NSView, event: NSEvent, onEnd: @escaping (NSDragOperation) -> Void) {
         let image = preview.image()
         let point = sourceView.convert(event.locationInWindow, from: nil)
@@ -38,17 +37,18 @@ final class ShelfDragSession {
         for (index, item) in items.enumerated() {
             item.setDraggingFrame(frame, contents: index == 0 ? image : nil)
         }
-        let source = ShelfDragSource(announcement: preview.announcement, items: carrying) { [weak self] source, operation in
+        let source = ShelfDragSource(announcement: preview.announcement, local: carrying) { [weak self] source, operation in
             if self?.dragSource === source {
                 self?.dragSource = nil
-                if !source.items.isEmpty { self?.onDragLocation?(nil) }
+                if source.local != nil { self?.onDragLocation?(nil) }
             }
             self?.log.info("Drag out ended with operation", operation.rawValue)
             onEnd(operation)
         }
-        if !carrying.isEmpty { source.onMove = onDragLocation }
+        if carrying != nil { source.onMove = onDragLocation }
         dragSource = source
         startDragging(sourceView, items, event, source)
+        if carrying != nil { onTakeOut?() }
     }
 }
 
@@ -56,19 +56,18 @@ final class ShelfDragSession {
 /// original (N1, verification.md U3). Inside this app only another cat can take the items (F37).
 final class ShelfDragSource: NSObject, NSDraggingSource {
     let announcement: String
-    /// The items of the shelf that the drag carries. The result of a tool has none.
-    let items: [ShelfItem]
-    let ids: [ShelfItem.ID]
+    /// Local destinations use the snapshot directly. No pasteboard or File Promise is read.
+    typealias LocalDrop = (source: Cat, transfer: CatTransfer)
+    let local: LocalDrop?
     /// Another cat has taken the items, so nothing has left the app.
     var wentToCat = false
     var onMove: ((CGPoint) -> Void)?
     /// Called when the session ends with the operation the destination performed (empty if none).
     private let onEnd: (ShelfDragSource, NSDragOperation) -> Void
 
-    init(announcement: String, items: [ShelfItem] = [], onEnd: @escaping (ShelfDragSource, NSDragOperation) -> Void) {
+    init(announcement: String, local: LocalDrop? = nil, onEnd: @escaping (ShelfDragSource, NSDragOperation) -> Void) {
         self.announcement = announcement
-        self.items = items
-        ids = items.map(\.id)
+        self.local = local
         self.onEnd = onEnd
     }
 
@@ -81,11 +80,12 @@ final class ShelfDragSource: NSObject, NSDraggingSource {
 
     func operationMask(for context: NSDraggingContext) -> NSDragOperation {
         // Text fields of this app take files, but not with an operation that they do not know.
-        context == .outsideApplication ? .copy : items.isEmpty ? [] : .private
+        context == .outsideApplication ? .copy : local == nil ? [] : .private
     }
 
     func end(_ operation: NSDragOperation) {
-        onEnd(self, wentToCat ? [] : operation)
+        // A local operation is never a delivery to another app, even if the receiving cat declined the drop.
+        onEnd(self, wentToCat || operation == .private ? [] : operation)
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {

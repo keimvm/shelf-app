@@ -43,6 +43,12 @@ enum Report {
                              "hz": NSScreen.main?.maximumFramesPerSecond ?? 0])
     }
 
+    private static func shows(_ text: String, in view: NSView) -> Bool {
+        guard !view.isHidden else { return false }
+        if let label = view as? NSTextField { return label.stringValue == text && !label.visibleRect.isEmpty }
+        return view.subviews.contains { shows(text, in: $0) }
+    }
+
     private static func look() {
         guard let view = controller.viewController?.pocket, let panel = view.window as? PocketPanel, let layer = view.layer else { return }
         let transform = layer.affineTransform()
@@ -59,6 +65,10 @@ enum Report {
             for (index, cat) in controller.cats.enumerated() {
                 let picture = cat === controller.current ? view : controller.views[cat.id]?.small
                 state["target\(index)"] = picture?.face.isTargeted == true ? 1 : 0
+                if let picture, let drop = picture.catDrop ?? picture.shelfDrop, shows(drop.rawValue, in: picture) {
+                    state["\(drop)\(index)"] = 1
+                }
+                if picture?.shelfDrop != nil { state["shelf\(index)"] = 1 }
             }
         }
         if !panel.isVisible { state = ["visible": 0, "ignoresMouse": state["ignoresMouse"]!, "children": state["children"]!] }
@@ -97,6 +107,12 @@ enum Report {
             "front": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil",
             "resting": controller.workspaces.resting.map(\.workspace.name),
         ]
+        if let origin = controller.viewController?.tools.resultOrigin, let window = origin.window,
+           let result = controller.current.workbench.selection?.body.result {
+            let frame = window.convertToScreen(origin.convert(origin.bounds, to: nil))
+            state["result"] = [frame.midX, NSScreen.screens[0].frame.maxY - frame.midY]
+            state["data"] = result.data.base64EncodedString()
+        }
         if controller.cats.count > 1, controller.isVisible, let panel = controller.pocketPanel {
             let cats = controller.cats
             let views = cats.compactMap { $0 === controller.current ? panel.pocket : controller.views[$0.id]?.small }
@@ -108,6 +124,9 @@ enum Report {
             state["names"] = cats.map(\.name)
             state["contents"] = cats.map { cat in
                 cat.shelf.items.map { (try? Data(contentsOf: $0.url))?.base64EncodedString() ?? "" }
+            }
+            if let left = cats[0].shelf.items.first?.original, let right = cats[1].shelf.items.first?.original {
+                state["sameOriginal"] = left.id != right.id && left.url == right.url && left.identity == right.identity
             }
             let tag = controller.tag(of: cats[1])
             if let window = tag.window {
@@ -169,6 +188,16 @@ enum Report {
         case "add":
             let file = try! controller.current.storage.write(Data("Kept".utf8), named: "Kept.txt")
             controller.current.shelf.append([.generated(file, .text)])
+        case "pdf":
+            let work = controller.current.workbench
+            work.select(work.availableIDs)
+            work.make(.pdf)
+            Task {
+                await work.task?.value
+                controller.viewController?.view.layoutSubtreeIfNeeded()
+                state()
+            }
+            return
         case "reset":
             controller.hidesWhenEmpty = true
             controller.current.keepsItems = false

@@ -896,7 +896,7 @@ final class CatDropTests: CatsFixture {
         #expect(small.texts.isEmpty)
         drag.end(.copy)
         hand.shelf.append([try original("later.txt")])
-        #expect(controller.move(hand.shelf.items, to: other))
+        #expect(controller.transfer(.move(hand.shelf.items), from: hand, to: other))
         #expect(hand.shelf.items.isEmpty && other.shelf.items.count == 3)
         #expect(controller.views[other.id]?.content == nil)
         #expect(controller.current === hand && !controller.isOpen)

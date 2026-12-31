@@ -49,7 +49,12 @@ extension ShelfViewController {
             copy.isEnabled = item.isAvailable
             menu.addItem(copy)
         }
-        if !cats.isEmpty { menu.addItem(makeMoveItem(for: items.filter(\.isAvailable), to: cats)) }
+        if !cats.isEmpty {
+            let offered = items.filter(\.isAvailable)
+            let prefix = offered.count > 1 ? "選択分\(offered.count)件を" : ""
+            menu.addItem(destinations(prefix + "別の作業場に移す", for: .move(offered), cats: cats, enabled: !offered.isEmpty))
+            menu.addItem(destinations(prefix + "別の作業場にも置く", for: .copy(offered), cats: cats, enabled: !offered.isEmpty))
+        }
         menu.addItem(ActionMenuItem(title: "シェルフから外す") { [weak cat] in cat?.remove([id]) })
         menu.addItem(.separator())
         if !cat.isWorkspace { menu.addItem(makeKeepItem()) }
@@ -57,20 +62,26 @@ extension ShelfViewController {
         return menu
     }
 
-    /// Moves what a drag from the card would take (F37). It is also the way without a pointer.
-    private func makeMoveItem(for items: [ShelfItem], to cats: [(name: String, take: ([ShelfItem]) -> Void)]) -> NSMenuItem {
-        let title = items.count > 1 ? "選択分\(items.count)件を別の作業場に移す" : "別の作業場に移す"
-        let move = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+    func pdfMenu(for file: FileResult) -> NSMenu? {
+        let cats = otherCats()
+        guard !cats.isEmpty else { return nil }
+        let menu = NSMenu()
+        menu.addItem(destinations("別の作業場に置く", for: .pdf(file), cats: cats))
+        return menu
+    }
+
+    private func destinations(_ title: String, for transfer: CatTransfer, cats: [OtherCat], enabled: Bool = true) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         let menu = NSMenu()
         for cat in cats {
             menu.addItem(ActionMenuItem(title: cat.name) { [weak self] in
                 self?.dismissNotices()
-                cat.take(items)
+                cat.take(transfer)
             })
         }
-        move.submenu = menu
-        move.isEnabled = !items.isEmpty
-        return move
+        item.submenu = menu
+        item.isEnabled = enabled
+        return item
     }
 
     private func makeKeepItem() -> NSMenuItem {

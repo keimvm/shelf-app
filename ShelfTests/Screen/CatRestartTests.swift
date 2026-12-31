@@ -88,7 +88,7 @@ final class CatRestartTests: CatsFixture {
         let manager = FileManager.default
         try manager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
         defer { try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
-        try #require(controller.move([item], to: target))
+        try #require(controller.transfer(.move([item]), from: source, to: target))
         try #require(controller.workspaces.saveProblem != nil && controller.workspaces.store?.needsRecovery == true)
         let copy = try #require(target.shelf.items.last?.generatedFile)
         #expect(copy.url != item.url && source.shelf.items.isEmpty)
@@ -113,7 +113,7 @@ final class CatRestartTests: CatsFixture {
         let manager = FileManager.default
         try manager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
         defer { try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
-        try #require(controller.move(hand.shelf.items, to: target))
+        try #require(controller.transfer(.move(hand.shelf.items), from: hand, to: target))
         let failure = try #require(controller.workspaces.saveProblem)
         #expect(content.cover == nil && !row.box.isOpen)
         #expect(target.failure == failure && content.view.texts.contains(failure.message))

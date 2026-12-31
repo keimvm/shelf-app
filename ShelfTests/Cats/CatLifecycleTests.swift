@@ -77,7 +77,7 @@ struct CatLifecycleTests {
         let text = try add("移す", to: hand)
         try FileManager.default.removeItem(at: original)
 
-        try #require(manager.move([card, text], to: other) != nil)
+        try #require(manager.transfer(.move([card, text]), from: hand, to: other))
         #expect(manager.current === hand && hand.undoCount == 1)
         #expect(other.shelf.items.map(\.id) == [text.id])
         #expect(hand.shelf.items.map(\.id) == [card.id])
@@ -88,6 +88,126 @@ struct CatLifecycleTests {
         #expect(hand.shelf.items.isEmpty && workspace.shelf.items.map(\.id) == [card.id])
         #expect(!workspace.shelf.items[0].isAvailable)
         #expect(!FileManager.default.fileExists(atPath: removed.url.path))
+    }
+
+    @Test func twoCatsKeepSeparateCardsForOneOriginalAndIndependentTemporaryFiles() throws {
+        let manager = workspaces()
+        let source = try #require(manager.register())
+        let target = try #require(manager.register())
+        let original = ShelfItem.file(FileReference(url: try files.makeFile("案内.txt", contents: "案内")))
+        source.shelf.append([original])
+        let note = try add("メモ", to: source)
+        let ids = [note.id, original.id]
+        source.workbench.select(ids)
+        try #require(manager.transfer(.copy([note, original]), from: source, to: target))
+        #expect(source.shelf.items == [original, note] && source.workbench.selectedIDs == ids)
+        let copies = target.shelf.items
+        try #require(copies.count == 2)
+        #expect(Set(copies.map(\.id)).isDisjoint(with: ids))
+        #expect(copies[0].url != note.url && copies[1].url == original.url && copies[1].identity == original.identity)
+        #expect(try copies[0].generatedFile?.readText() == "メモ")
+        #expect(target.status.result?.text == "2件追加しました")
+        #expect(manager.transfer(.copy([original]), from: source, to: target))
+        #expect(target.shelf.items == copies && target.status.result?.isDuplicate == true)
+        #expect(presenterCount(at: original.url) == 0)
+        #expect(!manager.transfer(.copy([original]), from: source, to: source))
+
+        // The copy has its own ID even when it is moved again, and the first cat can go away.
+        try #require(manager.transfer(.move([copies[1]]), from: target, to: manager.hand))
+        #expect(manager.hand.shelf.items.map(\.id) == [copies[1].id])
+        #expect(source.shelf.items == [original, note])
+        source.clear()
+        source.finishRemoval()
+        #expect(!FileManager.default.fileExists(atPath: note.url.path))
+        #expect(try copies[0].generatedFile?.readText() == "メモ")
+        #expect(try String(contentsOf: original.url, encoding: .utf8) == "案内")
+    }
+
+    @Test func removingACopyWhileTheOriginalCatIsReceivingDoesNotInterruptTheNextFile() async throws {
+        let manager = workspaces()
+        let target = try #require(manager.register())
+        let source = manager.hand
+        let receiver = try source.reader.receive(["first.txt", "second.txt"], into: source.shelf)
+        let folder = try #require(receiver.folder)
+        let first = folder.appendingPathComponent("first.txt")
+        try Data("first".utf8).write(to: first)
+        await receiver.deliver(to: source.reader)
+        try #require(manager.transfer(.copy(source.shelf.items), from: source, to: target))
+        let copy = try #require(target.shelf.items.first)
+        #expect(copy.url.deletingLastPathComponent() != folder)
+        #expect(try Data(contentsOf: copy.url) == Data("first".utf8))
+        target.clear()
+        target.finishRemoval()
+        #expect(!FileManager.default.fileExists(atPath: copy.url.path))
+        #expect(try Data(contentsOf: first) == Data("first".utf8))
+        let second = folder.appendingPathComponent("second.txt")
+        try Data("second".utf8).write(to: second)
+        await receiver.deliver(to: source.reader)
+        #expect(source.reader.pendingFileCount == 0 && source.shelf.items.map(\.url) == [first, second])
+        #expect(try Data(contentsOf: second) == Data("second".utf8))
+    }
+
+    @Test func aFailedCopyLeavesEverythingIncludingTheFinishedPDF() async throws {
+        let manager = workspaces()
+        let target = try #require(manager.register())
+        let source = manager.hand
+        let note = try add("報告", to: source)
+        let original = ShelfItem.file(FileReference(url: try files.makeFile("ロゴ.png")))
+        source.shelf.append([original])
+        source.workbench.select([note.id])
+        source.workbench.make(.pdf)
+        await source.workbench.task?.value
+        let pdf = try #require(source.workbench.selection?.body.result)
+        // A file where a directory would have to be made.
+        let blocked = URL(fileURLWithPath: target.storage.root.path, isDirectory: false)
+        try FileManager.default.createDirectory(at: blocked.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("other".utf8).write(to: blocked, options: .withoutOverwriting)
+        for transfer in [CatTransfer.copy([original, note]), .pdf(pdf)] {
+            #expect(!manager.transfer(transfer, from: source, to: target))
+            #expect(source.failure != nil && source.shelf.items == [note, original] && target.shelf.items.isEmpty)
+            #expect(source.workbench.selection?.body.result?.id == pdf.id)
+            #expect(try Data(contentsOf: blocked) == Data("other".utf8))
+            source.failure = nil
+        }
+    }
+
+    @Test func aFinishedPDFCanBeUsedInAZIPAndRestoredAfterRestart() async throws {
+        let manager = workspaces()
+        let target = try #require(manager.register())
+        let report = try add("精算書", to: target)
+        let source = manager.hand
+        let receipt = try add("領収書", to: source)
+        source.workbench.select([receipt.id])
+        source.workbench.make(.pdf)
+        await source.workbench.task?.value
+        let pdf = try #require(source.workbench.selection?.body.result)
+        #expect(!manager.transfer(.pdf(pdf), from: source, to: source))
+        #expect(!manager.transfer(.pdf(.html("page")), from: source, to: target))
+        try #require(manager.transfer(.pdf(pdf), from: source, to: target))
+        #expect(source.workbench.selection?.body.result?.id == pdf.id && source.shelf.items == [receipt])
+        let item = try #require(target.shelf.items.last)
+        #expect(item.name == pdf.name && item.material == .pdf && item.canQuickLook && item.original == nil)
+        #expect(try Data(contentsOf: item.url) == pdf.data)
+        #expect(manager.rest(target))
+        #expect(!manager.transfer(.pdf(pdf), from: source, to: target))
+        try #require(manager.wake(target.id) === target)
+        source.clear()
+        source.finishRemoval()
+        manager.finish()
+
+        let next = workspaces()
+        let restored = try #require(next.cats.last)
+        try #require(restored.shelf.items == [report, item])
+        let archive = try ZIPArchive.make(restored.shelf.items)
+        let saved = try files.makeFile("経費.zip")
+        try archive.data.write(to: saved)
+        try files.storage.checkZIP(at: saved, contents: [report.name: Data("精算書".utf8), pdf.name: pdf.data])
+        restored.remove([item.id])
+        restored.undoRemoval()
+        #expect(try Data(contentsOf: item.url) == pdf.data)
+        restored.remove([item.id])
+        restored.finishRemoval()
+        #expect(!FileManager.default.fileExists(atPath: item.url.path))
     }
 
     @Test func switchingLetsAZIPFinishButRestingCancelsItEvenIfTheSameSelectionReturns() async throws {

@@ -11,7 +11,7 @@ import tempfile
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from probe import paused_probe
+from probe import paused_probe, read_report
 
 os.chdir(Path(__file__).resolve().parents[2])
 root = Path.cwd()
@@ -91,6 +91,18 @@ with running(app, "show") as shown:
     check("開き直しても作業場だけが同じ中身で並ぶ", contents(shown), before | {"手元": []})
     check("最後に使った猫", shown["current"], second)
 
+document = originals / "保存.txt"
+with paused_probe(app, "copy-opened", document.name) as (child, ready):
+    if ready != "ready\n":
+        raise SystemExit("編集中の原本を手元に置けませんでした")
+    old = document.stat().st_ino
+    subprocess.run([binary, "save", document, "編集中"], check=True, timeout=30)
+    edited = contents(json.loads(read_report(child.stdout)))
+    saved = [(document.name, None, "編集中")]
+    check("別プロセスの置き換え保存後に作業場と手元の両方から読める",
+          (document.stat().st_ino != old, [item for item in edited[first] if item[0] == document.name], edited["手元"]),
+          (True, saved, saved))
+
 (originals / "改名.txt").rename(originals / "改名後.txt")
 (originals / "別の場所").mkdir()
 (originals / "移動.txt").rename(originals / "別の場所/移動.txt")
@@ -119,6 +131,13 @@ with running(update, "wake") as shown:
 with running(update, "undo", originals / "そのまま.txt") as shown:
     check("取り消し待ちの原本も箱に入れると読めない", shown["couldReadWhileResting"], False)
     check("起こして元に戻すと原本を再び読める", contents(shown)[first], after)
+with running(update, "copy", "別の猫", crash=True) as shown:
+    check("同じ原本をもう一度置いても1枚のまま、元の猫を休ませても追加先だけで読める",
+          (shown["resting"], contents(shown)["別の猫"]), ([first], available + note))
+with running(update, "show") as shown:
+    check("強制終了後も追加した猫で読める", contents(shown)["別の猫"], available + note)
+with running(update, "finish-copy") as shown:
+    check("元の猫を起こして追加先をなくしても原本とメモが残る", contents(shown), {"手元": [], second: before[second], first: after})
 moved = [("見積.txt", None, "見積")] + note + available + [("メモ 2.txt", None, "メモ")]
 with running(update, "move", crash=True) as shown:
     check("使えない原本を残して手元を経て別の作業場に移す", contents(shown), {"手元": [], second: moved, first: left})
