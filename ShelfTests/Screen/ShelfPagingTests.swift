@@ -15,13 +15,15 @@ final class ShelfPagingTests: ShelfControllerFixture {
         let cell = try view.cell(0)
         let grid = try #require(cell.view.enclosingScrollView)
         let original = grid.frame.size
+        let unselectedSize = panel.frame.size
+        #expect(unselectedSize.height > ShelfLayout.defaultSize.height)
         #expect(panel.becomesKeyOnlyIfNeeded && panel.allowsToolTipsWhenApplicationIsInactive)
         cell.onSelect?(item.id, true)
         view.view.layoutSubtreeIfNeeded()
         #expect(grid.frame.size == original)
         #expect(screen.contains(panel.frame))
         let selectedSize = panel.frame.size
-        #expect(selectedSize.height > ShelfLayout.defaultSize.height)
+        #expect(selectedSize.height > unselectedSize.height)
 
         try await view.showText()
         let previewSize = panel.frame.size
@@ -40,7 +42,7 @@ final class ShelfPagingTests: ShelfControllerFixture {
         try view.press("キャンセル")
         #expect(panel.frame.size == selectedSize)
         try view.press("選択解除")
-        #expect(panel.frame.size == selectedSize)
+        #expect(panel.frame.size == unselectedSize)
         #expect(grid.frame.size == original)
     }
 

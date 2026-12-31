@@ -3,6 +3,7 @@ import AppKit
 /// Where a cat is on the screen, and how large.
 struct CatSpot {
     var x: CGFloat
+    var elevation: CGFloat = 0
     var scale: CGFloat
 }
 
@@ -48,9 +49,15 @@ extension ShelfController {
     /// after that the cats move.
     func openRow(around cat: inout CGRect, in area: CGRect) -> CatRow {
         var row = openRow(onLeft: false, width: area.width)
-        if cat.midX + row.right > area.maxX {
+        if row.width > area.width || cat.midX + row.right > area.maxX {
             let other = openRow(onLeft: true, width: area.width)
-            if cat.midX + other.left >= area.minX { row = other }
+            // At minimum spacing the last cheek can extend past its place. Keep the column
+            // on the side where the whole row fits, even if the cat in use has to move.
+            if row.width > area.width, other.width < row.width {
+                row = other
+            } else if other.width <= area.width, cat.midX + other.left >= area.minX {
+                row = other
+            }
         }
         guard !row.places.isEmpty else { return row }
         let x = max(min(cat.midX, area.maxX - row.right), area.minX - row.left)
@@ -61,9 +68,13 @@ extension ShelfController {
     var spots: [CatRow.Member: CatSpot] {
         guard isVisible, let pocketPanel else { return [:] }
         let x = pocketPanel.frame.midX
-        var spots = company == .none ? [:] : row.places.mapValues { CatSpot(x: x + $0, scale: PocketView.smallScale) }
-        spots[.newcomer]?.scale = NewcomerView.scale
-        spots[.cat(current.id)] = CatSpot(x: x, scale: 1)
+        var spots = [CatRow.Member.cat(current.id): CatSpot(x: x, scale: 1)]
+        if company != .none {
+            for (member, offset) in row.places {
+                let scale = member == .newcomer ? NewcomerView.scale : PocketView.smallScale
+                spots[member] = CatSpot(x: x + offset, elevation: member.elevation, scale: scale)
+            }
+        }
         return spots
     }
 
@@ -110,8 +121,8 @@ extension ShelfController {
         let after = spots
         func glide(_ view: NSView, _ member: CatRow.Member, around anchor: NSPoint) {
             guard let now = after[member] else { return }
-            let old = before[member] ?? CatSpot(x: now.x, scale: now.scale * 0.3)
-            view.glide(from: old.x - now.x, size: view is NameTag ? 1 : old.scale / now.scale, around: anchor)
+            let old = before[member] ?? CatSpot(x: now.x, elevation: now.elevation, scale: now.scale * 0.3)
+            view.glide(from: old.x - now.x, dy: old.elevation - now.elevation, size: view is NameTag ? 1 : old.scale / now.scale, around: anchor)
         }
         if !before.isEmpty, let pocket = viewController?.pocket {
             pocketPanel.displayIfNeeded()
@@ -157,7 +168,7 @@ extension ShelfController {
         guard let view = rowPanel?.row else { return }
         let takesOver = workspaces.takesOver
         let canRegister = workspaces.canRegister
-        view.newcomer.title = takesOver ? "作業場にする" : "新しい作業場"
+        view.newcomer.setAccessibilityLabel(takesOver ? "作業場にする" : "新しい作業場")
         view.newcomer.isEnabled = canRegister
         view.newcomer.toolTip = canRegister
             ? takesOver ? "いま広げている項目を作業場に移す" : "空の作業場を作る" : "受信が終わると、作業場にできます"
@@ -254,7 +265,7 @@ extension ShelfController {
         watch = nil
         guard case .spread = company, let pocketPanel else { return }
         let cat = pocketPanel.frame
-        let zone = CGRect(x: cat.midX + row.left, y: cat.minY, width: row.right - row.left, height: cat.height)
+        let zone = CGRect(x: cat.midX + row.left, y: cat.minY, width: row.width, height: cat.height)
             .insetBy(dx: -Self.nearness, dy: -Self.nearness)
         let isBusy = isForDrag || delivery != nil || carrying != nil || naming != nil || pressedMouseButtons() != 0
             // The menu of a cat is open.

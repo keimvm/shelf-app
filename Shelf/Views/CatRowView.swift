@@ -55,18 +55,18 @@ final class CatRowView: NSView {
     @objc private func redraw() { redrawAll() }
 
     static func size(for row: CatRow) -> CGSize {
-        CGSize(width: (row.right - row.left + margin * 2).rounded(.up), height: height)
+        CGSize(width: (row.width + margin * 2).rounded(.up), height: height)
     }
 
     /// Every picture that can come from another place, with the middle of the floor under it.
     func pictures(of member: CatRow.Member) -> [(view: NSView, anchor: NSPoint)] {
         let views: [NSView?] = switch member {
         case .cat(let id): residents.first { $0.id == id }.map { [$0.small, $0.tag] } ?? []
-        case .newcomer: [newcomer, newcomer.label]
-        case .box: [box, box.label]
+        case .newcomer: [newcomer]
+        case .box: [box]
         }
         return views.compactMap(\.self).filter { $0.superview === self }
-            .map { ($0, NSPoint(x: ($0 as? PocketView)?.chinX ?? $0.frame.width / 2, y: Self.floor - $0.frame.minY)) }
+            .map { ($0, NSPoint(x: ($0 as? PocketView)?.chinX ?? $0.frame.width / 2, y: Self.floor + member.elevation - $0.frame.minY)) }
     }
 
     /// Puts everything where `row` says. Whatever is not in it goes.
@@ -89,11 +89,10 @@ final class CatRowView: NSView {
                 shown.append(tag)
             }
         }
-        for (member, view, tag) in [(CatRow.Member.newcomer, newcomer as NSView, newcomer.label), (.box, box, box.label)] {
+        for (member, view, floor) in [(CatRow.Member.newcomer, newcomer as NSView, NewcomerView.floor), (.box, box, CatBoxView.floor)] {
             guard let place = row.places[member] else { continue }
-            view.setFrameOrigin(NSPoint(x: origin + place - view.frame.width / 2, y: Self.floor - NewcomerView.floor))
-            tag.spot = (NSPoint(x: origin + place, y: Self.nameLine), CatRow.smallWidth - 4)
-            shown += [view, tag]
+            view.setFrameOrigin(NSPoint(x: origin + place - view.frame.width / 2, y: Self.floor + member.elevation - floor))
+            shown.append(view)
         }
         for view in subviews where !shown.contains(view) {
             view.layer?.removeAllAnimations()
@@ -199,12 +198,12 @@ final class CatRowView: NSView {
 }
 
 extension NSView {
-    /// Lets the picture of the view come from `dx` beside its place, `size` times as large around `anchor`.
-    func glide(from dx: CGFloat, size: CGFloat = 1, around anchor: NSPoint = .zero) {
-        guard dx != 0 || size != 1, window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+    /// Lets the picture come from its previous position, `size` times as large around `anchor`.
+    func glide(from dx: CGFloat, dy: CGFloat = 0, size: CGFloat = 1, around anchor: NSPoint = .zero) {
+        guard dx != 0 || dy != 0 || size != 1, window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let move = CABasicAnimation(keyPath: "transform")
         move.fromValue = NSValue(caTransform3D: CATransform3DMakeAffineTransform(CGAffineTransform(
-            a: size, b: 0, c: 0, d: size, tx: dx + anchor.x * (1 - size), ty: anchor.y * (1 - size))))
+            a: size, b: 0, c: 0, d: size, tx: dx + anchor.x * (1 - size), ty: dy + anchor.y * (1 - size))))
         move.toValue = NSValue(caTransform3D: CATransform3DIdentity)
         move.duration = 0.125
         move.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1)
@@ -214,33 +213,28 @@ extension NSView {
 
 /// The place for a cat that is not there yet. A click makes a workspace (F33).
 final class NewcomerView: NSView {
-    fileprivate static let floor: CGFloat = 14
+    fileprivate static let floor: CGFloat = 6
     /// Smaller than the cats beside it, which are what the row is about.
-    static let scale: CGFloat = 0.46
+    static let scale: CGFloat = 0.4
     /// How strongly the outline and the box are drawn until they are pointed at or take a cat.
     static let quiet: CGFloat = 0.8
     var design = CatDesign.classic { didSet { if design != oldValue { needsDisplay = true } } }
-    let label = NameTag("作業場にする")
     var onPress: (() -> Void)?
-    /// What a click does, or why there is nothing to do.
-    var title: String { get { label.text } set { label.text = newValue; setAccessibilityLabel(newValue) } }
     var isEnabled = true { didSet { if isEnabled != oldValue { update() } } }
     private var isPointed = false { didSet { if isPointed != oldValue { update() } } }
 
     init() {
-        super.init(frame: NSRect(origin: .zero, size: PocketView.smallSize))
+        super.init(frame: NSRect(x: 0, y: 0, width: CatRow.smallWidth, height: 54))
         wantsLayer = true
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel(label.text)
+        setAccessibilityLabel("新しい作業場")
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
-        label.onPress = { [weak self] in self?.press() }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     private func update() {
-        label.isPointed = isPointed && isEnabled
         alphaValue = isEnabled ? 1 : 0.5
         setAccessibilityEnabled(isEnabled)
         needsDisplay = true

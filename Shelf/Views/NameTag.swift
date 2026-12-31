@@ -16,8 +16,6 @@ final class NameTag: NSView, NSTextFieldDelegate {
     var hint = "" { didSet { toolTip = [text, hint].filter { !$0.isEmpty }.joined(separator: "\n") } }
     /// The middle of the tag in its superview, and how wide it can be there.
     var spot: (center: NSPoint, width: CGFloat) = (.zero, 88) { didSet { place() } }
-    /// What the tag belongs to is under the pointer, and a click does something with it.
-    var isPointed = false { didSet { if isPointed != oldValue { recolor() } } }
     private(set) var isEditing = false
     var onPress: (() -> Void)?
     /// Called once with the new name, or with nil if it stays.
@@ -29,6 +27,7 @@ final class NameTag: NSView, NSTextFieldDelegate {
         wantsLayer = true
         field.stringValue = text
         field.font = .systemFont(ofSize: 11, weight: .semibold)
+        field.textColor = .labelColor
         field.alignment = .center
         field.isBordered = false
         field.isBezeled = false
@@ -42,15 +41,9 @@ final class NameTag: NSView, NSTextFieldDelegate {
         // The cat above it says the name.
         field.setAccessibilityElement(false)
         addSubview(field)
-        recolor()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    private func recolor() {
-        field.textColor = isPointed ? .white : .labelColor
-        needsDisplay = true
-    }
 
     private func place() {
         let wanted = isEditing ? Self.editingWidth : ceil(field.attributedStringValue.size().width) + 20
@@ -62,7 +55,7 @@ final class NameTag: NSView, NSTextFieldDelegate {
 
     override func draw(_ dirtyRect: NSRect) {
         guard isEditing else {
-            return Self.drawPlate(in: bounds, dark: effectiveAppearance.isDark, pointed: isPointed)
+            return Self.drawPlate(in: bounds, dark: effectiveAppearance.isDark)
         }
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6.5, yRadius: 6.5)
         NSColor.textBackgroundColor.setFill()
@@ -73,14 +66,14 @@ final class NameTag: NSView, NSTextFieldDelegate {
     }
 
     /// A little glazed plate for the name and for news from this cat.
-    static func drawPlate(in bounds: NSRect, dark: Bool, pointed: Bool = false) {
+    static func drawPlate(in bounds: NSRect, dark: Bool) {
         let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
         let plate = NSBezierPath(roundedRect: rect, xRadius: 6.5, yRadius: 6.5)
-        let colors = pointed ? [0x1669dd, 0x0a56c4] : dark ? [0x2a2d52, 0x1b1d3a] : [0xfdfaf3, 0xefe7d8]
+        let colors = dark ? [0x2a2d52, 0x1b1d3a] : [0xfdfaf3, 0xefe7d8]
         plate.shade(colors, angle: -90)
         let lip = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 5.5, yRadius: 5.5)
-        lip.stroke(0xffffff, width: 0.8, alpha: dark || pointed ? 0.20 : 0.72)
-        plate.stroke(pointed ? 0x04286e : dark ? 0x969ed6 : 0x785c3e, width: 1, alpha: increasesContrast ? 1 : 0.54)
+        lip.stroke(0xffffff, width: 0.8, alpha: dark ? 0.20 : 0.72)
+        plate.stroke(dark ? 0x969ed6 : 0x785c3e, width: 1, alpha: increasesContrast ? 1 : 0.54)
     }
 
     // MARK: Mouse
@@ -104,7 +97,6 @@ final class NameTag: NSView, NSTextFieldDelegate {
         guard !isEditing, window != nil else { return onEnd(nil) }
         self.onEnd = onEnd
         isEditing = true
-        isPointed = false
         field.isEditable = true
         field.isSelectable = true
         field.setAccessibilityElement(true)
@@ -115,7 +107,6 @@ final class NameTag: NSView, NSTextFieldDelegate {
         place()
         // Making the field the first responder before would start and end the input once more.
         field.selectText(nil)
-        recolor()
     }
 
     /// Ends the input as Return does.
@@ -146,7 +137,6 @@ final class NameTag: NSView, NSTextFieldDelegate {
         layer?.zPosition = 0
         if let name { text = name } else { field.stringValue = text }
         place()
-        recolor()
         onEnd?(name)
     }
 }

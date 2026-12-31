@@ -11,19 +11,21 @@ struct CatRowTests {
     private func order(_ row: CatRow, using current: UUID) -> [CatRow.Member] {
         var places = row.places
         places[.cat(current)] = 0
-        return places.sorted { $0.value < $1.value }.map(\.key)
+        return places.sorted { ($0.value, -$0.key.elevation) < ($1.value, -$1.key.elevation) }.map(\.key)
     }
 
-    @Test func theOrderStaysWhicheverCatIsInUse() {
+    @Test(arguments: [false, true])
+    func theOrderStaysWhicheverCatIsInUse(onLeft: Bool) {
+        let column: [CatRow.Member] = [.newcomer, .box]
+        let residents = cats.map(CatRow.Member.cat)
+        let width = CatRow.bigWidth + CGFloat(cats.count) * CatRow.smallWidth
         for current in cats {
-            let row = CatRow.open(cats, using: current, extras: [.newcomer, .box], onLeft: false, width: 1600)
-            #expect(order(row, using: current) == cats.map { .cat($0) } + [.newcomer, .box])
-            #expect(row.places.count == cats.count + 1)
-            #expect(row.right - row.left == CatRow.bigWidth + 5 * CatRow.smallWidth)
+            let row = CatRow.open(cats, using: current, extras: column, onLeft: onLeft, width: width)
+            #expect(order(row, using: current) == (onLeft ? column + residents : residents + column))
+            #expect(row.places[.newcomer] == row.places[.box])
+            #expect(row.step == CatRow.smallWidth && row.right - row.left == width)
             #expect(row.middle == (row.left + row.right) / 2)
         }
-        let left = CatRow.open(cats, using: cats[1], extras: [.newcomer, .box], onLeft: true, width: 1600)
-        #expect(order(left, using: cats[1]) == [.box, .newcomer] + cats.map { .cat($0) })
     }
 
     @Test func aCatAloneStandsInTheMiddleOfItsShelf() {
@@ -113,7 +115,7 @@ struct CatRowTests {
             #expect(a + row.dropSpace(at: a).right == (a + b) / 2)
             #expect(b - row.dropSpace(at: b).left == (a + b) / 2)
         }
-        let open = CatRow.open(cats, using: cats[1], extras: [.newcomer, .box], onLeft: !toRight, width: 520)
+        let open = CatRow.open(cats, using: cats[1], extras: [.newcomer, .box], onLeft: !toRight, width: 432)
         let x = try #require(open.places[.cat(toRight ? cats[3] : cats[0])])
         let plus = try #require(open.places[.newcomer])
         let room = open.dropSpace(at: x)

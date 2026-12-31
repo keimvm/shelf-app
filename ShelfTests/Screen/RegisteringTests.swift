@@ -12,7 +12,7 @@ final class RegisteringTests: CatsFixture {
         let items = [try original("a.txt"), try original("b.txt")]
         hand.shelf.append(items)
         let text = try clipboard.dropText("本文", into: hand.shelf, using: hand.reader)
-        #expect(row.newcomer.label.text == "作業場にする")
+        #expect(row.newcomer.accessibilityLabel() == "作業場にする")
         #expect(row.newcomer.accessibilityPerformPress())
 
         let cat = controller.current
@@ -101,16 +101,14 @@ final class RegisteringTests: CatsFixture {
     func filesOnTheirWayComeFirst(alreadyHasItems: Bool) async throws {
         func checkHover(_ button: NewcomerView, enabled: Bool) throws {
             // Only the outline takes a click.
-            button.mouseEntered(with: try event(.mouseMoved, in: button, x: 4, y: 60))
-            #expect(!button.label.isPointed)
-            let move = try event(.mouseMoved, in: button, x: button.bounds.midX, y: 30)
-            button.mouseExited(with: move)
+            let move = try event(.mouseMoved, in: button, x: button.bounds.midX, y: button.bounds.midY)
             let idle = try pixels(button)
+            button.mouseEntered(with: try event(.mouseMoved, in: button, x: 4, y: 4))
+            #expect(try pixels(button) == idle)
             button.mouseMoved(with: move)
             #expect((try pixels(button) != idle) == enabled)
-            #expect(button.label.isPointed == enabled)
             button.mouseExited(with: move)
-            #expect(!button.label.isPointed)
+            #expect(try pixels(button) == idle)
         }
 
         controller.unfold(near: point)

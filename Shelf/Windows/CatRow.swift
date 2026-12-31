@@ -9,6 +9,15 @@ struct CatRow: Equatable {
         case newcomer
         /// Where the cats of finished work sleep.
         case box
+
+        /// Height above the cats' chins. The outline and box share one column.
+        var elevation: CGFloat {
+            switch self {
+            case .cat: 0
+            case .newcomer: 34
+            case .box: -24
+            }
+        }
     }
 
     /// The room for a cat and what is around it.
@@ -22,6 +31,7 @@ struct CatRow: Equatable {
     private(set) var middle: CGFloat = 0
     private(set) var left = -bigWidth / 2
     private(set) var right = bigWidth / 2
+    var width: CGFloat { right - left }
     /// The room that a small cat has.
     private(set) var step = smallWidth
     /// The cats cover each other, and the one in use covers them all.
@@ -85,13 +95,13 @@ struct CatRow: Equatable {
         right = max(right, x + Self.smallWidth / 2)
     }
 
-    /// Under the open shelf the cats keep their order, whichever is in use. `extras` follow at one end.
+    /// Under the open shelf the cats keep their order, whichever is in use. The extras share one place at either end.
     static func open(_ cats: [UUID], using current: UUID, extras: [Member], onLeft: Bool, width: CGFloat) -> CatRow {
         var row = CatRow()
         let index = cats.firstIndex(of: current) ?? 0
         // The one at the end is not covered, so it takes the whole width.
         let covered = max(1, cats.count - 2)
-        let room = width - bigWidth - CGFloat(extras.count + 1) * smallWidth
+        let room = width - bigWidth - smallWidth - (extras.isEmpty ? 0 : smallWidth)
         row.step = min(smallWidth, max(leastWidth, (room / CGFloat(covered)).rounded(.down)))
         func x(_ distance: Int) -> CGFloat {
             (distance < 0 ? -1 : 1) * (bigWidth / 2 + (CGFloat(abs(distance)) - 0.5) * row.step)
@@ -99,9 +109,7 @@ struct CatRow: Equatable {
         for (place, cat) in cats.enumerated() where place != index { row.put(.cat(cat), at: x(place - index)) }
         let (before, after) = (CGFloat(index) * row.step, CGFloat(cats.count - 1 - index) * row.step)
         let edge = bigWidth / 2 + (onLeft ? before : after)
-        for (place, extra) in extras.enumerated() {
-            row.put(extra, at: (onLeft ? -1 : 1) * (edge + (CGFloat(place) + 0.5) * smallWidth))
-        }
+        for extra in extras { row.put(extra, at: (onLeft ? -1 : 1) * (edge + smallWidth / 2)) }
         if extras.contains(.box) { row.middle = ((row.left + row.right) / 2).rounded() }
         return row
     }

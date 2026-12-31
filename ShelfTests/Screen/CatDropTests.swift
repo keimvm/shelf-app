@@ -112,19 +112,23 @@ final class CatDropTests: CatsFixture {
     }
 
     @Test(arguments: [CatDesign.wool, .crayon])
-    func theNewcomerInFrontOfACheekTakesTheClick(design: CatDesign) throws {
+    func theOutlineAndBoxLeaveTheLastCheekClickable(design: CatDesign) throws {
         let cats = try crowdedRow()
-        // The smaller outline touches only the wide cheeks, where the row cannot get any narrower.
+        // The wider cheeks reach into the column beside them at the narrowest spacing.
         controller.catDesign = design
         controller.open()
+        let area = try #require(controller.area)
+        #expect(controller.row.width <= area.width)
         let last = controller.small(of: cats[2])
         let cheek = NSPoint(x: last.frame.minX + last.chinX + 37, y: last.frame.minY + last.floor + 14)
         try #require(last.picture(at: last.convert(cheek, from: row)) === last.face)
-        try #require(row.newcomer.hitTest(cheek) === row.newcomer)
+        try #require(row.box.frame.contains(cheek))
         let location = row.convert(cheek, to: nil)
-        #expect(row.view(at: try #require(row.window).convertPoint(toScreen: location)) === row.newcomer)
-        try click(row.newcomer, at: row.newcomer.convert(location, from: nil))
-        #expect(controller.cats.count == 5)
+        #expect(row.view(at: try #require(row.window).convertPoint(toScreen: location)) === last.face)
+        try click(last.face, at: last.face.convert(location, from: nil))
+        #expect(controller.current === cats[2] && content.cover == nil)
+        // With the last cat enlarged, only the other end has room for the column.
+        #expect(controller.row.width <= area.width && row.box.frame.maxX <= controller.small(of: hand).frame.minX)
     }
 
     @Test func aWithdrawnOfferOnAnOverlappingCheekCancelsOnTheHand() throws {

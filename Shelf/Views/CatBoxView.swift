@@ -2,11 +2,10 @@ import AppKit
 
 /// The box in which the cats of finished work sleep. Two of them look over the edge (F36).
 final class CatBoxView: NSView {
-    private static let floor: CGFloat = 14
-    /// In the same proportion to the cats as the outline of the newcomer.
-    private static let scale = NewcomerView.scale / PocketView.smallScale
+    static let floor: CGFloat = 14
+    /// The closed lid is about as wide as the outline above it.
+    private static let scale: CGFloat = 0.75
     var design = CatDesign.classic { didSet { if design != oldValue { needsDisplay = true } } }
-    let label = NameTag("箱")
     var onPress: (() -> Void)?
     /// Puts a cat into the box that was dropped on it.
     var onCat: ((UUID) -> Void)?
@@ -15,7 +14,6 @@ final class CatBoxView: NSView {
     var sleepers: [Coat] = [] {
         didSet {
             guard sleepers != oldValue else { return }
-            label.text = sleepers.isEmpty ? "箱" : "箱 \(sleepers.count)"
             setAccessibilityLabel(sleepers.isEmpty ? "箱、空" : "箱、\(sleepers.count)匹")
             needsDisplay = true
         }
@@ -30,16 +28,16 @@ final class CatBoxView: NSView {
     /// While a cat is on its way.
     var awaitsCat = false { didSet { if awaitsCat != oldValue { needsDisplay = true } } }
     private var isTargeted = false { didSet { if isTargeted != oldValue { needsDisplay = true } } }
+    private var lifted: Bool { isOpen || isTargeted || !sleepers.isEmpty }
 
     init() {
-        super.init(frame: NSRect(origin: .zero, size: PocketView.smallSize))
+        super.init(frame: NSRect(x: 0, y: 0, width: CatRow.smallWidth, height: 66))
         wantsLayer = true
         toolTip = "終わった作業場の猫をここへドラッグすると休む。クリックで中を見る"
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel("箱、空")
         registerForDraggedTypes([CatDragSource.type])
-        label.onPress = { [weak self] in self?.onPress?() }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -53,7 +51,8 @@ final class CatBoxView: NSView {
 
     /// Around the box and the cats in it, for clicks.
     private var picture: NSRect {
-        NSRect(x: bounds.midX - 40 * Self.scale, y: Self.floor - 8 * Self.scale, width: 80 * Self.scale, height: 62 * Self.scale)
+        NSRect(x: bounds.midX - 36 * Self.scale, y: Self.floor - 4 * Self.scale,
+               width: (lifted ? 80 : 72) * Self.scale, height: (sleepers.isEmpty ? 48 : 68) * Self.scale)
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -106,7 +105,6 @@ final class CatBoxView: NSView {
         g.setAlpha(isOpen || isTargeted || increasesContrast ? 1 : NewcomerView.quiet)
         g.beginTransparencyLayer(auxiliaryInfo: nil)
         defer { g.endTransparencyLayer() }
-        let lifted = isOpen || isTargeted || !sleepers.isEmpty
         var place = AffineTransform(translationByX: bounds.midX, byY: Self.floor)
         place.scale(x: 1, y: -1)
         func shape(_ path: String) -> NSBezierPath { .outline(path).placed(place) }
