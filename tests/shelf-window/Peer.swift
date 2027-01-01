@@ -60,6 +60,9 @@ private enum Window {
         // Nothing here takes a drop, unlike the desktop.
         report("nowhere", NSRect(x: 20, y: 10, width: 240, height: 90), in: window)
         window.orderFrontRegardless()
+        // Hovering over the test receiver must not redirect the next key. Set this after
+        // creating its only window, as .prohibited prevents opening new ones (§91).
+        guard NSApp.setActivationPolicy(.prohibited) else { fatalError("受け取り先のアクティブ化を抑えられません") }
         return window
     }
 
@@ -109,13 +112,16 @@ private final class Tile: NSView, NSDraggingSource, NSPasteboardItemDataProvider
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) {}
 
-    private var isDragging = false
+    // Esc can end the session while the button is still down. Further movement
+    // belongs to the same press and must not start a second drag.
+    private var canStartDrag = false
+    override func mouseDown(with event: NSEvent) { canStartDrag = true }
+    override func mouseUp(with event: NSEvent) { canStartDrag = false }
 
     override func mouseDragged(with event: NSEvent) {
-        guard !isDragging else { return }
-        isDragging = true
+        guard canStartDrag else { return }
+        canStartDrag = false
         let writer: NSPasteboardWriting
         switch sample {
         case .file:
@@ -138,7 +144,6 @@ private final class Tile: NSView, NSDraggingSource, NSPasteboardItemDataProvider
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-        isDragging = false
         writeEvent("ended", ["operation": Int(operation.rawValue)])
     }
 
