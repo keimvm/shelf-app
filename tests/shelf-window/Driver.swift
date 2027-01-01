@@ -253,6 +253,7 @@ enum Driver {
     static func drags(_ mode: String, reduced: Bool) async {
         if let blank = source.place("blank") { await click(blank) }
         await drag("\(mode)：別のアプリに落とす", to: .receiver, stays: false)
+        await drag("\(mode)：受け取り先で静止してから落とす", to: .receiver, hold: true, stays: false)
         await drag("\(mode)：シェルフの上を通って別のアプリに落とす", over: true, to: .receiver, stays: false)
         await drag("\(mode)：受け取らない場所で離す", to: .nowhere, stays: false)
         await drag("\(mode)：シェルフの外で Esc を押す", to: .escape, stays: false)
@@ -285,7 +286,7 @@ enum Driver {
 
     /// Without a `name`, goes on from the last trial.
     static func drag(_ name: String?, _ sample: String = "file", before: [String] = [], shaking: Bool = true, over: Bool = false,
-                     during: [String] = [], to end: End, at delay: Double = 0.6, stays: Bool) async {
+                     during: [String] = [], to end: End, at delay: Double = 0.6, hold: Bool = false, stays: Bool) async {
         if let name { await begin(name) }
         for step in before { await command(step) }
         if !before.isEmpty {
@@ -361,7 +362,12 @@ enum Driver {
             let destination = end == .receiver ? drop : nowhere
             Input.drag(from: at, to: destination)
             at = destination
-            await pause(0.3)
+            await pause(hold ? 1.2 : 0.3)
+            if hold {
+                let hover = await command("report")
+                expect(hover["front"] as? String == source.id && hover["key"] as? Bool == false,
+                       "受け取り先で静止中もドラッグ元が前面にあり、シェルフはキーウインドウにならない")
+            }
         case .escape, .escapeOverShelf:
             Input.key(kVK_Escape)
             await pause(0.4)
@@ -747,18 +753,31 @@ extension Driver {
             let scales = product.events("frame", from: count).compactMap { $0["handScale"] as? Double }
             expect(!scales.contains(1) && ((hover["scales"] as? [Double])?.first ?? 1) < 1, "猫の間で手元が大きく戻らない")
         }
+        var release = to
         if cancel {
             guard let front = hover["front"] as? String, front == source.id || front == product.id else { stop() }
             Input.key(kVK_Escape)
             await pause(0.3)
             let cancelled = await command("report")
             expect(cancelled["targets"] as? [Bool] == [false, false, false, false], "Esc でボタンを離す前に輪郭が消える")
+            if destination == .escapePaper {
+                release = CGPoint(x: x[2], y: to.y)
+                Input.drag(from: to, to: release, steps: 24, over: 0.35)
+                await pause(0.25)
+                let moved = await command("report")
+                expect(moved["targets"] as? [Bool] == [false, false, false, false], "Esc 後に別の紙へ移っても輪郭が戻らない")
+            }
         }
-        Input.mouse(.leftMouseUp, at: to)
+        Input.mouse(.leftMouseUp, at: release)
         guard await until("追加の入力なしでドラッグが終了", seconds: 4, { source.last("ended", from: sourceCount) != nil }) else { stop() }
         await pause(0.4)
         let after = await command("report")
-        let operation = source.last("ended", from: sourceCount)?["operation"] as? Int
+        let ends = source.events("ended", from: sourceCount)
+        if cancel {
+            expect(source.events("began", from: sourceCount).count == 1 && ends.count == 1,
+                   "Esc 後に押し直すまでドラッグは 1 回だけ")
+        }
+        let operation = ends.last?["operation"] as? Int
         expect(operation == (recipient == nil ? 0 : Int(NSDragOperation.copy.rawValue)), "ドラッグ元にも結果が届く")
         if let recipient { expected[recipient].append(encoded(sample)) }
         expect(after["contents"] as? [[String]] == expected, "全員の件数とファイルの内容が一致する")

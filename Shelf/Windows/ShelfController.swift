@@ -90,7 +90,12 @@ final class ShelfController {
     /// The drag monitor or our own drag source reports positions even in the gaps between cats.
     var followsDrag = false
     /// An accepted drag either hovers over a destination or crosses a gap on the way to another one.
-    var externalDrag: (sequence: Int, hover: DragHover?)?
+    struct ExternalDrag {
+        let sequence: Int
+        var hover: DragHover?
+        weak var exitedPaper: PocketView?
+    }
+    var externalDrag: ExternalDrag?
     /// While waiting for a possible entry, in a gap or just after an external mouse-up.
     var endMagnification: DispatchWorkItem? { willSet { endMagnification?.cancel() } }
     /// Only the current drag has called for the shelf, by a shake. It goes away with that drag unless it gets something.

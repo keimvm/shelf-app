@@ -347,6 +347,46 @@ final class CatDropTests: CatsFixture {
         small.draggingEnded(drag)
     }
 
+    @Test(arguments: [true, false])
+    func exitingOverAGrowingPaperStillAllowsAHintOnTheNextPaper(monitored: Bool) async throws {
+        let cats = try ["イラスト", "写真"].map(makeCat)
+        controller.use(hand)
+        controller.showForDrag(near: point)
+        controller.motion.reducesMotion = { false }
+        defer { controller.motion.reducesMotion = { true } }
+        controller.pressedMouseButtons = { 1 }
+        let first = controller.small(of: cats[0]), next = controller.small(of: cats[1])
+        let window = try #require(first.window)
+        let y = try #require(pocket.window).frame.minY + 142
+        let tip = CGPoint(x: try middle(of: first).x, y: y)
+        let destination = CGPoint(x: try middle(of: next).x, y: y)
+        let start = CGPoint(x: tip.x, y: y - 36)
+        setPointer(start)
+        if monitored { controller.followDrag(at: start) }
+        let drag = TestDrag(clipboard.board, at: window.convertPoint(fromScreen: start))
+        try #require(first.draggingEntered(drag) == .copy)
+
+        // AppKit can report an exit while the enlarged paper still covers the pointer.
+        setPointer(tip)
+        if monitored { controller.followDrag(at: tip) }
+        try await waitUntil { NSWindow.windowNumber(at: tip, belowWindowWithWindowNumber: 0) == window.windowNumber }
+        try #require(row.view(at: tip) === first.papers && first.face.isTargeted)
+        first.draggingExited(drag)
+        try #require(row.paperTarget(at: tip) === first)
+        if monitored { controller.followDrag(at: tip) }
+        #expect(!first.face.isTargeted && !row.hasPaperHint)
+
+        // No entry on the second paper yet. Only its outline should change.
+        try await waitUntil { NSWindow.windowNumber(at: destination, belowWindowWithWindowNumber: 0) == window.windowNumber }
+        setPointer(destination)
+        if monitored { controller.followDrag(at: destination) }
+        time.advance(by: 0.12)
+        #expect(!first.face.isTargeted && next.face.isTargeted && row.hasPaperHint)
+        #expect(!row.hasDropTarget && drag.pasteboardUses == 0)
+        first.draggingEnded(drag)
+        #expect(!next.face.isTargeted && !row.hasPaperHint)
+    }
+
     @Test func aPaperHintRequiresAnAcceptedDragAndEndsWithIt() async throws {
         let cat = try makeCat("写真")
         controller.use(hand)

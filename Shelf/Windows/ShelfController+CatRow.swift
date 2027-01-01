@@ -320,7 +320,9 @@ extension ShelfController {
             }
         }
         rowPanel.row.magnify(weights, beside: pocketPanel.pocket, animated: point == nil)
-        if let externalDrag, externalDrag.hover == nil { rowPanel.row.hintPaper(at: point) }
+        if let externalDrag, externalDrag.hover == nil {
+            rowPanel.row.hintPaper(at: point, excluding: externalDrag.exitedPaper)
+        }
     }
 
     /// With shaking off, AppKit reports no position in the transparent space between cats.
@@ -349,19 +351,19 @@ extension ShelfController {
     private func trackExternalDrag(_ sequence: Int, _ phase: DropTargetView.ExternalDragPhase) {
         switch phase {
         case .entered:
-            externalDrag = (sequence, DragHover(clock: clock, pressed: pressedMouseButtons))
+            externalDrag = ExternalDrag(sequence: sequence, hover: DragHover(clock: clock, pressed: pressedMouseButtons))
             rowPanel?.row.hintPaper(at: nil)
         case .exited(let target, let previous):
             guard externalDrag?.sequence == sequence else { return }
-            // Esc can send an exit without moving, or while still over the same paper.
-            // Checking the window alone also counts the transparent edge of a cheek (§80).
             let point = pointer()
             let stationary = previous.map { abs($0.x - point.x) < 1 && abs($0.y - point.y) < 1 } ?? false
-            if stationary || rowPanel?.row.paperTarget(at: point) === target {
-                return trackExternalDrag(sequence, .ended)
-            }
+            if stationary { return trackExternalDrag(sequence, .ended) }
+            // Esc and a moving drag can both exit over the paper that just grew (§91).
+            // Don't outline it again, but keep looking for the next paper until AppKit reports an entry.
+            let paper = rowPanel?.row.paperTarget(at: point)
+            externalDrag?.exitedPaper = paper === target ? paper : nil
             externalDrag?.hover = nil
-            if followsDrag { rowPanel?.row.hintPaper(at: point) }
+            if followsDrag { rowPanel?.row.hintPaper(at: point, excluding: externalDrag?.exitedPaper) }
         case .ended:
             guard externalDrag?.sequence == sequence else { return }
             externalDrag = nil

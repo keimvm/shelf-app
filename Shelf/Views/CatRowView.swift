@@ -135,8 +135,9 @@ final class CatRowView: NSView {
         return cat
     }
 
-    func hintPaper(at point: CGPoint?) {
-        paperHint = point.flatMap(paperTarget)
+    func hintPaper(at point: CGPoint?, excluding exited: PocketView? = nil) {
+        let candidate = point.flatMap(paperTarget)
+        paperHint = candidate === exited ? nil : candidate
     }
 
     var hasPaperHint: Bool { paperHint != nil }
